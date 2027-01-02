@@ -287,7 +287,7 @@ impl Scan<'_> {
                 &[0]
             }
             Callee::Index(_) => &[0],
-            Callee::Returned(ref positions) => positions,
+            Callee::Returned { ref direct, .. } => direct,
             Callee::Value => &[],
         };
         let key = match site.target {
@@ -309,7 +309,30 @@ impl Scan<'_> {
             obligations.push(history::RequiredInput {
                 position,
                 site: site.operands[position],
+                stored: false,
             });
+        }
+        if let Callee::Returned { ref stored, .. } = site.target {
+            for &position in stored {
+                let output = parameters
+                    .last()
+                    .and_then(|row| row.first())
+                    .context("no output position")?;
+                ensure!(
+                    reference(&e.ty)
+                        && *output != 0
+                        && parameters
+                            .get(position)
+                            .is_some_and(|row| row.contains(output)),
+                    "missing position of a stored argument"
+                );
+                obligations.push(history::RequiredInput {
+                    position,
+                    site: site.operands[position],
+                    stored: true,
+                });
+            }
+            obligations.sort_by_key(|r| r.position);
         }
         let borrowed = args.iter().any(|a| a.ty.has_lifetimes());
         if borrowed {

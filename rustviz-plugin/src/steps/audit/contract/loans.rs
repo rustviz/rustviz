@@ -849,7 +849,7 @@ impl Loans<'_> {
                             // A conflict on an ancestor of a reborrow
                             // still has just one path. Only a result
                             // can need another independent input here.
-                            for &input in h.issues(&origin)? {
+                            for input in h.result_loans(id)? {
                                 if input != o.issue {
                                     let Action::Borrow { source, .. } = h.events[input].action
                                     else {

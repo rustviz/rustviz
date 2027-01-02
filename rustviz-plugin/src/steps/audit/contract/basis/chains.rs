@@ -317,7 +317,7 @@ impl Basis<'_> {
                         // positions can require exactly the same set of issues.
                         let mut needs = BTreeSet::new();
                         let mut leaves = BTreeSet::new();
-                        for r in requires {
+                        for r in history::RequiredInput::direct(requires) {
                             let origin = match *args[r.position].address(self.events) {
                                 Input::Constant => Origin::Literal,
                                 Input::From(v) if v < id => match self.events[v].action {
@@ -587,7 +587,8 @@ impl Basis<'_> {
                         let Some(w) = arguments.get(&k) else { continue };
                         ensure!(w.call == i, "operand owed to another call");
                         let mut end = operation(self.completion(i).context("undated operand")?);
-                        if requires.iter().any(|r| r.position == position) {
+                        if history::RequiredInput::direct(requires).any(|r| r.position == position)
+                        {
                             if let Some(use_at) = date {
                                 end = end.max(use_at);
                             }

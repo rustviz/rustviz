@@ -33,6 +33,7 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
             path,
             slice_of,
             requires,
+            parameters,
             args,
             ..
         } = &event.action
@@ -52,7 +53,31 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
             a.result.is_some() == result.is_reference(),
             "missing result or wrong signature"
         );
-        let mut expected = requires.iter();
+        let mut expected = crate::steps::history::RequiredInput::direct(requires);
+        let mut cells = a.stored.iter();
+        for input in requires.iter().filter(|r| r.stored) {
+            let key = parameters
+                .last()
+                .and_then(|row| row.first())
+                .context("unmatched output position")?;
+            let row = parameters
+                .get(input.position)
+                .context("missing stored operand")?;
+            ensure!(
+                *key != 0 && row.contains(key),
+                "independent result position"
+            );
+            for (cell, _) in row.iter().enumerate().filter(|(_, p)| *p == key) {
+                let actual = cells.next().context("missing stored position")?;
+                ensure!(
+                    actual.argument == input.position
+                        && actual.cell == cell
+                        && file.exact(input.site, actual.span),
+                    "wrong stored argument"
+                );
+            }
+        }
+        ensure!(cells.next().is_none(), "unmatched stored input");
         let needed = a.result.map(|r| {
             // A formal forced to be static cannot require a local loan.
             let mut set = sources(&a.outlives, r);

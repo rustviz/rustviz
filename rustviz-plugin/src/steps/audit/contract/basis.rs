@@ -98,12 +98,31 @@ impl<'a> Facts<'a> {
         })
     }
 
-    // Use the immediate input loans in event order. An earlier
-    // loan may also be necessary, but belongs to the reborrow.
+    // Immediate inputs and opened positions live at this
+    // delivery. A region can also contain earlier or later issues.
+    pub fn result_loans(&self, call: Id) -> Result<BTreeSet<Id>> {
+        let mut loans = self
+            .shared
+            .opened
+            .get(&call)
+            .into_iter()
+            .flatten()
+            .copied()
+            .take_while(|&k| k < call)
+            .collect::<BTreeSet<_>>();
+        for end in &self.shared.ends {
+            if end.at(&self.turns) < family::operation(call) {
+                loans.remove(&end.issue);
+            }
+        }
+        loans.extend(self.issues(&Origin::Result(call))?);
+        Ok(loans)
+    }
+
     pub fn result_owners(&self, f: &Function, call: Id) -> Result<Vec<String>> {
         let mut names = vec![];
         let mut seen = BTreeSet::new();
-        for &issue in self.issues(&Origin::Result(call))? {
+        for issue in self.result_loans(call)? {
             let Action::Borrow { source, access, .. } = self.events[issue].action else {
                 bail!("missing result input")
             };
@@ -207,6 +226,8 @@ impl<'a> Facts<'a> {
                 let got = &facts.shared;
                 let reason = if got.results != shared.results {
                     "wrong issues required by a result"
+                } else if got.opened != shared.opened {
+                    "wrong stored loans reaching a result"
                 } else if got.contributing != shared.contributing {
                     "wrong operands contributing to result"
                 } else if got.slices != shared.slices {
@@ -459,6 +480,7 @@ impl<'a> Basis<'a> {
             weakened,
         } = self.objects(&sources, &forwarded)?;
         let barriers = self.conflicts(&mut sources, &closes)?;
+        let opened = requirements.opened(&sources, bindings);
         let positions = requirements.positions(&sources, bindings)?;
         let later = self.later(&turns, peers, &sources, &positions)?;
         let (all, caller_bound) = family::ancestors(self.f, peers, &mut sources)?;
@@ -534,6 +556,7 @@ impl<'a> Basis<'a> {
                     slices,
                     returned,
                     results,
+                    opened,
                     contributing,
                     references,
                     enclosed,

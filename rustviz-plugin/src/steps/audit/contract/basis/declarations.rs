@@ -16,7 +16,10 @@ use rustc_span::Symbol;
 pub(super) enum Callee {
     Local(DefId),
     StringView,
-    Returned(Vec<usize>),
+    Returned {
+        direct: Vec<usize>,
+        stored: Vec<usize>,
+    },
     Index(Option<SliceRange>),
     Value,
 }
@@ -351,29 +354,41 @@ impl Program {
             } else if tcx.is_diagnostic_item(Symbol::intern("string_as_str"), id) {
                 Callee::StringView
             } else if types.expr_ty(e).is_ref() && !id.is_local() {
-                // Resolve independently. Only an actual outer
-                // parameter bound like the result can pay here.
+                // Recover the declared positions before substitution.
+                // Two unrelated type parameters can both be &String.
                 let declared = tcx
                     .fn_sig(id)
                     .instantiate_identity()
                     .skip_norm_wip()
                     .skip_binder();
-                let ty::Ref(output, _, rustc_hir::Mutability::Not) = *declared.output().kind()
-                else {
-                    bail!("missing shared result")
-                };
-                ensure!(matches!(output.kind(), ty::ReBound(..)), "unbound result");
-                let positions: Vec<_> = declared
-                    .inputs()
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(n, t)| {
-                        matches!(*t.kind(),ty::Ref(r,_,rustc_hir::Mutability::Not) if r==output)
-                            .then_some(n)
-                    })
-                    .collect();
-                ensure!(!positions.is_empty(), "reference without a source");
-                Callee::Returned(positions)
+                let mut direct = Vec::new();
+                let mut stored = Vec::new();
+                for (n, input) in declared.inputs().iter().enumerate() {
+                    match *declared.output().kind() {
+                        ty::Ref(r, _, rustc_hir::Mutability::Not)
+                            if matches!(r.kind(), ty::ReBound(..)) =>
+                        {
+                            if matches!(*input.kind(), ty::Ref(v, _,rustc_hir::Mutability::Not) if r == v)
+                            {
+                                direct.push(n);
+                            }
+                        }
+                        ty::Param(output) => {
+                            let same = |t: ty::Ty<'_>| matches!(*t.kind(),ty::Param(p) if p.index == output.index);
+                            if same(*input) {
+                                direct.push(n);
+                            } else if input.walk().filter_map(|a| a.as_type()).any(same) {
+                                stored.push(n);
+                            }
+                        }
+                        _ => bail!("no declared source of a shared result"),
+                    }
+                }
+                ensure!(
+                    !direct.is_empty() || !stored.is_empty(),
+                    "reference without a source"
+                );
+                Callee::Returned { direct, stored }
             } else {
                 Callee::Value
             };

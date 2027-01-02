@@ -370,7 +370,7 @@ impl Basis<'_> {
                     views,
                     ..
                 } => {
-                    for supplier in requires {
+                    for supplier in history::RequiredInput::direct(requires) {
                         if let Input::From(operand) = args[supplier.position] {
                             ensure!(
                                 shapes[i].outer == 1 && shapes[operand].outer > 0,
@@ -421,7 +421,16 @@ impl Basis<'_> {
                         ensure!(row.len() == shapes[k].width(), "argument lifetime count");
                         for (n, &p) in row.iter().enumerate() {
                             if p != 0 {
-                                graph.connect(Formal(i, p), Operand(k, n), shapes[k].invariant[n]);
+                                let edge = (Formal(i, p), Operand(k, n));
+                                graph.connect(edge.0, edge.1, shapes[k].invariant[n]);
+                                // Entering a type through its contents can
+                                // expose a loan at the root of the result.
+                                if (offset > 0 || n >= shapes[k].outer)
+                                    && shapes[i].outer == 1
+                                    && parameters[args.len()].first() == Some(&p)
+                                {
+                                    graph.opened.insert(edge);
+                                }
                             }
                         }
                     }
@@ -441,6 +450,18 @@ impl Basis<'_> {
 }
 
 impl Requirements {
+    pub(super) fn opened(&self, s: &Sources, body: &Bindings) -> history::Results {
+        s.results
+            .keys()
+            .filter_map(|&id| {
+                let issues = self
+                    .graph
+                    .collect(s, body, std::iter::once((Operand(id, 0), false)));
+                (!issues.is_empty()).then_some((id, issues))
+            })
+            .collect()
+    }
+
     pub(super) fn positions(
         self,
         s: &Sources,

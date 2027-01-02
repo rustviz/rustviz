@@ -136,6 +136,8 @@ pub(in crate::steps) struct Application {
     annotation: Vec<[usize; 2]>,
     pub(in crate::steps) outlives: Vec<[usize; 2]>,
     pub(in crate::steps) result: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::steps) stored: Vec<super::stored::Position>,
 }
 
 pub(super) struct Instance {
@@ -230,6 +232,7 @@ impl Instance {
         loc: Location,
         definition: DefId,
         result: Option<usize>,
+        stored: Vec<super::stored::Position>,
     ) -> Application {
         Application {
             call,
@@ -239,6 +242,7 @@ impl Instance {
             annotation: self.annotation,
             outlives: self.outlives,
             result,
+            stored,
         }
     }
 }

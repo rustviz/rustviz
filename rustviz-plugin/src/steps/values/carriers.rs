@@ -192,7 +192,7 @@ pub(super) fn predict(
             } if result.is_reference() => {
                 let mut needs = BTreeSet::new();
                 let mut leaves = BTreeSet::new();
-                for route in requires {
+                for route in RequiredInput::direct(requires) {
                     match args.get(route.position).map(|a| a.address(events)) {
                         Some(Input::Constant) => {} // a string literal
                         Some(Input::From(k)) => {

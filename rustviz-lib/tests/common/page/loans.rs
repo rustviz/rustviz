@@ -11,6 +11,7 @@ pub(super) mod paired;
 mod returns;
 
 type Token = [usize; 3];
+pub(super) type Inputs<'a> = BTreeMap<(&'a str, u32), Vec<Supply<'a>>>;
 type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
 
 pub(super) type Suppliers<'a> = BTreeMap<(&'a str, u32), BTreeMap<usize, Supply<'a>>>;
@@ -93,6 +94,7 @@ impl Argument {
 pub(super) struct Results<'a> {
     pub mutable: BTreeMap<Token, BTreeMap<u32, BTreeSet<(Token, &'a str)>>>,
     pub(super) reborrowed: BTreeSet<Token>,
+    pub(super) stored: BTreeSet<Token>,
     pub slices: BTreeSet<&'a str>,
     pub via_string: BTreeSet<Token>,
     pub optional: BTreeSet<Token>,
@@ -111,7 +113,30 @@ impl<'a> Results<'a> {
 
     // Follow just the inputs marked on this return. A nested result
     // must be given to this call on the same visit. Stop at names.
-    pub fn inputs(&mut self, group: Node<'a, '_>, source: &Source<'_>, pointers: &BTreeSet<&str>) {
+    pub fn inputs(
+        &mut self,
+        group: Node<'a, '_>,
+        source: &Source<'_>,
+        pointers: &BTreeSet<&str>,
+        containers: &BTreeSet<&str>,
+        inputs: &Inputs<'a>,
+    ) {
+        let mut released = BTreeMap::new();
+        for arrow in group
+            .children()
+            .filter(|m| m.attribute("data-rv-event") == Some("end_borrow"))
+        {
+            let d = caption(arrow, source);
+            let shaft = arrow
+                .children()
+                .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+                .unwrap();
+            for visit in visits(arrow) {
+                for part in d.pieces.iter().skip(1) {
+                    released.insert((part[0], visit), track(shaft).max().unwrap());
+                }
+            }
+        }
         let mut given = BTreeMap::<(Token, u32), Vec<_>>::new();
         let mut results = Vec::new();
         for mark in group.children() {
@@ -121,7 +146,10 @@ impl<'a> Results<'a> {
             let from = mark.attribute("data-rv-var").unwrap();
             match mark.attribute("data-rv-event") {
                 Some("borrow" | "copy" | "slice") => {}
-                Some("move") if self.origins.contains_key(from) => {}
+                Some("move")
+                    if self.origins.contains_key(from)
+                        || containers.contains(from)
+                        || from.starts_with(['d', 'f']) => {}
                 _ => continue,
             }
             let borrow = mark.attribute("data-rv-event") == Some("borrow");
@@ -143,7 +171,15 @@ impl<'a> Results<'a> {
             }
             let projected = self.elements.contains_key(from);
             let returned = !projected && (nested || self.origins.contains_key(from));
-            if !borrow && !returned && !projected && !pointers.contains(from) {
+            // A delivery can instead carry the required address inside
+            // a value. Follow the published inputs to this value, up to
+            // the point where it was passed on this visit.
+            let stored = !borrow
+                && !returned
+                && !projected
+                && !pointers.contains(from)
+                && (containers.contains(from) || from.starts_with(['d', 'f']));
+            if !borrow && !returned && !projected && !pointers.contains(from) && !stored {
                 continue;
             }
             let d = caption(mark, source);
@@ -165,7 +201,7 @@ impl<'a> Results<'a> {
                     given
                         .entry((head, visit))
                         .or_default()
-                        .push((from, site, input));
+                        .push((from, site, input, stored));
                 }
             }
             if returned {
@@ -185,14 +221,37 @@ impl<'a> Results<'a> {
                         assert!(end <= source.bytes(part[0]).start, "out of order inputs");
                         end = source.bytes(*part.last().unwrap()).end;
                     }
-                    let mut matches = arguments.iter().filter(|(_, [row, a, b], _)| {
+                    let mut matches = arguments.iter().filter(|(_, [row, a, b], _, _)| {
                         part.iter()
                             .any(|[n, start, end]| row == n && start <= a && b <= end)
                     });
                     // String literals have no variable or local borrow.
-                    if let Some(&(from, site, input)) = matches.next() {
+                    if let Some(&(from, site, input, stored)) = matches.next() {
                         assert!(matches.next().is_none(), "two inputs at {site:?}");
-                        self.required.insert((function, visit, from, input));
+                        if stored {
+                            self.stored.insert(d.pieces[0][0]);
+                            let Argument::Name(at) = input else {
+                                unreachable!()
+                            };
+                            product(
+                                inputs,
+                                &self.elements,
+                                from,
+                                Some((visit, at)),
+                                |edge, token| {
+                                    if released.get(&(token, visit)).is_none_or(|&end| end >= at) {
+                                        self.required.insert((
+                                            function,
+                                            visit,
+                                            edge.from,
+                                            Argument::Loan(token, edge.at),
+                                        ));
+                                    }
+                                },
+                            );
+                        } else {
+                            self.required.insert((function, visit, from, input));
+                        }
                     }
                 }
             }
@@ -237,7 +296,7 @@ pub(super) struct Loans<'a> {
     pub issues: BTreeMap<&'a str, Vec<Token>>,
     pub exclusive: BTreeSet<Token>,
     pub suppliers: Suppliers<'a>,
-    pub inputs: BTreeMap<(&'a str, u32), Vec<Supply<'a>>>,
+    pub inputs: Inputs<'a>,
     pub containers: BTreeSet<&'a str>,
     pub types: BTreeMap<&'a str, String>,
 }
@@ -500,6 +559,36 @@ impl Question<'_> {
     }
 }
 
+fn product<'a>(
+    inputs: &Inputs<'a>,
+    elements: &BTreeMap<&'a str, (Token, &'a str)>,
+    slot: &'a str,
+    actual: Option<(u32, usize)>,
+    mut record: impl FnMut(Supply<'a>, Token),
+) {
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![slot];
+    while let Some(dst) = pending.pop() {
+        if !seen.insert(dst) {
+            continue;
+        }
+        for (&(to, visit), edges) in inputs {
+            if to != dst {
+                continue;
+            }
+            for edge in edges {
+                if actual.is_some_and(|(v, at)| visit != v || edge.at > at) {
+                    continue;
+                }
+                if let Some(site) = edge.issue.filter(|_| !elements.contains_key(dst)) {
+                    record(*edge, site);
+                }
+                pending.push(edge.from);
+            }
+        }
+    }
+}
+
 impl<'a> Loans<'a> {
     fn actual(
         &self,
@@ -591,30 +680,13 @@ impl<'a> Loans<'a> {
         actual: Option<(u32, usize)>,
         mut record: impl FnMut(Bytes, usize),
     ) {
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![slot];
-        while let Some(dst) = pending.pop() {
-            if !seen.insert(dst) {
-                continue;
-            }
-            for (&(to, visit), edges) in &self.inputs {
-                if to != dst {
-                    continue;
-                }
-                for edge in edges {
-                    if actual.is_some_and(|(v, at)| visit != v || edge.at > at) {
-                        continue;
-                    }
-                    if let Some(site) = edge
-                        .issue
-                        .filter(|_| !self.returns.elements.contains_key(dst))
-                    {
-                        record(source.bytes(site), edge.at);
-                    }
-                    pending.push(edge.from);
-                }
-            }
-        }
+        product(
+            &self.inputs,
+            &self.returns.elements,
+            slot,
+            actual,
+            |edge, token| record(source.bytes(token), edge.at),
+        );
     }
 
     fn possible(

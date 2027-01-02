@@ -174,7 +174,7 @@ pub(super) fn ancestors(
                     .action
                 {
                     Action::Call { args, requires, .. } => {
-                        for route in requires {
+                        for route in history::RequiredInput::direct(requires) {
                             if let Input::From(v) = *args
                                 .get(route.position)
                                 .context("missing selected input")?

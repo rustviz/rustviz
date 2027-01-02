@@ -745,13 +745,14 @@ impl Frame<'_> {
                         format: None,
                         slice_of: *slice_of,
                         range: *range,
-                        requires: selected
-                            .iter()
-                            .map(|&position| RequiredInput {
-                                position,
-                                site: args[position].site,
+                        requires: if e.ty.is_reference() {
+                            RequiredInput::all(selected, parameters, |n| {
+                                args.get(n).map(|a| a.site)
                             })
-                            .collect(),
+                            .ok_or(Error::Carrier)?
+                        } else {
+                            vec![]
+                        },
                         args: inputs,
                         // Keep the type before a private reborrow on
                         // the producing event, even if it weakens.

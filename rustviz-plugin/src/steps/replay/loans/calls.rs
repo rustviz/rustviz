@@ -773,6 +773,10 @@ impl<'tcx> Walk<'_, 'tcx> {
         } else {
             None
         };
+        let stored = super::stored::positions(tcx, b, sig, args, i)?;
+        for p in &stored {
+            required.here.push([p.actual, p.formal]);
+        }
         edges.verify(&required, &instance.private, mid, i)?;
         let mut needs = BTreeSet::<Id>::new();
         let mut mutable_supplier = false;
@@ -833,12 +837,15 @@ impl<'tcx> Walk<'_, 'tcx> {
         if result.is_mutable_reference() && (!mutable_supplier || needs.is_empty()) {
             return Err(bad(i, "no mutable supplier"));
         }
-        if selected.into_iter().ne(requires.iter().map(|r| r.position)) {
+        if selected
+            .into_iter()
+            .ne(RequiredInput::direct(requires).map(|r| r.position))
+        {
             return Err(bad(i, "wrong call requirements"));
         }
         self.evidence
             .instances
-            .push(instance.record(call, loc, def, output));
+            .push(instance.record(call, loc, def, output, stored));
         let Some(output) = output else {
             return Ok(None);
         };

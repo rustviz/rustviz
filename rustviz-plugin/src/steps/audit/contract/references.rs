@@ -112,7 +112,7 @@ impl Contract {
             let mut previous = None;
             let mut issues = BTreeSet::new();
             let mut mutable_supplier = false;
-            for r in requires {
+            for r in history::RequiredInput::direct(requires) {
                 ensure!(
                     previous.is_none_or(|p| p < r.position),
                     "repeated or reordered requirement"

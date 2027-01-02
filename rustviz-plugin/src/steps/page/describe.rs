@@ -31,11 +31,32 @@ pub(super) fn supplier(h: &History, mut origin: Origin) -> Origin {
     origin
 }
 
+pub(super) fn result_loans(h: &History, call: Id) -> std::collections::BTreeSet<Id> {
+    let mut found = h.shared.results[&call]
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    if let Some(loans) = h.shared.opened.get(&call) {
+        for &issue in loans {
+            if issue < call
+                && !h
+                    .shared
+                    .ends
+                    .iter()
+                    .any(|e| e.issue == issue && e.at(&h.turns).0 < call)
+            {
+                found.insert(issue);
+            }
+        }
+    }
+    found
+}
+
 pub(super) fn result_owners(f: &Function, h: &History, call: Id) -> Vec<String> {
     let mut owners = vec![];
-    for k in &h.shared.results[&call] {
-        let owner = h.shared.loans[k].owner;
-        let Borrow { access, .. } = h.events[*k].action else {
+    for k in result_loans(h, call) {
+        let owner = h.shared.loans[&k].owner;
+        let Borrow { access, .. } = h.events[k].action else {
             unreachable!()
         };
         let label = access.target(&f.bindings[owner].label);
@@ -429,7 +450,7 @@ impl Book<'_> {
                 match origin {
                     Origin::Result(id) if h.shared.results[&id].contains(&k) => {
                         let call = self.via(origin, &mut links).expect("result supplier");
-                        for &other in &h.shared.results[&id] {
+                        for other in result_loans(h, id) {
                             if other != k {
                                 links.push(argument(h, other));
                             }

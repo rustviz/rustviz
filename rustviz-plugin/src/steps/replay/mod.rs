@@ -1776,16 +1776,20 @@ impl<'tcx> Machine<'_, 'tcx> {
                     } else {
                         None
                     };
-                    let mut requires = vec![];
-                    if result.is_reference() {
+                    let positions = if reference_call || result.has_lifetimes() {
+                        parameters::positions(
+                            self.tcx,
+                            id,
+                            params,
+                            range.map(|_| inputs.len() - 1),
+                        )?
+                    } else {
+                        vec![]
+                    };
+                    let requires = if result.is_reference() {
                         let selected = if !id.is_local() {
-                            let sig = self
-                                .tcx
-                                .fn_sig(id)
-                                .instantiate(self.tcx, params)
-                                .skip_norm_wip()
-                                .skip_binder();
-                            crate::steps::call_types::required(sig).ok_or(Error::Operand)?
+                            crate::steps::call_types::required(self.tcx, id)
+                                .ok_or(Error::Operand)?
                         } else {
                             let local = id.as_local().ok_or(Error::Operand)?;
                             self.program
@@ -1795,27 +1799,18 @@ impl<'tcx> Machine<'_, 'tcx> {
                                 .selected
                                 .clone()
                         };
-                        for position in selected {
-                            let site = *call.sites.get(position).ok_or(Error::Operand)?;
-                            requires.push(RequiredInput { position, site });
-                        }
-                    }
+                        RequiredInput::all(&selected, &positions, |n| call.sites.get(n).copied())
+                            .ok_or(Error::Operand)?
+                    } else {
+                        vec![]
+                    };
                     let id = self.record(
                         part,
                         row,
                         Call {
                             path,
                             definition,
-                            parameters: if reference_call || result.has_lifetimes() {
-                                parameters::positions(
-                                    self.tcx,
-                                    id,
-                                    params,
-                                    range.map(|_| inputs.len() - 1),
-                                )?
-                            } else {
-                                vec![]
-                            },
+                            parameters: positions,
                             format: None,
                             views,
                             slice_of,

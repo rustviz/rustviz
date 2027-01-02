@@ -336,6 +336,7 @@ pub(super) fn element_region(t: ty::Ty<'_>) -> Option<usize> {
 struct Transfers {
     users: Uses,
     calls: Vec<(Local, Local)>,
+    opens: Vec<(usize, Local)>,
 }
 
 fn users(w: &Walk<'_, '_>) -> Check<Transfers> {
@@ -343,6 +344,7 @@ fn users(w: &Walk<'_, '_>) -> Check<Transfers> {
     let b = &w.facts.body;
     let mut users = BTreeMap::<Local, BTreeSet<Local>>::new();
     let mut calls = Vec::new();
+    let mut opens = Vec::new();
     for block in b.basic_blocks.iter() {
         for stmt in &block.statements {
             let S::Assign(a) = &stmt.kind else { continue };
@@ -395,7 +397,10 @@ fn users(w: &Walk<'_, '_>) -> Check<Transfers> {
                 .instantiate(w.tcx, params)
                 .skip_norm_wip()
                 .skip_binder();
-            library = crate::steps::call_types::required(sig)
+            for p in super::stored::positions(w.tcx, b, sig, args, 0)? {
+                opens.push((p.actual, dst));
+            }
+            library = crate::steps::call_types::required(w.tcx, def)
                 .ok_or(bad(0, "unresolved result lifetime"))?;
             &library
         };
@@ -412,7 +417,11 @@ fn users(w: &Walk<'_, '_>) -> Check<Transfers> {
             }
         }
     }
-    Ok(Transfers { users, calls })
+    Ok(Transfers {
+        users,
+        calls,
+        opens,
+    })
 }
 
 fn spread(
@@ -470,7 +479,7 @@ fn result_trail(w: &Walk<'_, '_>, h: &History, call: Id, first: usize) -> Check<
         }
         match &h.events[k].action {
             Action::Call { args, requires, .. } => {
-                for need in requires {
+                for need in crate::steps::history::RequiredInput::direct(requires) {
                     if let Input::From(v) = *args[need.position].address(&h.events) {
                         if v >= k {
                             return Err(bad(first, "forward argument source"));
@@ -498,7 +507,7 @@ pub(super) fn origins(
     w: &mut Walk<'_, '_>,
     raw: &PoloniusInput,
     regions: &Regions,
-    h: &History,
+    h: &mut History,
 ) -> Check<BTreeSet<super::Slot>> {
     let shared = &h.shared;
     let graph = w.facts.region_inference_context.constraint_sccs();
@@ -573,6 +582,13 @@ pub(super) fn origins(
         }
     }
     let transfers = users(w)?;
+    for &(inner, dst) in &transfers.opens {
+        seeds.extend(
+            reach[component(inner)?.as_usize()]
+                .iter()
+                .map(|&k| (dst, k)),
+        );
+    }
     let opened = if seeds.is_empty() {
         Suppliers::new()
     } else {
@@ -730,6 +746,9 @@ pub(super) fn origins(
             return Err(bad(0, "destruction requires a loan"));
         }
     }
+    // Capture the input before the result is installed. A named
+    // destination can acquire additional constraints at another call.
+    h.shared.opened = super::stored::results(w, &opened, |r| Ok(&reach[component(r)?.as_usize()]))?;
     for (l, extra) in opened {
         result.entry(l).or_default().extend(extra);
     }

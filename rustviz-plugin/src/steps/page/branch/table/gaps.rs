@@ -498,7 +498,7 @@ impl Table<'_> {
                         if !matches!(h.events[call].action, Action::Call{path,..} if path == site) {
                             return None;
                         }
-                        for &id in &h.shared.results[&call] {
+                        for id in describe::result_loans(h,call) {
                             let Action::Borrow { source, .. } = h.events[id].action else { unreachable!() };
                             inputs.push(source.token);
                         }

@@ -10,6 +10,7 @@ mod reservations;
 mod returned;
 mod saved_result;
 mod sentences;
+mod stored;
 
 fn reject(example: &str, name: &str, edit: fn(&mut History), reason: &str, sentence: Option<&str>) {
     with_compiler(example, |tcx, mut file| {

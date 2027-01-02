@@ -71,6 +71,7 @@ impl Flow {
         values: &[Value],
         inputs: &[Input],
         rows: &[Vec<usize>],
+        requires: &[RequiredInput],
         views: &Views,
         result: &Value,
     ) -> Check<()> {
@@ -103,7 +104,12 @@ impl Flow {
                 if n == inputs.len() {
                     self.edge(parameter, cell, cell.invariant)
                 } else {
-                    self.edge(cell, parameter, cell.invariant)
+                    self.edge(cell, parameter, cell.invariant);
+                    if rows[inputs.len()].first() == Some(&p)
+                        && requires.iter().any(|r| r.position == n && r.stored)
+                    {
+                        self.opens.insert((cell.node, parameter.node));
+                    }
                 }
             }
         }
@@ -398,10 +404,10 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 ..
             } => {
                 value = flow.value(result);
-                flow.connect(&values, args, parameters, views, &value)?;
+                flow.connect(&values, args, parameters, requires, views, &value)?;
                 if result.is_reference() {
                     let head = value.cells[0];
-                    for requirement in requires {
+                    for requirement in RequiredInput::direct(requires) {
                         if let Input::From(k) = args[requirement.position] {
                             let parent = values[k].cells.first().ok_or(Error::Carrier)?;
                             flow.edge(*parent, head, false);
@@ -451,6 +457,13 @@ impl Visit {
             last,
         } = self;
         let reached = flow.finish(seeds);
+        for &call in shared.results.keys() {
+            if let Some([_, opened]) = reached.get(&values[call].cells[0].node) {
+                if !opened.is_empty() {
+                    shared.opened.insert(call, opened.iter().copied().collect());
+                }
+            }
+        }
         let mut save = |id, by, last, value: &Value, skip| {
             let mut issues = BTreeSet::new();
             for (position, p) in value.cells.iter().enumerate() {

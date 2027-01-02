@@ -48,9 +48,30 @@ pub(super) struct Application<'tcx> {
 
 /// Which outer reference inputs have the lifetime of this
 /// return? This does not say where the returned address points.
-pub(super) fn required(sig: ty::FnSig<'_>) -> Option<Vec<usize>> {
+pub(super) fn required(tcx: TyCtxt<'_>, id: DefId) -> Option<Vec<usize>> {
+    let sig = tcx
+        .fn_sig(id)
+        .instantiate_identity()
+        .skip_norm_wip()
+        .skip_binder();
+    // A substituted reference can be supplied whole, inside an
+    // argument, or both. Keep only the whole addresses here. The
+    // other positions follow the type parameter through the value.
+    if let ty::Param(_) = sig.output().kind() {
+        let repeated = sig
+            .inputs()
+            .iter()
+            .any(|t| t.walk().any(|a| a.as_type() == Some(sig.output())));
+        return repeated.then(|| {
+            sig.inputs()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &t)| (t == sig.output()).then_some(i))
+                .collect()
+        });
+    }
     let ty::Ref(result, _, mutable) = *sig.output().kind() else {
-        return Some(vec![]);
+        return None;
     };
     if !matches!(
         result.kind(),
@@ -112,7 +133,11 @@ pub(super) fn ordinary<'tcx>(
     {
         return None;
     }
-    let selected = required(sig)?;
+    let selected = if sig.output().is_ref() {
+        required(tcx, id)?
+    } else {
+        vec![]
+    };
     let mut seen = std::collections::BTreeSet::new();
     for t in sig.inputs_and_output {
         for (position, r) in t.walk().filter_map(|p| p.as_region()).enumerate() {

@@ -254,7 +254,7 @@ impl Obligations {
         while let Some(id) = stack.pop() {
             match &h.events[id].action {
                 Call { args, requires, .. } => {
-                    for input in requires.iter().rev() {
+                    for input in crate::steps::history::RequiredInput::direct(requires).rev() {
                         if let Input::From(i) = *args[input.position].address(&h.events) {
                             ensure!(i < id, "late contributor");
                             stack.push(i);

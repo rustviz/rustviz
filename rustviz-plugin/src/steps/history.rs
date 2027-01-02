@@ -397,6 +397,46 @@ pub(super) enum SliceRange {
 pub(super) struct RequiredInput {
     pub position: usize,
     pub site: Site,
+    /// One or more occurrences of the output parameter within
+    /// this input. No outer address of the input is passed on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stored: bool,
+}
+
+impl RequiredInput {
+    pub fn direct(inputs: &[Self]) -> impl DoubleEndedIterator<Item = &Self> {
+        inputs.iter().filter(|r| !r.stored)
+    }
+
+    /// Each input has just one range to cite. Its type may have
+    /// several matching lifetime positions. Keep those in the rows.
+    pub fn all(
+        direct: &[usize],
+        parameters: &[Vec<usize>],
+        site: impl Fn(usize) -> Option<Site>,
+    ) -> Option<Vec<Self>> {
+        let mut positions: BTreeSet<_> = direct.iter().copied().collect();
+        if let Some((output, inputs)) = parameters.split_last() {
+            if let Some(&p) = output.first().filter(|&&p| p != 0) {
+                positions.extend(
+                    inputs
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(n, row)| row.contains(&p).then_some(n)),
+                );
+            }
+        }
+        positions
+            .into_iter()
+            .map(|position| {
+                Some(Self {
+                    position,
+                    site: site(position)?,
+                    stored: !direct.contains(&position),
+                })
+            })
+            .collect()
+    }
 }
 
 impl Contribution {
@@ -797,6 +837,10 @@ pub(super) struct Shared {
     /// edges, so following one route never requires unfolding a tree.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub results: Results,
+    /// Loans reaching each result through an inner position.
+    /// Intersect with the active loans at the call for its caption.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub opened: Results,
     /// For each result, the read and borrow occurrences obtained by
     /// following required argument positions through unnamed results.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -1026,6 +1070,7 @@ impl Shared {
             && self.loans.is_empty()
             && self.returned.is_empty()
             && self.results.is_empty()
+            && self.opened.is_empty()
             && self.contributing.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()

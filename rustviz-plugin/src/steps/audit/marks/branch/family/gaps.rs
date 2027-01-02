@@ -482,7 +482,7 @@ impl Arrivals<'_> {
                     break;
                 }
                 sets.push(h.result_owners(f, call)?);
-                for &issue in &h.shared.results[&call] {
+                for issue in h.result_loans(call)? {
                     let Action::Borrow { source, .. } = h.events[issue].action else {
                         bail!("missing required input");
                     };

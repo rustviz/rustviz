@@ -74,6 +74,37 @@ struct Transfer<'a> {
     from: &'a str,
     to: &'a str,
     site: [usize; 3],
+    consumer: Option<[usize; 3]>,
+    arguments: Vec<[usize; 3]>,
+}
+
+impl Transfer<'_> {
+    // A returned address can be passed on at the same height.
+    // Follow a call only through the arguments linked to its result.
+    fn follows(&self, prior: &Self) -> bool {
+        prior.to == self.from
+            && prior.y <= self.y
+            && (!self.from.starts_with('f')
+                || self.arguments.iter().any(|&[row, a, b]| {
+                    let [r, l, h] = prior.site;
+                    r == row && a <= l && h <= b
+                }))
+    }
+    fn reaches(&self, transfers: &[Self], goal: impl Fn(&Self) -> bool) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![self];
+        while let Some(prior) = pending.pop() {
+            for (i, step) in transfers.iter().enumerate() {
+                if step.follows(prior) && seen.insert(i) {
+                    if goal(step) {
+                        return true;
+                    }
+                    pending.push(step);
+                }
+            }
+        }
+        false
+    }
 }
 
 struct Loss {
@@ -89,21 +120,19 @@ impl Loss {
         };
         transfers
             .iter()
-            .filter(|a| a.site == self.act && a.y > start)
+            .filter(|a| (a.site == self.act || a.consumer == Some(self.act)) && a.y > start)
             .any(|act| {
                 transfers.iter().filter(|a| a.y == start).any(|install| {
-                    let carrier = install.to;
-                    transfers.iter().any(|a| {
-                        a.y < start
-                            && a.from == carrier
-                            && a.to == slot
-                            && transfers.iter().any(|issue| {
-                                issue.y < a.y
-                                    && issue.site == site
-                                    && issue.from == act.from
-                                    && issue.to == carrier
-                            })
-                    }) && transfers.iter().any(|a| a.from == carrier && a.y > act.y)
+                    // The earlier contents must supply this name.
+                    // A use of the replacement after the conflict
+                    // explains why another use now would be too late.
+                    transfers.iter().any(|issue| {
+                        issue.site == site
+                            && issue.from == act.from
+                            && issue.to == install.to
+                            && issue.y < start
+                            && issue.reaches(transfers, |a| a.to == slot && a.y < start)
+                    }) && install.reaches(transfers, |a| a.y > act.y)
                 })
             })
     }
@@ -256,6 +285,12 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) -> dates::Transfer
                     from: slot,
                     to: mark.attribute("data-rv-to").unwrap(),
                     site: d.pieces[0][0],
+                    // An activation names the consumer. The first
+                    // link on this arrow names the source of its loan.
+                    consumer: (mark.attribute("data-rv-event") == Some("borrow")
+                        && mark.attribute("data-rv-to").unwrap().starts_with('f'))
+                    .then(|| d.pieces[1][0]),
+                    arguments: d.pieces.iter().skip(2).flatten().copied().collect(),
                 });
             }
             // Two alternative returns can share one sign. The

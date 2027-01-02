@@ -160,8 +160,8 @@ impl Application<'_> {
         }
         let mut seen = BTreeSet::new();
         let mut labels = owners.iter();
-        for issue in h.issues(&Origin::Result(k))? {
-            let Action::Borrow { source, access, .. } = h.events[*issue].action else {
+        for issue in h.result_loans(k)? {
+            let Action::Borrow { source, access, .. } = h.events[issue].action else {
                 bail!("no borrowed owner")
             };
             if seen.insert((source.slot, access.through)) {
@@ -465,7 +465,7 @@ impl Application<'_> {
         else {
             bail!("no returning call")
         };
-        let supplies = requires.iter().any(|r| {
+        let supplies = history::RequiredInput::direct(requires).any(|r| {
             let Input::From(k) = *args[r.position].address(h.events) else {
                 return false;
             };

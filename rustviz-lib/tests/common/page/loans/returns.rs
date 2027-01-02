@@ -99,7 +99,9 @@ impl<'a> Results<'a> {
             if !seen.insert((value, until)) {
                 continue;
             }
-            if self.origins.contains_key(value) {
+            // A result passed straight to the next call has an
+            // input list even without a named receiving column.
+            if value.starts_with('f') {
                 for &(to, v, from, input) in &self.required {
                     if to != value || v != visit {
                         continue;
@@ -126,7 +128,7 @@ impl<'a> Results<'a> {
         loans
     }
 
-    pub(in super::super) fn mutable_inputs(
+    pub(in super::super) fn result_inputs(
         &mut self,
         group: Node<'a, '_>,
         source: &Source<'_>,
@@ -134,7 +136,7 @@ impl<'a> Results<'a> {
         exclusive: &BTreeSet<Token>,
         suppliers: &Suppliers<'a>,
     ) {
-        if self.mutable.is_empty() {
+        if self.mutable.is_empty() && self.stored.is_empty() {
             return;
         }
         let names = group
@@ -155,7 +157,8 @@ impl<'a> Results<'a> {
             let Some(&via) = self.origins.get(function) else {
                 continue;
             };
-            if !self.mutable.contains_key(&via) {
+            let mutable = self.mutable.contains_key(&via);
+            if !mutable && !self.stored.contains(&via) {
                 continue;
             }
             let d = caption(arrow, source);
@@ -165,7 +168,7 @@ impl<'a> Results<'a> {
             for visit in visits(arrow) {
                 let actual = self.borrowed_inputs(function, visit, suppliers);
                 assert!(
-                    actual.iter().any(|(_, site, _)| exclusive.contains(site)),
+                    !mutable || actual.iter().any(|(_, site, _)| exclusive.contains(site)),
                     "missing mutable argument at {via:?}"
                 );
                 let mut owners = Vec::new();
@@ -183,17 +186,15 @@ impl<'a> Results<'a> {
                         owners.push(owner);
                     }
                 }
-                assert!(self
-                    .mutable
-                    .get_mut(&via)
-                    .unwrap()
-                    .insert(visit, loans)
-                    .is_none());
+                if let Some(by_visit) = self.mutable.get_mut(&via) {
+                    assert!(by_visit.insert(visit, loans).is_none());
+                }
                 ways.push(owners);
             }
+            let required = requirements(&ways);
             assert_eq!(
                 self.calls[&via].1.as_ref(),
-                Some(&requirements(&ways)),
+                (!required.is_empty()).then_some(&required),
                 "inputs at {via:?}"
             );
         }

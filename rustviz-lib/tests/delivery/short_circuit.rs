@@ -598,3 +598,80 @@ fn the_result_lifetime_needs_the_result_type_of_this_function() {
         .downcast_ref::<String>()
         .is_some_and(|e| e.contains("missing or repeated result type")));
 }
+
+#[test]
+fn reading_an_address_inside_an_option() {
+    let files = [
+        (
+            "84/from_an_option".into(),
+            include_str!("../../../rustviz-plugin/steps/84/from_an_option.rs").to_owned(),
+            29usize,
+        ),
+        (
+            "84/reading_an_entry".into(),
+            include_str!("../../../rustviz-plugin/steps/84/reading_an_entry.rs").to_owned(),
+            10usize,
+        ),
+        (
+            "84/using_an_entry_twice".into(),
+            include_str!("../../../rustviz-plugin/steps/84/using_an_entry_twice.rs").to_owned(),
+            8usize,
+        ),
+    ];
+    common::run(
+        "a reference inside an option",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!(r.bodies, count);
+            assert_eq!(r.drawn, count, "{path}");
+            assert!(rv.notes().is_empty());
+            let panel = rv.timeline_panel_string();
+            if path.ends_with("/using_an_entry_twice") {
+                assert!(panel.contains("using second keeps red and blue borrowed."));
+                assert!(panel.contains("using second keeps blue borrowed."));
+                return;
+            }
+            if path.ends_with("/reading_an_entry") {
+                for sentence in [
+                    "By keep’s signature, using title keeps b and a borrowed.",
+                    "By keep’s signature, using title keeps c and a borrowed.",
+                    "By keep’s signature, using title keeps b, c, and a borrowed.",
+                    "By keep_both’s signature, using title keeps a and b borrowed.",
+                ] {
+                    assert!(panel.contains(sentence), "{sentence}");
+                }
+                return;
+            }
+            for sentence in [
+                "By unwrap’s signature, using title keeps red and blue borrowed.",
+                "By unwrap_or’s signature, using title keeps red and blue borrowed.",
+                "By unwrap_or’s signature, using title keeps red, blue, and other borrowed.",
+                "using title keeps a borrowed and also keeps b or d borrowed.",
+            ] {
+                assert!(panel.contains(sentence), "{sentence}");
+            }
+        },
+    );
+}
+
+#[test]
+fn a_result_must_name_the_address_inside_the_option() {
+    let source = include_str!("../../../rustviz-plugin/steps/84/using_an_entry_twice.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 8);
+    let original = page.timeline_panel_string();
+    // Change both the visible caption and the accompanying words.
+    // The arrows, release marks and links are unchanged.
+    let changed = original.replace(
+        "using second keeps red and blue borrowed.",
+        "using second keeps blue borrowed.",
+    );
+    assert_ne!(original, changed);
+    let error = std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+        .err()
+        .expect("accepted a missing owner");
+    assert!(error
+        .downcast_ref::<String>()
+        .is_some_and(|s| s.contains("inputs at")));
+}
