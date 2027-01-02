@@ -123,7 +123,7 @@ impl<'tcx> Search<'_, 'tcx> {
             return inner.and_then(|p| self.pattern(p));
         }
         let reason = match pat.kind {
-            P::Or(_) => PatternOr,
+            P::Or(_) if !pat.walk_short(|q|!matches!(q.kind,P::Binding(..))) => PatternOr,
             P::Range(a,b,_) if [a,b].into_iter().flatten().any(|x|
                 !matches!(x.kind,hir::PatExprKind::Lit{lit,..} if matches!(lit.node, Int(..)|Byte(..)|Char(..)))) => PatternRange,
             P::Expr(p) => match p.kind {

@@ -46,6 +46,7 @@ mod entrances;
 mod installations;
 mod matching;
 mod mentions;
+mod options;
 mod page;
 mod paired;
 mod printing;

@@ -666,6 +666,52 @@ pub(super) fn inspect(
                             limit,
                         }
                     }
+                    Reason::PatternLimit(measured) => {
+                        use rustc_hir::{ExprKind as E, Node, PatKind as P};
+                        let owner = rustc_hir::OwnerId { def_id: r.def };
+                        ensure!(
+                            measured > 8
+                                && e.site.is_some()
+                                && tcx.hir_owner_nodes(owner).nodes.iter().any(|n| {
+                                    let Node::Expr(expr) = n.node else {
+                                        return false;
+                                    };
+                                    if expr.span.from_expansion()
+                                        || tcx.hir_enclosing_body_owner(expr.hir_id) != r.def
+                                        || locate(expr.span) != e.site
+                                    {
+                                        return false;
+                                    }
+                                    // The leaf count of a disjunction tree
+                                    // is one plus the sum of its excess degrees.
+                                    let size = |p: &rustc_hir::Pat<'_>| {
+                                        let mut leaves = 1;
+                                        p.walk_always(|q| {
+                                            if let P::Or(xs) = q.kind {
+                                                leaves += xs.len() - 1;
+                                            }
+                                        });
+                                        leaves
+                                    };
+                                    match expr.kind {
+                                        E::Match(_, arms, rustc_hir::MatchSource::Normal) => {
+                                            arms.iter().map(|a| size(a.pat)).sum::<usize>()
+                                                == measured
+                                        }
+                                        E::If(cond, ..) => {
+                                            matches!(cond.kind,E::Let(l) if size(l.pat)+1==measured)
+                                        }
+                                        _ => false,
+                                    }
+                                }),
+                            "unwitnessed pattern limit"
+                        );
+                        Decision::TooLarge {
+                            dimension: "patterns",
+                            measured,
+                            limit: 8,
+                        }
+                    }
                     Reason::ArmLimit(measured) => {
                         use rustc_hir::{ExprKind as E, Node};
                         let owner = rustc_hir::OwnerId { def_id: r.def };

@@ -58,14 +58,39 @@ fn a_covered_arm_has_its_own_site_and_a_limit_has_its_own_owner() {
 }
 
 // Pinning a complete list of written arms leaves a class
-// of trials selected. Every mark and every retained part of
-// its triangle must treat this whole class alike.
+// of trials selected. Every mark must treat this whole
+// class alike. A private tag test may still distinguish
+// the charges owed at that mark.
 #[test]
 fn complete_selections_are_exact_classes_of_arrivals() {
     use std::collections::BTreeMap;
     let mut with_trials = 0;
     let mut different_lengths = 0;
-    for input in ["141/intervals", "141/ranges", "141/indexed", "141/edges"] {
+    // For these six sites a payment depends on the selected
+    // member. The fields are active precisely for the indicated
+    // outcomes of the last inspection.
+    let mut partial = BTreeMap::from([
+        (17, 0x4),
+        (28, 0x4),
+        (38, 0x5),
+        (49, 0x8),
+        (60, 0x1),
+        (72, 0x49),
+    ]);
+    for input in [
+        "141/intervals",
+        "141/ranges",
+        "141/indexed",
+        "141/edges",
+        "142/options",
+        "142/postage",
+        "142/thresholds",
+        "142/signals",
+        "142/angles",
+        "142/folds",
+        "142/surround",
+        "142/outstanding",
+    ] {
         let page = draw(input);
         let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
         for f in super::super::checked(input) {
@@ -122,6 +147,20 @@ fn complete_selections_are_exact_classes_of_arrivals() {
                 for name in ["data-rv-ways", "data-rv-drop-ways", "data-rv-drop-mixed"] {
                     if let Some(text) = m.attribute(name) {
                         let set = mask(text);
+                        if input == "142/outstanding"
+                            && name == "data-rv-drop-ways"
+                            && m.attribute("data-rv-label") == Some("c")
+                            && m.attribute("data-rv-drop") == Some("may")
+                        {
+                            let row = m
+                                .attribute("data-rv-line")
+                                .unwrap()
+                                .parse::<usize>()
+                                .unwrap();
+                            assert_eq!(partial.remove(&row), Some(set));
+                            assert!(selections.values().any(|&g| set & g != 0 && set & g != g));
+                            continue;
+                        }
                         for &group in selections.values() {
                             assert!(
                                 set & group == 0 || set & group == group,
@@ -146,5 +185,6 @@ fn complete_selections_are_exact_classes_of_arrivals() {
             }
         }
     }
-    assert!(with_trials >= 40 && different_lengths >= 2);
+    assert!(partial.is_empty());
+    assert!(with_trials >= 120 && different_lengths >= 2);
 }

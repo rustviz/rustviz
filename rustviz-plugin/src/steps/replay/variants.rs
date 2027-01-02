@@ -21,28 +21,28 @@ impl Machine<'_, '_> {
                             .find(|t| t.input == Input::From(k))
                             .ok_or(Error::Choices)?;
                         let mut matched = None;
+                        let mut fallback = None;
                         for (j, arm) in t.fork.arms.iter().enumerate() {
-                            match arm.label {
-                                Label::Let {
-                                    selector: Selector::Variant(m),
-                                    ..
-                                }
-                                | Label::Case {
-                                    selector: Selector::Variant(m),
-                                    ..
-                                } => {
-                                    if m == n && matched.replace(j).is_some() {
-                                        return Err(Error::Choices);
+                            for (k, selector) in arm.selectors().enumerate() {
+                                let pair = (j, k);
+                                match selector {
+                                    Selector::Variant(m) if m == n => {
+                                        if matched.replace(pair).is_some() {
+                                            return Err(Error::Choices);
+                                        }
                                     }
-                                }
-                                _ => {
-                                    if matched.is_none() {
-                                        matched = Some(j)
+                                    Selector::Rest => {
+                                        if fallback.replace(pair).is_some() {
+                                            return Err(Error::Choices);
+                                        }
                                     }
+                                    Selector::Variant(_) => (),
+                                    _ => return Err(Error::Choices),
                                 }
                             }
                         }
-                        return Ok(matched.ok_or(Error::Choices)? == t.arm);
+                        let chosen = t.trial.as_ref().and_then(|p| p.member).unwrap_or(0);
+                        return Ok(matched.or(fallback).ok_or(Error::Choices)? == (t.arm, chosen));
                     }
                     Borrow {
                         receipt: r,

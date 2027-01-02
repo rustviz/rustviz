@@ -145,7 +145,10 @@ impl Switch {
             return None;
         }
         match &self.series {
-            None => Some((edge.arm, None)),
+            None => match &self.matching {
+                Some(m) => m.direct(edge),
+                None => Some((edge.arm, None)),
+            },
             Some(series) => {
                 let (arm, trial) = series.route(edge)?;
                 Some((arm, Some(trial)))
@@ -200,6 +203,16 @@ impl Switch {
             return None;
         }
         destination(*self.cases.get(edge.arm)?, targets)
+    }
+
+    // An ordered list of actual switch outcomes. Equal successor
+    // blocks do not identify the same outcome.
+    pub fn answers(&self, edge: Choice) -> Option<Vec<Option<u128>>> {
+        let mut answers = vec![*self.cases.get(edge.arm)?];
+        if let Some(series) = &self.series {
+            answers.extend(series.tail(edge)?.iter().map(|e| e.value));
+        }
+        Some(answers)
     }
 
     fn edges(&self) -> impl DoubleEndedIterator<Item = Choice> + '_ {

@@ -1982,7 +1982,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             .zip(self.visits)
             .filter_map(|(t, v)| match t.input {
                 Input::From(k)
-                    if t.trial.is_some() && matches!(h.events[k].action, Load { .. }) =>
+                    if t.trial.as_ref().is_some_and(|trial| trial.comparisons())
+                        && matches!(h.events[k].action, Load { .. }) =>
                 {
                     Some((k, v.first))
                 }
@@ -2130,7 +2131,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .checked_sub(usize::from(anchor != self.path[switch]))
                     .ok_or(Error::Choices)?;
                 if self.path[read] == anchor
-                    && (i == switch || h.turns[turn].trial.is_some())
+                    && (i == switch
+                        || h.turns[turn]
+                            .trial
+                            .as_ref()
+                            .is_some_and(|trial| trial.comparisons()))
                     && matches!(h.turns[turn].input, Input::From(k)
                         if self.events(read).contains(&k) && matches!(h.events[k].action, Load{..}))
                 {

@@ -36,15 +36,10 @@ pub(in crate::steps::audit) fn subjects(
             }
             let fork = &t.fork;
             let choice = fork.extent;
+            ensure!(tag_test(t), "expected an enum subject");
             let (keyword, pattern) = match fork.arms[0].label {
-                Label::Let {
-                    pattern,
-                    selector: Selector::Variant(_),
-                } => ("if", Some(pattern)),
-                Label::Case {
-                    selector: Selector::Variant(_),
-                    ..
-                } => ("match", None),
+                Label::Let { pattern, .. } => ("if", Some(pattern)),
+                Label::Case { .. } => ("match", None),
                 _ => bail!("variant test expected"),
             };
             ensure!(

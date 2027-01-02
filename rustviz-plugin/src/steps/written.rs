@@ -418,17 +418,37 @@ pub(super) struct Stage {
     pub optional: bool,
 }
 
+/// A candidate ends in one installation sequence, which
+/// can be common to several candidates of the same arm.
+#[derive(Serialize)]
+pub(super) struct Candidate {
+    pub selector: super::history::Selector,
+    pub checks: Vec<Stage>,
+}
+
+impl Candidate {
+    pub fn ways(&self) -> usize {
+        1 << self.checks.iter().filter(|s| s.optional).count()
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Alternative {
     pub label: super::history::Label,
+    /// Only decisions that need more than one trial per
+    /// arm or perform bound comparisons need a plan.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub checks: Vec<Stage>,
+    pub candidates: Vec<Candidate>,
     pub body: Option<Expr>,
 }
 
 impl Alternative {
     pub fn ways(&self) -> usize {
-        1 << self.checks.iter().filter(|s| s.optional).count()
+        self.candidates
+            .iter()
+            .map(Candidate::ways)
+            .sum::<usize>()
+            .max(1)
     }
 }
 

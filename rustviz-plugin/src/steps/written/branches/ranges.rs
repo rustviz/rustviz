@@ -214,77 +214,94 @@ fn split(mut pending: &[usize], keys: &[Selector], spans: &[Interval], tests: &m
     }
 }
 
+// Count distinct selectors in written priority order.
+// Number successes by arm, then by selector within each arm.
+// A tag table in MIR is in declaration order, even when the
+// writer put the variants in the opposite order around `|`.
 pub(super) fn plan<'tcx>(
     tcx: TyCtxt<'tcx>,
     ty: Ty<'tcx>,
+    count: Option<usize>,
     arms: &mut [Alternative],
     bad: (crate::steps::Reason, Span),
 ) -> Check<()> {
-    // A flat table of distinct integer or char keys with a
-    // fallback has no bound comparisons, including when written
-    // with closed singleton syntax. Keep its existing size rule.
-    if !arms.iter().any(|a| {
-        matches!(
-            a.label,
-            Label::Case {
-                selector: Selector::Range { .. },
-                ..
-            } | Label::Let {
-                selector: Selector::Range { .. },
-                ..
+    let n = arms.iter().map(|a| a.candidates.len()).sum::<usize>();
+    let grouped = n > arms.len();
+    if grouped && n > MAX_LANES {
+        return Err((PatternLimit(n), bad.1));
+    }
+    let mut seen = BTreeSet::new();
+    let mut rest = false;
+    let mut bounds = false;
+    for c in arms.iter().flat_map(|a| &a.candidates) {
+        if rest || !seen.insert(c.selector) {
+            return Err(bad);
+        }
+        rest = c.selector == Selector::Rest;
+        bounds |= matches!(c.selector, Selector::Range { .. });
+    }
+    if !bounds {
+        if let Some(size) = count {
+            if n > size || (!rest && n != size) {
+                return Err(bad);
             }
-        )
-    }) {
-        return if matches!(
-            arms.last().map(|a| a.label),
-            Some(
-                Label::Skip
-                    | Label::Else
-                    | Label::Case {
-                        selector: Selector::Rest,
-                        ..
-                    }
-            )
-        ) {
-            Ok(())
-        } else {
-            Err(bad)
-        };
+        } else if !rest {
+            return Err(bad);
+        }
+        for a in arms {
+            if grouped {
+                a.candidates.sort_by_key(|c| c.selector);
+                for c in &mut a.candidates {
+                    c.checks.push(Stage {
+                        test: Probe::Table,
+                        optional: false,
+                    });
+                }
+            } else {
+                a.candidates.clear();
+            }
+        }
+        return Ok(());
     }
     if arms.len() > MAX_LANES {
         return Err((ArmLimit(arms.len()), bad.1));
     }
     let mut domain = Domain::new(tcx, ty);
-    let mut keys = vec![];
-    let mut spans = vec![];
-    let mut rest = None;
-    for (i, a) in arms.iter().enumerate() {
-        let selector = match a.label {
-            Label::Let { selector, .. } | Label::Case { selector, .. } => selector,
-            Label::Skip | Label::Else => Selector::Rest,
-            _ => return Err(bad),
-        };
-        if selector == Selector::Rest {
-            rest = Some(i);
+    let mut keys = Vec::new();
+    let mut spans = Vec::new();
+    let mut order = Vec::new();
+    for a in arms.iter_mut() {
+        let begin = keys.len();
+        let mut written = vec![];
+        for c in &a.candidates {
+            let span = domain.interval(c.selector).ok_or(bad)?;
+            if !span.remove(&mut domain.uncovered) {
+                return Err(bad);
+            }
+            written.push(c.selector);
         }
-        let entire = domain.interval(selector).ok_or(bad)?;
-        if !entire.remove(&mut domain.uncovered) {
-            return Err(bad);
+        a.candidates.sort_by_key(|c| c.selector);
+        for c in &a.candidates {
+            keys.push(c.selector);
+            spans.push(domain.interval(c.selector).ok_or(bad)?);
         }
-        spans.push(entire);
-        keys.push(selector);
+        for s in written {
+            order.push(begin + keys[begin..].binary_search(&s).map_err(|_| bad)?);
+        }
     }
     if !domain.uncovered.is_empty() {
         return Err(bad);
     }
-    let ids: Vec<_> = (0..rest.unwrap_or(arms.len())).collect();
     let mut tests = vec![];
-    split(&ids, &keys, &spans, &mut tests);
+    split(&order[..n - usize::from(rest)], &keys, &spans, &mut tests);
 
-    // Only a failed test can stop after the first bound. Share
-    // its longest prefix until the cost of the entire function
-    // is known. A tested key has a unique arrival per prefix.
-    let mut path = Vec::new();
+    let mut candidates = arms
+        .iter_mut()
+        .flat_map(|a| &mut a.candidates)
+        .collect::<Vec<_>>();
+    // Keep the longest path. Only the second comparison of a
+    // previous failed pair can be absent on an arrival.
+    let mut path = vec![];
     let stage = |test| Stage {
         test,
         optional: false,
@@ -294,7 +311,7 @@ pub(super) fn plan<'tcx>(
             Test::Values(group) => {
                 path.push(stage(Probe::Keys(group.clone())));
                 for i in group {
-                    arms[i].checks = path.clone();
+                    candidates[i].checks = path.clone()
                 }
             }
             Test::Bounds(i) => {
@@ -302,20 +319,20 @@ pub(super) fn plan<'tcx>(
                     return Err(bad);
                 };
                 if low.is_some() {
-                    path.push(stage(Probe::Low(i)));
+                    path.push(stage(Probe::Low(i)))
                 }
                 if high.is_some() {
-                    path.push(stage(Probe::High(i)));
+                    path.push(stage(Probe::High(i)))
                 }
-                arms[i].checks = path.clone();
+                candidates[i].checks = path.clone();
                 if low.is_some() && high.is_some() {
-                    path.last_mut().ok_or(bad)?.optional = true;
+                    path.last_mut().ok_or(bad)?.optional = true
                 }
             }
         }
     }
-    if let Some(i) = rest {
-        arms[i].checks = path;
+    if rest {
+        candidates[order[n - 1]].checks = path;
     }
     Ok(())
 }

@@ -19,7 +19,7 @@ fn preparations<'a>(tree: &'a Value, test: &Value) -> Option<&'a [Value]> {
     }
 }
 
-fn comparison_trials(r: &Value, t: &Value) -> Vec<(usize, Vec<Value>)> {
+fn comparison_trials(r: &Value, t: &Value) -> Vec<(usize, Value, Vec<Value>)> {
     let alternatives = preparations(&r["written"]["Ok"], &t["fork"]["test"]).unwrap();
     assert_eq!(
         alternatives.len(),
@@ -28,20 +28,28 @@ fn comparison_trials(r: &Value, t: &Value) -> Vec<(usize, Vec<Value>)> {
     let mut out = vec![];
     for (arm, a) in alternatives.iter().enumerate() {
         assert_eq!(a["label"], t["fork"]["arms"][arm]["label"]);
-        let mut incoming = vec![vec![]];
-        for part in a["checks"].as_array().unwrap() {
-            let mut next = vec![];
-            for mut path in incoming {
-                if part["optional"].as_bool().unwrap() {
-                    next.push(path.clone());
+        let candidates = a["candidates"].as_array().unwrap();
+        for (j, c) in candidates.iter().enumerate() {
+            let member = if candidates.len() == 1 {
+                Value::Null
+            } else {
+                json!(j)
+            };
+            let mut incoming = vec![vec![]];
+            for part in c["checks"].as_array().unwrap() {
+                let mut next = vec![];
+                for mut path in incoming {
+                    if part["optional"].as_bool().unwrap() {
+                        next.push(path.clone());
+                    }
+                    path.push(part["test"].clone());
+                    next.push(path);
                 }
-                path.push(part["test"].clone());
-                next.push(path);
+                assert!(next.len() <= 64);
+                incoming = next;
             }
-            assert!(next.len() <= 64);
-            incoming = next;
+            out.extend(incoming.into_iter().map(|p| (arm, member.clone(), p)));
         }
-        out.extend(incoming.into_iter().map(|p| (arm, p)));
     }
     out
 }
@@ -85,9 +93,10 @@ pub(super) fn family(r: &Value) {
                 arms.len()
             } else {
                 let options = comparison_trials(r, t);
-                let (arm, tests) = &options[edge["arm"].as_u64().unwrap() as usize];
+                let (arm, member, tests) = &options[edge["arm"].as_u64().unwrap() as usize];
                 assert_eq!(edge, &t["trial"]["choice"]);
                 assert_eq!(t["arm"], *arm);
+                assert_eq!(&t["trial"]["member"], member);
                 assert_eq!(t["trial"]["tests"].as_array().unwrap(), tests);
                 options.len()
             };

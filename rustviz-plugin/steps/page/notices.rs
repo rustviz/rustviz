@@ -127,14 +127,14 @@ fn early_exits_and_short_circuiting() {
 }
 
 #[test]
-fn five_obstacles_and_a_range() {
+fn four_obstacles_and_two_new_patterns() {
     examples(
         "48/arm",
         include_str!("../48/arm.rs"),
         &[
             ("ordinary", "", ""),
             ("guard", "Guard", "x < 9"),
-            ("adjacent", "PatternOr", "0 | 1"),
+            ("adjacent", "", ""),
             ("through", "", ""),
             ("same", "CoveredArm", "0x01"),
             ("all", "CoveredArm", "_"),

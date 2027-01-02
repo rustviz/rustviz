@@ -116,26 +116,11 @@ fn demand_dates(proof: &Proof) -> Result<Vec<usize>> {
         let Load { source, .. } = h.events.get(k).context("unknown inspection")?.action else {
             continue;
         };
-        let case = |label| {
-            matches!(
-                label,
-                Label::Case {
-                    selector: Selector::Variant(_),
-                    ..
-                }
-            )
-        };
         let arms = &turn.fork.arms;
-        if !arms.first().is_some_and(|a| {
-            case(a.label)
-                || matches!(
-                    a.label,
-                    Label::Let {
-                        selector: Selector::Variant(_),
-                        ..
-                    }
-                )
-        }) {
+        if !arms
+            .first()
+            .is_some_and(|a| matches!(a.selectors().next(), Some(Selector::Variant(_))))
+        {
             continue;
         }
         let [first, _] = *d.switches.get(n).context("missing tag test")?;
@@ -152,7 +137,10 @@ fn demand_dates(proof: &Proof) -> Result<Vec<usize>> {
                 && uses.binary_search(&first).is_err(),
             "wrong uses at tag inspection"
         );
-        let full = arms.iter().all(|a| case(a.label));
+        let full = arms.iter().all(|a| {
+            matches!(a.label, Label::Case { .. })
+                && a.selectors().all(|k| matches!(k, Selector::Variant(_)))
+        });
         ensure!(dates[k] == first - 1, "wrong date of tag inspection");
         if full {
             dates[k] = first;
@@ -171,7 +159,7 @@ fn last_use(proof: &Proof, points: &[usize], date: usize, slot: Slot, receipt: I
     let mut date = date;
     for t in &proof.observed.turns {
         let Input::From(k) = t.input else { continue };
-        if t.trial.is_none() {
+        if !t.trial.as_ref().is_some_and(history::Trial::comparisons) {
             continue;
         }
         let Some([start, end]) = probes::inspection(proof, k) else {

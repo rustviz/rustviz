@@ -161,7 +161,7 @@ fn through(k:u8){match k{0=>{},_=>{}}}
         ledger(&rows),
         [
             ("by_name", "Inside"),
-            ("or", "Outside"),
+            ("or", "Inside"),
             ("interval", "Inside"),
             ("shadowed", "Outside"),
             ("through", "Inside")

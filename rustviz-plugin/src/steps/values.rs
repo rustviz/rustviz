@@ -1023,18 +1023,19 @@ impl Frame<'_> {
         .input;
         let index = self.turns.len();
         let ordinal = self.prefix.get(index).copied().unwrap_or(0);
-        let (arm, trial) = if arms[0].checks.is_empty() {
+        let (arm, trial) = if arms[0].candidates.is_empty() {
             (ordinal, None)
         } else {
             let mut rest = ordinal;
-            let (i, selected) = arms
+            let (i, j, selected) = arms
                 .iter()
                 .enumerate()
-                .find(|(_, a)| {
-                    if rest < a.ways() {
+                .flat_map(|(i, a)| a.candidates.iter().enumerate().map(move |(j, c)| (i, j, c)))
+                .find(|(_, _, candidate)| {
+                    if rest < candidate.ways() {
                         return true;
                     }
-                    rest -= a.ways();
+                    rest -= candidate.ways();
                     false
                 })
                 .ok_or(Error::Choices)?;
@@ -1043,29 +1044,30 @@ impl Frame<'_> {
                 arm: ordinal,
                 arity: arms.iter().map(|a| a.ways()).sum(),
             };
+            let mut bit = selected.ways();
+            let tests = selected
+                .checks
+                .iter()
+                .filter_map(|s| {
+                    if s.optional {
+                        bit >>= 1;
+                        if rest & bit == 0 {
+                            return None;
+                        }
+                    }
+                    Some(s.test.clone())
+                })
+                .collect();
             (
                 i,
                 Some(Trial {
                     choice,
-                    tests: {
-                        let mut bit = selected.ways();
-                        selected
-                            .checks
-                            .iter()
-                            .filter_map(|s| {
-                                if s.optional {
-                                    bit >>= 1;
-                                    if rest & bit == 0 {
-                                        return None;
-                                    }
-                                }
-                                Some(s.test.clone())
-                            })
-                            .collect()
-                    },
+                    member: (arms[i].candidates.len() > 1).then_some(j),
+                    tests,
                 }),
             )
         };
+
         let fork = Fork {
             extent: e.site,
             join: e.ungrouped.last,
@@ -1074,6 +1076,11 @@ impl Frame<'_> {
                 .iter()
                 .map(|a| Arm {
                     label: a.label,
+                    options: if a.candidates.len() > 1 {
+                        a.candidates.iter().map(|c| c.selector).collect()
+                    } else {
+                        vec![]
+                    },
                     body: a.body.as_ref().map(|b| b.site),
                 })
                 .collect(),

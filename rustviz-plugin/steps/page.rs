@@ -15,6 +15,7 @@ mod inside;
 mod key;
 mod lines;
 mod notices;
+mod options;
 mod parts;
 mod paths;
 mod pointer_losses;

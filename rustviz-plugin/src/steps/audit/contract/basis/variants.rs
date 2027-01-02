@@ -15,21 +15,18 @@ impl Evidence<'_> {
         match self {
             Evidence::Built(i) => *i == n,
             Evidence::Test(t) => {
-                let key = |j: usize| match t.fork.arms[j].label {
-                    Label::Let {
-                        selector: Selector::Variant(i),
-                        ..
-                    }
-                    | Label::Case {
-                        selector: Selector::Variant(i),
-                        ..
-                    } => Some(i),
-                    _ => None,
-                };
-                if let Some(i) = key(t.arm) {
-                    return i == n;
+                let sought = Selector::Variant(n);
+                let taken = t.fork.arms[t.arm]
+                    .selectors()
+                    .nth(t.trial.as_ref().and_then(|p| p.member).unwrap_or(0));
+                if taken == Some(Selector::Rest) {
+                    !t.fork
+                        .arms
+                        .iter()
+                        .any(|a| a.selectors().any(|k| k == sought))
+                } else {
+                    taken == Some(sought)
                 }
-                !(0..t.fork.arms.len()).any(|j| key(j) == Some(n))
             }
         }
     }

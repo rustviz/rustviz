@@ -154,7 +154,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut result = Ok(());
         pat.walk_short(|p| {
             match p.kind {
-                P::Or(_) => result = Err((Pattern, p.span)),
+                P::Or(_) if super::branches::binds(p) => result = Err((Pattern, p.span)),
                 P::Binding(..) => result = self.declare(p, declared, scope).map(drop),
                 _ => (),
             }
@@ -274,6 +274,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.walk_pattern(child, place, slots, bindings)?;
             }
             P::Wild => {}
+            P::Or(_)
+                if place.base.arrival.is_some()
+                    && place.path.is_empty()
+                    && !super::branches::binds(p) => {}
             P::Expr(_) | P::Range(..) if place.base.arrival.is_some() && place.path.is_empty() => {}
             _ => return Err((Pattern, p.span)),
         }

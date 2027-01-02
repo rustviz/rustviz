@@ -31,6 +31,7 @@ pub(super) struct Runtime<'tcx> {
     body: Body<'tcx>,
     // Indices in the private source-scope table to original blocks.
     labels: BTreeMap<usize, BasicBlock>,
+    tests: BTreeSet<BasicBlock>,
     flags: BTreeSet<Local>,
     ladders: BTreeMap<BasicBlock, Vec<BasicBlock>>,
     folded: BTreeMap<BasicBlock, Vec<(BasicBlock, usize)>>,
@@ -58,6 +59,7 @@ impl<'tcx> Runtime<'tcx> {
         }
         rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut body);
         let mut flags = BTreeSet::new();
+        let mut tests = BTreeSet::new();
         let mut parts = BTreeMap::new();
         let mut ladders = BTreeMap::new();
         let mut folded = BTreeMap::<BasicBlock, Vec<(BasicBlock, usize)>>::new();
@@ -141,7 +143,10 @@ impl<'tcx> Runtime<'tcx> {
                     discr: input,
                     targets: cases,
                 } => {
-                    if discr != input || cases.all_values() != targets.all_values() {
+                    if discr != input
+                        || cases.all_values() != targets.all_values()
+                        || !tests.insert(*source)
+                    {
                         return Err(Error::RuntimePath);
                     }
                 }
@@ -226,6 +231,7 @@ impl<'tcx> Runtime<'tcx> {
             body,
             parts,
             labels,
+            tests,
             flags,
             ladders,
             folded,
@@ -394,7 +400,7 @@ impl<'tcx> Runtime<'tcx> {
                         let checks = switch
                             .series
                             .as_ref()
-                            .and_then(|s| s.tail(choice))
+                            .and_then(|s| s.runtime_tail(choice, original, &self.tests))
                             .ok_or(Error::RuntimePath)?;
                         let step = checks.get(index).ok_or(Error::RuntimePath)?;
                         if step.block != source {
@@ -407,7 +413,11 @@ impl<'tcx> Runtime<'tcx> {
                     } else if let Some(switch) = program.switches.get(&source) {
                         let edge = *choices.next().ok_or(Error::RuntimePath)?;
                         if let Some(series) = &switch.series {
-                            if !series.tail(edge).ok_or(Error::RuntimePath)?.is_empty() {
+                            if !series
+                                .runtime_tail(edge, original, &self.tests)
+                                .ok_or(Error::RuntimePath)?
+                                .is_empty()
+                            {
                                 pending = Some((source, edge, 0usize));
                             }
                         }

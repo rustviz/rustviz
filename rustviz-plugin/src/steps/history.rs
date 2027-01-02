@@ -94,10 +94,29 @@ pub(super) struct Fork {
     pub arms: Vec<Arm>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Arm {
     pub label: Label,
+    /// Only disjunctions. Within an arm the selector is a
+    /// unique key, even for two overlapping useful ranges.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<Selector>,
     pub body: Option<Site>,
+}
+
+impl Arm {
+    pub fn selectors(&self) -> impl Iterator<Item = Selector> + '_ {
+        let single = match self.label {
+            Label::Case { selector, .. } | Label::Let { selector, .. }
+                if selector != Selector::Or =>
+            {
+                Some(selector)
+            }
+            Label::Skip | Label::Else => Some(Selector::Rest),
+            _ => None,
+        };
+        single.into_iter().chain(self.options.iter().copied())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -119,6 +138,8 @@ pub(super) enum Selector {
     },
     Variant(usize),
     Rest,
+    /// The selectors of this pattern are in `Arm::options`.
+    Or,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
@@ -129,6 +150,8 @@ pub(super) struct Limit(#[serde(serialize_with = "exact")] pub u128);
 // written pattern. Numeric operands are in the arm selectors.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(super) enum Probe {
+    /// One dispatch on a key or tag with shared targets.
+    Table,
     Keys(Vec<usize>),
     Low(usize),
     High(usize),
@@ -137,7 +160,15 @@ pub(super) enum Probe {
 #[derive(Debug, Eq, PartialEq, Serialize)]
 pub(super) struct Trial {
     pub choice: super::paths::Choice,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<usize>,
     pub tests: Vec<Probe>,
+}
+
+impl Trial {
+    pub fn comparisons(&self) -> bool {
+        self.tests.as_slice() != [Probe::Table]
+    }
 }
 
 // As with scalar construction inputs, keep even a u128 exact in JSON.
@@ -156,6 +187,16 @@ pub(super) struct Turn {
     pub input: Input,
     pub start: usize,
     pub end: usize,
+}
+
+impl Turn {
+    /// For one particular arrival. The other keys leading to
+    /// this body can have different private destruction ladders.
+    pub fn selector(&self) -> Option<Selector> {
+        let arm = self.fork.arms.get(self.arm)?;
+        arm.selectors()
+            .nth(self.trial.as_ref().and_then(|v| v.member).unwrap_or(0))
+    }
 }
 
 /// A refusal names two written actions, or just the issue if

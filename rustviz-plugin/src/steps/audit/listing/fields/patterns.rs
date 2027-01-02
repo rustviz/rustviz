@@ -351,6 +351,10 @@ pub(super) fn verify<'tcx>(
                     }
                 }
                 P::Wild => {}
+                P::Or(_)
+                    if l.entry.is_some()
+                        && path.is_empty()
+                        && p.walk_short(|child| !matches!(child.kind, P::Binding(..))) => {}
                 P::Expr(_) | P::Range(..) if l.entry.is_some() && path.is_empty() => {}
                 _ => bail!("unexpected pattern"),
             }

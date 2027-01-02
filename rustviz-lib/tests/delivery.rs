@@ -1160,16 +1160,17 @@ fn accounting(
             assert!(!gap(r, "y", 10) && !gap(r, "s", 14));
         }
         "if_boundaries" => {
-            use rustviz_lib::Notice::{And, IfWildcard, PatternOr};
+            use rustviz_lib::Notice::{And, IfWildcard};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
                 .filter_map(|v| v.notice.as_ref())
                 .collect();
-            assert_eq!(reasons, [&IfWildcard, &And, &PatternOr]);
+            assert_eq!(reasons, [&IfWildcard, &And]);
             assert!(gap(r, "p", 4) && !gap(r, "s", 4));
             assert!(gap(r, "p", 7) && !gap(r, "p", 8));
-            assert!(r.gaps.iter().all(|g| g.row < 11 || g.row > 21));
+            assert!(r.gaps.iter().all(|g| g.row < 11 || g.row >= 20));
+            assert!(gap(r, "c", 20) && gap(r, "c", 21));
         }
         "reach" => {
             assert!(r.gaps.is_empty());
@@ -1651,9 +1652,49 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "options",
+            include_str!("../../rustviz-plugin/steps/142/options.rs"),
+            (18, 0, 12),
+        ),
+        (
+            "signals",
+            include_str!("../../rustviz-plugin/steps/142/signals.rs"),
+            (26, 0, 0),
+        ),
+        (
+            "postage",
+            include_str!("../../rustviz-plugin/steps/142/postage.rs"),
+            (24, 0, 0),
+        ),
+        (
+            "thresholds",
+            include_str!("../../rustviz-plugin/steps/142/thresholds.rs"),
+            (5, 0, 9),
+        ),
+        (
+            "outstanding",
+            include_str!("../../rustviz-plugin/steps/142/outstanding.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "folds",
+            include_str!("../../rustviz-plugin/steps/142/folds.rs"),
+            (11, 0, 0),
+        ),
+        (
+            "angles",
+            include_str!("../../rustviz-plugin/steps/142/angles.rs"),
+            (15, 0, 1),
+        ),
+        (
+            "surround",
+            include_str!("../../rustviz-plugin/steps/142/surround.rs"),
+            (23, 0, 0),
+        ),
+        (
             "ranges",
             include_str!("../../rustviz-plugin/steps/141/ranges.rs"),
-            (28, 0, 4),
+            (30, 0, 2),
         ),
         (
             "intervals",
@@ -2523,7 +2564,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "arm",
             include_str!("../../rustviz-plugin/steps/48/arm.rs"),
-            (3, 0, 5),
+            (4, 0, 4),
         ),
         (
             "which_line",
@@ -2938,7 +2979,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "if_boundaries",
             include_str!("../../rustviz-plugin/steps/24/if_boundaries.rs"),
-            (3, 0, 3),
+            (4, 0, 2),
         ),
         (
             "reach",

@@ -21,18 +21,19 @@ pub(in crate::steps) struct Series {
     pub exhausted: Option<BasicBlock>,
     /// Initial ordinary block in each successful continuation.
     pub bodies: Vec<BasicBlock>,
-    pub bounds: BTreeMap<usize, Site>,
+    pub bounds: BTreeMap<Selector, Site>,
 }
 
 struct Run {
     arm: usize,
+    member: Option<usize>,
     edges: Vec<Edge>,
 }
 
 #[derive(Clone, Copy)]
 pub(in crate::steps) struct Edge {
     pub block: BasicBlock,
-    value: Option<u128>,
+    pub(in crate::steps::lowered::flow) value: Option<u128>,
 }
 
 impl Edge {
@@ -52,11 +53,69 @@ impl Series {
             .iter()
             .map(|e| self.reads.get(&e.block).map(|(_, p)| p.clone()))
             .collect::<Option<_>>()?;
-        Some((run.arm, Trial { choice: c, tests }))
+        Some((
+            run.arm,
+            Trial {
+                choice: c,
+                tests,
+                member: run.member,
+            },
+        ))
     }
 
     pub fn tail(&self, c: Choice) -> Option<&[Edge]> {
         self.runs.get(c.arm)?.edges.get(1..)
+    }
+
+    // After removing false edges, runtime SimplifyCfg can turn
+    // a switch into a jump. For instance the 5 and _ of
+    // `0..=4 => (), 5 | _ => f()` already go to the same block.
+    // Charge the whole suffix on the analysis body. Project it
+    // away for drop replay only if every path out of the missing
+    // tests reaches the very same entry, crossing only other
+    // certified interior tests which also disappeared.
+    pub fn runtime_tail(
+        &self,
+        c: Choice,
+        body: &Body<'_>,
+        retained: &BTreeSet<BasicBlock>,
+    ) -> Option<&[Edge]> {
+        let edges = self.tail(c)?;
+        let Some(at) = edges.iter().position(|e| !retained.contains(&e.block)) else {
+            return Some(edges);
+        };
+        let first = edges[at].block;
+        let mut exit = None;
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![first];
+        while let Some(test) = todo.pop() {
+            if !seen.insert(test) {
+                continue;
+            }
+            if retained.contains(&test) {
+                return None;
+            }
+            let T::SwitchInt { targets, .. } = &body[test].terminator().kind else {
+                return None;
+            };
+            for &next in targets.all_targets() {
+                if self.reads.contains_key(&next) {
+                    // A later comparison leaves its assignment
+                    // behind. Only a bare jump can be bypassed.
+                    if !body[next].statements.is_empty() {
+                        return None;
+                    }
+                    todo.push(next);
+                } else if *exit.get_or_insert(next) != next {
+                    return None;
+                }
+            }
+        }
+        exit?;
+        edges[at..]
+            .iter()
+            .all(|e| seen.contains(&e.block))
+            .then_some(&edges[..at])
     }
 }
 
@@ -166,15 +225,16 @@ struct Chain<'a, 'tcx> {
 }
 
 struct Candidate {
+    first: BasicBlock,
     entry: BasicBlock,
     selector: Selector,
     bounds: Option<Site>,
 }
 
 enum Test {
-    Low(BasicBlock),
-    High(BasicBlock),
-    Keys(Vec<BasicBlock>),
+    Low(usize),
+    High(usize),
+    Keys(Vec<usize>),
 }
 
 struct Bound {
@@ -258,7 +318,8 @@ impl Chain<'_, '_> {
         let predicate = at.hi() < self.span.lo();
         let mut nodes = BTreeMap::new();
         let mut order = vec![];
-        let mut starts = BTreeMap::new();
+        let mut starts = Vec::new();
+        let mut predicate_key = None;
         let mut bb = self.head;
         // Only the fallback of each group can lead to a later group.
         // The upper comparison on success of a lower has the same
@@ -275,31 +336,36 @@ impl Chain<'_, '_> {
                     discr: Operand::Copy(p),
                     targets,
                 } if bb == self.head || block.statements.is_empty() => {
-                    if *p != self.place
-                        || !(span.lo() < self.span.lo() && span.hi() == self.span.hi())
-                        || targets.all_targets().len() > MAX_WAYS + 1
-                    {
+                    // A key switch in an if let carries the
+                    // whole candidate's span. A comparison carries
+                    // just the range, which can be one option.
+                    if predicate {
+                        let site = self.file.written(span)?;
+                        if span.hi() >= self.span.lo()
+                            || predicate_key.replace(site).is_some_and(|old| old != site)
+                        {
+                            return Err(bad);
+                        }
+                    } else if !(span.lo() < self.span.lo() && span.hi() == self.span.hi()) {
+                        return Err(bad);
+                    }
+                    if *p != self.place || targets.all_targets().len() > MAX_WAYS + 1 {
                         return Err(bad);
                     }
                     let mut keys = BTreeSet::new();
                     let mut entries = vec![];
                     for (key, entry) in targets.iter() {
                         let first = if entries.is_empty() { bb } else { entry };
-                        if !keys.insert(key)
-                            || starts
-                                .insert(
-                                    first,
-                                    Candidate {
-                                        entry,
-                                        selector: Selector::Bits(key),
-                                        bounds: None,
-                                    },
-                                )
-                                .is_some()
-                        {
+                        if !keys.insert(key) {
                             return Err(bad);
                         }
-                        entries.push(entry);
+                        entries.push(starts.len());
+                        starts.push(Candidate {
+                            first,
+                            entry,
+                            selector: Selector::Bits(key),
+                            bounds: None,
+                        });
                     }
                     if entries.is_empty() {
                         return Err(bad);
@@ -316,7 +382,7 @@ impl Chain<'_, '_> {
                 {
                     order.push(bb);
                     let a = self.bound(bb, controls)?;
-                    if predicate && (bb != self.head || a.span.hi() >= self.span.lo())
+                    if predicate && a.span.hi() >= self.span.lo()
                         || !predicate && a.span.lo() < self.span.hi()
                     {
                         return Err(bad);
@@ -336,14 +402,14 @@ impl Chain<'_, '_> {
                         high = Some(upper.limit);
                         entry = upper.success;
                         order.push(a.success);
-                        nodes.insert(a.success, Test::High(entry));
+                        nodes.insert(a.success, Test::High(starts.len()));
                     }
                     nodes.insert(
                         bb,
                         if a.low {
-                            Test::Low(entry)
+                            Test::Low(starts.len())
                         } else {
-                            Test::High(entry)
+                            Test::High(starts.len())
                         },
                     );
                     let selector = Selector::Range {
@@ -351,19 +417,12 @@ impl Chain<'_, '_> {
                         high,
                         inclusive,
                     };
-                    if starts
-                        .insert(
-                            bb,
-                            Candidate {
-                                entry,
-                                selector,
-                                bounds: Some(self.file.written(a.span)?),
-                            },
-                        )
-                        .is_some()
-                    {
-                        return Err(bad);
-                    }
+                    starts.push(Candidate {
+                        first: bb,
+                        entry,
+                        selector,
+                        bounds: Some(self.file.written(a.span)?),
+                    });
                     bb = a.failure;
                 }
                 _ => break,
@@ -384,24 +443,15 @@ impl Chain<'_, '_> {
             }
             Some(bb)
         } else {
-            if starts
-                .insert(
-                    bb,
-                    Candidate {
-                        entry: bb,
-                        selector: Selector::Rest,
-                        bounds: None,
-                    },
-                )
-                .is_some()
-            {
-                return Err(bad);
-            }
+            starts.push(Candidate {
+                first: bb,
+                entry: bb,
+                selector: Selector::Rest,
+                bounds: None,
+            });
             None
         };
-        if !(2..=MAX_WAYS).contains(&starts.len())
-            || (predicate && (starts.len() != 2 || exhausted.is_some()))
-        {
+        if !(2..=MAX_WAYS).contains(&starts.len()) {
             return Err(bad);
         }
 
@@ -416,25 +466,56 @@ impl Chain<'_, '_> {
                 arrivals.entry(p).or_default().push(from);
             }
         }
-        let mut labels = vec![];
+        // Merge by the actual shared target, leaving every
+        // tested key and comparison separately identifiable.
+        let mut targets = BTreeMap::new();
+        let mut by_entry = BTreeMap::<BasicBlock, Vec<usize>>::new();
         let mut bounds = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        for (j, c) in starts.iter().enumerate() {
+            if nodes.contains_key(&c.entry)
+                || !seen.insert(c.selector)
+                || targets
+                    .insert(c.first, c.entry)
+                    .is_some_and(|e| e != c.entry)
+            {
+                return Err(bad);
+            }
+            by_entry.entry(c.entry).or_default().push(j);
+            if let Some(span) = c.bounds {
+                bounds.insert(c.selector, span);
+            }
+        }
+        if by_entry.len() < 2 || predicate && (by_entry.len() != 2 || exhausted.is_some()) {
+            return Err(bad);
+        }
+        let mut labels = vec![];
+        let mut positions = BTreeMap::new();
         let mut bodies = vec![];
         let mut arms = BTreeMap::new();
         let mut next = self.head;
-        while !starts.is_empty() {
-            let c = starts.remove(&next).ok_or(bad)?;
-            let i = labels.len();
-            if arms.insert(c.entry, i).is_some() || nodes.contains_key(&c.entry) {
-                return Err(bad);
+        while !by_entry.is_empty() {
+            let entry = *targets.get(&next).ok_or(bad)?;
+            let mut members = by_entry.remove(&entry).ok_or(bad)?;
+            members.sort_by_key(|&j| starts[j].selector);
+            let mut label = Entrance {
+                at: None,
+                selectors: vec![],
+                starts: vec![],
+            };
+            for j in members {
+                positions.insert(j, positions.len());
+                let leaf = &starts[j];
+                label.selectors.push(leaf.selector);
+                if leaf.first == next {
+                    label.starts.push(leaf.selector);
+                }
             }
-            if let Some(site) = c.bounds {
-                bounds.insert(i, site);
-            }
-            let prefix = if starts.is_empty() {
-                bodies.push(c.entry);
-                None
+            arms.insert(entry, labels.len());
+            if by_entry.is_empty() {
+                bodies.push(entry);
             } else {
-                let t = b[c.entry].terminator();
+                let t = b[entry].terminator();
                 let T::FalseEdge {
                     imaginary_target,
                     real_target,
@@ -442,15 +523,18 @@ impl Chain<'_, '_> {
                 else {
                     return Err(bad);
                 };
-                if !b[c.entry].statements.is_empty() || !groups.special.insert(c.entry) {
+                if !b[entry].statements.is_empty() || !groups.special.insert(entry) {
                     return Err(bad);
                 }
                 bodies.push(real_target);
                 next = imaginary_target;
-                arrivals.entry(next).or_default().push(c.entry);
-                Some(self.file.written(t.source_info.span)?)
-            };
-            labels.push((prefix, c.selector));
+                arrivals.entry(next).or_default().push(entry);
+                label.at = Some(self.file.written(t.source_info.span)?);
+            }
+            labels.push(label);
+        }
+        if predicate_key.is_some_and(|at| Some(at) != labels[0].at) {
+            return Err(bad);
         }
         for (dest, mut incoming) in arrivals {
             let mut actual = b.basic_blocks.predecessors()[dest].to_vec();
@@ -466,7 +550,7 @@ impl Chain<'_, '_> {
             let probe = match test {
                 Test::Low(target) | Test::High(target) => {
                     location.statement_index -= 1;
-                    let i = *arms.get(target).ok_or(bad)?;
+                    let i = *positions.get(target).ok_or(bad)?;
                     if matches!(test, Test::Low(_)) {
                         Probe::Low(i)
                     } else {
@@ -475,7 +559,7 @@ impl Chain<'_, '_> {
                 }
                 Test::Keys(keys) => Probe::Keys(
                     keys.iter()
-                        .map(|k| arms.get(k).copied().ok_or(bad))
+                        .map(|k| positions.get(k).copied().ok_or(bad))
                         .collect::<Check<_>>()?,
                 ),
             };
@@ -515,10 +599,24 @@ impl Chain<'_, '_> {
             ));
         }
         let mut runs = Vec::with_capacity(count);
-        let mut pending = vec![(self.head, vec![])];
+        let mut pending = vec![(self.head, Vec::<Edge>::new())];
         while let Some((n, path)) = pending.pop() {
             if let Some(&arm) = arms.get(&n) {
-                runs.push(Run { arm, edges: path });
+                // An endpoint alone cannot tell which member
+                // succeeded. Read the final actual switch as well.
+                let edge = path.last().ok_or(bad)?;
+                let selector = match (&nodes[&edge.block], edge.value) {
+                    (Test::Keys(_), Some(v)) => Selector::Bits(v),
+                    (Test::Low(i) | Test::High(i), None) => starts[*i].selector,
+                    (_, _) => Selector::Rest,
+                };
+                let options = &labels[arm].selectors;
+                let j = options.binary_search(&selector).map_err(|_| bad)?;
+                runs.push(Run {
+                    arm,
+                    member: (options.len() > 1).then_some(j),
+                    edges: path,
+                });
                 continue;
             }
             let T::SwitchInt { targets, .. } = &b[n].terminator().kind else {
@@ -538,8 +636,15 @@ impl Chain<'_, '_> {
                 pending.push((target, edges));
             }
         }
-        runs.sort_by_key(|r| r.arm);
-        if runs.len() != count || (0..labels.len()).any(|i| !runs.iter().any(|r| r.arm == i)) {
+        runs.sort_by_key(|r| (r.arm, r.member));
+        if runs.len() != count
+            || runs
+                .iter()
+                .map(|r| (r.arm, r.member))
+                .collect::<BTreeSet<_>>()
+                .len()
+                != starts.len()
+        {
             return Err(bad);
         }
         let cases = runs.iter().map(|r| r.edges[0].value).collect();
@@ -563,9 +668,68 @@ impl Chain<'_, '_> {
                         explicit: self.mentioned == self.place,
                     }),
                 boolean: false,
-                predicate: if predicate { labels[0].0 } else { None },
+                predicate: if predicate { labels[0].at } else { None },
                 labels,
             }),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::steps::{compiler_test, lowered, replay, values, written};
+
+    #[test]
+    fn a_common_exit_is_necessary_before_projecting_away_a_switch() {
+        compiler_test::with_compiler("142/folds", |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == "suffix")
+                .unwrap();
+            let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+            let switch = p.switches.values().next().unwrap();
+            let series = switch.series.as_ref().unwrap();
+            // The upper comparison of 0..2 has two different
+            // continuations. The upper comparison of 2..5 can
+            // reach only the final body via 8 and otherwise.
+            let mut retained = BTreeSet::new();
+            for (&block, (_, probe)) in &series.reads {
+                if matches!(probe, Probe::Low(_) | Probe::High(0)) {
+                    retained.insert(block);
+                }
+            }
+            for c in switch.edges() {
+                assert!(series.runtime_tail(c, &facts.body, &retained).is_some());
+            }
+            assert!(series
+                .runtime_tail(
+                    switch.edges().next().unwrap(),
+                    &facts.body,
+                    &BTreeSet::new()
+                )
+                .is_none());
+        });
+    }
+
+    #[test]
+    fn switching_two_outcomes_without_changing_a_single_block() {
+        compiler_test::with_compiler("142/angles", |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == "tags")
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let history = values::evaluate(&f).unwrap();
+            let mut p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            assert!(replay::check(tcx, &file, def, &f, &history, &p).is_ok());
+            let table = p.switches.values_mut().next().unwrap();
+            table.cases.swap(0, 1);
+            assert!(matches!(
+                replay::check(tcx, &file, def, &f, &history, &p),
+                Err(replay::Error::Choices)
+            ));
+        });
     }
 }

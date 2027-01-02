@@ -3,6 +3,7 @@
 use super::*;
 use history::{Action, End, History, State};
 
+mod options;
 mod range_edges;
 
 type Change = fn(usize, &mut History) -> Option<usize>;

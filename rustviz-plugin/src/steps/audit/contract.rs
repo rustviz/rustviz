@@ -286,16 +286,8 @@ fn whole(ty: &Kind) -> bool {
 // Recover the kind of inspection from the tested alternatives.
 fn tag_test(turn: &history::Turn) -> bool {
     matches!(
-        turn.fork.arms.first().map(|a| a.label),
-        Some(
-            Label::Case {
-                selector: Selector::Variant(_),
-                ..
-            } | Label::Let {
-                selector: Selector::Variant(_),
-                ..
-            }
-        )
+        turn.fork.arms.first().and_then(|a| a.selectors().next()),
+        Some(Selector::Variant(_))
     )
 }
 

@@ -5,7 +5,7 @@
 //! direct switch edges before following just the real continuations.
 pub(super) mod ranges;
 use super::*;
-use crate::steps::history::{Label, Selector};
+use crate::steps::history::{Label, Probe, Selector, Trial};
 
 pub(in crate::steps) struct Match {
     pub span: Span,
@@ -14,7 +14,7 @@ pub(in crate::steps) struct Match {
     boolean: bool,
     // The switch on an if let is attributed to the one pattern.
     pub(in crate::steps::lowered) predicate: Option<Site>,
-    labels: Vec<(Option<Site>, Selector)>,
+    labels: Vec<Entrance>,
 }
 
 // The switch inspects *p. The mention distinguishes *p from
@@ -24,15 +24,76 @@ pub(in crate::steps) struct Inspection {
     pub explicit: bool,
 }
 
+// A single entry can have more than one direct predecessor.
+// Its extra checking predecessor always names that same group.
+struct Entrance {
+    at: Option<Site>,
+    selectors: Vec<Selector>,
+    // In a comparison chain the checking link names the
+    // first subcandidate of the next written pattern.
+    starts: Vec<Selector>,
+}
+impl Entrance {
+    fn key(&self) -> Selector {
+        match self.selectors.as_slice() {
+            [only] => *only,
+            _ => Selector::Or,
+        }
+    }
+}
+
 impl Match {
+    pub fn len(&self) -> usize {
+        self.labels.len()
+    }
+
+    pub fn options(&self, i: usize) -> Option<&[Selector]> {
+        let entry = self.labels.get(i)?;
+        Some(if entry.selectors.len() > 1 {
+            &entry.selectors
+        } else {
+            &[]
+        })
+    }
+
+    pub fn starts(&self, i: usize, key: Selector) -> bool {
+        self.labels
+            .get(i)
+            .is_some_and(|e| e.starts.is_empty() || e.starts.contains(&key))
+    }
+
+    pub(super) fn direct(&self, choice: Choice) -> Option<(usize, Option<Trial>)> {
+        if choice.arity == self.len() {
+            return Some((choice.arm, None));
+        }
+        let mut n = choice.arm;
+        for (i, group) in self.labels.iter().enumerate() {
+            let k = group.selectors.len();
+            if n < k {
+                return Some((
+                    i,
+                    Some(Trial {
+                        choice,
+                        member: (k > 1).then_some(n),
+                        tests: vec![Probe::Table],
+                    }),
+                ));
+            }
+            n -= k;
+        }
+        None
+    }
+
     pub fn accept(&self, pattern: Site) -> Option<Label> {
-        let &[(Some(first), selector), (None, other)] = self.labels.as_slice() else {
+        let [first, other] = self.labels.as_slice() else {
             return None;
         };
+        let selector = first.key();
         if self.predicate != Some(pattern)
-            || first != pattern
+            || first.at != Some(pattern)
+            || other.at.is_some()
             || selector == Selector::Rest
-            || (!self.boolean && other != Selector::Rest)
+            || (!self.boolean && other.key() != Selector::Rest)
         {
             return None;
         }
@@ -42,12 +103,13 @@ impl Match {
     // A bool's fallback tests the other truth value. The final
     // candidate alone can have spelled that value as a wildcard.
     pub fn label(&self, index: usize, pattern: Site, wildcard: bool) -> Option<Label> {
-        let &(span, mut selector) = self.labels.get(index)?;
-        if self.predicate.is_some() || span.is_some_and(|s| s != pattern) {
+        let entry = self.labels.get(index)?;
+        let mut selector = entry.key();
+        if self.predicate.is_some() || entry.at.is_some_and(|s| s != pattern) {
             return None;
         }
         if wildcard {
-            if index + 1 != self.labels.len() || (!self.boolean && selector != Selector::Rest) {
+            if index + 1 != self.len() || (!self.boolean && selector != Selector::Rest) {
                 return None;
             }
             selector = Selector::Rest;
@@ -75,7 +137,7 @@ struct Scrutinee<'tcx> {
 
 // Each ordinary entry has a switch key (None for otherwise) and
 // a selector. The two differ for enum discriminants and bools.
-type Entries = BTreeMap<BasicBlock, (Option<u128>, Selector)>;
+type Entries = BTreeMap<BasicBlock, Vec<(Option<u128>, Selector)>>;
 
 impl Markers {
     pub fn switch<'tcx>(
@@ -216,7 +278,7 @@ impl Markers {
             }
             _ => return Err(bad),
         }
-        let mut table = BTreeMap::new();
+        let mut table = Entries::new();
         let mut keys = BTreeSet::new();
         for (value, target) in targets.iter() {
             let label = if tagged {
@@ -225,14 +287,12 @@ impl Markers {
             } else {
                 Selector::Bits(value)
             };
-            if !keys.insert(value) || table.insert(target, (Some(value), label)).is_some() {
+            if !keys.insert(value) {
                 return Err(bad);
             }
+            table.entry(target).or_default().push((Some(value), label));
         }
         let other = targets.otherwise();
-        if table.contains_key(&other) {
-            return Err(bad);
-        }
         if tagged && variants.is_empty() {
             // No discriminant can reach this edge. On this pin the
             // whole suffix is one fake read followed by unreachable.
@@ -254,17 +314,14 @@ impl Markers {
                 return Err(bad);
             }
         } else {
-            table.insert(
-                other,
-                (
-                    None,
-                    if ty.is_bool() {
-                        Selector::Bits(1)
-                    } else {
-                        Selector::Rest
-                    },
-                ),
-            );
+            table.entry(other).or_default().push((
+                None,
+                if ty.is_bool() {
+                    Selector::Bits(1)
+                } else {
+                    Selector::Rest
+                },
+            ));
         }
 
         Ok(table)
@@ -296,26 +353,38 @@ impl Markers {
         } else {
             return Err(bad);
         };
-        // Each candidate has the switch as a predecessor. Exactly one
-        // has no other predecessor. Walk from there, removing each arm.
+        // Account for each edge separately, including
+        // repeated keys' destinations. Only the first group
+        // lacks an additional imaginary predecessor.
         let predecessors = b.basic_blocks.predecessors();
-        let mut heads = table.keys().filter(|&&a| predecessors[a].len() == 1);
+        let mut heads = table
+            .keys()
+            .filter(|&&a| predecessors[a].iter().all(|&p| p == bb));
         let mut current = *heads.next().ok_or(bad)?;
         if heads.next().is_some() || table.len() < 2 {
             return Err(bad);
         }
+        let mut previous = None;
         let mut cases = vec![];
         let mut labels = vec![];
         loop {
-            let (key, label) = table.remove(&current).ok_or(bad)?;
-            if !predecessors[current].contains(&bb)
-                || predecessors[current].len() != 1 + usize::from(!cases.is_empty())
+            let mut group = table.remove(&current).ok_or(bad)?;
+            if predecessors[current].iter().filter(|&&p| p == bb).count() != group.len()
+                || predecessors[current].len() != group.len() + usize::from(previous.is_some())
+                || previous.is_some_and(|p| !predecessors[current].contains(&p))
             {
                 return Err(bad);
             }
-            cases.push(key);
+            group.sort_by_key(|&(_, key)| key);
+            let (edges, selectors): (Vec<_>, Vec<_>) = group.into_iter().unzip();
+            cases.extend(edges);
+            let mut label = Entrance {
+                at: None,
+                selectors,
+                starts: vec![],
+            };
             if table.is_empty() {
-                labels.push((None, label));
+                labels.push(label);
                 break;
             }
             let candidate = &b[current];
@@ -329,7 +398,9 @@ impl Markers {
             if !candidate.statements.is_empty() || !self.pending.remove(&current) {
                 return Err(bad);
             }
-            labels.push((Some(file.written(t.source_info.span)?), label));
+            label.at = Some(file.written(t.source_info.span)?);
+            labels.push(label);
+            previous = Some(current);
             current = imaginary_target;
         }
         Ok(Switch {

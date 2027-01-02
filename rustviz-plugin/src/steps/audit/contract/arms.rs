@@ -11,6 +11,7 @@ fn pattern_link(
     right: usize,
     p: Site,
     choice: Selector,
+    options: &[Selector],
     case: bool,
 ) -> Result<()> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
@@ -61,12 +62,63 @@ fn pattern_link(
         },
         "pattern not followed by the separator"
     );
+    // A leading bar is permitted on a pattern, including a
+    // parenthesized one with just a single alternative. The
+    // previous token decides whether this bar is a separator.
+    let mut leading = true;
+    linked.retain(|&(k, ..)| {
+        let keep = !(k == K::Or && leading);
+        leading = k == K::OpenParen;
+        keep
+    });
+    if choice == Selector::Or {
+        let pieces = linked.split(|t| t.0 == K::Or).collect::<Vec<_>>();
+        ensure!(
+            (2..=8).contains(&pieces.len()) && pieces.len() == options.len(),
+            "incomplete options"
+        );
+        // Check the shapes as a multiset. A closed singleton and
+        // a proper range have the same token shape.
+        let mut taken = BTreeSet::from([0usize]);
+        for p in pieces {
+            let mut pending = BTreeSet::new();
+            for (i, &k) in options.iter().enumerate() {
+                if terminal(file, p.to_vec(), k).is_ok() {
+                    let bit = 1usize << i;
+                    pending.extend(
+                        taken
+                            .iter()
+                            .copied()
+                            .filter(|&j| j & bit == 0)
+                            .map(|j| j | bit),
+                    );
+                }
+            }
+            taken = pending;
+        }
+        ensure!(
+            taken.contains(&((1 << options.len()) - 1)),
+            "wrong disjunct forms"
+        );
+        return Ok(());
+    }
+    ensure!(options.is_empty(), "extra options");
+    terminal(file, linked, choice)
+}
+
+fn terminal(
+    file: &File,
+    mut linked: Vec<(rustc_lexer::TokenKind, usize, usize)>,
+    choice: Selector,
+) -> Result<()> {
+    use rustc_lexer::TokenKind as K;
     // Binding prefixes inside the constructor belong to its
     // fields. The typed pattern walk resolves those separately.
     if matches!(choice, Selector::Variant(_)) {
         if let Some(i) = linked.windows(2).position(|pair| {
             matches!(pair[1].0, K::OpenParen | K::OpenBrace)
-                && !matches!(pair[0].0, K::At | K::OpenParen)
+                && matches!(pair[0].0, K::Ident | K::RawIdent | K::Gt)
+                && &file.text[pair[0].1..pair[0].2] != "mut"
         }) {
             linked.truncate(i + 1)
         }
@@ -211,7 +263,7 @@ pub fn arm_label(
             } else {
                 fork.arms[i - 1].body.context("missing preceding body")?.end
             };
-            pattern_link(file, left, s.start, pattern, selector, true)?;
+            pattern_link(file, left, s.start, pattern, selector, &a.options, true)?;
             (Claim::Arm(i + 1), pattern)
         }
         (Label::Let { pattern, selector }, Some(s)) => {
@@ -224,7 +276,15 @@ pub fn arm_label(
                     && fragment(file, s).is_some_and(|z| z.starts_with('{')),
                 "bad if let pattern"
             );
-            pattern_link(file, span.start, fork.test.start, pattern, selector, false)?;
+            pattern_link(
+                file,
+                span.start,
+                fork.test.start,
+                pattern,
+                selector,
+                &a.options,
+                false,
+            )?;
             (Claim::Then, pattern)
         }
         (Label::Then, Some(s)) => {

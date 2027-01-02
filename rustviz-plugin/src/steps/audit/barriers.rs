@@ -204,7 +204,15 @@ impl<'tcx> Index<'_, 'tcx> {
                     self.add(PatternRange, p.span);
                 }
             }
-            P::Or(..) => self.add(PatternOr, p.span),
+            P::Or(parts)
+                if parts.iter().any(|part| {
+                    let mut bound = false;
+                    part.each_binding(|_, _, _, _| bound = true);
+                    bound
+                }) =>
+            {
+                self.add(PatternOr, p.span)
+            }
             P::Expr(expr) => match expr.kind {
                 hir::PatExprKind::Path(q) => {
                     if let Res::Def(kind, id) = self.types.qpath_res(&q, expr.hir_id) {

@@ -244,6 +244,59 @@ impl<'tcx> Machine<'_, 'tcx> {
         ))
     }
 
+    // Re-read the switch outcomes implied by the selected member.
+    // This matters even for the same sequence of blocks. A later
+    // private tag test can distinguish two hits of a shared entry.
+    fn answers(&self, bb: BasicBlock, t: &Turn) -> Check<()> {
+        let Some(trial) = &t.trial else { return Ok(()) };
+        let outcomes = self
+            .program
+            .switches
+            .get(&bb)
+            .and_then(|s| s.answers(trial.choice))
+            .ok_or(Error::Choices)?;
+        if outcomes.len() != trial.tests.len() {
+            return Err(Error::Choices);
+        }
+        let hit = t.selector().ok_or(Error::Choices)?;
+        let key = |index| t.fork.arms.iter().flat_map(Arm::selectors).nth(index);
+        for (i, (probe, actual)) in trial.tests.iter().zip(outcomes).enumerate() {
+            let expected = match probe {
+                Probe::Table => match hit {
+                    Selector::Variant(n) => {
+                        let last = self.body[bb].statements.last().ok_or(Error::Choices)?;
+                        let S::Assign(pair) = &last.kind else {
+                            return Err(Error::Choices);
+                        };
+                        let Rvalue::Discriminant(p) = pair.1 else {
+                            return Err(Error::Choices);
+                        };
+                        let def = p
+                            .ty(self.body, self.tcx)
+                            .ty
+                            .ty_adt_def()
+                            .ok_or(Error::Choices)?;
+                        let (_, tag) = def.discriminants(self.tcx).nth(n).ok_or(Error::Choices)?;
+                        Some(tag.val)
+                    }
+                    Selector::Bits(v) => Some(v),
+                    Selector::Rest => None,
+                    _ => return Err(Error::Choices),
+                },
+                Probe::Keys(group) => match hit {
+                    Selector::Bits(v) if group.iter().any(|&k| key(k) == Some(hit)) => Some(v),
+                    _ => None,
+                },
+                Probe::Low(k) if trial.tests.get(i + 1) == Some(&Probe::High(*k)) => None,
+                Probe::Low(k) | Probe::High(k) => (key(*k) != Some(hit)).then_some(0),
+            };
+            if actual != expected {
+                return Err(Error::Choices);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn depart(
         &mut self,
         bb: BasicBlock,
@@ -295,14 +348,16 @@ impl<'tcx> Machine<'_, 'tcx> {
             after: 0,
             join: switch.join,
         });
-        self.turns.push(Turn {
+        let turn = Turn {
             fork,
             input,
             arm,
             trial,
             start: self.events.len(),
             end: 0,
-        });
+        };
+        self.answers(bb, &turn)?;
+        self.turns.push(turn);
         Ok(next)
     }
 
@@ -366,7 +421,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             // An empty block still writes unit, inside its own span.
             // The implicit skip writes it at the zero-width right end.
             // A condition can have storage deaths on either edge.
-            let arm = turn.fork.arms[turn.arm];
+            let arm = &turn.fork.arms[turn.arm];
             let boundary = if matches!(turn.fork.arms[0].label, Label::Let { .. })
                 && matches!(turn.input,Input::From(k) if matches!(&self.events[k].action,Call{result,..} if result.needs_drop()))
             {

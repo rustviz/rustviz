@@ -14,10 +14,9 @@ pub(super) fn inspection(proof: &Proof, k: Id) -> Option<[usize; 2]> {
     if !matches!(h.events.get(k)?.action, Load { .. }) {
         return None;
     }
-    let n = h
-        .turns
-        .iter()
-        .position(|t| t.trial.is_some() && t.input == Input::From(k))?;
+    let n = h.turns.iter().position(|t| {
+        t.trial.as_ref().is_some_and(history::Trial::comparisons) && t.input == Input::From(k)
+    })?;
     let d = &proof.loans.instructions;
     Some([*d.points.get(k)?, d.switches.get(n)?[1]])
 }
@@ -25,7 +24,11 @@ pub(super) fn inspection(proof: &Proof, k: Id) -> Option<[usize; 2]> {
 pub(super) fn verify(facts: &BodyWithBorrowckFacts<'_>, proof: &Proof) -> Result<()> {
     let d = &proof.loans.instructions;
     let h = &proof.observed;
-    if d.path.is_empty() || h.turns.iter().all(|t| t.trial.is_none()) {
+    if d.path.is_empty()
+        || h.turns
+            .iter()
+            .all(|t| t.trial.as_ref().is_none_or(|trial| !trial.comparisons()))
+    {
         return Ok(());
     }
     let body = &facts.body;
@@ -50,7 +53,7 @@ pub(super) fn verify(facts: &BodyWithBorrowckFacts<'_>, proof: &Proof) -> Result
             first > 0 && first <= entry && entry < d.path.len(),
             "wrong decision interval"
         );
-        let Some(trial) = &turn.trial else {
+        let Some(trial) = turn.trial.as_ref().filter(|trial| trial.comparisons()) else {
             dispatches.push(first - 1);
             continue;
         };

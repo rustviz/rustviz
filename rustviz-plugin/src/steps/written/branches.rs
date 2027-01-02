@@ -21,7 +21,7 @@ enum Entrance {
     Conditional(Reserved),
 }
 
-fn binds(p: &hir::Pat<'_>) -> bool {
+pub(super) fn binds(p: &hir::Pat<'_>) -> bool {
     !p.walk_short(|q| !matches!(q.kind, P::Binding(..)))
 }
 
@@ -246,22 +246,52 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((Decision { test, setup }, count))
     }
 
+    // Flatten only tests of this one place. No installation
+    // may depend on the selected disjunct at this step.
+    fn candidates(
+        &self,
+        input: &hir::Expr<'tcx>,
+        pat: &hir::Pat<'tcx>,
+        bad: (crate::steps::Reason, Span),
+    ) -> Check<(Site, Selector, Vec<Candidate>)> {
+        let mut leaves = Vec::new();
+        let mut todo = vec![pat];
+        while let Some(mut p) = todo.pop() {
+            while let P::Binding(_, _, _, Some(q)) | P::Ref(q, hir::Pinnedness::Not, _) = p.kind {
+                source(self.cx, p.hir_id, p.span)?;
+                p = q;
+            }
+            if let P::Or(parts) = p.kind {
+                source(self.cx, p.hir_id, p.span)?;
+                if binds(p) {
+                    return Err((PatternBinding, p.span));
+                }
+                todo.extend(parts.iter().rev());
+            } else {
+                let selector = self.pattern(input, p, bad)?;
+                leaves.push(Candidate {
+                    selector,
+                    checks: vec![],
+                });
+            }
+        }
+        let label = match &leaves[..] {
+            [] => return Err(bad),
+            [one] => one.selector,
+            _ => Selector::Or,
+        };
+        Ok((self.file.written(pat.span)?, label, leaves))
+    }
+
     fn pattern(
         &self,
         input: &hir::Expr<'tcx>,
         pat: &hir::Pat<'tcx>,
         bad: (crate::steps::Reason, Span),
-    ) -> Check<(Site, Selector)> {
-        source(self.cx, pat.hir_id, pat.span)?;
+    ) -> Check<Selector> {
+        let test = pat;
+        source(self.cx, test.hir_id, test.span)?;
         let ty = self.types.expr_ty(input).peel_refs();
-        let pattern = self.file.written(pat.span)?;
-        let mut test = pat;
-        while let P::Binding(_, _, _, Some(inner)) | P::Ref(inner, hir::Pinnedness::Not, _) =
-            test.kind
-        {
-            test = inner;
-            source(self.cx, test.hir_id, test.span)?;
-        }
         let selector = match test.kind {
             P::Wild | P::Binding(_, _, _, None) => Selector::Rest,
             _ if self.types.node_type(test.hir_id) != ty => return Err(bad),
@@ -324,7 +354,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             _ => return Err(bad),
         };
-        Ok((pattern, selector))
+        Ok(selector)
     }
 
     fn arm_names(
@@ -434,7 +464,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             source(self.cx, a.hir_id, a.span)?;
             if a.guard.is_some()
                 || !(matches!(a.pat.kind, P::Wild) || binds(a.pat))
-                || !a.pat.walk_short(|p| !matches!(p.kind, P::Range(..)))
+                || !a
+                    .pat
+                    .walk_short(|p| !matches!(p.kind, P::Range(..) | P::Or(_)))
             {
                 return Err((Match, at));
             }
@@ -454,17 +486,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         )?;
         let (test, count) = self.subject(input, private, (Match, at))?;
         let mut arms = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut rest = false;
         for a in alternatives {
             source(self.cx, a.hir_id, a.span)?;
-            let (pattern, selector) = self.pattern(input, a.pat, (Match, at))?;
-            if rest || a.guard.is_some() || (selector != Selector::Rest && !seen.insert(selector)) {
+            if a.guard.is_some() {
                 return Err((Match, at));
             }
-            rest = selector == Selector::Rest;
+            let (pattern, selector, candidates) = self.candidates(input, a.pat, (Match, at))?;
             arms.push(Alternative {
-                checks: vec![],
+                candidates,
                 label: Label::Case { pattern, selector },
                 body: Some(self.arm(
                     input,
@@ -475,29 +504,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 )?),
             });
         }
-        // For bool and enums the finite domain also proves that the
-        // last arm is nonempty. On integers and char subtract the
-        // explicit coverage, including both kinds of interval end.
-        if match count {
-            None => {
-                ranges::plan(
-                    self.cx,
-                    self.types.expr_ty(input).peel_refs(),
-                    &mut arms,
-                    (Match, at),
-                )?;
-                false
-            }
-            Some(n) => {
-                if rest {
-                    seen.len() >= n
-                } else {
-                    seen.len() != n
-                }
-            }
-        } {
-            return Err((Match, at));
-        }
+        ranges::plan(
+            self.cx,
+            self.types.expr_ty(input).peel_refs(),
+            count,
+            &mut arms,
+            (Match, at),
+        )?;
         self.choice(ungrouped, test, None, arms)
     }
 
@@ -541,11 +554,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
         }
         let mut negated = None;
-        let mut scalar = None;
+        let mut domain = None;
+        let mut candidates = vec![];
         let (test, first, yes) = if let E::Let(l) = test.kind {
             self.plain(test)?;
             self.positions.require(test, Entry::Condition)?;
-            let (pattern, selector) = self.pattern(l.init, l.pat, (If, at))?;
+            let (pattern, selector, leaves) = self.candidates(l.init, l.pat, (If, at))?;
+            candidates = leaves;
             if l.ty.is_some() || selector == Selector::Rest {
                 return Err((If, at));
             }
@@ -557,9 +572,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             )?;
             let names = self.arm_names(l.pat, yes, true)?;
             let (input, count) = self.subject(l.init, private, (If, at))?;
-            if count.is_none() {
-                scalar = Some(self.types.expr_ty(l.init).peel_refs());
-            }
+            domain = Some((self.types.expr_ty(l.init).peel_refs(), count));
             if count == Some(1) {
                 return Err((If, at));
             }
@@ -613,12 +626,19 @@ impl<'tcx> Reader<'_, 'tcx> {
         let no = no.map(|e| self.expr(e)).transpose()?;
         let mut arms = vec![
             Alternative {
-                checks: vec![],
+                candidates,
                 label: first,
                 body: Some(yes),
             },
             Alternative {
-                checks: vec![],
+                candidates: if domain.is_some() {
+                    vec![Candidate {
+                        selector: Selector::Rest,
+                        checks: vec![],
+                    }]
+                } else {
+                    vec![]
+                },
                 label: if no.is_some() {
                     Label::Else
                 } else {
@@ -627,8 +647,8 @@ impl<'tcx> Reader<'_, 'tcx> {
                 body: no,
             },
         ];
-        if let Some(ty) = scalar {
-            ranges::plan(self.cx, ty, &mut arms, (If, at))?;
+        if let Some((ty, count)) = domain {
+            ranges::plan(self.cx, ty, count, &mut arms, (If, at))?;
         }
         self.choice(ungrouped, test, negated, arms)
     }

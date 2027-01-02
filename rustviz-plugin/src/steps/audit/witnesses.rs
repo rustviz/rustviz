@@ -611,7 +611,8 @@ pub(super) fn compiler_edges(
                         .get(turn)
                         .context("missing decision")?
                         .trial
-                        .is_none()
+                        .as_ref()
+                        .is_none_or(|trial| !trial.comparisons())
                     {
                         let at = location(*d.path.get(first).context("no candidate date")?)?;
                         let b = &facts.body[at.block];

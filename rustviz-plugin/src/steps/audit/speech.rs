@@ -2997,7 +2997,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Or => "this version doesn’t show `||`",
         Notice::IfWildcard => "this version doesn’t show `if let _`",
         Notice::Guard => "a `match` arm has a guard",
-        Notice::PatternOr => "a pattern uses `|`",
+        Notice::PatternOr => "a name is bound inside a `|` pattern",
         Notice::PatternRange => {
             "a range pattern has a bound other than an integer or character literal"
         }

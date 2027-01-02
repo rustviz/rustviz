@@ -3083,7 +3083,7 @@ impl Notice {
             Self::Or => "this version doesn’t show `||`",
             Self::IfWildcard => "this version doesn’t show `if let _`",
             Self::Guard => "a `match` arm has a guard",
-            Self::PatternOr => "a pattern uses `|`",
+            Self::PatternOr => "a name is bound inside a `|` pattern",
             Self::PatternRange => {
                 "a range pattern has a bound other than an integer or character literal"
             }

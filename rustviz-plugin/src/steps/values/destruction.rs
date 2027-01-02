@@ -24,25 +24,21 @@ impl Tag {
         }
     }
     fn after(t: &Turn) -> Check<Self> {
-        fn variant(a: &Arm) -> Option<usize> {
-            match a.label {
-                Label::Case {
-                    selector: Selector::Variant(n),
-                    ..
-                }
-                | Label::Let {
-                    selector: Selector::Variant(n),
-                    ..
-                } => Some(n),
-                _ => None,
-            }
+        match t.selector() {
+            Some(Selector::Variant(n)) => Ok(Self::One(n)),
+            Some(Selector::Rest) => Ok(Self::Except(
+                t.fork
+                    .arms
+                    .iter()
+                    .flat_map(Arm::selectors)
+                    .filter_map(|key| match key {
+                        Selector::Variant(n) => Some(n),
+                        _ => None,
+                    })
+                    .collect(),
+            )),
+            _ => Err(Error::Choices),
         }
-        Ok(
-            match variant(t.fork.arms.get(t.arm).ok_or(Error::Choices)?) {
-                Some(n) => Self::One(n),
-                None => Self::Except(t.fork.arms.iter().filter_map(variant).collect()),
-            },
-        )
     }
 }
 

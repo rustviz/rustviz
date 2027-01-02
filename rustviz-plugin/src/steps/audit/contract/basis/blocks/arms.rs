@@ -18,31 +18,35 @@ impl Scan<'_> {
         let n = self.result.turns.len();
         let edge = self.basis.via.get(n).context("missing choice in word")?;
         ensure!(edge.test == subject_site, "wrong choice in word");
-        let (arm, trial) = if arms.iter().all(|a| a.checks.is_empty()) {
+        let (arm, trial) = if arms.iter().all(|a| a.candidates.is_empty()) {
             ensure!(edge.arity == arms.len(), "wrong number of alternatives");
             (edge.arm, None)
         } else {
             let mut routes = Vec::new();
             for (i, a) in arms.iter().enumerate() {
-                ensure!(!a.checks.is_empty(), "partial test table");
-                let mut arrivals = vec![vec![]];
-                for check in &a.checks {
-                    let mut next = Vec::new();
-                    for mut path in arrivals {
-                        if check.optional {
-                            next.push(path.clone());
+                ensure!(!a.candidates.is_empty(), "partial test table");
+                for (j, candidate) in a.candidates.iter().enumerate() {
+                    ensure!(!candidate.checks.is_empty(), "empty trial");
+                    let member = (a.candidates.len() > 1).then_some(j);
+                    let mut arrivals = vec![vec![]];
+                    for check in &candidate.checks {
+                        let mut next = Vec::new();
+                        for mut path in arrivals {
+                            if check.optional {
+                                next.push(path.clone());
+                            }
+                            path.push(check.test.clone());
+                            next.push(path);
+                            ensure!(next.len() <= 64, "too many comparison routes");
                         }
-                        path.push(check.test.clone());
-                        next.push(path);
-                        ensure!(next.len() <= 64, "too many comparison routes");
+                        arrivals = next;
                     }
-                    arrivals = next;
+                    routes.extend(arrivals.into_iter().map(|p| (i, member, p)));
+                    ensure!(routes.len() <= 64, "too many arrivals");
                 }
-                routes.extend(arrivals.into_iter().map(|p| (i, p)));
-                ensure!(routes.len() <= 64, "too many arrivals");
             }
             ensure!(routes.len() == edge.arity, "missing decision routes");
-            let (arm, tests) = routes
+            let (arm, member, tests) = routes
                 .into_iter()
                 .nth(edge.arm)
                 .context("missing comparison")?;
@@ -50,6 +54,7 @@ impl Scan<'_> {
                 arm,
                 Some(history::Trial {
                     choice: *edge,
+                    member,
                     tests,
                 }),
             )
@@ -70,6 +75,10 @@ impl Scan<'_> {
                 .iter()
                 .map(|a| Arm {
                     label: a.label,
+                    options: match &a.candidates[..] {
+                        [] | [_] => vec![],
+                        leaves => leaves.iter().map(|c| c.selector).collect(),
+                    },
                     body: a.body.as_ref().map(|body| body.site),
                 })
                 .collect(),
@@ -111,7 +120,7 @@ impl Scan<'_> {
             {
                 if turn >= n
                     && self.result.turns.get(turn).is_some_and(|t| {
-                        let a = t.fork.arms[0];
+                        let a = &t.fork.arms[0];
                         matches!(a.label, Label::Let { .. }) && a.body == Some(completed)
                     })
                 {

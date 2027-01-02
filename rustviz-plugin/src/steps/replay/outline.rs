@@ -6,7 +6,7 @@
 use super::{Check, Error, Target};
 use crate::steps::{
     file::{File, Site},
-    history::{Arm, BorrowKind, Fork, Label},
+    history::{Arm, BorrowKind, Fork, Label, Selector},
     lowered,
     paths::Choice,
     written::{Place, Slot, TargetPath},
@@ -377,18 +377,9 @@ impl<'tcx> Route<'tcx> {
         bound_span: Option<Site>,
         types: &rustc_middle::ty::TypeckResults<'tcx>,
         p: &hir::Pat<'tcx>,
-        label: Label,
+        selector: Selector,
     ) -> Check<()> {
-        use crate::steps::history::Selector;
         use rustc_hir::def::{CtorKind, CtorOf, DefKind};
-        let (Label::Case { selector, .. } | Label::Let { selector, .. }) = label else {
-            return Err(Error::Choices);
-        };
-        if let hir::PatKind::Binding(_, _, _, Some(inner))
-        | hir::PatKind::Ref(inner, hir::Pinnedness::Not, _) = p.kind
-        {
-            return Self::pattern(tcx, file, bound_span, types, inner, label);
-        }
         if let hir::PatKind::TupleStruct(ref path, ..) | hir::PatKind::Struct(ref path, ..) = p.kind
         {
             let Selector::Variant(i) = selector else {
@@ -424,23 +415,23 @@ impl<'tcx> Route<'tcx> {
             });
             return flat.then_some(()).ok_or(Error::Choices);
         }
-        if let hir::PatKind::Range(a, b, end) = p.kind {
-            use rustc_middle::ty;
-            let ty = types.pat_ty(p);
-            let read = |q: &hir::PatExpr<'tcx>| {
-                let hir::PatExprKind::Lit { lit, negated } = q.kind else {
-                    return Err(Error::Choices);
-                };
-                let env = ty::TypingEnv::non_body_analysis(tcx, types.hir_owner.def_id);
-                tcx.at(q.span)
-                    .lit_to_const(ty::LitToConstInput {
-                        lit: lit.node,
-                        neg: negated,
-                        ty: Some(ty),
-                    })
-                    .and_then(|n| n.try_to_bits(tcx, env))
-                    .ok_or(Error::Choices)
+        use rustc_middle::ty;
+        let ty = types.pat_ty(p);
+        let read = |q: &hir::PatExpr<'tcx>| {
+            let hir::PatExprKind::Lit { lit, negated } = q.kind else {
+                return Err(Error::Choices);
             };
+            let env = ty::TypingEnv::non_body_analysis(tcx, types.hir_owner.def_id);
+            tcx.at(q.span)
+                .lit_to_const(ty::LitToConstInput {
+                    lit: lit.node,
+                    neg: negated,
+                    ty: Some(ty),
+                })
+                .and_then(|n| n.try_to_bits(tcx, env))
+                .ok_or(Error::Choices)
+        };
+        if let hir::PatKind::Range(a, b, end) = p.kind {
             let a = a.map(read).transpose()?;
             let b = b.map(read).transpose()?;
             let closed = end == hir::RangeEnd::Included;
@@ -471,7 +462,7 @@ impl<'tcx> Route<'tcx> {
             };
         };
         match (e.kind, selector) {
-            (hir::PatExprKind::Lit { .. }, Selector::Bits(_)) => Ok(()),
+            (hir::PatExprKind::Lit { .. }, Selector::Bits(bits)) if read(e)? == bits => Ok(()),
             (hir::PatExprKind::Path(path), Selector::Variant(i)) => {
                 let Res::Def(DefKind::Ctor(CtorOf::Variant, CtorKind::Const), id) =
                     types.qpath_res(&path, e.hir_id)
@@ -545,12 +536,60 @@ impl<'tcx> Route<'tcx> {
             if matching.next().is_some() {
                 return Err(Error::Choices);
             }
-            let bound = |i| {
-                switch
-                    .series
-                    .as_ref()
-                    .and_then(|s| s.bounds.get(&i))
-                    .copied()
+            // Resolve each written leaf against the effective
+            // keys of this particular entry, using every key once.
+            // At a comparison chain check which of them can
+            // actually be the target of the previous imaginary edge.
+            let check = |i, p: &'tcx hir::Pat<'tcx>, selector| {
+                use hir::PatKind as P;
+                let table = switch.matching.as_ref().ok_or(Error::Choices)?;
+                let options = table.options(i).ok_or(Error::Choices)?;
+                if (selector == Selector::Or) != (!options.is_empty()) {
+                    return Err(Error::Choices);
+                }
+                let mut remaining = if options.is_empty() {
+                    vec![selector]
+                } else {
+                    options.to_vec()
+                };
+                let mut stack = vec![p];
+                let mut first = true;
+                while let Some(mut q) = stack.pop() {
+                    while let P::Binding(_, _, _, Some(inner))
+                    | P::Ref(inner, hir::Pinnedness::Not, _) = q.kind
+                    {
+                        q = inner;
+                    }
+                    if let P::Or(parts) = q.kind {
+                        if !q.walk_short(|x| !matches!(x.kind, P::Binding(..))) {
+                            return Err(Error::Choices);
+                        }
+                        stack.extend(parts.iter().rev());
+                        continue;
+                    }
+                    let mut hit = None;
+                    for (k, &key) in remaining.iter().enumerate() {
+                        let site = switch
+                            .series
+                            .as_ref()
+                            .and_then(|s| s.bounds.get(&key))
+                            .copied();
+                        if Self::pattern(tcx, file, site, types, q, key).is_ok() {
+                            if hit.replace(k).is_some() {
+                                return Err(Error::Choices);
+                            }
+                        }
+                    }
+                    let key = remaining.remove(hit.ok_or(Error::Choices)?);
+                    if first && !table.starts(i, key) {
+                        return Err(Error::Choices);
+                    }
+                    first = false;
+                }
+                if !remaining.is_empty() {
+                    return Err(Error::Choices);
+                }
+                Ok(())
             };
             let mut alternatives = vec![];
             let subject = match (e.kind, &switch.matching) {
@@ -567,7 +606,7 @@ impl<'tcx> Route<'tcx> {
                                 pattern: at,
                                 selector,
                             };
-                            Self::pattern(tcx, file, bound(0), types, l.pat, label)?;
+                            check(0, l.pat, selector)?;
                             (label, l.init)
                         }
                         (E::Let(_), None) | (_, Some(_)) => return Err(Error::Choices),
@@ -617,7 +656,7 @@ impl<'tcx> Route<'tcx> {
                             pattern: at,
                             selector,
                         };
-                        Self::pattern(tcx, file, bound(index), types, a.pat, label)?;
+                        check(index, a.pat, selector)?;
                         if a.guard.is_some() {
                             return Err(Error::Choices);
                         }
@@ -629,7 +668,7 @@ impl<'tcx> Route<'tcx> {
             };
             let test = site(file, subject.span)?;
             let (selected, _) = switch.select(c).ok_or(Error::Choices)?;
-            let candidates = switch.series.as_ref().map_or(c.arity, |s| s.bodies.len());
+            let candidates = switch.matching.as_ref().map_or(c.arity, |m| m.len());
             if c.test != test || candidates != alternatives.len() || selected >= alternatives.len()
             {
                 return Err(Error::Choices);
@@ -637,6 +676,10 @@ impl<'tcx> Route<'tcx> {
             let mut arms = vec![];
             for (i, (label, body)) in alternatives.into_iter().enumerate() {
                 arms.push(Arm {
+                    options: match &switch.matching {
+                        Some(m) => m.options(i).ok_or(Error::Choices)?.to_vec(),
+                        None => vec![],
+                    },
                     label,
                     body: body
                         .map(|b| site(file, b.span.source_callsite()))
