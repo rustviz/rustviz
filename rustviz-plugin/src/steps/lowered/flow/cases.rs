@@ -340,7 +340,7 @@ mod tests {
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
             let orig = &facts.body;
             let count = |b| -> Check<usize> {
-                let (normal, _) = blocks(b)?;
+                let (normal, _) = blocks(b, &Default::default())?;
                 let routes = walks(
                     tcx,
                     &file,
@@ -349,6 +349,7 @@ mod tests {
                     &mut Size::default(),
                     &counts(b).1,
                     Default::default(),
+                    &Default::default(),
                 )?;
                 Ok(routes.paths.len())
             };

@@ -179,7 +179,7 @@ impl Basis<'_> {
                         }
                     }
                 }
-                Compute { result, .. } if reference(result) => {
+                Compute { .. } if elements::reference(&e.action) => {
                     let (call, _) =
                         elements::copy(self.f, self.events, i)?.context("reference calculation")?;
                     ensure!(

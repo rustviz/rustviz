@@ -97,3 +97,51 @@ and exactly their own loans, ends and choices. No private
 tuple, panic call or failure-only binding is a student's
 column. Substituting text, a different occurrence of the
 same name or a borrowed copy for a move must be detectable.
+
+## Checking the claim
+
+In [checking_two_titles](84/checking_two_titles.rs) read
+`change`, `repeated` and `many_lines` first. The assertion has
+two input loans even when written with one name twice.
+The check on the expanded source takes each operand from
+the resolved tuple. Swapping the two inputs in *both*
+accounts of the execution or changing *both* comparisons
+to inequality still fails this check.
+
+Two details of this compiler mattered.
+
+* Runtime drop elaboration can renumber the success block.
+  Carry the label on the original switch through that pass.
+  Use its successful bit to follow the new successor.
+  A switch deciding whether to run a drop has a different
+  label and tests a drop flag.
+* In `assert_eq!(title.trim(), "Rust")`, the second address
+  has type `&&str`. Its promoted body has a single literal.
+  Its two lifetime positions travel together through the
+  generated tuple. An overloaded comparison on a reference
+  has a fresh lifetime for the input and a bound from the
+  inner position at that instruction. Require both. A
+  private address of a literal owes no owner column.
+  Conversely taking a reference out of a list reads a
+  stored lifetime position. The identity of that operation
+  matters even when the two results have the same type.
+
+For sixty compiler controls use three mutable Strings
+`a`, `b`, `c` and `let mut books = vec![&a, &b];`.
+In each position try no change, move the list, clear the list,
+or append a character to one of the three Strings. All six
+edits succeeded immediately after comparing a title with
+another or comparing `books[0]` with `&a`, without a later
+use. In the block supplying a second argument the result
+depends on the first.
+
+| First argument | Rejected edits in the second argument |
+| --- | --- |
+| `a`, `a.trim()`, `&a`, or `t` from `let t = &a;` | Change a |
+| `a.clone()`, `a.len()` | None |
+| `books[0]` | Move or clear books, change a or b |
+
+A final control puts the edit after comparing `t` and `&c`,
+before printing `t`. Rustc again rejects changing a.
+The compiler controls concern these exact programs. They
+do not establish completeness for other macro expansions.

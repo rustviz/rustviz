@@ -194,7 +194,11 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                     flow.transfer(&values[k].cells, &value.cells)?;
                 }
             }
-            Compute { result, .. } if result.is_reference() => {
+            Compute {
+                result,
+                operator: Operator::CopyElement,
+                ..
+            } if result.is_reference() => {
                 let call = e.action.reference_element().ok_or(Error::Carrier)?;
                 let from = values[call].cells.get(1..).ok_or(Error::Carrier)?;
                 value = flow.value(result);

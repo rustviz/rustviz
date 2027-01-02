@@ -401,7 +401,7 @@ impl Basis<'_> {
                     );
                     continue;
                 }
-                Compute { ref result, .. } if reference(result) => {
+                Compute { .. } if elements::reference(&self.events[id].action) => {
                     ensure!(
                         elements::copy(self.f, self.events, id)?.is_some(),
                         "not a stored reference"

@@ -391,7 +391,7 @@ impl Frame<'_> {
         );
         Ok(Pending {
             arm_value: None,
-            input: if e.ty.is_reference() {
+            input: if self.events[id].action.reference_element().is_some() {
                 Input::From(id)
             } else {
                 Input::Computed(id)

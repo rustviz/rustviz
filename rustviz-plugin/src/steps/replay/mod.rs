@@ -1501,6 +1501,13 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
                 let next = match (role, &t.kind) {
+                    (Role::Consume, T::SwitchInt { .. }) => {
+                        self.program
+                            .assertions
+                            .get(&bb)
+                            .ok_or(Error::Order)?
+                            .success
+                    }
                     (Role::Leave, T::Goto { target }) => *target,
                     (Role::EndTemporary(_), T::Drop { target, .. }) => *target,
                     (

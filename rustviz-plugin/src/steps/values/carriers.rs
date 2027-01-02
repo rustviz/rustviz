@@ -126,7 +126,11 @@ pub(super) fn predict(
                 }
                 (source.slot, *receipt)
             }
-            Compute { result, .. } if result.is_reference() => {
+            Compute {
+                result,
+                operator: Operator::CopyElement,
+                ..
+            } if result.is_reference() => {
                 let call = e.action.reference_element().ok_or(Error::Carrier)?;
                 operands.insert(id, Origin::Element(call));
                 // All debts come through the inner position. An

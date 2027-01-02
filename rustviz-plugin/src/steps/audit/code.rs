@@ -322,7 +322,7 @@ impl Links {
                 let mut captures = BTreeSet::new();
                 for e in h.events {
                     let history::Action::Call {
-                        format: Some(shape),
+                        format: Some(crate::steps::formatting::Consumer::Print(shape)),
                         args,
                         ..
                     } = &e.action
@@ -335,7 +335,7 @@ impl Links {
                             history::Input::Computed(i) => {
                                 ensure!(
                                     matches!(&h.events[i].action,history::Action::Compute{site,result,..}
-                                if site.start>=lit.end && scalar(result)),
+                                if site.start>=lit.end && (scalar(result) || *result==Kind::STR)),
                                     "invalid calculated field"
                                 );
                                 continue;

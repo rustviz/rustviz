@@ -5,6 +5,7 @@ use super::*;
 use history::History;
 
 mod answers;
+mod assertions;
 mod calls;
 mod claims;
 mod fields;

@@ -15,8 +15,7 @@ impl Scan<'_> {
                     self.result.recipients.insert(k, user).is_none(),
                     "second use of one call"
                 );
-            } else if matches!(&self.basis.events[k].action,Action::Compute{result,..} if reference(result))
-            {
+            } else if elements::reference(&self.basis.events[k].action) {
                 ensure!(
                     elements::copy(self.basis.f, self.basis.events, k)?.is_some()
                         && self.result.readings.insert(k, user).is_none(),

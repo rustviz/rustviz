@@ -30,6 +30,17 @@ pub(super) struct History {
 }
 
 impl Action {
+    pub fn is_text_literal(&self) -> bool {
+        matches!(
+            self,
+            Self::Compute {
+                operator: Operator::Literal,
+                result: Kind::STR,
+                ..
+            }
+        )
+    }
+
     /// Read the reference through its private address. Its outer
     /// lifetime can end here, before evaluation of the next input.
     pub fn reference_element(&self) -> Option<Id> {
@@ -506,7 +517,7 @@ pub(super) enum Action {
         #[serde(skip_serializing_if = "Views::is_empty")]
         views: Views,
         #[serde(skip_serializing_if = "Option::is_none")]
-        format: Option<super::formatting::Format>,
+        format: Option<super::formatting::Consumer>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         requires: Vec<RequiredInput>,
         /// Independent evidence of origin, unavailable from the

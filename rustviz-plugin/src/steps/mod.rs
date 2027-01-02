@@ -585,6 +585,7 @@ mod tests {
                 }],
                 normal: Paths::straight(vec![0]),
                 definitions: Paths::straight(vec![]),
+                assertions: Default::default(),
                 switches: Default::default(),
                 controls: Default::default(),
                 cleanup: Default::default(),

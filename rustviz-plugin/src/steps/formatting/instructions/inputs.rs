@@ -55,7 +55,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Some(InputStorage::Element)
             }
             [] if self.same(pointee(target)?, source) => {
-                let kind = lowered::classify(self.tcx, self.file, source, self.inv.span).ok()?;
+                let kind = lowered::classify(self.tcx, self.file, source, self.span).ok()?;
                 if kind.marked_result() {
                     Some(InputStorage::Owner {
                         drops: kind.needs_drop(),
@@ -98,14 +98,19 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         if let [at] = writes[..] {
             let span = self.body.source_info(at).span;
-            if (span.lo(), span.hi()) != (address.lo(), address.hi()) {
-                return None;
-            }
-            // The address in a vector expansion has library coordinates.
+            let same = (span.lo(), span.hi()) == (address.lo(), address.hi());
             if let Some(&site) = self.macro_results.get(&at) {
-                return Some((site, writes.clone()));
+                // A format field has the generated coordinates of
+                // the inner expansion. A comparison borrows by its
+                // complete written extent.
+                return (if address.from_expansion() {
+                    same
+                } else {
+                    self.file.exact(site, address)
+                })
+                .then(|| (site, writes.clone()));
             }
-            if span.from_expansion() {
+            if !same || span.from_expansion() {
                 return None;
             }
         } else if !self.ty(local).is_bool()

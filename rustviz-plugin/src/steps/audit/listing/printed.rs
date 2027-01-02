@@ -67,7 +67,7 @@ pub(super) fn inspect(
         for event in &h.events {
             if let Action::Call {
                 path,
-                format: Some(format),
+                format: Some(crate::steps::formatting::Consumer::Print(format)),
                 args,
                 ..
             } = &event.action
@@ -127,7 +127,7 @@ pub(super) fn inspect(
     Ok(())
 }
 
-fn supplier(h: &History, input: &Input, source: Site) -> Result<()> {
+pub(super) fn supplier(h: &History, input: &Input, source: Site) -> Result<()> {
     let (Input::Computed(i) | Input::From(i)) = *input else {
         bail!("unexpected print constant")
     };
@@ -144,7 +144,7 @@ fn supplier(h: &History, input: &Input, source: Site) -> Result<()> {
     Ok(())
 }
 
-fn invocation(file: &File, at: Site) -> Result<(Site, Vec<(K, Site)>)> {
+pub(super) fn invocation(file: &File, at: Site) -> Result<(Site, Vec<(K, Site)>)> {
     let mut tokens = Vec::new();
     let mut pos = at.start;
     for t in tokenize(

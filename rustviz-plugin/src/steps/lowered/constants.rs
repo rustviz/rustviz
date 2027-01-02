@@ -2,7 +2,7 @@
 //! constant load and a shared reborrow in the enclosing function.
 //! The address can subsequently be used just like a literal slice.
 use super::*;
-use crate::steps::arithmetic::promoted::Promotion;
+use crate::steps::arithmetic::promoted::{Address, Promotion};
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 
 pub(super) fn read<'tcx>(
@@ -56,7 +56,8 @@ pub(super) fn read<'tcx>(
             {
                 return Err(bad);
             }
-            let value = Promotion::read(tcx, file, facts, load, address, src, true).ok_or(bad)?;
+            let value = Promotion::read(tcx, file, facts, load, address, src, Address::Written)
+                .ok_or(bad)?;
             if !inputs.promotions.insert(load) || inputs.constants.insert(load, value).is_some() {
                 return Err(bad);
             }

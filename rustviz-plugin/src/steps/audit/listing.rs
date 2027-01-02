@@ -1,6 +1,7 @@
 //! Recover the editable definitions from rustc, before using the
 //! proposed inventory. Several rustc byte ranges can have one path
 //! and several modules can have one rustc byte range.
+mod assertions;
 mod authors;
 mod cost;
 mod fields;
@@ -154,6 +155,8 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         roles::inspect(tcx, r)?;
         choices::inspect(tcx, file, r, &locate)?;
         lists::inspect(tcx, file, r, locate).with_context(|| format!("lists for {}", r.name))?;
+        assertions::inspect(tcx, file, r, locate)
+            .with_context(|| format!("assertions for {}", r.name))?;
         printed::inspect(tcx, file, r, locate)
             .with_context(|| format!("printed arguments for {}", r.name))?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;

@@ -1,11 +1,13 @@
 //! A formatting tuple carries several independent regions. Follow
 //! each field through its own reborrow and constructor before the
 //! record array joins their demands. Private loans have no event.
+#[cfg(test)]
+mod comparisons;
 mod fields;
 
 use super::{bad, calls, position, Check, PoloniusInput, Regions, Walk, Witness};
 use crate::steps::{
-    formatting::instructions::{Expansion, Pack, Role},
+    formatting::instructions::{Expansion, Pack, Role, Use},
     history::{Action::*, *},
 };
 use rustc_middle::{
@@ -35,7 +37,8 @@ impl Held {
 pub(in crate::steps) struct Proof {
     pub(in crate::steps) call: Id,
     pub(in crate::steps) sink: [usize; 2],
-    formal: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    formals: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) array: Option<Witness>,
     /// One private address per producing call, even for repeated placeholders.
@@ -244,25 +247,36 @@ impl Storage {
         Ok(life)
     }
 
-    fn records(&self, proof: &mut Proof, op: &Expansion, p: &Pack) -> Check<()> {
+    fn addresses(&self, proof: &mut Proof, op: &Expansion, source: Local) -> Check<Vec<&[usize]>> {
         let mut tuple = vec![];
         let mut fields = vec![];
-        let layout = self.fields(p.tuple)?;
+        let layout = self.fields(source)?;
         for input in &op.addresses {
             let from = self.fields(input.local)?;
             let to = layout
                 .get(tuple.len()..tuple.len() + from.len())
                 .ok_or(bad(0, "tuple field regions"))?;
             for (&a, &b) in from.iter().zip(to) {
-                self.link(proof, p.tuple, a, b)?;
+                self.link(proof, source, a, b)?;
             }
             tuple.extend_from_slice(to);
             fields.push(to);
         }
-        if tuple != layout || p.makers.len() != op.format.records.len() {
+        if tuple != layout {
+            return Err(bad(0, "argument tuple"));
+        }
+        Ok(fields)
+    }
+
+    fn records(&self, proof: &mut Proof, op: &Expansion, p: &Pack) -> Check<()> {
+        let fields = self.addresses(proof, op, p.tuple)?;
+        let crate::steps::formatting::Consumer::Print(print) = &op.format else {
+            return Err(bad(0, "comparison with format records"));
+        };
+        if p.makers.len() != print.records.len() {
             return Err(bad(0, "format tuple"));
         }
-        for (record, &(reference, dest)) in op.format.records.iter().zip(&p.makers) {
+        for (record, &(reference, dest)) in print.records.iter().zip(&p.makers) {
             let field = fields.get(record.argument).ok_or(bad(0, "format field"))?;
             self.copy(proof, reference, field)?;
             let made = self.one(dest)?;
@@ -344,6 +358,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         tcx: TyCtxt<'tcx>,
         h: &mut History,
         raw: &PoloniusInput,
+        edges: &mut calls::Edges,
         regions: &Regions,
         issues: &BTreeSet<(usize, usize, usize)>,
     ) -> Check<usize> {
@@ -358,7 +373,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .as_ref()
             .ok_or(bad(0, "locations"))?;
         let b = &self.facts.body;
-        let edges = calls::terminal_edges(raw);
+
         let mut hidden = BTreeSet::new();
         for (id, op) in program.calls.iter().enumerate() {
             if !slots.reached.contains(&id) {
@@ -372,7 +387,9 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Call { args, .. } = &h.events[call].action else {
                 unreachable!()
             };
-            if args.len() != op.addresses.len() || args.is_empty() != op.pack.is_none() {
+            if args.len() != op.addresses.len()
+                || args.is_empty() != matches!(op.usage, Use::Formatting { pack: None, .. })
+            {
                 return Err(bad(until, "format operands"));
             }
             let inputs = args
@@ -382,65 +399,94 @@ impl<'tcx> Walk<'_, 'tcx> {
                     _ => Err(bad(until, "format input")),
                 })
                 .collect::<Check<Vec<_>>>()?;
-            let &(point, formal) = edges
-                .get(&slots.one(op.arguments)?)
-                .ok_or(bad(until, "format formal"))?;
-            if point != table.mid_index(op.sink).as_usize() {
-                return Err(bad(until, "format sink edge"));
-            }
             let mut proof = Proof {
                 call,
                 sink: position(op.sink),
-                formal,
+                formals: vec![],
                 array: None,
                 scalars: BTreeMap::new(),
                 temporaries: BTreeMap::new(),
                 transfers: vec![],
             };
-            let life = slots.package(b, &mut proof, op.arguments, op.pack.is_none())?;
-            if let Some(p) = &op.pack {
-                for (j, (input, k)) in op.addresses.iter().zip(inputs).enumerate() {
-                    let at = slots.definitions[&input.local];
-                    let start = slots.steps[&at];
-                    if program.steps.get(&at) != Some(&(id, Role::Address(j))) || start >= until {
-                        return Err(bad(start, "format address"));
+
+            for (j, (input, k)) in op.addresses.iter().zip(inputs).enumerate() {
+                let at = slots.definitions[&input.local];
+                let start = slots.steps[&at];
+                if program.steps.get(&at) != Some(&(id, Role::Address(j))) || start >= until {
+                    return Err(bad(start, "format address"));
+                }
+                self.format_field(
+                    h,
+                    input,
+                    k,
+                    fields::AddressProof {
+                        tcx,
+                        slots: &slots,
+                        proof: &mut proof,
+                        issues,
+                        until,
+                        hidden: &mut hidden,
+                    },
+                )?;
+            }
+            match &op.usage {
+                Use::Comparison {
+                    tuple,
+                    fields,
+                    operation,
+                    reborrows,
+                    ..
+                } => {
+                    let addresses = slots.addresses(&mut proof, op, *tuple)?;
+                    if addresses.len() != fields.len() {
+                        return Err(bad(until, "comparison addresses"));
                     }
-                    self.format_field(
-                        h,
-                        input,
-                        k,
-                        fields::AddressProof {
-                            tcx,
-                            slots: &slots,
-                            proof: &mut proof,
-                            issues,
+                    for (i, &pointer) in fields.iter().enumerate() {
+                        slots.copy(&mut proof, pointer, addresses[i])?;
+                        if let Some(arguments) = reborrows {
+                            let arg = arguments[i];
+                            slots.copy(&mut proof, arg, slots.fields(pointer)?)?;
+                            proof.formals.push(edges.consumer(
+                                slots.fields(arg)?,
+                                table.mid_index(*operation).as_usize(),
+                                until,
+                            )?);
+                        }
+                    }
+                }
+                Use::Formatting { pack, arguments } => {
+                    let arguments = *arguments;
+                    proof.formals.push(edges.consumer(
+                        slots.fields(arguments)?,
+                        table.mid_index(op.sink).as_usize(),
+                        until,
+                    )?);
+                    let life = slots.package(b, &mut proof, arguments, pack.is_none())?;
+                    if let Some(p) = pack {
+                        slots.records(&mut proof, op, p)?;
+                        let start = slots.steps[&p.borrow];
+                        let (index, array_issue, event) = self.reserve(h, start, issues)?;
+                        if event.is_some()
+                            || slots.definitions[&p.references[0]] != p.borrow
+                            || start >= until
+                            || !hidden.insert(index)
+                        {
+                            return Err(bad(start, "format array issue"));
+                        }
+                        self.packed.push(Held {
+                            start,
                             until,
-                            hidden: &mut hidden,
-                        },
-                    )?;
+                            index,
+                            by: None,
+                        });
+                        proof.array = Some(Witness {
+                            index,
+                            reserve: position(p.borrow),
+                            owner: None,
+                        });
+                        slots.combine(b, &mut proof, p, arguments, life, array_issue)?;
+                    }
                 }
-                slots.records(&mut proof, op, p)?;
-                let start = slots.steps[&p.borrow];
-                let (index, array_issue, event) = self.reserve(h, start, issues)?;
-                if event.is_some()
-                    || slots.definitions[&p.references[0]] != p.borrow
-                    || start >= until
-                    || !hidden.insert(index)
-                {
-                    return Err(bad(start, "format array issue"));
-                }
-                self.packed.push(Held {
-                    start,
-                    until,
-                    index,
-                    by: None,
-                });
-                proof.array = Some(Witness {
-                    index,
-                    reserve: position(p.borrow),
-                    owner: None,
-                });
-                slots.combine(b, &mut proof, p, op.arguments, life, array_issue)?;
             }
             self.evidence.formatting.push(proof);
         }
@@ -480,7 +526,7 @@ fn formatting_needs_every_private_loan_and_each_argument_path() {
         let mut no_sink = raw.clone();
         no_sink
             .subset_base
-            .retain(|&(_, to, _)| to.as_usize() != p.formal);
+            .retain(|&(_, to, _)| !p.formals.contains(&to.as_usize()));
         assert_eq!(check(&no_sink), "format formal");
         // Keep both public operands, all loans and the global graph.
         // Move just one transfer at a time to the wrong instruction.

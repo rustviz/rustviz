@@ -1,6 +1,7 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! ordinary walks are ordered by successors, never by block number.
 mod aggregate;
+pub(super) mod assertions;
 mod constants;
 pub(super) mod indexing;
 mod interface;
@@ -79,6 +80,8 @@ pub(super) struct Program {
     pub normal: Paths<Vec<usize>>,
     #[serde(skip)]
     pub definitions: Paths<Vec<Definition>>,
+    #[serde(skip)]
+    pub assertions: BTreeMap<mir::BasicBlock, assertions::Test>,
     #[serde(skip)]
     pub switches: BTreeMap<mir::BasicBlock, flow::Switch>,
     #[serde(skip)]
@@ -246,6 +249,7 @@ fn size<'tcx>(
     tcx: TyCtxt<'tcx>,
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     rows: usize,
+    assertions: &assertions::Checks,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
     let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
@@ -294,7 +298,7 @@ fn size<'tcx>(
                 bases += 1;
             }
         }
-        if d.ty.is_never() && counts[l.index()] != 0 {
+        if d.ty.is_never() && counts[l.index()] != 0 && !assertions.private.contains(&l) {
             return Err((Type, d.source_info.span));
         }
     }
@@ -857,13 +861,23 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         return Err((Header, b.span));
     }
 
-    let (normal, cleanup) = blocks(b)?;
+    let assertions = assertions::Checks::read(tcx, b)?;
+    let (normal, cleanup) = blocks(b, &assertions)?;
     let conditions = flow::conditions::Conditions::read(tcx, id, file, &mut bangs)?;
-    let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
-    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, conditions)?;
+    let (mut size, counts) = size(tcx, facts, snippet.lines().count(), &assertions)?;
+    let routes = flow::walks(
+        tcx,
+        file,
+        b,
+        &normal,
+        &mut size,
+        &counts,
+        conditions,
+        &assertions,
+    )?;
     let vectors = Vectors::read(tcx, file, b, &normal, &routes.paths, &mut bangs)?;
     let (formats, mut temporaries) =
-        Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors)?;
+        Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors, &assertions)?;
     constants::read(
         tcx,
         file,
@@ -913,7 +927,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     }
     let addresses = indexing::addresses(tcx, b);
     for (l, d) in b.local_decls.iter_enumerated() {
-        if formats.private.contains_key(&l) || vectors.boxes.contains(&l) {
+        if formats.private.contains_key(&l)
+            || vectors.boxes.contains(&l)
+            || assertions.private.contains(&l)
+        {
             continue;
         }
         let at = d.source_info.span;
@@ -1029,6 +1046,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         arithmetic,
         normal: routes.paths,
         definitions,
+        assertions: assertions.tests,
         switches: routes.switches,
         controls: routes.controls,
         cleanup,
@@ -1233,7 +1251,7 @@ mod tests {
                 .unwrap();
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
             fn accepts<'tcx>(tcx: TyCtxt<'tcx>, file: &File, body: &Body<'tcx>) -> bool {
-                let Ok((normal, cleanup)) = blocks(body) else {
+                let Ok((normal, cleanup)) = blocks(body, &Default::default()) else {
                     return false;
                 };
                 instructions(

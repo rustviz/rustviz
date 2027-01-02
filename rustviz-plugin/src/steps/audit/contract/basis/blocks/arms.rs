@@ -46,7 +46,10 @@ fn forced(turns: &[Turn], label: Label, reversed: bool, mut e: &Expr) -> Result<
 
 fn source(events: &[Event], id: Option<Id>) -> Input {
     match id {
-        Some(k) if matches!(&events[k].action, Action::Compute { result, .. } if !reference(result)) => {
+        Some(k)
+            if matches!(&events[k].action, Action::Compute { .. })
+                && !elements::reference(&events[k].action) =>
+        {
             Input::Computed(k)
         }
         Some(k) => Input::From(k),

@@ -1,9 +1,10 @@
 //! Read a standard format operation backwards from its consumer.
 //! Every producer must feed the operand just read, in evaluation
 //! order. No fixed local or basic block number has a meaning.
+mod comparison;
 mod inputs;
 use super::{Format, Sink};
-use crate::steps::arithmetic::promoted::Promotion;
+use crate::steps::arithmetic::promoted::{Address as Origin, Promotion};
 use crate::steps::lowered::invocation::{constructor, Invocation, Tokens};
 use crate::steps::vectors::instructions::Program as Vectors;
 use crate::steps::{lowered, words::Ground, Check, File, Kind, Reason::*, Site};
@@ -61,6 +62,19 @@ pub(crate) struct Pack {
     pub makers: Vec<(Local, Local)>,
 }
 
+pub(crate) enum Use {
+    Formatting {
+        pack: Option<Pack>,
+        arguments: Local,
+    },
+    Comparison {
+        tuple: Local,
+        fields: [Local; 2],
+        operation: Location,
+        reborrows: Option<[Local; 2]>,
+    },
+}
+
 pub(crate) struct Expansion {
     pub site: Site,
     pub path: Site,
@@ -68,9 +82,8 @@ pub(crate) struct Expansion {
     pub result: Kind,
     pub to: Local,
     pub addresses: Vec<Address>,
-    pub pack: Option<Pack>,
-    pub arguments: Local,
-    pub format: Format,
+    pub usage: Use,
+    pub format: super::Consumer,
     pub sink: Location,
     pub deliver: Location,
     pub output: Local,
@@ -153,12 +166,12 @@ struct Reader<'a, 'tcx> {
     before: &'a [Location],
     definitions: &'a inputs::Definitions,
     macro_results: &'a BTreeMap<Location, Site>,
-    inv: Invocation,
+    span: Span,
     tokens: Tokens,
     ctx: SyntaxContext,
     private: BTreeSet<Local>,
     temporaries: BTreeMap<Local, Temporary>,
-    promoted: BTreeMap<Local, (Location, Location)>,
+    promoted: BTreeMap<Local, (Location, Location, Origin)>,
     bindings: BTreeSet<Local>,
 }
 
@@ -268,6 +281,145 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         Some((p.local, l, entry))
     }
 
+    // Both standard macros collect an ordered tuple of shared
+    // addresses. A format supplies written spans on the generated
+    // borrows. A comparison needs the two argument spans separately.
+    fn addresses(
+        &mut self,
+        tuple: Local,
+        expected: usize,
+        sites: Option<&[Span]>,
+    ) -> Option<Vec<(usize, Address)>> {
+        if sites.is_some_and(|s| s.len() != expected) {
+            return None;
+        }
+        let R::Aggregate(kind, fields) = self.set(tuple)? else {
+            return None;
+        };
+        let ty::Tuple(parts) = self.ty(tuple).kind() else {
+            return None;
+        };
+        if !matches!(**kind, mir::AggregateKind::Tuple)
+            || fields.len() != parts.len()
+            || fields.len() != expected
+        {
+            return None;
+        }
+        let mut inputs = vec![];
+        let mut before_call = false;
+        for (i, (val, ty)) in fields.iter().zip(parts.iter()).enumerate().rev() {
+            let local = moved(val)?;
+            let loc = *self.before.last()?;
+            let place = self.address(local)?;
+            let position = self.before.len();
+            let source = place.local;
+            let storage = self.storage_for(place, local)?;
+            if !self.same(ty, self.ty(local)) {
+                return None;
+            }
+            let address = if let Some(sites) = sites {
+                sites[i]
+            } else {
+                self.body.source_info(loc).span
+            };
+            if self.body.local_decls[source].is_user_variable()
+                || (1..=self.body.arg_count).contains(&source.index())
+            {
+                if place.as_local().is_none() {
+                    return None;
+                }
+                let token = if sites.is_some() {
+                    self.file.token(address, true).ok()?
+                } else {
+                    self.file.original_site(address)?
+                };
+                inputs.push((
+                    position,
+                    Address {
+                        local,
+                        source,
+                        token,
+                        before_call,
+                    },
+                ));
+                continue;
+            }
+            let (token, producers) = if matches!(storage, InputStorage::Element)
+                && self.before.last().is_some_and(|&p| {
+                    matches!(assigned(self.body,p),
+                    Some((dst, R::Use(O::Constant(_)))) if dst == source)
+                }) {
+                // Through a freshly loaded constant address. Demand the
+                // entire promoted body before accepting the expansion.
+                let (&load, rest) = self.before.split_last()?;
+                self.before = rest;
+                if !self.private.insert(source)
+                    || self
+                        .promoted
+                        .insert(
+                            source,
+                            (
+                                load,
+                                loc,
+                                if sites.is_some() {
+                                    Origin::Comparison(address)
+                                } else {
+                                    Origin::Formatting
+                                },
+                            ),
+                        )
+                        .is_some()
+                {
+                    return None;
+                }
+                (self.file.original_site(address)?, None)
+            } else {
+                let (s, producers) = self.input(source, address, &storage)?;
+                (s, Some(producers))
+            };
+            inputs.push((
+                position,
+                Address {
+                    local,
+                    source,
+                    token,
+                    before_call,
+                },
+            ));
+            if let Some(producers) = producers {
+                if source == mir::RETURN_PLACE
+                    || self
+                        .temporaries
+                        .insert(
+                            source,
+                            Temporary {
+                                producers,
+                                borrow: loc,
+                                storage,
+                            },
+                        )
+                        .is_some()
+                {
+                    return None;
+                }
+            }
+            before_call = true;
+            if i != 0 {
+                // Leave the ordinary evaluation to the main walk.
+                // The previous field must have exactly the generated
+                // address we encounter next in reverse order.
+                while let Some((&op, rest)) = self.before.split_last() {
+                    if self.body.source_info(op).span.ctxt() == self.ctx {
+                        break;
+                    }
+                    self.before = rest;
+                }
+            }
+        }
+        inputs.reverse();
+        Some(inputs)
+    }
+
     fn group(
         &mut self,
         f: &Function<'_, 'tcx>,
@@ -336,108 +488,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         shape.records.reverse();
         makers.reverse();
         let tuple = self.inspected(Some(tuple?))?;
-        let R::Aggregate(kind, fields) = self.set(tuple)? else {
-            return None;
-        };
-        let ty::Tuple(parts) = self.ty(tuple).kind() else {
-            return None;
-        };
-        if !matches!(**kind, mir::AggregateKind::Tuple)
-            || fields.len() != parts.len()
-            || seen.iter().map(|(i, _)| *i).collect::<BTreeSet<_>>().len() != fields.len()
-        {
-            return None;
-        }
-        let mut inputs = vec![];
-        let mut before_call = false;
-        for (i, (val, ty)) in fields.iter().zip(parts.iter()).enumerate().rev() {
-            let local = moved(val)?;
-            let loc = *self.before.last()?;
-            let place = self.address(local)?;
-            let position = self.before.len();
-            let source = place.local;
-            let storage = self.storage_for(place, local)?;
-            if !self.same(ty, self.ty(local)) {
-                return None;
-            }
-            let address = self.body.source_info(loc).span;
-            if self.body.local_decls[source].is_user_variable()
-                || (1..=self.body.arg_count).contains(&source.index())
-            {
-                if place.as_local().is_none() {
-                    return None;
-                }
-                let token = self.file.original_site(address)?;
-                inputs.push((
-                    position,
-                    Address {
-                        local,
-                        source,
-                        token,
-                        before_call,
-                    },
-                ));
-                continue;
-            }
-            let (token, producers) = if matches!(storage, InputStorage::Element)
-                && self.before.last().is_some_and(|&p| {
-                    matches!(assigned(self.body,p),
-                    Some((dst, R::Use(O::Constant(_)))) if dst == source)
-                }) {
-                // Through a freshly loaded constant address. Demand the
-                // entire promoted body before accepting the expansion.
-                let (&load, rest) = self.before.split_last()?;
-                self.before = rest;
-                if !self.private.insert(source)
-                    || self.promoted.insert(source, (load, loc)).is_some()
-                {
-                    return None;
-                }
-                (self.file.original_site(address)?, None)
-            } else {
-                let (s, producers) = self.input(source, address, &storage)?;
-                (s, Some(producers))
-            };
-            inputs.push((
-                position,
-                Address {
-                    local,
-                    source,
-                    token,
-                    before_call,
-                },
-            ));
-            if let Some(producers) = producers {
-                if source == mir::RETURN_PLACE
-                    || self
-                        .temporaries
-                        .insert(
-                            source,
-                            Temporary {
-                                producers,
-                                borrow: loc,
-                                storage,
-                            },
-                        )
-                        .is_some()
-                {
-                    return None;
-                }
-            }
-            before_call = true;
-            if i != 0 {
-                // Leave the ordinary evaluation to the main walk.
-                // The previous field must have exactly the generated
-                // address we encounter next in reverse order.
-                while let Some((&op, rest)) = self.before.split_last() {
-                    if self.body.source_info(op).span.ctxt() == self.ctx {
-                        break;
-                    }
-                    self.before = rest;
-                }
-            }
-        }
-        inputs.reverse();
+        let expected = seen.iter().map(|(i, _)| *i).collect::<BTreeSet<_>>().len();
+        let inputs = self.addresses(tuple, expected, None)?;
         Some((
             inputs,
             Pack {
@@ -450,11 +502,15 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             },
         ))
     }
-    fn package(&mut self, args: Local) -> Option<(Vec<(usize, Address)>, Option<Pack>, Format)> {
+    fn package(
+        &mut self,
+        inv: Invocation,
+        args: Local,
+    ) -> Option<(Vec<(usize, Address)>, Option<Pack>, Format)> {
         let (&loc, rest) = self.before.split_last()?;
         self.before = rest;
         let f = function(self.body, loc)?;
-        self.ctx = self.inv.arguments(self.tcx, f.span).ok()?;
+        self.ctx = inv.arguments(self.tcx, f.span).ok()?;
         let ty::Adt(adt, _) = *self.ty(args).kind() else {
             return None;
         };
@@ -501,18 +557,18 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         }
     }
 
-    fn delivery(&self, output: Local, at: Location) -> Option<(Local, Kind)> {
+    fn delivery(&self, inv: Invocation, output: Local, at: Location) -> Option<(Local, Kind)> {
         let t = self.ty(output);
-        if self.body.source_info(at).span.ctxt().outer_expn() != self.inv.emitter {
+        if self.body.source_info(at).span.ctxt().outer_expn() != inv.emitter {
             return None;
         }
-        let kind = lowered::classify(self.tcx, self.file, t, self.inv.span).ok()?;
-        let to = match self.inv.sink {
+        let kind = lowered::classify(self.tcx, self.file, t, inv.span).ok()?;
+        let to = match inv.sink {
             Sink::String if kind == Kind::Value(Ground::String) => {
                 let f = function(self.body, at)?;
                 let [one] = *f.args else { return None };
-                if !self.inv.consume(self.tcx, f.def, true)
-                    || f.span.ctxt().outer_expn() != self.inv.emitter
+                if !inv.consume(self.tcx, f.def, true)
+                    || f.span.ctxt().outer_expn() != inv.emitter
                     || moved(one)? != output
                     || f.params.len() != 1
                     || f.params[0].as_type()? != t
@@ -538,26 +594,27 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
 
     fn read(
         &mut self,
+        inv: Invocation,
         output: &Function<'_, 'tcx>,
         sink: Location,
         deliver: Location,
     ) -> Option<(Expansion, Vec<usize>)> {
         let [packed] = *output.args else { return None };
         if !output.params.is_empty()
-            || output.span.ctxt().outer_expn() != self.inv.emitter
+            || output.span.ctxt().outer_expn() != inv.emitter
             || self.body.local_decls[output.dest].is_user_variable()
             || self.body.local_decls[output.dest]
                 .source_info
                 .span
                 .ctxt()
                 .outer_expn()
-                != self.inv.emitter
+                != inv.emitter
             || !self.private.insert(output.dest)
         {
             return None;
         }
-        let (inputs, pack, mut format) = self.package(moved(packed)?)?;
-        let (to, result) = self.delivery(output.dest, deliver)?;
+        let (inputs, pack, mut format) = self.package(inv, moved(packed)?)?;
+        let (to, result) = self.delivery(inv, output.dest, deliver)?;
         format.inlined = self.tokens.inlined(
             self.file,
             inputs.iter().map(|(_, a)| {
@@ -569,17 +626,19 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             }),
         )?;
         let (issues, addresses) = inputs.into_iter().unzip();
-        let site = self.file.written(self.inv.span).ok()?;
+        let site = self.file.written(inv.span).ok()?;
         let expansion = Expansion {
             site,
             path: self.tokens.path,
-            definition: self.tcx.def_path_str(self.inv.definition),
+            definition: self.tcx.def_path_str(inv.definition),
             result,
             to,
             addresses,
-            pack,
-            arguments: moved(packed)?,
-            format,
+            usage: Use::Formatting {
+                pack,
+                arguments: moved(packed)?,
+            },
+            format: super::Consumer::Print(format),
             sink,
             deliver,
             output: output.dest,
@@ -596,9 +655,11 @@ impl Program {
         normal: &[usize],
         bangs: &mut BTreeSet<rustc_span::BytePos>,
         vectors: &Vectors,
+        assertions: &lowered::assertions::Checks,
     ) -> Check<(Self, lowered::temporaries::Program)> {
         let b = &facts.body;
         let mut program = Self::default();
+
         let mut macro_results: BTreeMap<_, _> = vectors
             .calls
             .iter()
@@ -628,14 +689,22 @@ impl Program {
             if !at.from_expansion() {
                 continue;
             }
-            let Some(f) = function(b, sink) else { continue };
-            let Ok(inv) = Invocation::read(tcx, at) else {
-                continue;
+            let test = assertions
+                .tests
+                .get(&sink.block)
+                .filter(|_| b.terminator_loc(sink.block) == sink);
+            let (print, tokens, span) = if let Some(test) = test {
+                (None, Tokens::envelope(file, test.span)?, test.span)
+            } else {
+                let Some(f) = function(b, sink) else { continue };
+                let Ok(inv) = Invocation::read(tcx, at) else {
+                    continue;
+                };
+                if !inv.consume(tcx, f.def, false) {
+                    continue;
+                }
+                (Some((inv, f)), Tokens::read(file, inv)?, inv.span)
             };
-            if !inv.consume(tcx, f.def, false) {
-                continue;
-            }
-            let tokens = Tokens::read(file, inv)?;
             if !bangs.remove(&tokens.bang) {
                 return Err((Expansion, at));
             }
@@ -646,7 +715,7 @@ impl Program {
                 before: &ops[..i],
                 definitions: definitions.get_or_insert_with(|| inputs::Definitions::read(b, &ops)),
                 macro_results: &macro_results,
-                inv,
+                span,
                 tokens,
                 ctx: at.ctxt(),
                 private: BTreeSet::new(),
@@ -664,9 +733,12 @@ impl Program {
                 end += 1;
             }
             let &finish = ops.get(end).ok_or((Call, at))?;
-            let (expansion, issues) = reader
-                .read(&f, sink, finish)
-                .ok_or((UnsupportedValue, at))?;
+            let (expansion, issues) = if let Some((inv, f)) = print {
+                reader.read(inv, &f, sink, finish)
+            } else {
+                reader.compare(*test.ok_or((Call, at))?, sink, finish)
+            }
+            .ok_or((UnsupportedValue, at))?;
             let index = program.calls.len();
             for l in reader.private {
                 if program.private.insert(l, index).is_some() {
@@ -678,8 +750,8 @@ impl Program {
                     return Err((Name, at));
                 }
             }
-            for (source, (load, address)) in reader.promoted {
-                let p = Promotion::read(tcx, file, facts, load, address, source, false)
+            for (source, (load, address, origin)) in reader.promoted {
+                let p = Promotion::read(tcx, file, facts, load, address, source, origin)
                     .ok_or((UnsupportedValue, b.source_info(load).span))?;
                 if program.promotions.insert(source, p).is_some()
                     || program.steps.insert(load, (index, Role::Private)).is_some()
@@ -692,6 +764,17 @@ impl Program {
             // From the tuple through delivery all instructions
             // belong to the invocation. Before the tuple claim
             // exactly the recovered addresses, in field order.
+            if test.is_some() {
+                while let Some(&loc) = ops.get(end + 1) {
+                    if loc != b.terminator_loc(loc.block)
+                        || !matches!(b[loc.block].terminator().kind, T::Drop { .. })
+                        || b.source_info(loc).span.ctxt() != at.ctxt()
+                    {
+                        break;
+                    }
+                    end += 1;
+                }
+            }
             let mut start = reader.before.len();
             for (n, pos) in issues.into_iter().enumerate() {
                 if pos < start
@@ -708,7 +791,7 @@ impl Program {
             for &loc in &ops[start..=end] {
                 let role = if loc == sink {
                     Role::Consume
-                } else if loc == finish {
+                } else if loc == expansion.deliver {
                     Role::Deliver
                 } else {
                     Role::Private
@@ -729,7 +812,7 @@ impl Program {
             if let Some(&exit) = ops.get(end + 1) {
                 if exit == b.terminator_loc(exit.block)
                     && matches!(b[exit.block].terminator().kind, T::Goto { .. })
-                    && b.source_info(exit).span.ctxt().outer_expn() == inv.emitter
+                    && b.source_info(exit).span.ctxt().outer_expn() == at.ctxt().outer_expn()
                 {
                     let next = if finish == b.terminator_loc(finish.block) {
                         let T::Call {
@@ -757,6 +840,7 @@ impl Program {
             let other = vectors.support.union(&temps.support).copied().collect();
             program.storage(file, b, &path, &other)?;
         }
+        program.bindings.extend(assertions.private.iter().copied());
         Ok((program, temps))
     }
 }
@@ -839,7 +923,15 @@ impl Program {
                                 return Err((UnsupportedStatement, at));
                             }
                             if let Some(&id) = self.private.get(&l) {
-                                if self.steps.insert(loc, (id, Role::Private)).is_some() {
+                                let role = if self.calls[id].deliver == loc {
+                                    if !pending.is_empty() {
+                                        return Err((UnsupportedValue, at));
+                                    }
+                                    Role::Deliver
+                                } else {
+                                    Role::Private
+                                };
+                                if self.steps.insert(loc, (id, role)).is_some() {
                                     return Err((UnsupportedStatement, at));
                                 }
                             }

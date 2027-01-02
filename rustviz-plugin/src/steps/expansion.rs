@@ -80,14 +80,48 @@ pub(super) fn visit_written_inputs<'tcx>(
     intravisit::walk_expr(&mut Roots(visitor), outer);
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Comparison {
+    pub def: hir::def_id::DefId,
+    pub span: Span,
+    pub equal: bool,
+}
+
+impl Comparison {
+    fn read(tcx: TyCtxt<'_>, at: Span) -> Option<Self> {
+        let data = at.ctxt().outer_expn_data();
+        let def = data.macro_def_id?;
+        if def.is_local()
+            || tcx.crate_name(def.krate).as_str() != "core"
+            || data.call_site.from_expansion()
+            || !vectors::written_parent(tcx, data.parent)
+        {
+            return None;
+        }
+        let equal = match tcx.get_diagnostic_name(def)?.as_str() {
+            "assert_eq_macro" => true,
+            "assert_ne_macro" => false,
+            _ => return None,
+        };
+        Some(Self {
+            def,
+            span: data.call_site,
+            equal,
+        })
+    }
+}
+
 pub(super) enum Invocation {
+    Comparison(Comparison),
     Format(formatting::Invocation),
     Vector(vectors::Invocation),
 }
 
 impl Invocation {
     pub fn read(tcx: TyCtxt<'_>, span: Span) -> Check<Self> {
-        if let Some(v) = vectors::Invocation::read(tcx, span)? {
+        if let Some(c) = Comparison::read(tcx, span) {
+            Ok(Self::Comparison(c))
+        } else if let Some(v) = vectors::Invocation::read(tcx, span)? {
             Ok(Self::Vector(v))
         } else {
             formatting::Invocation::read(tcx, span).map(Self::Format)
@@ -96,6 +130,7 @@ impl Invocation {
 
     pub fn span(&self) -> Span {
         match self {
+            Self::Comparison(c) => c.span,
             Self::Format(f) => f.span,
             Self::Vector(v) => v.span,
         }

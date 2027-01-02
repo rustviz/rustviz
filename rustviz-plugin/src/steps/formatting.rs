@@ -10,6 +10,14 @@ use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::{BytePos, DesugaringKind, ExpnId, ExpnKind, Span, Symbol, SyntaxContext};
 use serde::Serialize;
 
+/// The address tuple has exactly one consumer. Only a formatting
+/// call has a template, records and possible captures.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub(super) enum Consumer {
+    Print(Format),
+    Compare { equal: bool },
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Format {
     pub template: Option<Site>,

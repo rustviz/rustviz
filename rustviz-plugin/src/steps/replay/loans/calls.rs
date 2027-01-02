@@ -38,43 +38,6 @@ impl Formal {
     }
 }
 
-// Find the final edge of a fresh argument temporary. Other edges
-// need not be isolated. In particular, a named reference can supply
-// many different operands. An input here is a leaf, introduced just
-// once, never a universal or the region in another local's type.
-pub(super) fn terminal_edges(raw: &PoloniusInput) -> BTreeMap<usize, (usize, usize)> {
-    let mut other: BTreeSet<_> = raw
-        .universal_region
-        .iter()
-        .map(|r| r.as_usize())
-        .chain(
-            raw.use_of_var_derefs_origin
-                .iter()
-                .map(|(_, r)| r.as_usize()),
-        )
-        .collect();
-    let mut targets = BTreeSet::new();
-    let mut edges = BTreeMap::new();
-    for &(sup, sub, at) in &raw.subset_base {
-        let (a, b) = (sup.as_usize(), sub.as_usize());
-        other.insert(a);
-        if !targets.insert(b) {
-            other.insert(b);
-        }
-        edges
-            .entry(a)
-            .and_modify(|e| *e = None)
-            .or_insert(Some((at.as_usize(), b)));
-    }
-    edges
-        .into_iter()
-        .filter_map(|(from, edge)| {
-            let (point, to) = edge?;
-            (!other.contains(&to)).then_some((from, (point, to)))
-        })
-        .collect()
-}
-
 // Incidence at a single call, before taking any transitive closure.
 // An SCC or two equal region solutions would lose both the position
 // and the instruction which imposed the requirement.
@@ -120,6 +83,28 @@ impl Edges {
         self.outgoing
             .get(&from)
             .is_some_and(|es| es.contains(&(to, point)))
+    }
+
+    /// A private shared input to a consumer that returns no
+    /// lifetimes. With &T as T, rustc also instantiates the inner
+    /// region and requires it to outlive this borrow.
+    pub(super) fn consumer(&mut self, regions: &[usize], mid: usize, i: usize) -> Check<usize> {
+        let (&address, inside) = regions.split_first().ok_or(bad(i, "format operand"))?;
+        let formal = self
+            .target(address, mid, i)
+            .map_err(|_| bad(i, "format formal"))?;
+        let mut private = BTreeSet::from([formal]);
+        let mut needed = Requirements::default();
+        needed.here.push([address, formal]);
+        for &input in inside {
+            let actual = self.target(input, mid, i)?;
+            if !private.insert(actual) {
+                return Err(bad(i, "shared argument region"));
+            }
+            needed.here.extend([[input, actual], [actual, formal]]);
+        }
+        self.verify(&needed, &private, mid, i)?;
+        Ok(formal)
     }
 
     /// A String dereference instantiates one fresh lifetime for

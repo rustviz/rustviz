@@ -336,7 +336,14 @@ impl<'a> Visit<'a> for Ends {
         if !list
             && !matches!(
                 name.ident.to_string().as_str(),
-                "print" | "eprint" | "println" | "eprintln" | "format" | "format_args"
+                "print"
+                    | "eprint"
+                    | "println"
+                    | "eprintln"
+                    | "format"
+                    | "format_args"
+                    | "assert_eq"
+                    | "assert_ne"
             )
         {
             return;

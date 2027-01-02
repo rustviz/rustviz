@@ -58,8 +58,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let mut operands = Vec::new();
         for step in &p.steps {
             let (site, row) = if step.operator == Operator::Literal {
-                let span =
-                    construction::inner_span(self.file, self.body.source_info(p.load).span, false)?;
+                let span = construction::inner_span(self.file, p.source, false)?;
                 (
                     token,
                     self.file.original_site(span).ok_or(Error::Source)?.last,

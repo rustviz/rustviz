@@ -891,7 +891,7 @@ pub(super) fn body(
                 // Its source is one literal, never a styled name.
                 let capture = h.shared.arguments.get(&id).is_some_and(|w| {
                     let Call {
-                        format: Some(shape),
+                        format: Some(crate::steps::formatting::Consumer::Print(shape)),
                         ..
                     } = &h.events[w.call].action
                     else {

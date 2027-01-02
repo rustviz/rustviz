@@ -1,6 +1,7 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
 mod application;
+mod assertions;
 pub(super) use application::Application;
 mod boolean;
 mod borrowing;
@@ -336,7 +337,7 @@ pub(super) enum Form {
         path: Site,
         definition: String,
         args: Vec<FormatInput>,
-        format: super::formatting::Format,
+        format: super::formatting::Consumer,
     },
     Call {
         path: Site,
@@ -1370,6 +1371,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             return match Invocation::read(self.cx, e.span)? {
                 Invocation::Format(inv) => self.format(e, inv),
+                Invocation::Comparison(inv) => self.comparison(e, inv),
                 Invocation::Vector(inv) => self.vector(e, inv),
             };
         }

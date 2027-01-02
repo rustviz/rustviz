@@ -5,6 +5,19 @@ use crate::steps::file::Listing as File;
 use crate::steps::written::Place;
 use history::{Action, Event, Input, Operator};
 
+// A promoted &str literal is a closed value. Only the
+// calculation opening an element takes a stored reference.
+pub(super) fn reference(a: &Action) -> bool {
+    matches!(
+        a,
+        Action::Compute {
+            operator: Operator::CopyElement,
+            result: Kind::Shared(_),
+            ..
+        }
+    )
+}
+
 pub(super) fn operand(a: &Action) -> Option<Id> {
     if let Action::Compute {
         operator: Operator::CopyElement,

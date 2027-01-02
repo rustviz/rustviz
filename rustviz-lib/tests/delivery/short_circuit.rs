@@ -37,6 +37,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/returning_a_book", 15),
         lesson!("84/reading_two_scores", 12),
         lesson!("84/looking_for_a_number", 16),
+        lesson!("84/checking_two_titles", 15),
         lesson!("84/choosing_scores", 13),
         lesson!("84/choosing_the_ending", 10),
         lesson!("84/the_third_name", 12),
@@ -123,6 +124,12 @@ fn short_circuit_expressions_reach_the_library() {
             assert!(rv.notes().is_empty());
         }
         match path {
+            "84/checking_two_titles" => {
+                let panel = rv.timeline_panel_string();
+                assert!(panel.contains("assert_eq! borrows title immutably until it returns."));
+                assert!(panel.contains("clear borrows title mutably until it returns."));
+                assert!(panel.contains("assert_ne! borrows name immutably until it returns."));
+            }
             "84/looking_for_a_number" => {
                 let panel = rv.timeline_panel_string();
                 assert!(panel.contains(

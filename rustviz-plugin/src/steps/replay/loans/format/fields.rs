@@ -56,9 +56,14 @@ impl<'tcx> Walk<'_, 'tcx> {
             {
                 return Err(bad(start, "promoted input"));
             }
-            let region = slots.one(input.source)?;
-            slots.link(proof, input.source, literal(c.const_.ty())?, region)?;
-            return slots.copy(proof, input.local, &[region]);
+            let mut regions = vec![];
+            tcx.for_each_free_region(&c.const_.ty(), |r| regions.push(vid(r)));
+            let from = regions.into_iter().collect::<Check<Vec<_>>>()?;
+            if from.len() != 1 + usize::from(h.events[k].action.is_text_literal()) {
+                return Err(bad(start, "promoted address arity"));
+            }
+            slots.copy(proof, input.source, &from)?;
+            return slots.copy(proof, input.local, slots.fields(input.source)?);
         }
         let mut needed = Vec::new();
         let mut from = Vec::new();

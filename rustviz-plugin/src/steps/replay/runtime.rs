@@ -136,7 +136,11 @@ impl<'tcx> Runtime<'tcx> {
                 }
                 T::SwitchInt { discr, targets } => {
                     let source = label().ok_or(Error::RuntimePath)?;
-                    if let Some(switch) = program.switches.get(&source) {
+                    if let Some(test) = program.assertions.get(&source) {
+                        // The pass rewrites block numbers. Use the successful
+                        // bit, read from the original switch and checked above.
+                        targets.target_for_value(u128::from(test.equal))
+                    } else if let Some(switch) = program.switches.get(&source) {
                         let edge = *choices.next().ok_or(Error::RuntimePath)?;
                         switch.target(targets, edge).ok_or(Error::RuntimePath)?
                     } else {

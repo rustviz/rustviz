@@ -541,7 +541,11 @@ fn a_folded_argument_still_needs_a_source_interval() {
         else {
             panic!()
         };
-        let written::Form::Format { format, .. } = &mut expr.form else {
+        let written::Form::Format {
+            format: crate::steps::formatting::Consumer::Print(format),
+            ..
+        } = &mut expr.form
+        else {
             panic!()
         };
         let lost = format.inlined.pop().unwrap();
@@ -557,7 +561,8 @@ fn a_folded_argument_still_needs_a_source_interval() {
                 .observed,
         ] {
             let Action::Call {
-                format: Some(form), ..
+                format: Some(crate::steps::formatting::Consumer::Print(form)),
+                ..
             } = &mut h.events[4].action
             else {
                 panic!()

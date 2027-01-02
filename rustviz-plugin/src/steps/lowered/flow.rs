@@ -10,7 +10,10 @@ use mir::{BasicBlock, SwitchTargets, UnwindAction};
 // Successors include the unwind edges. A topological rank for every
 // edge certifies acyclicity even across a join. Check all cleanup
 // assignments against the successful installation of the same value.
-pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
+pub(super) fn blocks(
+    b: &Body<'_>,
+    assertions: &assertions::Checks,
+) -> Check<(Vec<usize>, BTreeSet<usize>)> {
     let order = b.basic_blocks.reverse_postorder();
     if order.len() != b.basic_blocks.len() {
         return Err((Detached, b.span));
@@ -37,7 +40,7 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                     return Err((Cleanup, s.source_info.span));
                 }
             }
-        } else {
+        } else if !assertions.failures.contains(&bb) {
             normal.push(bb.index());
         }
         if let Some(UnwindAction::Cleanup(edge)) = term.unwind() {
@@ -79,6 +82,7 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 call_source: mir::CallSource::Normal | mir::CallSource::OverloadedOperator,
                 ..
             } if !cold => target,
+            T::Call { target: None, .. } if !cold && assertions.failures.contains(&bb) => continue,
             T::Call { .. } => return Err((Call, at)),
             T::Return if !cold => continue,
             T::UnwindResume | T::UnwindTerminate(_) if cold => continue,
@@ -173,6 +177,7 @@ pub(super) fn walks<'tcx>(
     size: &mut Size,
     counts: &[usize],
     mut conditions: conditions::Conditions,
+    assertions: &assertions::Checks,
 ) -> Check<Routes> {
     // Count suffixes per *edge*. In particular, a repeated successor
     // cannot erase the second choice. Do no unfolding above the bound.
@@ -194,6 +199,11 @@ pub(super) fn walks<'tcx>(
                 markers.pending.insert(bb);
                 next[n] = Some(*real_target);
                 suffix[real_target.index()]
+            }
+            T::SwitchInt { .. } if assertions.tests.contains_key(&bb) => {
+                let target = assertions.tests[&bb].success;
+                next[n] = Some(target);
+                suffix[target.index()]
             }
             T::SwitchInt { targets, .. } => {
                 let mut switch = markers.switch(tcx, file, b, bb, counts)?;

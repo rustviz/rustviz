@@ -89,6 +89,73 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(pack)
     }
 
+    pub(super) fn shared_inputs(
+        &mut self,
+        elements: &'tcx [hir::Expr<'tcx>],
+        ctx: rustc_span::SyntaxContext,
+        span: Span,
+    ) -> Check<Vec<FormatInput>> {
+        let mut inputs = vec![];
+        for elem in elements {
+            let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, arg) = elem.kind else {
+                return Err((Projection, elem.span));
+            };
+            if elem.span.ctxt() != ctx || !self.types.expr_adjustments(arg).is_empty() {
+                return Err((Adjustment, arg.span));
+            }
+            // The generated & either borrows the slot itself (even
+            // for a pointer) or materializes a computed result.
+            inputs.push(match arg.kind {
+                E::Path(..) => FormatInput::Variable(self.place(arg)?),
+                E::Index(..) => FormatInput::Produced(Box::new(self.indexed_place(arg)?)),
+                E::Lit(_)
+                | E::Call(..)
+                | E::MethodCall(..)
+                | E::Binary(..)
+                | E::AddrOf(..)
+                | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
+                | E::Tup(..)
+                | E::Struct(..) => {
+                    let mut value = self.expr(arg)?;
+                    let actual = self.types.expr_ty(arg);
+                    if matches!(value.form, Form::Literal(_))
+                        && (actual.is_integral()
+                            || actual.is_floating_point()
+                            || actual.is_bool()
+                            || actual == self.cx.types.char
+                            || value.ty == Kind::STR)
+                    {
+                        value = Expr {
+                            site: value.site,
+                            ungrouped: value.ungrouped,
+                            ty: value.ty.clone(),
+                            form: Form::Calculate {
+                                op: Operator::Literal,
+                                args: vec![value],
+                            },
+                        };
+                    }
+                    if value.ty.is_mutable_reference()
+                        || !(value.logical().is_some()
+                            || matches!(
+                                value.form,
+                                Form::Call { .. }
+                                    | Form::Borrow { .. }
+                                    | Form::Calculate { .. }
+                                    | Form::Build { .. }
+                                    | Form::Format { .. }
+                            ))
+                    {
+                        return Err((Type, arg.span));
+                    }
+                    FormatInput::Produced(Box::new(value))
+                }
+                _ => return Err((Expansion, span)),
+            });
+        }
+        Ok(inputs)
+    }
+
     fn package(
         &mut self,
         pack: H<'tcx>,
@@ -134,63 +201,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if elements.is_empty() || t.span.ctxt() != ctx || a.span.ctxt() != ctx {
             return Err((Expansion, b.span));
         }
-        let mut inputs = vec![];
-        for elem in *elements {
-            let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, arg) = elem.kind else {
-                return Err((Projection, elem.span));
-            };
-            if elem.span.ctxt() != ctx || !self.types.expr_adjustments(arg).is_empty() {
-                return Err((Adjustment, arg.span));
-            }
-            // The generated & either borrows the slot itself (even
-            // for a pointer) or materializes a computed result.
-            inputs.push(match arg.kind {
-                E::Path(..) => FormatInput::Variable(self.place(arg)?),
-                E::Index(..) => FormatInput::Produced(Box::new(self.indexed_place(arg)?)),
-                E::Lit(_)
-                | E::Call(..)
-                | E::MethodCall(..)
-                | E::Binary(..)
-                | E::AddrOf(..)
-                | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
-                | E::Tup(..)
-                | E::Struct(..) => {
-                    let mut value = self.expr(arg)?;
-                    let actual = self.types.expr_ty(arg);
-                    if matches!(value.form, Form::Literal(_))
-                        && (actual.is_integral()
-                            || actual.is_floating_point()
-                            || actual.is_bool()
-                            || actual == self.cx.types.char)
-                    {
-                        value = Expr {
-                            site: value.site,
-                            ungrouped: value.ungrouped,
-                            ty: value.ty.clone(),
-                            form: Form::Calculate {
-                                op: Operator::Literal,
-                                args: vec![value],
-                            },
-                        };
-                    }
-                    if value.ty.is_mutable_reference()
-                        || !(value.logical().is_some()
-                            || matches!(
-                                value.form,
-                                Form::Call { .. }
-                                    | Form::Borrow { .. }
-                                    | Form::Calculate { .. }
-                                    | Form::Build { .. }
-                                    | Form::Format { .. }
-                            ))
-                    {
-                        return Err((Type, arg.span));
-                    }
-                    FormatInput::Produced(Box::new(value))
-                }
-                _ => return Err((Expansion, inv.span)),
-            });
-        }
+        let inputs = self.shared_inputs(elements, ctx, inv.span)?;
         let mut used = BTreeSet::new();
         for maker in *makers {
             let (d, f, args) = self.generated_call(maker)?;
@@ -312,7 +323,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 path: tokens.path,
                 definition,
                 args,
-                format,
+                format: formatting::Consumer::Print(format),
             },
         })
     }

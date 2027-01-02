@@ -1581,7 +1581,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
         self.carriers.check(self.path, self.outline, &self.live)?;
-        let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
+        let hidden = self.formatting(tcx, h, input, &mut edges, &regions, &issues)?;
         let forwarded: usize = self.evidence.forwarded.values().map(Vec::len).sum();
         if self.evidence.slices.len() != self.slices.len()
             || self.reserved.len()

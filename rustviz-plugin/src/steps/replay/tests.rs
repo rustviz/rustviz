@@ -269,7 +269,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
             let mut paths = values::evaluate(&f).unwrap();
             let h = paths.single_mut();
             let Call {
-                format: Some(shape),
+                format: Some(crate::steps::formatting::Consumer::Print(shape)),
                 args,
                 ..
             } = &mut h.events[10].action

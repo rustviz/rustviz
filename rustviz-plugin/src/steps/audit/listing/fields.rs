@@ -869,6 +869,9 @@ fn visit<'tcx>(
                         || matches!(e.kind, E::Unary(hir::UnOp::Neg, arg) if matches!(arg.kind, E::Lit(_))))
                         && args.as_slice() == [Input::Constant]
                         && kind == result
+                        && crate::steps::lowered::classify(tcx, file, types.expr_ty(e), e.span)
+                            .as_ref()
+                            == Ok(result)
                         && event.row == end_row(file, at, leading(file, at)?.0)?,
                     "missing printed literal"
                 );

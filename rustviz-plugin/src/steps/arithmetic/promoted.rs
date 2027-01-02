@@ -5,7 +5,17 @@ use crate::steps::{File, Site};
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use std::collections::{BTreeMap, BTreeSet};
 
+use rustc_span::Span;
+
+#[derive(Clone, Copy)]
+pub(in crate::steps) enum Address {
+    Written,
+    Formatting,
+    Comparison(Span),
+}
+
 pub(in crate::steps) struct Promotion {
+    pub source: Span,
     pub load: Location,
     pub address: Location,
     pub token: Site,
@@ -68,7 +78,7 @@ impl Promotion {
         load: Location,
         address: Location,
         expected: Local,
-        explicit: bool,
+        origin: Address,
     ) -> Option<Self> {
         let outer = &facts.body;
         let (dest, R::Use(O::Constant(c))) =
@@ -81,7 +91,18 @@ impl Promotion {
         };
         let body = facts.promoted.get(u.promoted?)?;
         let at = outer.source_info(address).span;
-        let token = file.original_site(at)?;
+        // In an assertion all instructions for &$left (or &$right)
+        // must share that definition-site span. Its argument comes
+        // from the private tuple and the promoted root below.
+        let source = match origin {
+            Address::Comparison(s) => s,
+            _ => at,
+        };
+        let token = file.original_site(source)?;
+        let same_borrow = |s| match origin {
+            Address::Comparison(_) => at == s && at.from_expansion(),
+            _ => file.original_site(s) == Some(token),
+        };
         let same = |t| tcx.erase_and_anonymize_regions(t) == tcx.erase_and_anonymize_regions(ty);
         if u.def != outer.source.def_id()
             || !u.args.is_empty()
@@ -93,8 +114,8 @@ impl Promotion {
             || dest.index() <= outer.arg_count
             || !same(outer.local_decls[dest].ty)
             || !same(body.return_ty())
-            || file.original_site(body.span)? != token
-            || file.original_site(outer.source_info(load).span)? != token
+            || !same_borrow(body.span)
+            || !same_borrow(outer.source_info(load).span)
         {
             return None;
         }
@@ -110,8 +131,9 @@ impl Promotion {
         if output != mir::RETURN_PLACE
             || !matches!(block.terminator().kind, T::Return)
             || body.local_decls.len() != block.statements.len()
-            || file.original_site(last.source_info.span)? != token
-            || body.local_decls[root].ty != result
+            || !same_borrow(last.source_info.span)
+            || tcx.erase_and_anonymize_regions(body.local_decls[root].ty)
+                != tcx.erase_and_anonymize_regions(result)
         {
             return None;
         }
@@ -181,25 +203,46 @@ impl Promotion {
                 }
                 _ => return None,
             };
-            if body.local_decls[local].ty != result {
+            if tcx.erase_and_anonymize_regions(body.local_decls[local].ty)
+                != tcx.erase_and_anonymize_regions(result)
+            {
                 return None;
             }
             unused.insert(local, steps.len());
+            // A string literal is itself a shared reference. This one
+            // promotion contains no named access, even though its
+            // address has two lifetime positions.
+            let value = |t: Ty<'tcx>| {
+                if operator == Op::Literal
+                    && !matches!(origin, Address::Written)
+                    && matches!(*t.kind(),ty::Ref(_,v,mir::Mutability::Not) if v.is_str())
+                {
+                    Some(Kind::STR)
+                } else {
+                    scalar(tcx, t)
+                }
+            };
             steps.push(Calculation {
                 site,
                 operator,
                 args,
-                kind: scalar(tcx, kind)?,
-                result: scalar(tcx, result)?,
+                kind: value(kind)?,
+                result: value(result)?,
             });
         }
         if unused.len() != 1
             || unused.remove(&root)? + 1 != steps.len()
-            || !source_of(file, token, steps.last()?.site, explicit)
+            || !source_of(
+                file,
+                token,
+                steps.last()?.site,
+                matches!(origin, Address::Written),
+            )
         {
             return None;
         }
         Some(Self {
+            source,
             load,
             address,
             token,

@@ -36,9 +36,11 @@ fn written(tcx: TyCtxt<'_>, mut parent: ExpnId) -> bool {
             continue;
         }
         if !data.call_site.ctxt().is_root()
-            || !data
-                .macro_def_id
-                .is_some_and(|d| standard(tcx, d, "alloc", "vec_macro"))
+            || !data.macro_def_id.is_some_and(|d| {
+                standard(tcx, d, "alloc", "vec_macro")
+                    || standard(tcx, d, "core", "assert_eq_macro")
+                    || standard(tcx, d, "core", "assert_ne_macro")
+            })
         {
             return false;
         }
@@ -276,6 +278,35 @@ impl Tokens {
             template: None,
             operands: body.to_vec(),
         })
+    }
+
+    // assert_eq! and assert_ne! give their address operations the span
+    // of &$left or &$right in core. Keep the actual argument extents.
+    pub fn pair(&self, file: &File, span: Span) -> Option<[Span; 2]> {
+        let start = file.original_site(span)?.start;
+        let body = match self.operands.as_slice() {
+            [args @ .., (K::Comma, _)] => args,
+            args => args,
+        };
+        let mut level = 0usize;
+        let mut split = None;
+        for (i, &(kind, _)) in body.iter().enumerate() {
+            match kind {
+                K::OpenParen | K::OpenBrace | K::OpenBracket => level += 1,
+                K::CloseParen | K::CloseBrace | K::CloseBracket => level = level.checked_sub(1)?,
+                K::Comma if level == 0 && split.replace(i).is_some() => return None,
+                _ => {}
+            }
+        }
+        if level != 0 {
+            return None;
+        }
+        let range = |arg: &[(K, Site)]| {
+            let lo = span.lo() + BytePos((arg.first()?.1.start - start) as u32);
+            let hi = span.lo() + BytePos((arg.last()?.1.end - start) as u32);
+            Some(span.with_lo(lo).with_hi(hi))
+        };
+        Some([range(&body[..split?])?, range(&body[split? + 1..])?])
     }
 
     pub fn empty(&self) -> bool {

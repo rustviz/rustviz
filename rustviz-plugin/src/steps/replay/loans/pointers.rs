@@ -179,7 +179,9 @@ impl Walk<'_, '_> {
                     }
                 };
                 keep(a.0.local, i + 1, from);
-            } else if matches!(block.terminator().kind, T::SwitchInt { .. }) {
+            } else if matches!(block.terminator().kind, T::SwitchInt { .. })
+                && !self.formats.steps.contains_key(&loc)
+            {
                 let next = self.path.get(i + 1).ok_or(bad(i, "missing arm"))?;
                 let candidate = b[next.block].statements.is_empty()
                     && matches!(b[next.block].terminator().kind, T::FalseEdge { .. });
