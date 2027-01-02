@@ -1035,11 +1035,20 @@ fn qualifier(here: Option<Alternative>) -> &'static str {
     }
 }
 
+/// The role of an input in the call as written. Argument numbers
+/// start at one and count everything inside the parentheses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum CallInput {
+    Receiver,
+    OnlyArgument,
+    Number(usize),
+}
+
 /// A format string can refer to the same input repeatedly
 /// and can interleave captures with explicit arguments.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum CallInputs {
-    Positions(Vec<usize>),
+    Positions(Vec<CallInput>),
     Formatted(Vec<String>),
 }
 
@@ -1187,7 +1196,7 @@ pub enum Claim {
         /// The caller passes a string slice of the borrowed owner.
         as_slice: bool,
         result: Option<Continuation>,
-        argument: Option<usize>,
+        argument: Option<CallInput>,
         access: Borrowing,
         readers: Option<Readers>,
         /// The base of this loan closes before the call.
@@ -1471,15 +1480,33 @@ fn borrow_end(
     }
     match arguments {
         None => {}
-        Some(CallInputs::Positions(numbers)) => {
-            end.push_str(if numbers.len() == 1 {
-                " used for argument "
-            } else {
-                " used for arguments "
-            });
-            end.push_str(&conjunction(
-                &numbers.iter().map(usize::to_string).collect::<Vec<_>>(),
-            ));
+        Some(CallInputs::Positions(positions)) => {
+            end.push_str(" used for ");
+            let mut rest = positions.as_slice();
+            if let [CallInput::Receiver, after @ ..] = rest {
+                end.push_str("the receiver");
+                rest = after;
+                if !rest.is_empty() {
+                    end.push_str(" and ");
+                }
+            }
+            if rest == [CallInput::OnlyArgument] {
+                end.push_str("the argument");
+            } else if !rest.is_empty() {
+                end.push_str(if rest.len() == 1 {
+                    "argument "
+                } else {
+                    "arguments "
+                });
+                let numbers = rest
+                    .iter()
+                    .map(|p| match p {
+                        CallInput::Number(n) => n.to_string(),
+                        _ => unreachable!("non-numbered argument in list"),
+                    })
+                    .collect::<Vec<_>>();
+                end.push_str(&conjunction(&numbers));
+            }
         }
         Some(CallInputs::Formatted(names)) => {
             end.push_str(" used to format ");
@@ -2056,7 +2083,12 @@ impl Claim {
                 still,
             } => {
                 let how = if *as_slice { " as a string slice" } else { "" };
-                let position = argument.map(|n| format!(" for argument {n}")).unwrap_or_default();
+                let position = match argument {
+                    None => String::new(),
+                    Some(CallInput::Receiver) => " as its receiver".into(),
+                    Some(CallInput::OnlyArgument) => " for its argument".into(),
+                    Some(CallInput::Number(n)) => format!(" for argument {n}"),
+                };
                 if let Some(Continuation {
                     to,
                     until,

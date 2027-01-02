@@ -34,7 +34,9 @@ The dashes concern reference adjustments only. For an operand
 inside a calculation, a field, an element of a product, a key or
 a range bound the [position check](../src/steps/written/branches.rs)
 still excludes a choice where a partially evaluated value would
-have to cross the test. The receiver counts as argument zero.
+have to cross the test. The receiver is operand zero in the
+compiler. The [numbers on the page](69-witnesses.md#the-receiver-and-the-written-list)
+start at one inside the parentheses.
 The [limits on receiver and nested argument positions](83-arguments.md)
 still apply. This table does not make all source forms legal.
 

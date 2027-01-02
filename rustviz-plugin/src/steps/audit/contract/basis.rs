@@ -38,6 +38,8 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // Only operations themselves are borrowed. The view has no way to
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
+    /// Number of operands written after the method name at a dot call.
+    pub method_arity: BTreeMap<Id, usize>,
     pub events: &'a [Event],
     pub positions: &'a [usize],
     pub literal: Option<Site>,
@@ -328,6 +330,7 @@ impl<'a> Basis<'a> {
         program: &declarations::Program,
     ) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
+            method_arity,
             turns,
             closes,
             breaks,
@@ -383,6 +386,7 @@ impl<'a> Basis<'a> {
         } = sources;
         Ok((
             Facts {
+                method_arity,
                 events: self.events,
                 positions: self.positions,
                 turns,

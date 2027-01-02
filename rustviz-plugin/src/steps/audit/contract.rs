@@ -786,7 +786,7 @@ impl Contract {
                                 bail!("missing loan")
                             };
                             Claim::CallBorrow {
-                                argument: Self::argument_number(h, i, id)?,
+                                argument: Self::borrow_input(h, i, id)?,
                                 as_slice: h.shared.slices.contains(&id),
                                 result: None,
                                 readers: None,

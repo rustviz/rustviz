@@ -215,6 +215,19 @@ impl Scan<'_> {
             self.need(At::Complete)?;
         }
         let k = self.need(At::Call(*path))?;
+        // The occurrence and operands are from the compiler. Only a
+        // dot call has a prefix operand before the name. Brackets
+        // have no written argument list. An associated function
+        // named by a path puts even self inside its parentheses.
+        if !matches!(site.target, Callee::Index(_))
+            && site.operands.first().is_some_and(|a| a.end <= path.start)
+        {
+            ensure!(
+                site.operands[1..].iter().all(|a| path.end <= a.start),
+                "argument before method"
+            );
+            self.result.method_arity.insert(k, site.operands.len() - 1);
+        }
         for input in &inputs {
             if let Input::From(i) = *input.address(self.basis.events) {
                 self.recipient(Some(i), Some(k))?;

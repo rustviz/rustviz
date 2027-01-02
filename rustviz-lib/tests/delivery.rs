@@ -4400,6 +4400,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "other_arm",
+            include_str!("../../rustviz-plugin/steps/104/other_arm.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "inner_name",
+            include_str!("../../rustviz-plugin/steps/104/inner_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "at_entry",
+            include_str!("../../rustviz-plugin/steps/105/at_entry.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "method_inputs",
+            include_str!("../../rustviz-plugin/steps/106/method_inputs.rs"),
+            (7, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),
@@ -4725,6 +4745,28 @@ fn an_argument_number_is_a_source_coordinate() {
         ("arguments 1 and 4", "arguments 1 and 3"),
         ("used for argument 2", "used for argument 1"),
         ("argument 2 until", "argument 1 until"),
+    ] {
+        let changed = timeline.replace(from, to);
+        assert_ne!(changed, timeline);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn the_receiver_is_outside_the_parentheses() {
+    let source = include_str!("../../rustviz-plugin/steps/106/method_inputs.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 7);
+    let timeline = page.timeline_panel_string();
+    for (from, to) in [
+        ("as its receiver", "for argument 1"),
+        ("for its argument", "as its receiver"),
+        ("used for the argument", "used for argument 2"),
+        ("used for argument 2", "used for argument 3"),
+        ("for argument 3 until", "for argument 2 until"),
     ] {
         let changed = timeline.replace(from, to);
         assert_ne!(changed, timeline);

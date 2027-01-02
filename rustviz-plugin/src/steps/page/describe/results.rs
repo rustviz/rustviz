@@ -146,7 +146,7 @@ impl Book<'_> {
             unreachable!()
         };
         let claim = Claim::CallBorrow {
-            argument: self.view.number(issue),
+            argument: self.view.borrow_input(issue),
             access,
             joined: false,
             as_slice: self.h.shared.slices.contains(&issue),

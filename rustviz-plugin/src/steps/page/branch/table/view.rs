@@ -85,8 +85,8 @@ impl<'a> View<'a> {
         matches!(self.expiry(id).reason, payments::Reason::Unused)
     }
 
-    pub fn number(self, issue: Id) -> Option<usize> {
-        self.table.packing.numbers.get(&self.date(issue)).copied()
+    pub fn borrow_input(self, issue: Id) -> Option<crate::steps::words::CallInput> {
+        self.table.packing.inputs.get(&self.date(issue)).copied()
     }
 
     pub fn arguments(self, id: Id) -> Option<crate::steps::words::CallInputs> {

@@ -39,6 +39,9 @@ pub(super) struct Function {
     #[serde(skip)]
     pub ways: usize,
     pub interfaces: Interfaces,
+    /// The receiver is an operand, outside the written argument list.
+    #[serde(skip)]
+    pub dot_calls: BTreeSet<usize>,
     #[serde(flatten)]
     pub body: Scope,
     /// All tracked statement results, in order of their semicolons.
@@ -717,6 +720,7 @@ struct Reader<'a, 'tcx> {
     parameters: usize,
     suppliers: Vec<Supplier>,
     interfaces: Interfaces,
+    dot_calls: BTreeSet<usize>,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -1616,7 +1620,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Some(Application::Function(f, args)) => {
                     self.call(e, f, args, ty.clone(), ungrouped)?
                 }
-                Some(Application::Method(..)) => self.method(e, ty.clone(), usage)?,
+                Some(Application::Method(..)) => {
+                    let call = self.method(e, ty.clone(), usage)?;
+                    if let Form::Call { path, .. } = &call {
+                        self.dot_calls.insert(path.start);
+                    }
+                    call
+                }
                 Some(Application::Index { .. }) | None => return Err((Expression, e.span)),
             },
             E::ConstBlock(_)
@@ -1750,6 +1760,7 @@ pub(super) fn at_positions(
         positions,
         parameters: body.params.len(),
         interfaces: Interfaces::from([(def.local_def_index.as_u32(), interface)]),
+        dot_calls: BTreeSet::new(),
         bangs,
         branching: false,
         cx: tcx,
@@ -1873,6 +1884,7 @@ pub(super) fn at_positions(
     Ok(Function {
         ways,
         interfaces: r.interfaces,
+        dot_calls: r.dot_calls,
         body: scope,
         discards: r.discards,
         in_comment,

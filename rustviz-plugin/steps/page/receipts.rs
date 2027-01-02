@@ -39,6 +39,54 @@ fn a_change_to_best_is_neither_a_last_use_of_the_name_nor_a_determinate_new_addr
 }
 
 #[test]
+fn the_same_method_can_have_two_or_three_written_inputs() {
+    let page = draw("106/method_inputs");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, owner, columns) in [
+        ("11", "a", [(11, "for argument 1"), (15, "for argument 2")]),
+        ("12", "a", [(16, "for argument 2"), (20, "for argument 3")]),
+        (
+            "13",
+            "g",
+            [(4, "as its receiver"), (11, "for its argument")],
+        ),
+        ("14", "g", [(12, "for argument 1"), (16, "for argument 2")]),
+    ] {
+        let mut seen = BTreeSet::new();
+        for n in marks(&d, "arrow").filter(|&n| at(n, row, owner)) {
+            let start = details(n)["pieces"][0][0][1].as_u64().unwrap();
+            let (_, phrase) = columns.iter().find(|p| p.0 == start).unwrap();
+            let text = n.attribute("data-tooltip-text").unwrap();
+            assert!(
+                text.ends_with(&format!(" {phrase} until it returns.")),
+                "{text}"
+            );
+            assert!(seen.insert(start));
+        }
+        assert_eq!(seen.len(), 2);
+    }
+    for (row, positions) in [
+        ("20", [(10, "argument 1"), (13, "argument 2")]),
+        ("27", [(15, "the argument"), (15, "the argument")]),
+    ] {
+        let mut ends = vec![];
+        for dot in marks(&d, "dot").filter(|&n| at(n, row, "a")) {
+            let d = details(dot);
+            let text = dot.attribute("data-tooltip-text").unwrap();
+            let phrase = text
+                .split_once(" used for ")
+                .unwrap()
+                .1
+                .strip_suffix(" ends here.")
+                .unwrap();
+            ends.push((d["pieces"][2][0][1].as_u64().unwrap(), phrase));
+        }
+        ends.sort_unstable();
+        assert_eq!(ends, positions);
+    }
+}
+
+#[test]
 fn two_borrows_on_one_line_can_supply_different_arguments() {
     let page = draw("69/two_inputs");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

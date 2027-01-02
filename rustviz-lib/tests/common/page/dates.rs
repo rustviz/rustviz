@@ -15,6 +15,7 @@ pub(super) struct Ends {
     dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
+    receivers: BTreeMap<usize, Bytes>,
     calculations: BTreeMap<(usize, usize), usize>,
     tails: BTreeMap<usize, Tail>,
 }
@@ -262,7 +263,13 @@ impl<'a> Visit<'a> for Ends {
                     );
                 }
             }
-            Expr::MethodCall(m) => self.add(&m.method, e),
+            Expr::MethodCall(m) => {
+                self.inputs(&m.method, e, m.args.iter());
+                self.receivers.insert(
+                    m.method.span().byte_range().start,
+                    m.receiver.span().byte_range(),
+                );
+            }
             Expr::Index(i) => {
                 let delimiters = i.bracket_token.span;
                 self.add(delimiters.open(), e);
@@ -685,30 +692,93 @@ fn formatted(source: &Source<'_>, d: &Details, item: &Item) {
 // On each visit read every saved operand, in order. A direct
 // loan needs only one token for both the issue and the input.
 fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
-    let Some((_, rest)) = item.text.split_once(" for argument") else {
-        return;
-    };
+    #[derive(Debug, PartialEq)]
+    enum Input {
+        Receiver,
+        Only,
+        Number(usize),
+    }
+    let fact = &item.fact;
+    let release =
+        fact["Release"].is_number() || fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array();
+    let mut printed = vec![];
+    if release {
+        let Some((_, rest)) = item.text.split_once(" used for ") else {
+            return;
+        };
+        let mut text = rest.split_once(" ends here").unwrap().0;
+        if let Some(args) = text.strip_prefix("the receiver") {
+            printed.push(Input::Receiver);
+            text = if args.is_empty() {
+                ""
+            } else {
+                args.strip_prefix(" and ").unwrap()
+            };
+        }
+        if text == "the argument" {
+            printed.push(Input::Only);
+        } else if !text.is_empty() {
+            let rest = text.strip_prefix("argument").unwrap();
+            let plural = rest.starts_with("s ");
+            let numbers = rest
+                .trim_start_matches('s')
+                .split_whitespace()
+                .filter(|&s| s != "and")
+                .map(|s| Input::Number(s.trim_end_matches(',').parse().unwrap()))
+                .collect::<Vec<_>>();
+            assert_eq!(plural, numbers.len() > 1);
+            printed.extend(numbers);
+        }
+    } else {
+        let next = if let Some((_, rest)) = item.text.split_once(" for argument ") {
+            let (n, next) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap());
+            printed.push(Input::Number(n.parse().unwrap()));
+            next
+        } else if let Some((_, next)) = item.text.split_once(" as its receiver") {
+            printed.push(Input::Receiver);
+            next
+        } else if let Some((_, next)) = item.text.split_once(" for its argument") {
+            printed.push(Input::Only);
+            next
+        } else {
+            return;
+        };
+        assert!(
+            fact["Direct"].is_array()
+                || fact["DirectAt"].is_number()
+                || fact["At"].is_number()
+                || fact["Event"].is_number()
+        );
+        assert!(
+            next.starts_with(" until it returns.")
+                || next.starts_with(". Its result ")
+                || next.starts_with(". Rust takes a slice through the returned reference.")
+                || next == ". This borrow stays active through the return.",
+            "missing result or return in {}",
+            item.text
+        );
+    }
+    // syn separates the receiver from the parenthesized arguments
+    // even if the same place supplies both of them.
     let (prefix, ends) = index(source);
     let parts = item.pieces.as_slice();
     let byte = |i: usize| source.bytes(d.pieces[i - 1][0]).start - prefix;
     let position = |call, operand| {
-        ends.fields[&byte(call)]
-            .iter()
-            .position(|(s, _)| s.contains(&byte(operand)))
-            .unwrap()
-            + 1
+        let head = byte(call);
+        let at = byte(operand);
+        if ends.receivers.get(&head).is_some_and(|r| r.contains(&at)) {
+            return Input::Receiver;
+        }
+        let args = &ends.fields[&head];
+        let i = args.iter().position(|(s, _)| s.contains(&at)).unwrap();
+        if args.len() == 1 {
+            Input::Only
+        } else {
+            Input::Number(i + 1)
+        }
     };
-    let fact = &item.fact;
-    if fact["Release"].is_number() || fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array() {
-        let numbers = rest.split_once(" ends here").unwrap().0;
-        let plural = numbers.starts_with("s ");
-        let printed = numbers
-            .trim_start_matches('s')
-            .split_whitespace()
-            .filter(|&s| s != "and")
-            .map(|n| n.trim_end_matches(',').parse::<usize>().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(plural, printed.len() > 1);
+    assert!(!printed.is_empty());
+    if release {
         for links in parts[1..].split(|p| *p == parts[0]) {
             let operands = if links.len() == 1 { links } else { &links[1..] };
             let actual = operands
@@ -718,25 +788,9 @@ fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
             assert_eq!(printed, actual, "wrong call argument in {}", item.text);
         }
     } else {
-        assert!(
-            fact["Direct"].is_array()
-                || fact["DirectAt"].is_number()
-                || fact["At"].is_number()
-                || fact["Event"].is_number()
-        );
-        let rest = rest.strip_prefix(' ').unwrap();
-        let (n, next) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap());
-        assert!(
-            next.starts_with(" until it returns.")
-                || next.starts_with(". Its result ")
-                || next.starts_with(". Rust takes a slice through the returned reference.")
-                || next == ". This borrow stays active through the return.",
-            "missing result or return in {}",
-            item.text
-        );
         assert_eq!(
-            n.parse::<usize>().unwrap(),
-            position(parts[1], parts[0]),
+            printed,
+            [position(parts[1], parts[0])],
             "wrong call argument in {}",
             item.text
         );

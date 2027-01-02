@@ -172,7 +172,7 @@ impl Application<'_> {
                 .get(source.slot)
                 .is_some_and(|b| *owner == b.label)
                 && *call == self.name(saved.call)?
-                && *argument == Contract::argument_number(h, saved.call, k)?
+                && *argument == Contract::borrow_input(h, saved.call, k)?
                 && *access == kind
                 && *as_slice == h.shared.slices.contains(&k)
                 && *weakened == h.shared.weakens(k)

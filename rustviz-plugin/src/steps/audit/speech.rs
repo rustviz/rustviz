@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, BranchName,
+    Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, BranchName, CallInput,
     CallInputs, Change, Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join,
     KeptBy, Line, Movement, Need, NextValue, Pointee, Product, ReadFor, Receipt, Referent,
     Remaining, Restriction, ResultForm, Supply, Survival, To, WriteFrom,
@@ -365,15 +365,36 @@ impl Reader<'_> {
         }
         match arguments {
             None => {}
-            Some(CallInputs::Positions(numbers)) => {
-                ensure!(
-                    numbers.first().is_some_and(|&n| n > 0)
-                        && numbers.windows(2).all(|a| a[0] < a[1]),
-                    "unknown position"
-                );
-                self.take(" used for argument")?;
-                self.take(if numbers.len() == 1 { " " } else { "s " })?;
-                self.list(&numbers.iter().map(usize::to_string).collect::<Vec<_>>())?;
+            Some(CallInputs::Positions(inputs)) => {
+                ensure!(!inputs.is_empty(), "no carrying input");
+                self.take(" used for ")?;
+                let receiver = inputs[0] == CallInput::Receiver;
+                if receiver {
+                    self.take("the receiver")?;
+                    if inputs.len() > 1 {
+                        self.take(" and ")?;
+                    }
+                }
+                let args = &inputs[usize::from(receiver)..];
+                match args {
+                    [] => {}
+                    [CallInput::OnlyArgument] => self.take("the argument")?,
+                    _ => {
+                        let mut last = 0;
+                        let mut numbers = vec![];
+                        for input in args {
+                            let CallInput::Number(n) = *input else {
+                                bail!("unexpected receiver or sole argument")
+                            };
+                            ensure!(n > last, "wrong argument order");
+                            numbers.push(n.to_string());
+                            last = n;
+                        }
+                        self.take("argument")?;
+                        self.take(if args.len() == 1 { " " } else { "s " })?;
+                        self.list(&numbers)?;
+                    }
+                }
             }
             Some(CallInputs::Formatted(names)) => {
                 self.take(" used to format ")?;
@@ -1272,11 +1293,13 @@ impl Reader<'_> {
         self.take(line.to_string())
     }
 
-    fn position(&mut self, argument: Option<usize>) -> Result<()> {
-        if let Some(n) = argument {
-            self.take(format!(" for argument {n}"))?;
+    fn position(&mut self, argument: Option<CallInput>) -> Result<()> {
+        match argument {
+            None => Ok(()),
+            Some(CallInput::Receiver) => self.take(" as its receiver"),
+            Some(CallInput::OnlyArgument) => self.take(" for its argument"),
+            Some(CallInput::Number(n)) => self.take(format!(" for argument {n}")),
         }
-        Ok(())
     }
 
     fn continuing(
@@ -1286,7 +1309,7 @@ impl Reader<'_> {
         access: Borrowing,
         call: &str,
         slice: bool,
-        argument: Option<usize>,
+        argument: Option<CallInput>,
         joined: bool,
         still: Option<Remaining>,
     ) -> Result<()> {
@@ -2109,7 +2132,10 @@ impl Reader<'_> {
                 ensure!(*joined || still.is_none(), "missing possible restriction");
                 if let Some(n) = argument {
                     ensure!(
-                        *n > 0 && !closes && !weakened && access.kind == BorrowKind::Shared,
+                        !matches!(n, CallInput::Number(0))
+                            && !closes
+                            && !weakened
+                            && access.kind == BorrowKind::Shared,
                         "not a direct shared argument"
                     );
                 }

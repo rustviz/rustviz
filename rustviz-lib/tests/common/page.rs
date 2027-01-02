@@ -1394,8 +1394,27 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .any(|c| c == "tooltip-trigger"));
         assert!(ids.insert(mark.attribute("data-rv-id").unwrap()));
         r.marks += 1;
-        let details = caption(mark, source);
+        let mut details = caption(mark, source);
         let transfer = dates::inspect(mark, source, &details);
+        if matches!(kind, "connector" | "rail")
+            && mark
+                .children()
+                .any(|p| p.attribute("stroke-dasharray") == Some("0 7"))
+        {
+            // The spelling belongs to the whole piece. Check it
+            // separately from the alternatives for its occupant.
+            let note = details.items.pop().unwrap();
+            let id = note.fact["Spelling"].as_u64().unwrap();
+            assert_eq!(slot, format!("v{}-{id}", f.owner));
+            let &[p] = note.pieces.as_slice() else {
+                panic!("missing name")
+            };
+            let &(_, label, token, _, _, _) = headers.get(slot).expect("no header for dotted line");
+            assert_eq!(details.pieces[p - 1], [token]);
+            assert_eq!(label, name);
+            let base = name.trim_end_matches(|c| ('₀'..='₉').contains(&c));
+            assert_eq!(note.text, format!("Here {base} means another variable."));
+        }
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
         assert!(a <= b && source.tracks.contains_key(&a) && source.tracks.contains_key(&b));

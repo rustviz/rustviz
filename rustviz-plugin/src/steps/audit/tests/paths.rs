@@ -1504,6 +1504,24 @@ fn the_key_is_evaluated_while_the_original_receiver_is_pending() {
 }
 
 #[test]
+fn numbering_cannot_trust_the_proposed_method_set() {
+    with_compiler("106/method_inputs", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for name in ["methods", "at_return", "one_argument", "choose"] {
+            let i = records.iter().position(|r| r.name == name).unwrap();
+            let dots = std::mem::take(&mut records[i].written.as_mut().ok().unwrap().dot_calls);
+            assert!(!dots.is_empty());
+            let altered = page::render(&file, &records);
+            let error = publish(tcx, &file, &records, altered).unwrap_err();
+            assert_eq!(error.to_string(), "timeline panel", "{name}: {error:#}");
+            records[i].written.as_mut().ok().unwrap().dot_calls = dots;
+        }
+    });
+}
+
+#[test]
 fn a_direct_end_follows_its_argument_even_when_the_other_owner_varies() {
     for (file, name) in [("97/choice_first", "first"), ("97/choice_last", "last")] {
         refused(

@@ -2,7 +2,7 @@
 //! separately, by the operand at each selected position in replay.
 use super::*;
 mod claims;
-use crate::steps::words::{BorrowDate, Continuation, Ground, Receipt, ResultForm};
+use crate::steps::words::{BorrowDate, CallInput, Continuation, Ground, Receipt, ResultForm};
 
 impl Contract {
     // Recover the disposition by looking for the consumer. The calls
@@ -200,7 +200,7 @@ impl Contract {
                             until,
                         };
                         let claim = Claim::CallBorrow {
-                            argument: Self::argument_number(h, i, k)?,
+                            argument: Self::borrow_input(h, i, k)?,
                             joined: false,
                             access,
                             as_slice: shared.slices.contains(&k),
@@ -501,9 +501,20 @@ impl Contract {
         })
     }
 
+    // Positions here start at one in the full operand list. Keep
+    // those positions intact when ordering the returns.
+    pub(super) fn written_input(h: &Facts<'_>, call: Id, position: usize) -> CallInput {
+        match h.method_arity.get(&call) {
+            None => CallInput::Number(position),
+            Some(_) if position == 1 => CallInput::Receiver,
+            Some(1) => CallInput::OnlyArgument,
+            Some(_) => CallInput::Number(position - 1),
+        }
+    }
+
     // Opposite direction from the renderer. Start at the saved
     // direct issues for this call, then locate the written input.
-    pub(super) fn argument_number(h: &Facts<'_>, call: Id, id: Id) -> Result<Option<usize>> {
+    pub(super) fn borrow_input(h: &Facts<'_>, call: Id, id: Id) -> Result<Option<CallInput>> {
         let Action::Borrow { source, access, .. } = h.events[id].action else {
             bail!("missing borrowed argument")
         };
@@ -523,7 +534,11 @@ impl Contract {
         if !another {
             return Ok(None);
         }
-        Ok(Some(Self::input_number(h, call, id)?))
+        Ok(Some(Self::written_input(
+            h,
+            call,
+            Self::input_number(h, call, id)?,
+        )))
     }
 
     pub(super) fn input_number(h: &Facts<'_>, call: Id, id: Id) -> Result<usize> {

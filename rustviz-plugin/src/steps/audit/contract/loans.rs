@@ -79,10 +79,12 @@ impl Contract {
                 saved
                     .iter()
                     .map(|(id, _)| {
-                        args.iter()
+                        let position = args
+                            .iter()
                             .position(|a| *a.address(h.events) == Input::From(*id))
                             .unwrap()
-                            + 1
+                            + 1;
+                        Self::written_input(h, call, position)
                     })
                     .collect(),
             ))
