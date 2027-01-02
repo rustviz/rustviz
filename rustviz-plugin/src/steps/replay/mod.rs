@@ -1268,7 +1268,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let k = match value.input {
                         Input::Computed(k) if matches!(self.events[k].action, Compute { .. }) => k,
                         Input::From(k)
-                            if matches!(self.events[k].action, Call { .. } | Build { .. }) =>
+                            if matches!(
+                                self.events[k].action,
+                                Call { .. } | Build { .. } | Borrow { .. }
+                            ) =>
                         {
                             k
                         }
@@ -1280,7 +1283,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         .get(&k)
                         .copied()
                         .unwrap_or(self.points[k]);
-                    if !temp.producers.contains(&self.path[step - 1])
+                    if !temp.receives(self.body, self.path[step - 1])
                         || self.parts[k] != input.token.end
                     {
                         return Err(Error::Operand);

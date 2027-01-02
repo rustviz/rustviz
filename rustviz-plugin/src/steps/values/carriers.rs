@@ -135,7 +135,7 @@ pub(super) fn predict(
                 continue;
             }
             Complete { call } => {
-                let Call { args, format, .. } = &events[*call].action else {
+                let Call { args, .. } = &events[*call].action else {
                     return Err(Error::Carrier);
                 };
                 for input in args {
@@ -167,8 +167,6 @@ pub(super) fn predict(
                             let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
                             issues.extend(r.origin.issues(&shared.results));
                         }
-                    } else if format.is_some() {
-                        return Err(Error::Carrier);
                     }
                     if issues.is_empty() {
                         continue;

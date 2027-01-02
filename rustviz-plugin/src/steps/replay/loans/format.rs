@@ -412,6 +412,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         by,
                     });
                     let events = self.events(start);
+                    let mut needed = Vec::new();
                     let mut from = vec![outer];
                     let mut regions = vec![];
                     tcx.for_each_free_region(&b.local_decls[input.source].ty, |r| {
@@ -449,20 +450,27 @@ impl<'tcx> Walk<'_, 'tcx> {
                         {
                             return Err(bad(start, "format temporary issue"));
                         }
-                        slots.copy(&mut proof, input.local, &from)?;
-                        continue;
+                    } else {
+                        if event != Some(k) || !events.contains(&k) {
+                            return Err(bad(start, "format issue"));
+                        }
+                        self.last_operand.record(call, k, &[index]);
+                        needed.push(k);
                     }
-                    if event != Some(k) || !events.contains(&k) {
-                        return Err(bad(start, "format issue"));
-                    }
-                    self.last_operand.record(call, k, &[index]);
-                    let mut needed = vec![k];
                     if b.local_decls[input.source].ty.is_ref() {
                         let c = self
                             .carriers
                             .at(input.source, start)
                             .ok_or(bad(start, "format source"))?;
-                        if c.receipt != Some(h.shared.loans[&k].receipt) || c.first > start {
+                        // A named pointer lends its slot as well as its contents.
+                        // A returned pointer lends a private slot. Its contents
+                        // come from the same call as on an ordinary delivery.
+                        let received = if event.is_some() {
+                            c.receipt == Some(h.shared.loans[&k].receipt)
+                        } else {
+                            c.receipt.is_none() && c.operand == Some(k)
+                        };
+                        if !received {
                             return Err(bad(start, "format receipt"));
                         }
                         if from.get(1) != Some(&c.region) {
@@ -470,6 +478,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         }
                         needed.extend(c.issues(&h.shared.results));
                         if let Some(all) = self.origins.get(&input.source) {
+                            let by = Some(Holder::Argument { operand: k, call });
                             self.packed.extend(all.iter().map(|&index| Held {
                                 start,
                                 until,
@@ -480,6 +489,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                         }
                     }
                     slots.copy(&mut proof, input.local, &from)?;
+                    if needed.is_empty() {
+                        continue;
+                    }
                     if h.shared
                         .arguments
                         .insert(

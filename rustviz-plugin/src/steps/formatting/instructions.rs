@@ -381,7 +381,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 },
             ));
             if source == mir::RETURN_PLACE
-                || kind.is_reference()
+                || kind.is_mutable_reference()
                 || self
                     .temporaries
                     .insert(

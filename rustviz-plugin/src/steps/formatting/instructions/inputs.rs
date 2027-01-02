@@ -15,7 +15,11 @@ impl Definitions {
                 Some(S::Assign(a))
                     if matches!(
                         a.1,
-                        R::UnaryOp(..) | R::BinaryOp(..) | R::Use(..) | R::Aggregate(..)
+                        R::Ref(..)
+                            | R::UnaryOp(..)
+                            | R::BinaryOp(..)
+                            | R::Use(..)
+                            | R::Aggregate(..)
                     ) =>
                 {
                     a.0.as_local()
@@ -62,6 +66,28 @@ impl Reader<'_, '_> {
             return None;
         }
         Some((self.file.original_site(address)?, writes.clone()))
+    }
+}
+
+impl Temporary {
+    /// An explicit address of an indexed place forwards the address
+    /// returned by Index. Check the actual destination of the call,
+    /// even when two calls have the very same return type.
+    pub(in crate::steps) fn receives(&self, body: &Body<'_>, at: Location) -> bool {
+        if self.producers.contains(&at) {
+            return true;
+        }
+        let [loc] = self.producers[..] else {
+            return false;
+        };
+        let Some((_, R::Ref(_, mir::BorrowKind::Shared, p))) = assigned(body, loc) else {
+            return false;
+        };
+        matches!(p.projection.as_ref(), [P::Deref])
+            && body.terminator_loc(at.block) == at
+            && matches!(&body[at.block].terminator().kind,
+                T::Call { destination, target: Some(_), .. }
+                if destination.as_local() == Some(p.local))
     }
 }
 

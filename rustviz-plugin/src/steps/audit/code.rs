@@ -351,7 +351,11 @@ impl Links {
                                 format: None,
                                 result,
                                 ..
-                            } if path.start >= lit.end && scalar(result) => continue,
+                            } if path.start >= lit.end
+                                && (scalar(result) || matches!(result, Kind::Shared(_))) =>
+                            {
+                                continue
+                            }
                             _ => bail!("format operand"),
                         };
                         if source.token.start < lit.end {

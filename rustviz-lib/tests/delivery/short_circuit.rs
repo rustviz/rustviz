@@ -43,6 +43,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/printing_a_test", 14),
         lesson!("84/printing_calls", 18),
         lesson!("84/printing_sums", 13),
+        lesson!("84/printing_a_title", 19),
         lesson!("84/decisions_on_lists", 16),
         lesson!("84/choosing_a_title", 10),
         lesson!("84/labels_on_books", 8),
@@ -102,6 +103,11 @@ fn short_circuit_expressions_reach_the_library() {
             assert!(rv.notes().is_empty());
         }
         match path {
+            "84/printing_a_title" => {
+                let text = rv.timeline_panel_string();
+                assert!(text.contains("The immutable reference that first returns is passed to println!. Using it keeps red borrowed."));
+                assert!(text.contains("The immutable reference that either returns is passed to println!. Using it keeps red and blue borrowed."));
+            }
             "84/getting_ready" => {
                 // Rows 5, 15 and 25 are the same edit in the first
                 // arm. Only the first array is already being built.

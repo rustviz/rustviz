@@ -63,6 +63,7 @@ pub(super) fn visit_written_inputs<'tcx>(
                 E::Call(..)
                     | E::MethodCall(..)
                     | E::Binary(..)
+                    | E::AddrOf(..)
                     | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
                     | E::Tup(..)
                     | E::Struct(..)

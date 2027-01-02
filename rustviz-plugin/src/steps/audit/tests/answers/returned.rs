@@ -721,3 +721,31 @@ fn the_incoming_arrow_needs_the_last_use_through_the_result() {
         "wrong continuation of argument",
     );
 }
+
+#[test]
+fn printing_the_returned_title_keeps_the_right_book() {
+    reject(
+        "84/printing_a_title",
+        "first_only",
+        |h| {
+            let w = h.shared.arguments.get_mut(&5).unwrap();
+            assert_eq!(w.issues, [2]);
+            w.issues[0] = 3;
+        },
+        "wrong held operands",
+        None,
+    );
+    reject(
+        "84/printing_a_title",
+        "both_names",
+        |h| {
+            let Call { requires, .. } = &mut h.events[7].action else {
+                panic!()
+            };
+            assert_eq!(requires.len(), 2);
+            requires.pop();
+        },
+        "wrong required input",
+        None,
+    );
+}

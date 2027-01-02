@@ -190,12 +190,7 @@ impl Scan<'_> {
         if borrowed {
             self.need(At::Complete)?;
         }
-        let k = self.checked_call(e, *path, definition, borrowed)?;
-        for input in &inputs {
-            if let Input::From(i) = *input.address(self.basis.events) {
-                self.recipient(Some(i), Some(k))?;
-            }
-        }
+        let k = self.checked_call(e, *path, definition, borrowed, &inputs)?;
         let Action::Call {
             definition: callee,
             views: claimed,

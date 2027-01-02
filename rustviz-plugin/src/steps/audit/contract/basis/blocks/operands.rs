@@ -245,12 +245,13 @@ impl Scan<'_> {
                 }
                 FormatInput::Produced(x) => {
                     ensure!(
-                        (scalar(&x.ty) || whole(&x.ty))
+                        (scalar(&x.ty) || whole(&x.ty) || matches!(x.ty, Kind::Shared(_)))
                             && (matches!(&x.form,Form::Choose { arms, .. } if matches!(arms[0].label, history::Label::Right(_)))
                                 || matches!(
                                     x.form,
                                     Form::Call { .. }
                                         | Form::Calculate { .. }
+                                        | Form::Borrow { .. }
                                         | Form::Build { .. }
                                         | Form::Format { .. }
                                 )),
@@ -275,7 +276,7 @@ impl Scan<'_> {
         if !args.is_empty() {
             self.need(At::Complete)?;
         }
-        let id = self.checked_call(e, *path, definition, !args.is_empty())?;
+        let id = self.checked_call(e, *path, definition, !args.is_empty(), &fields)?;
         // All operands were taken from the producer queue
         // strictly in order, including the enclosing call.
         let Action::Call {
@@ -310,6 +311,7 @@ impl Scan<'_> {
         path: Site,
         definition: &str,
         complete: bool,
+        inputs: &[Input],
     ) -> Result<Id> {
         let index = self
             .program
@@ -325,6 +327,11 @@ impl Scan<'_> {
                 && self.basis.positions[id] == if index { path.end } else { e.site.end },
             "wrong call at written expression"
         );
+        for input in inputs {
+            if let Input::From(i) = *input.address(events) {
+                self.recipient(Some(i), Some(id))?;
+            }
+        }
         let boundary = self.basis.completion(id);
         ensure!(boundary.is_some() == complete, "wrong call completion");
         if let Some(end) = boundary {

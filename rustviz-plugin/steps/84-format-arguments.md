@@ -104,3 +104,25 @@ The place and reference cases above describe what a further
 extension must prove. An integer sum with two literal operands
 can also be promoted and needs independent evidence of its
 storage.
+
+## Returning an address
+
+In [printing_a_title](84/printing_a_title.rs) the arrows
+for `first_only` name red as the book kept until printing.
+Both books stay borrowed in `both_names`. Their signature
+positions supply the answer just as for a call in any other
+position. A written `&name` supplies its own borrow. For
+`&name[..]` the compiler reborrows the result of Index.
+Check the actual call destination through that reborrow.
+The printed address is a further borrow of the private slot.
+Deleting that issue loses part of the compiler evidence.
+
+The line `println!("{}", books[0])` lacks that last borrow.
+The format tuple itself contains the reborrow through the
+Index result. Require a one-to-one correspondence with the
+definition, the projected place and the field's lifetime
+positions. There must be no new loan on a private slot at that
+instruction. Each reborrow still has to connect all the input
+lifetimes to the field, through its actual constraints. This
+distinguishes the two cases even when the public arrow and
+its date agree.
