@@ -170,6 +170,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Forwarding { kind, storage })
     }
 
+    pub(super) fn adjusted_result(&self, e: &hir::Expr<'tcx>) -> Check<Forwarding> {
+        self.forward(e, self.autoref(e)?.1)
+    }
+
     pub(super) fn outgoing(&self, e: &hir::Expr<'tcx>, raw: &Kind) -> Check<Outgoing> {
         source(self.cx, e.hir_id, e.span)?;
         let kind = self.autoref(e)?.1;
@@ -385,7 +389,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if self_ty != base || mode == BorrowKind::Mutable {
             return Err((Adjustment, e.span));
         }
-        if self.produced(e) && self.types.expr_ty(e).is_ref() && mode == BorrowKind::Shared {
+        if self.produced(e) && self.types.expr_ty(e).is_ref() {
             return self.expr_in(e, Some(Use::Argument));
         }
         if self.produced(e) && !self.types.expr_ty(e).is_ref() {
@@ -482,6 +486,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
         Ok(Form::Call {
+            forward: None,
             path,
             definition: self.cx.def_path_str(local),
             views,

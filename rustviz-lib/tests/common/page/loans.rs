@@ -8,6 +8,7 @@ mod elements;
 mod extension;
 pub(super) use extension::Arms;
 pub(super) mod paired;
+mod returns;
 
 type Token = [usize; 3];
 type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
@@ -91,6 +92,7 @@ impl Argument {
 #[derive(Default)]
 pub(super) struct Results<'a> {
     pub mutable: BTreeMap<Token, BTreeMap<&'a str, Token>>,
+    pub(super) reborrowed: BTreeSet<Token>,
     pub slices: BTreeSet<&'a str>,
     pub via_string: BTreeSet<Token>,
     pub optional: BTreeSet<Token>,
@@ -206,7 +208,13 @@ impl<'a> Results<'a> {
                 let Some(arguments) = given.get(&(d.pieces[0][0], visit)) else {
                     continue;
                 };
-                for part in &d.pieces[2..] {
+                let target = usize::from(mark.attribute("data-rv-to") != Some("caller"));
+                let mut end = 0;
+                for part in &d.pieces[1 + target..] {
+                    if self.mutable.contains_key(&d.pieces[0][0]) {
+                        assert!(end <= source.bytes(part[0]).start, "out of order inputs");
+                        end = source.bytes(*part.last().unwrap()).end;
+                    }
                     let mut matches = arguments.iter().filter(|(_, [row, a, b], _)| {
                         part.iter()
                             .any(|[n, start, end]| row == n && start <= a && b <= end)
@@ -215,13 +223,6 @@ impl<'a> Results<'a> {
                     if let Some(&(from, site, input)) = matches.next() {
                         assert!(matches.next().is_none(), "two inputs at {site:?}");
                         self.required.insert((function, visit, from, input));
-                    }
-                }
-                if let Some(inputs) = self.mutable.get(&d.pieces[0][0]) {
-                    let actual = self.borrowed_inputs(d.pieces[0][0], visit);
-                    assert_eq!(actual.len(), inputs.len());
-                    for (base, site, _) in actual {
-                        assert_eq!(inputs[base], site);
                     }
                 }
             }
@@ -1331,7 +1332,11 @@ impl<'a> Loans<'a> {
                 let call = self.returns.calls[origin].0;
                 let expected = if reborrow {
                     let inputs = &self.returns.mutable[origin];
-                    assert!(path.len() > inputs.len());
+                    if self.returns.reborrowed.contains(origin) {
+                        assert!(!pointer && path.len() >= inputs.len());
+                    } else {
+                        assert!(path.len() > inputs.len());
+                    }
                     assert!(inputs
                         .values()
                         .all(|&site| path.contains(&source.bytes(site))));

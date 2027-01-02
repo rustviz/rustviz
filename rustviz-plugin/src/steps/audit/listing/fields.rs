@@ -321,7 +321,7 @@ fn returned(
     // reborrow of p inserted by rustc. Resolve p itself.
     let mutable = result.function.result.is_mutable_reference();
     let e = match e.kind {
-        E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, target) if mutable => {
+        E::AddrOf(hir::BorrowKind::Ref, mode, target) if mode.is_mut() == mutable => {
             let E::Unary(hir::UnOp::Deref, base) = target.kind else {
                 bail!("expected a dereference at return")
             };
@@ -363,11 +363,15 @@ fn returned(
             source,
             receipt,
             access,
-        } if mutable
-            && access.through
-            && access.kind == history::BorrowKind::Mutable
+        } if access.through
+            && access.kind
+                == (if mutable {
+                    history::BorrowKind::Mutable
+                } else {
+                    history::BorrowKind::Shared
+                })
             && slot < result.args.len()
-            && proof.observed.shared.returned == Some(*k) =>
+            && proof.observed.shared.returned.contains(k) =>
         {
             (source, receipt)
         }
@@ -392,7 +396,7 @@ fn returned(
             ),
         "wrong parameter at return"
     );
-    if mutable {
+    if proof.observed.shared.returned.contains(k) {
         ensure!(
             proof.loans.returned_parameter(slot, *k),
             "wrong reborrow chain at return"

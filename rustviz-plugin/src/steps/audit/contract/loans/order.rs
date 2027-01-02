@@ -336,7 +336,7 @@ impl Contract {
                     && h.shared
                         .loans
                         .keys()
-                        .all(|&k| due.contains_key(&k) == (Some(k) != h.shared.returned)),
+                        .all(|&k| due.contains_key(&k) == (!h.shared.returned.contains(&k))),
                 "incomplete repayment"
             );
             for (k, e) in ends.iter().enumerate() {

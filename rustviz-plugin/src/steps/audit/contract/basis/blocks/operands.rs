@@ -331,9 +331,13 @@ impl Scan<'_> {
         let events = self.basis.events;
         ensure!(
             matches!(&events[id].action,
-                Action::Call { path: p, definition: d, result, .. }
-                if *p == path && d == definition && *result == e.ty)
-                && self.basis.positions[id] == if index { path.end } else { e.site.end },
+            Action::Call { path: p, definition: d, result, .. }
+            if *p == path && d == definition && match &e.form {
+                Form::Call { forward:Some(step), ..} => matches!((result,&e.ty,step.kind),
+                    (Kind::Mutable(t),Kind::Shared(u),BorrowKind::Shared)
+                    | (Kind::Mutable(t),Kind::Mutable(u),BorrowKind::Mutable | BorrowKind::Reserved) if t==u),
+                _=> *result==e.ty,
+            }) && self.basis.positions[id] == if index { path.end } else { e.site.end },
             "wrong call at written expression"
         );
         for input in inputs {

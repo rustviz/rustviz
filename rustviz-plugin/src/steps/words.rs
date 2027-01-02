@@ -742,6 +742,7 @@ pub enum Receipt {
 pub enum ResultForm {
     Original,
     Mutable,
+    SharedReborrow,
     Into(String),
     Through(String),
     Converted,
@@ -764,10 +765,16 @@ pub enum BorrowDate {
     Return,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum ResultUse {
+    Direct,
+    Slice,
+    SharedReborrow,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Continuation {
-    /// The caller converts a returned &String before delivering it.
-    pub slice_result: bool,
+    pub delivery: ResultUse,
     pub to: Receipt,
     pub until: BorrowDate,
 }
@@ -1506,7 +1513,7 @@ pub enum Claim {
         end: bool,
     },
     SliceRead(String, To),
-    ReturnBorrow(String),
+    ReturnBorrow(String, Borrowing),
     FieldBorrow {
         place: String,
         as_slice: bool,
@@ -2422,7 +2429,7 @@ impl Claim {
                 if let Some(Continuation {
                     to,
                     until,
-                    slice_result,
+                    delivery,
                 }) = result
                 {
                 if let Receipt::Element(copy) = to {
@@ -2440,7 +2447,7 @@ impl Claim {
                             if call.ends_with(']') {
                         let target = access.target(owner);
                         let action = match to {
-                        Receipt::Binding(name) | Receipt::Argument(name) if *slice_result => {
+                        Receipt::Binding(name) | Receipt::Argument(name) if *delivery == ResultUse::Slice => {
                             format!("Rust borrows {target} immutably to take a slice of {call} for {name}")
                         }
                             Receipt::Binding(name) => format!("{name} borrows {target} immutably through {call}"),
@@ -2475,16 +2482,16 @@ impl Claim {
                         }
                     Receipt::Caller => return format!("{call} {}{how}{position}. This borrow stays active through the return.", access.action(owner)),
                     };
-                    let what = if *slice_result {
-                        "Rust takes a slice through the returned reference. That slice"
-                    } else {
-                        "Its result"
+                    let what = match delivery {
+                        ResultUse::Direct => "Its result",
+                        ResultUse::Slice => "Rust takes a slice through the returned reference. That slice",
+                        ResultUse::SharedReborrow => "An immutable reborrow of its result",
                     };
                     let date = match until {
                         BorrowDate::End(row) => format!(", so this borrow ends on L{row}"),
                         BorrowDate::Reassigned { assignment } => format!(". From the assignment on L{assignment}, this borrow no longer restricts {owner}"),
                     BorrowDate::AtChoice { line } => format!(". The borrow is still active at the test on L{line}"),
-                    BorrowDate::Return => unreachable!("returned result handled above"),
+                    BorrowDate::Return => ". This borrow stays active through the return".to_owned(),
                     };
                     if reserved {
                         return format!("{} The mutable borrow starts when {call} begins. {what} {sent}{date}.", reservation());
@@ -2552,10 +2559,20 @@ impl Claim {
                     Receipt::Unused | Receipt::Part | Receipt::Element(_) => unreachable!("unexpected conversion"),
                     };
                     format!("{call} returns an immutable reference to a String. {destination}")
+                } else if matches!(form, ResultForm::SharedReborrow) {
+                    let destination = match to {
+                        Receipt::Argument(outer) => format!("An immutable reborrow is passed to {outer}."),
+                        Receipt::Binding(name) => format!("{name} receives an immutable reborrow."),
+                        Receipt::Caller => "The caller receives an immutable reborrow.".to_owned(),
+                        _ => unreachable!("no recipient of reborrow"),
+                    };
+                    format!("{call} returns a mutable reference. {destination}")
                 } else if matches!(form, ResultForm::Mutable) {
                     match to {
                         Receipt::Binding(name) => format!("{name} is assigned the mutable reference that {call} returns."),
                         Receipt::Unused => format!("The mutable reference that {call} returns isn’t used."),
+                        Receipt::Argument(outer) => format!("The mutable reference that {call} returns is passed to {outer}."),
+                        Receipt::Caller => format!("The mutable reference that {call} returns goes to the caller."),
                         _ => unreachable!("mutable result position"),
                     }
                 } else {
@@ -2710,7 +2727,10 @@ impl Claim {
             }
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
-            ReturnBorrow(x) => format!("Rust reborrows what {x} points to and gives the caller this mutable reference."),
+            ReturnBorrow(x, access) => {
+                let kind = if access.kind == BorrowKind::Shared {"immutable"} else {"mutable"};
+                format!("Rust reborrows what {x} points to and gives the caller this {kind} reference.")
+            }
             FieldBorrow {
                 place,
                 as_slice: false,

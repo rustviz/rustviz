@@ -3740,7 +3740,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "separate",
             include_str!("../../rustviz-plugin/steps/36/separate.rs"),
-            (4, 0, 3),
+            (6, 0, 1),
         ),
         (
             "unused_copies",

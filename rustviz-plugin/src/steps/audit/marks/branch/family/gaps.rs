@@ -247,7 +247,9 @@ impl Arrivals<'_> {
                                 Kind::Value(_) => Referent::Local(owner.label.clone()),
                                 _ => {
                                     let (k, through) = match h.shared.references[&r].origin {
-                                        history::Origin::Result(call) => (call, false),
+                                        history::Origin::Result(call) => {
+                                            (call, h.shared.weakens(call))
+                                        }
                                         history::Origin::Issue(i) => (
                                             *h.returned_by
                                                 .get(&i)

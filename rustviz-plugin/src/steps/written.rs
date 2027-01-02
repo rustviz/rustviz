@@ -164,34 +164,22 @@ pub(super) struct Expr {
 }
 
 impl Expr {
-    // A pure test reads only Copy values. No test or intervening
-    // statement can change the receipt of a returned parameter.
-    fn test_only(&self) -> bool {
-        !self.ty.moves()
-            && !self.ty.is_reference()
-            && match &self.form {
-                Form::Literal(_) | Form::Read(_) | Form::Load(_, None) => true,
-                Form::Load(_, Some(index)) => index.key.test_only(),
-                Form::Calculate { args, .. } => args.iter().all(Self::test_only),
-                _ => false,
-            }
-    }
-
-    fn parameter_reborrow(&self, parameters: &[Binding]) -> bool {
-        let supplies = |e: &Expr| e.ty == self.ty && e.parameter_reborrow(parameters);
+    // Walk only the actual suppliers of the returned address.
+    // Prefix statements and unrelated operands have their own ends.
+    fn from_parameters(&self, parameters: &[Binding]) -> bool {
+        let supplies = |e: &Expr| e.from_parameters(parameters);
         match &self.form {
-            Form::Block(b) => {
-                b.statements.is_empty()
-                    && b.return_end().is_none()
-                    && b.tail.as_ref().is_some_and(supplies)
-            }
-            Form::Choose { test, arms, .. } => {
-                test.test_only() && arms.iter().all(|a| a.body.as_ref().is_some_and(supplies))
-            }
+            Form::Block(b) => b.tail.as_ref().is_some_and(supplies),
+            Form::Choose { arms, .. } => arms.iter().all(|a| a.body.as_ref().is_some_and(supplies)),
             Form::Borrow { source, access, .. } => {
                 access.through
-                    && access.kind == BorrowKind::Mutable
-                    && parameters.get(source.slot).is_some_and(|b| b.ty == self.ty)
+                    && parameters
+                        .get(source.slot)
+                        .is_some_and(|b| b.ty.is_mutable_reference())
+            }
+            Form::Slice(e) => supplies(e),
+            Form::Call { args, selected, .. } => {
+                !selected.is_empty() && selected.iter().all(|&i| supplies(&args[i]))
             }
             _ => false,
         }
@@ -391,6 +379,8 @@ pub(super) enum Form {
         range: Option<SliceRange>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         selected: Vec<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        forward: Option<Forwarding>,
         // A lone literal delivered directly by value.
         // Adjusted and named references are ordinary arguments.
         text: Option<Site>,
@@ -666,45 +656,6 @@ enum Use {
     // The receiver checker already consumed the autoref.
     Receiver,
     Arithmetic,
-}
-
-impl Reader<'_, '_> {
-    // Admit a shared result through &mut only for a direct standard
-    // operation. Its receiver has a fresh shared loan, and any bounds
-    // are ordinary scalar copies. Nothing else may borrow the input.
-    fn returned_view(&self, node: &hir::Expr<'_>, value: &Expr) -> bool {
-        let Form::Call { args, selected, .. } = &value.form else {
-            return false;
-        };
-        let operation = match node.kind {
-            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, p) => {
-                matches!(p.kind, E::Index(..))
-            }
-            E::MethodCall(..) => self
-                .types
-                .type_dependent_def_id(node.hir_id)
-                .is_some_and(|id| !id.is_local() && self.cx.associated_item(id).is_method()),
-            _ => false,
-        };
-        let Some((receiver, bounds)) = args.split_first() else {
-            return false;
-        };
-        let receiver = if let Form::Slice(base) = &receiver.form {
-            base.as_ref()
-        } else {
-            receiver
-        };
-        operation
-            && selected == &[0]
-            && matches!(receiver.form, Form::Borrow {access, ..} if access.through && access.kind==BorrowKind::Shared)
-            && self
-                .bindings
-                .iter()
-                .all(|b| b.ty.is_mutable_reference() || b.ty == Kind::Value(Ground::Usize))
-            && bounds
-                .iter()
-                .all(|e| matches!(e.form, Form::Read(_) | Form::Literal(_)))
-    }
 }
 
 struct Reader<'a, 'tcx> {
@@ -1138,7 +1089,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 && self.bindings[..self.parameters]
                     .iter()
                     .any(|b| b.ty.is_mutable_reference())
-                && (!statements.is_empty() || !self.returned_view(operand, &value))
+                && !value.from_parameters(&self.bindings[..self.parameters])
             {
                 return Err((Type, operand.span));
             }
@@ -1379,11 +1330,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         let field = usage == Use::Return
             && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place)
                        if matches!(place.kind, E::Field(..)));
-        // A direct call may supply a binding or end at a semicolon.
-        // In either case check the call itself without an adjustment.
+        // Evaluate a reference-producing call before any private
+        // reborrow required at its destination.
         let operation = Application::read(self.types, e);
-        let result_here =
-            usage == Use::Finish && matches!(operation, Some(Application::Function(..)));
+        let result_here = ty.is_mutable_reference()
+            && matches!(
+                operation,
+                Some(Application::Function(..) | Application::Method(..))
+            );
         if (ty.is_mutable_reference() && !result_here && !enclosing)
             || (!slice && !field && !index && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)))
         {
@@ -1393,6 +1347,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         // closing brace. Only its supplier moves to the tail.
         let outgoing = if enclosing && slice {
             Some(Outgoing::Shared)
+        } else if result_here && !self.types.expr_adjustments(e).is_empty() {
+            Some(Outgoing::Reborrow(self.adjusted_result(e)?))
         } else if enclosing && !self.types.expr_adjustments(e).is_empty() {
             Some(self.outgoing(e, &ty)?)
         } else {
@@ -1557,6 +1513,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             Form::Choose {
                 outgoing: finish, ..
             } => *finish = outgoing,
+            Form::Call { forward, .. } if result_here => {
+                if let Some(Outgoing::Reborrow(step)) = outgoing {
+                    *forward = Some(step);
+                }
+            }
             _ if outgoing.is_some() => return Err((Adjustment, e.span)),
             _ => {}
         }
@@ -1598,6 +1559,23 @@ impl<'tcx> Reader<'_, 'tcx> {
                 };
             }
         }
+        let ty = if matches!(
+            form,
+            Form::Call {
+                forward: Some(Forwarding {
+                    kind: BorrowKind::Shared,
+                    ..
+                }),
+                ..
+            }
+        ) {
+            let Kind::Mutable(target) = ty else {
+                return Err((Adjustment, e.span));
+            };
+            Kind::Shared(target)
+        } else {
+            ty
+        };
         let value = Expr {
             site,
             ungrouped,
@@ -1667,19 +1645,16 @@ pub(super) fn at_positions(
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
     }
-    // A visit carries one parameter's reborrow all the way out.
-    if result.is_mutable_reference() {
-        if !scope.statements.is_empty()
-            || scope.return_end().is_some()
-            || r.bindings[..body.params.len()]
-                .iter()
-                .any(|b| b.ty.needs_drop())
-            || !scope
-                .tail
-                .as_ref()
-                .is_some_and(|e| e.parameter_reborrow(&r.bindings[..body.params.len()]))
-            || r.autoref(e)?.1 != BorrowKind::Mutable
-        {
+    if result.is_mutable_reference()
+        && !scope
+            .tail
+            .as_ref()
+            .is_some_and(|x| x.from_parameters(&r.bindings[..body.params.len()]))
+    {
+        return Err((Type, block.span));
+    }
+    if result.is_mutable_reference() && scope.return_end().is_none() {
+        if r.autoref(e)?.1 != BorrowKind::Mutable {
             return Err((Adjustment, block.span));
         }
         scope.outgoing = Some(Outgoing::Reborrow(Forwarding {

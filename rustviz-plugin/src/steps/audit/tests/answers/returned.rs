@@ -63,7 +63,7 @@ fn a_returned_view_has_no_local_end() {
         CASE,
         "first",
         |h| {
-            assert_eq!(h.shared.returned.take(), Some(1));
+            assert!(h.shared.returned.remove(&1));
         },
         "wrong shared return",
         None,
@@ -656,7 +656,7 @@ fn a_static_result_does_not_extend_the_input_borrow() {
             assert!(result.is_none() && *joined);
             *joined = false;
             *result = Some(Continuation {
-                slice_result: false,
+                delivery: crate::steps::words::ResultUse::Direct,
                 to: Receipt::Binding("a".into()),
                 until: crate::steps::words::BorrowDate::End(10),
             });

@@ -42,7 +42,7 @@ impl<'a> Inside<'a> {
         for (i, event) in h.events.iter().enumerate() {
             let owner = match event.action {
                 Action::Enter { slot } | Action::Empty { slot } => slot,
-                Action::Borrow { source, .. } if h.shared.returned == Some(i) => source.slot,
+                Action::Borrow { source, .. } if h.shared.returned.contains(&i) => source.slot,
                 Action::Read {
                     source,
                     mode: Mode::Move,
@@ -298,18 +298,17 @@ impl<'a> Inside<'a> {
             }
             Action::Enter { .. } => word(id, full(), token),
             Action::Borrow { source, access, .. } => {
-                let mutable = f.result.is_mutable_reference();
+                let mutable = access.kind != BorrowKind::Shared;
                 ensure!(
-                    h.shared.returned == Some(id)
-                        && access.through
-                        && access.kind
-                            == if mutable {
-                                BorrowKind::Mutable
-                            } else {
-                                BorrowKind::Shared
-                            },
+                    h.shared.returned.contains(&id) && access.through,
                     "wrong reborrow for caller"
                 );
+                if let Some((at, w)) = self.reservations.get(&id) {
+                    if b <= *at {
+                        return Ok(w.clone());
+                    }
+                    ensure!(a >= *at, "activation during a returned borrow");
+                }
                 word(id, Stretch::ForCaller { mutable }, source.token)
             }
             Action::Empty { .. } => word(id, Stretch::Empty, token),

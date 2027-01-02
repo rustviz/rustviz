@@ -363,7 +363,7 @@ impl Basis<'_> {
             per_issue.keys().eq(s
                 .loans
                 .keys()
-                .filter(|&&k| Some(k) != s.returned || arguments.contains_key(&k))),
+                .filter(|&&k| !s.returned.contains(&k) || arguments.contains_key(&k))),
             "missing final demand"
         );
         let spans = edits::spans(&per_issue);
@@ -376,14 +376,16 @@ impl Basis<'_> {
         for (issue, needs) in per_issue {
             let slot = s.loans[&issue].owner;
             let (when, _, by) = checked.sweep(issue, needs)?;
-            if s.returned == Some(issue) {
+            if s.returned.contains(&issue) {
                 // The operand lasts through the operation. Its result
                 // then carries the loan out of this function.
                 let Holder::Argument { operand, call } = by else {
                     bail!("returned loan without an argument")
                 };
                 ensure!(
-                    operand == issue
+                    arguments
+                        .get(&operand)
+                        .is_some_and(|w| w.call == call && w.issues.contains(&issue))
                         && when == operation(call - 1)
                         && matches!(recipients.get(&call), Some(Some(id))
                             if matches!(self.events[*id].action,
@@ -518,7 +520,7 @@ impl Basis<'_> {
             .collect::<BTreeMap<_, _>>();
         // A result sent back to the caller has no local end.
         for n in &mut keepers {
-            if Some(n.demand.issue) != s.returned {
+            if !s.returned.contains(&n.demand.issue) {
                 n.until = n
                     .until
                     .min(*stops.get(&n.demand.issue).context("missing local end")?);

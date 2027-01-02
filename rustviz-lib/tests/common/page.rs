@@ -1138,75 +1138,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         } else {
             assert!(!text.ends_with(suffix));
         }
-        if mark.attribute("data-rv-event") == Some("move") {
-            let prefix = format!(
-                "{to} is assigned the mutable reference that {call} returns. By {call}’s signature, using {to} keeps "
-            );
-            if let Some(rest) = text.strip_prefix(&prefix) {
-                let owner = rest
-                    .strip_suffix(" borrowed.")
-                    .expect("owner of mutable loan");
-                assert!(pointers.contains(slot));
-                let [origin, _, operands @ ..] = d.pieces.as_slice() else {
-                    panic!("missing mutable result")
-                };
-                assert!(!operands.is_empty(), "missing mutable argument");
-                // A later use can require every loan passed to the
-                // call. Pair the input arrows with the argument links
-                // by position, even when they share a line or track.
-                let function = mark.attribute("data-rv-var").unwrap();
-                let mut inputs = group
-                    .children()
-                    .filter(|arrow| {
-                        arrow.attribute("data-rv-event") == Some("borrow")
-                            && arrow.attribute("data-rv-to") == Some(function)
-                    })
-                    .collect::<Vec<_>>();
-                let mut sites = BTreeMap::new();
-                let mut names = Vec::new();
-                let mut previous = 0;
-                for operand in operands {
-                    let start = source.bytes(operand[0]).start;
-                    assert!(previous <= start);
-                    previous = source.bytes(*operand.last().unwrap()).end;
-                    let mut within = inputs.iter().enumerate().filter(|(_, arrow)| {
-                        let [row, a, b] = caption(**arrow, source).pieces[0][0];
-                        operand
-                            .iter()
-                            .any(|&[n, x, y]| row == n && x <= a && b <= y)
-                    });
-                    let (index, _) = within.next().expect("missing mutable borrow");
-                    assert!(within.next().is_none());
-                    let arrow = inputs.remove(index);
-                    let base = arrow.attribute("data-rv-var").unwrap();
-                    let label = arrow.attribute("data-rv-label").unwrap();
-                    names.push(if pointers.contains(base) {
-                        assert!(types[base].starts_with("&mut "));
-                        format!("what {label} points to")
-                    } else {
-                        label.to_owned()
-                    });
-                    let input = caption(arrow, source);
-                    let site = input.pieces[0][0];
-                    assert!(exclusive_issues.contains(&site));
-                    assert_eq!(input.pieces.get(1), Some(origin));
-                    assert!(visits(mark).eq(visits(arrow)));
-                    assert!(sites.insert(base, site).is_none());
-                }
-                assert!(inputs.is_empty());
-                let expected = match names.as_slice() {
-                    [x] => x.clone(),
-                    [a, b] => format!("{a} and {b}"),
-                    [xs @ .., last] => format!("{}, and {last}", xs.join(", ")),
-                    [] => unreachable!(),
-                };
-                assert_eq!(owner, expected);
-                returns.link(function, origin[0], call, Some(expected));
-                assert!(returns.mutable.insert(origin[0], sites).is_none());
-            }
+        if returns.mutable_result(mark, &d, &types)
+            || mark.attribute("data-rv-event") == Some("move")
+        {
             continue;
         }
-
         let target = if slot == "caller" {
             "to the caller".to_owned()
         } else {
@@ -1324,6 +1260,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     loans::passed_inputs(group, source, &receivers, &mut inputs);
     returns.inputs(group, source, &pointers);
+    returns.mutable_inputs(group, source, &types, &exclusive_issues);
     for dot in group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("dot"))

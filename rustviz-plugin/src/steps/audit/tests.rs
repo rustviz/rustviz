@@ -1846,7 +1846,7 @@ fn a_mutable_result_keeps_its_loan_even_if_both_histories_omit_it() {
                 .single_mut()
                 .observed;
             for h in [proposed, observed] {
-                h.shared.returned = value;
+                h.shared.returned = value.into_iter().collect();
             }
             let e = Member::derive(tcx, &file, &grid, r)
                 .err()

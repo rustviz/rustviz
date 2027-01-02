@@ -69,16 +69,15 @@ fn borrowing_and_control_flow_have_separate_boundaries() {
         [
             ("shared", "Inside"),
             ("from_mutable", "Inside"),
-            ("escapes", "Outside"),
+            ("escapes", "Inside"),
             ("together", "Outside"),
             ("read", "Inside"),
             ("across", "Inside"),
             ("ends_here", "Inside")
         ]
     );
-    for (n, reason) in [(2, "Type"), (3, "Generic")] {
-        assert_eq!(rows[n]["written"]["Err"]["reason"], reason);
-    }
+    assert_eq!(rows[2]["values"]["Ok"]["shared"]["returned"], 1);
+    assert_eq!(rows[3]["written"]["Err"]["reason"], "Generic");
     // The call keeps the issue on the first path. Entering the
     // missing else releases it before any other use on the second.
     let visits = rows[5]["values"]["Ok"].as_array().unwrap();

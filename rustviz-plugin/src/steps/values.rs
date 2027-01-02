@@ -697,6 +697,7 @@ impl Frame<'_> {
                 })
             }
             Form::Call {
+                forward,
                 path,
                 definition,
                 parameters,
@@ -752,9 +753,17 @@ impl Frame<'_> {
                             })
                             .collect(),
                         args: inputs,
-                        result: e.ty.clone(),
+                        // Keep the type before a private reborrow on
+                        // the producing event, even if it weakens.
+                        result: match (&e.ty, forward) {
+                            (Kind::Shared(target), Some(_)) => Kind::Mutable(target.clone()),
+                            _ => e.ty.clone(),
+                        },
                     },
                 );
+                if let Some(step) = forward {
+                    self.forward(id, *step);
+                }
                 Ok(Pending {
                     arm_value: None,
                     input: Input::From(id),

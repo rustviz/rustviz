@@ -19,28 +19,29 @@ pub(in crate::steps::page) struct Obstruction {
 // supplied to the call was already saved by its reservation.
 pub(in crate::steps::page) fn activation(h: &History, slot: Slot, call: Id) -> (Fact, Site, bool) {
     let mut check = None;
-    for (n, end) in h.shared.ends.iter().enumerate() {
-        let Borrow { source, access, .. } = h.events[end.issue].action else {
+    for (&issue, waiting) in &h.shared.arguments {
+        let Borrow { source, access, .. } = h.events[issue].action else {
             continue;
         };
-        if source.slot == slot
-            && access.kind == BorrowKind::Reserved
-            && h.shared.arguments[&end.issue].call == call
-        {
-            if matches!(end.last().map(|u|u.by), Some(Holder::Argument{call:c,..}) if c==call) {
-                return (Fact::Release(n), source.token, access.through);
-            }
-            // A return on the former base would be false. Give
-            // the start of the call itself the date instead.
-            let Call { path, .. } = h.events[call].action else {
-                unreachable!("missing activation")
-            };
-            check = Some((
-                Fact::At(path.start, path.end, history::Op::Complete),
-                source.token,
-                access.through,
-            ));
+        if waiting.call != call || source.slot != slot || access.kind != BorrowKind::Reserved {
+            continue;
         }
+        if let Some(n) = h.shared.ends.iter().position(|end| {
+            end.issue == issue
+                && matches!(end.last().map(|u|u.by), Some(Holder::Argument{call:c,..}) if c==call)
+        }) {
+            return (Fact::Release(n), source.token, access.through);
+        }
+        // A return on the former base would be false. Give
+        // the start of the call itself the date instead.
+        let Call { path, .. } = h.events[call].action else {
+            unreachable!("missing activation")
+        };
+        check = Some((
+            Fact::At(path.start, path.end, history::Op::Complete),
+            source.token,
+            access.through,
+        ));
     }
     check.expect("reservation for the activating call")
 }

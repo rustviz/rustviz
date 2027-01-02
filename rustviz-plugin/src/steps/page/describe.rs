@@ -616,7 +616,7 @@ impl Book<'_> {
                         }
                         origin @ Origin::Result(k) => {
                             let call = self.via(origin, &mut links).unwrap();
-                            if matches!(direct, Origin::Issue(_)) {
+                            if matches!(direct, Origin::Issue(_)) || h.shared.weakens(k) {
                                 Referent::Reborrow(call)
                             } else if var.ty == Kind::STR
                                 && matches!(h.events[k].action,Call{ref result,..} if *result!=Kind::STR)
@@ -1484,7 +1484,7 @@ impl Book<'_> {
     fn supply(&mut self, id: Id, from: Port, token: Site, ty: &Kind) {
         let receiver = self.to[id];
         let row = self.view.mark_row(self.file, id);
-        let moved = ty.moves();
+        let moved = self.h.moves(id, ty);
         if let (Port::Column(s), Destination::Store(_, p)) = (from, receiver) {
             if self.view.separate(id) {
                 let claim = Claim::ForAssignment(self.f.bindings[s].label.clone(), moved);
@@ -2004,8 +2004,14 @@ impl Book<'_> {
                 Borrow { source, access, .. } => {
                     if let Destination::Caller = self.to[id] {
                         let name = f.bindings[source.slot].label.clone();
-                        let word = Word::new(fact, Claim::ReturnBorrow(name), source.token);
-                        let dot = self.named(source.slot, word.clone(), Brush::Missing);
+                        let word =
+                            Word::new(fact, Claim::ReturnBorrow(name, *access), source.token);
+                        let after = if access.kind == BorrowKind::Shared {
+                            Brush::Double
+                        } else {
+                            Brush::Missing
+                        };
+                        let dot = self.named(source.slot, word.clone(), after);
                         self.transfer(
                             row,
                             Port::Column(source.slot),
@@ -2022,8 +2028,12 @@ impl Book<'_> {
                         let word = self.sent(id, *source, call);
                         // This view leaves no local end at which to
                         // restore write access through the parameter.
-                        let after = if h.shared.returned == Some(id) {
-                            Brush::Double
+                        let after = if h.shared.returned.contains(&id) {
+                            if access.kind == BorrowKind::Mutable {
+                                Brush::Missing
+                            } else {
+                                Brush::Double
+                            }
                         } else {
                             self.access(source.slot, (id, None))
                         };

@@ -750,9 +750,7 @@ fn instructions<'tcx>(
             // A private shared result can later supply an automatic
             // reborrow. The receiving method still needs that reborrow.
             let selected = destination.as_local().filter(|&l| {
-                matches!(result.kind(), ty::Ref(_, _, mir::Mutability::Not))
-                    && l.index() > b.arg_count
-                    && !b.local_decls[l].is_user_variable()
+                result.is_ref() && l.index() > b.arg_count && !b.local_decls[l].is_user_variable()
             });
             let declared = id
                 .is_local()

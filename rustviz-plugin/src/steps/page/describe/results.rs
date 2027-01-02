@@ -1,7 +1,7 @@
 //! One return supplies one value, even when several argument
 //! lifetimes reach it. Link each of the selected positions.
 use super::*;
-use crate::steps::words::{BorrowDate, Continuation, Receipt, ResultForm};
+use crate::steps::words::{BorrowDate, Continuation, Receipt, ResultForm, ResultUse};
 
 // Use the owners on the visits reaching this particular question.
 // Keep one set per way until the common names have been removed.
@@ -71,7 +71,9 @@ impl Book<'_> {
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
             brackets: self.file.snippet(*path).starts_with('['),
-            form: if result.is_mutable_reference() {
+            form: if self.h.shared.weakens(call) {
+                ResultForm::SharedReborrow
+            } else if result.is_mutable_reference() {
                 ResultForm::Mutable
             } else if self.h.shared.slices.contains(&call) {
                 ResultForm::Converted
@@ -118,7 +120,7 @@ impl Book<'_> {
             .map(|_| {
                 let (to, target) = self.receipt_of(call);
                 links.extend(target);
-                let until = if self.h.shared.returned == Some(issue) {
+                let until = if self.h.shared.returned.contains(&issue) {
                     BorrowDate::Return
                 } else if let Some(turn) = self.h.turns.iter().find(|t| {
                     call < t.start
@@ -145,7 +147,13 @@ impl Book<'_> {
                     }
                 };
                 Continuation {
-                    slice_result: self.h.shared.slices.contains(&call),
+                    delivery: if self.h.shared.slices.contains(&call) {
+                        ResultUse::Slice
+                    } else if self.h.shared.weakens(call) {
+                        ResultUse::SharedReborrow
+                    } else {
+                        ResultUse::Direct
+                    },
                     to,
                     until,
                 }

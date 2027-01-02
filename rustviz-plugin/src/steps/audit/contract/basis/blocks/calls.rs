@@ -55,6 +55,17 @@ impl Scan<'_> {
                 raw.ty.clone()
             }
             Action::Read { source, .. } => f.bindings[source.slot].ty.clone(),
+            Action::Call {
+                result: Kind::Mutable(target),
+                ..
+            } if self.result.forwarded.get(&k).is_some_and(|steps| {
+                steps
+                    .last()
+                    .is_some_and(|step| step.kind == BorrowKind::Shared)
+            }) =>
+            {
+                Kind::Shared(target.clone())
+            }
             Action::Call { result, .. } => result.clone(),
             action @ Action::Compute { result, .. } if elements::reference(action) => {
                 result.clone()
@@ -145,6 +156,7 @@ impl Scan<'_> {
 
     pub(super) fn application(&mut self, e: &Expr) -> Result<Id> {
         let Form::Call {
+            forward,
             path,
             definition,
             parameters,
@@ -336,6 +348,9 @@ impl Scan<'_> {
             *requires == obligations && *base == source,
             "wrong required input, occurrence or String receiver"
         );
+        if let Some(step) = forward {
+            self.adjust(Some(k), *step, k + 1)?;
+        }
         Ok(k)
     }
 

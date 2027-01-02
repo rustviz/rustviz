@@ -243,7 +243,7 @@ impl Marks {
                     Use::Caller if *result == crate::steps::Kind::UNIT => return silent,
                     _ => {}
                 }
-                (Function(at), result.moves())
+                (Function(at), h.moves(i, result))
             }
             Action::Build { result, .. } => {
                 if let Some(&s) = d.fresh.get(&at) {

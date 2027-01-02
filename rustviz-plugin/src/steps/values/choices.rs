@@ -440,7 +440,7 @@ impl Schedule {
         }
         let mut ends = vec![];
         for (&issue, loan) in &h.shared.loans {
-            if h.shared.returned == Some(issue) {
+            if h.shared.returned.contains(&issue) {
                 continue;
             }
             let mut through = event(issue);

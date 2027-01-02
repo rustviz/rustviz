@@ -45,7 +45,7 @@
       <svg role="img" aria-label="Thick dashed arrow back to a dot" data-sample="end_borrow_mut" data-example="16/reservations" data-label="push" viewBox="69 228 48 20"><g><g><polyline class="shaft arrow-shaft" points="116,238 82,238" stroke-width="4" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(82 238) rotate(180.000)"/></g><g><circle cx="76" cy="238" r="6" fill="var(--ink)"/></g></g></svg>
       <svg role="img" aria-label="Thin dashed arrow back to a dot" data-sample="end_borrow" data-example="19/activation" data-label="len" viewBox="69 236 48 20"><g><g><polyline class="shaft arrow-shaft" points="116,246 82,246" stroke-width="2" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(82 246) rotate(180.000)"/></g><g><circle cx="76" cy="246" r="6" fill="var(--ink)"/></g></g></svg>
     </dt>
-    <dd>That borrow <b>ends</b>. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns.</dd>
+    <dd>That borrow <b>ends</b>. The arrow leads back to what was borrowed. A call’s result can keep a borrow active, even for the caller. If there’s no arrow back, point at the borrow to see how long it lasts.</dd>
     <dt><svg role="img" aria-label="Dot with a triangle" data-sample="drop" data-example="15/key" data-label="c" viewBox="260 590 48 28"><g><circle cx="284" cy="604" r="6" fill="var(--ink)"/><polygon class="notch" points="280,602 288,602 284,608"/></g></svg></dt>
     <dd>A value is <b>dropped</b>, for example a <code>String</code>.</dd>
     <dt><svg role="img" aria-label="Dot with a hollow triangle" data-sample="possible" data-example="21/perhaps" data-label="s" viewBox="177 446 48 28"><g><circle cx="201" cy="460" r="8" fill="var(--ink)"/><polygon class="possible" fill="none" stroke="var(--rv-drop-notch)" stroke-linejoin="round" stroke-width="2" points="197,458 205,458 201,464"/></g></svg></dt>
@@ -61,7 +61,7 @@
     </dt>
     <dd>A value comes from the <b>caller</b> or goes back to it.</dd>
     <dt><svg role="img" aria-label="Italic f" data-sample="fn" viewBox="594 158 48 28"><g><rect x="608" y="159" width="20" height="26" fill="transparent"/><text class="fn-sign" text-anchor="middle" x="618" y="178">ƒ</text></g></svg></dt>
-    <dd>A function call. One call can have several signs. A ƒ without an arrow means the result isn't kept.</dd>
+    <dd>A function call. One call can have several signs. Point at a ƒ to see which call it marks. It can also mark when a reserved borrow starts or when a result isn’t kept.</dd>
     <dt><svg role="img" aria-label="Numbered diamond, 1" data-sample="build" data-example="14/fields" data-label="◇1" viewBox="7 896 48 32"><g><rect x="16" y="898" width="30" height="28" fill="transparent"/><polygon points="31,899 44,912 31,925 18,912" fill="var(--rv-bg)" stroke="var(--ink)" stroke-width="2"/><text class="label" style="font-size:12px" text-anchor="middle" x="31" y="916">1</text></g></svg></dt>
     <dd>A value that's being <b>put together</b>, for example a struct or a tuple.</dd>
     <dt>

@@ -200,12 +200,12 @@ impl Book<'_> {
         }
         // A reborrow for the caller has no local release. Its
         // effect lasts along the rest of this parameter's line.
-        if let Some(issue) = h.shared.returned {
+        for &issue in &h.shared.returned {
             let Borrow { source, access, .. } = h.events[issue].action else {
                 unreachable!()
             };
             let s = source.slot;
-            let mutable = access.kind == BorrowKind::Mutable;
+            let mutable = access.kind != BorrowKind::Shared;
             let claim = Claim::Between(f.bindings[s].label.clone(), Stretch::ForCaller { mutable });
             let reserved = self.reservation(issue, &self.body.columns[s].label);
             self.body.columns[s].inside.loans.push(Loan {

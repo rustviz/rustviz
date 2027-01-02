@@ -2,7 +2,9 @@
 //! separately, by the operand at each selected position in replay.
 use super::*;
 mod claims;
-use crate::steps::words::{BorrowDate, CallInput, Continuation, Ground, Receipt, ResultForm};
+use crate::steps::words::{
+    BorrowDate, CallInput, Continuation, Ground, Receipt, ResultForm, ResultUse,
+};
 
 impl Contract {
     pub(super) fn references(
@@ -94,8 +96,14 @@ impl Contract {
             }
             if mutable {
                 ensure!(
-                    matches!(to, Receipt::Binding(_) | Receipt::Part | Receipt::Unused)
-                        && slice_of.is_none()
+                    matches!(
+                        to,
+                        Receipt::Binding(_)
+                            | Receipt::Part
+                            | Receipt::Unused
+                            | Receipt::Caller
+                            | Receipt::Argument(_)
+                    ) && slice_of.is_none()
                         && !shared.slices.contains(&i)
                         && !requires.is_empty(),
                     "wrong mutable result destination or requirements"
@@ -148,16 +156,12 @@ impl Contract {
                             "reborrow of a place without a mutable reference"
                         );
                         let end = shared.ends.iter().find(|end| end.issue == k);
-                        let (until, mark, finish) = if shared.returned == Some(k) {
+                        let (until, mark, finish) = if shared.returned.contains(&k) {
                             ensure!(
                                 end.is_none()
-                                    && matches!(to, Receipt::Caller)
+                                    && matches!(to, Receipt::Caller | Receipt::Argument(_))
                                     && access.through
-                                    && access.kind == BorrowKind::Shared
-                                    && source.slot < f.parameters
-                                    && requires.len() == 1
-                                    && r.position == 0
-                                    && !shared.slices.contains(&i),
+                                    && source.slot < f.parameters,
                                 "unexpected returned loan"
                             );
                             (BorrowDate::Return, None, None)
@@ -193,7 +197,12 @@ impl Contract {
                             }
                         };
                         let continuation = Continuation {
-                            slice_result: shared.slices.contains(&i),
+                            delivery: match (shared.slices.contains(&i), shared.weakens(i)) {
+                                (false, false) => ResultUse::Direct,
+                                (true, false) => ResultUse::Slice,
+                                (false, true) => ResultUse::SharedReborrow,
+                                _ => bail!("two conversions of one result"),
+                            },
                             to: to.clone(),
                             until,
                         };
@@ -244,7 +253,7 @@ impl Contract {
             let owners = h.result_owners(f, i)?;
             if matches!(to, Receipt::Caller) {
                 ensure!(
-                    owners.len() == issues.len() && issues.into_iter().eq(shared.returned),
+                    owners.len() == issues.len() && issues == shared.returned,
                     "local borrow escaped"
                 );
             }
@@ -253,10 +262,21 @@ impl Contract {
             }
             let form = if mutable {
                 ensure!(
-                    owners.len() == requires.len(),
+                    !owners.is_empty() && owners.len() == issues.len(),
                     "each mutable input requires its own borrowed place"
                 );
-                ResultForm::Mutable
+                if shared.weakens(i) {
+                    ensure!(
+                        matches!(
+                            to,
+                            Receipt::Argument(_) | Receipt::Binding(_) | Receipt::Caller
+                        ),
+                        "no use for reborrow"
+                    );
+                    ResultForm::SharedReborrow
+                } else {
+                    ResultForm::Mutable
+                }
             } else if let Some(slot) = *slice_of {
                 let [Input::From(k)] = args[..] else {
                     bail!("not a direct receiver")

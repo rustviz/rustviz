@@ -313,7 +313,7 @@ impl Loans<'_> {
                 let Action::Call { result, .. } = &h.events[k].action else {
                     bail!("missing result")
                 };
-                if matches!(r.origin, Origin::Issue(_)) {
+                if matches!(r.origin, Origin::Issue(_)) || h.shared.weakens(k) {
                     ensure!(
                         result.is_mutable_reference(),
                         "reborrow without mutable result"
@@ -719,7 +719,7 @@ impl Loans<'_> {
                 .shared
                 .loans
                 .keys()
-                .filter(|&&k| Some(k) != h.shared.returned)),
+                .filter(|&&k| !h.shared.returned.contains(&k))),
             "wrong set of releases"
         );
         for (i, gap) in h.gaps.iter().enumerate() {

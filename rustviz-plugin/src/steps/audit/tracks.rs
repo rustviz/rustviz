@@ -49,7 +49,7 @@ pub(super) fn borrow(word: &Claim) -> Option<history::BorrowKind> {
         | Claim::Borrow { access, .. }
         | Claim::Release { access, .. } => Some(access.kind),
         Claim::FieldBorrow { .. } | Claim::SelectedEnd(_) => Some(history::BorrowKind::Shared),
-        Claim::ReturnBorrow(_) => Some(history::BorrowKind::Mutable),
+        Claim::ReturnBorrow(_, access) => Some(access.kind),
         _ => None,
     }
 }

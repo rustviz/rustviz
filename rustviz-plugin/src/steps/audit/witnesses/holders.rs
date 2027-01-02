@@ -986,7 +986,7 @@ fn connected<'a>(h: &History, held: &'a [Holding]) -> Result<BTreeMap<Id, &'a Ho
     let mut last = BTreeMap::<Id, &Holding>::new();
     for v in ordered {
         for &issue in &v.issues {
-            if h.shared.returned == Some(issue) {
+            if h.shared.returned.contains(&issue) {
                 continue;
             }
             let reached = last
@@ -1002,7 +1002,7 @@ fn connected<'a>(h: &History, held: &'a [Holding]) -> Result<BTreeMap<Id, &'a Ho
             .shared
             .loans
             .keys()
-            .filter(|&&k| Some(k) != h.shared.returned)),
+            .filter(|&&k| !h.shared.returned.contains(&k))),
         "loan without a holder"
     );
     Ok(last)
@@ -1254,79 +1254,61 @@ pub(super) fn verify(
     );
     // The return local supplies one more possible holder. A
     // reborrow delivered to the caller must never get a local end.
-    if matches!(f.result, Kind::Mutable(_)) {
+    let wrong = if matches!(f.result, Kind::Mutable(_)) {
+        "wrong mutable return"
+    } else {
+        "wrong shared return"
+    };
+    if !h.shared.returned.is_empty() {
         let output = locals.get(&0).context("missing return place")?;
-        let k = output.operand.context("missing returned borrow")?;
-        let Borrow {
-            source,
-            receipt,
-            access,
-        } = h.events[k].action
-        else {
-            bail!("mutable return without a reborrow");
-        };
+        let origin = output.origin.context("no returned address")?;
         ensure!(
-            output.origin == Some(Origin::Issue(k))
-                && output.name.is_none()
+            output.name.is_none()
                 && !output.slice
-                && h.shared.returned == Some(k)
-                && h.shared.loans.len() == 1
-                && access.through
-                && access.kind == BorrowKind::Mutable
-                && source.slot < f.parameters
-                && f.bindings[source.slot].ty == f.result
-                && matches!(h.events[receipt].action, Enter{slot} if slot==source.slot)
-                && h.gaps.iter().all(|g| g.cut <= k)
-                && raw.returned_parameter(source.slot, k),
-            "wrong mutable return"
+                && issues(h, &origin)?.iter().eq(&h.shared.returned),
+            "{wrong}, unexpected set of loans"
         );
-    } else if let Some(k) = h.shared.returned {
-        let output = locals.get(&0).context("missing return place")?;
-        let Some(origin @ Origin::Result(call)) = output.origin else {
-            bail!("missing returned operation")
-        };
-        ensure!(
-            k < call && h.shared.loans.contains_key(&k),
-            "missing returned receiver"
-        );
-        let Borrow {
-            source,
-            receipt,
-            access,
-        } = h.events[k].action
-        else {
-            bail!("missing loan of the receiver")
-        };
-        ensure!(
-            matches!(f.result, Kind::Shared(_))
-                && h.shared.loans.len() == 1
-                && h.turns.is_empty()
-                && source.slot < f.parameters
-                && matches!(f.bindings[source.slot].ty, Kind::Mutable(_))
-                && access.through
-                && access.kind == BorrowKind::Shared
-                && matches!(h.events[receipt].action, Enter { slot } if slot == source.slot)
-                && output.operand == Some(call)
-                && output.name.is_none()
-                && !output.slice
-                && h.gaps.iter().all(|g| g.cut <= k)
-                && issues(h, &origin)? == [k]
-                && raw.returned_view(source.slot, k, call),
-            "wrong shared return"
-        );
+        for &k in &h.shared.returned {
+            let Borrow {
+                source,
+                receipt,
+                access,
+            } = h.events[k].action
+            else {
+                bail!("not a borrow")
+            };
+            ensure!(
+                source.slot < f.parameters
+                    && matches!(f.bindings[source.slot].ty, Kind::Mutable(_))
+                    && access.through
+                    && matches!(h.events[receipt].action, Enter {slot} if slot == source.slot)
+                    && h.shared.loans.contains_key(&k)
+                    && (!f.result.is_mutable_reference() || access.kind != BorrowKind::Shared)
+                    && match origin {
+                        Origin::Issue(v) =>
+                            k == v
+                                && output.operand == Some(k)
+                                && raw.returned_parameter(source.slot, k),
+                        Origin::Result(call) =>
+                            k < call
+                                && output.operand == Some(call)
+                                && raw.returned_view(source.slot, k, call),
+                        _ => false,
+                    },
+                "wrong returned supplier"
+            );
+        }
     } else {
         ensure!(
-            !matches!(f.result, Kind::Shared(_))
-                || !f.bindings[..f.parameters]
-                    .iter()
-                    .any(|b| matches!(b.ty, Kind::Mutable(_))),
-            "missing returned loan"
+            !matches!(f.result, Kind::Mutable(_))
+                && (!matches!(f.result, Kind::Shared(_))
+                    || !f.bindings[..f.parameters]
+                        .iter()
+                        .any(|b| matches!(b.ty, Kind::Mutable(_)))),
+            "{wrong}, missing loan"
         );
     }
-    // For a choice, even a literal may go through several unnamed
-    // pointers. Recover the last public operand from their definitions
-    // and follow the region edges independently to the same source.
-    if matches!(f.result, Kind::Shared(_)) && !h.turns.is_empty() {
+    if h.shared.returned.is_empty() && matches!(f.result, Kind::Shared(_)) && !h.turns.is_empty() {
         let output = locals.get(&0).context("missing return place")?;
         if let Some(Origin::Result(_) | Origin::Literal | Origin::Element(_)) = output.origin {
             let (origin, _, _) = raw.returned_regions().context("wrong region at return")?;

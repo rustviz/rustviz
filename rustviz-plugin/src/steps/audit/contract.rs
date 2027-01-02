@@ -740,7 +740,7 @@ impl Contract {
             } => (Slot(source.slot), source.token, false),
             Action::Call {
                 path, ref result, ..
-            } => (Call(id), path, takes(result)),
+            } => (Call(id), path, takes(result) && !h.shared.weakens(id)),
             _ => bail!("invalid operand"),
         };
         let (dest, token) = match to {
@@ -919,8 +919,11 @@ impl Contract {
                             }
                         }
                         Caller => {
-                            ensure!(h.shared.returned == Some(id), "wrong loan to the caller");
-                            Claim::ReturnBorrow(who)
+                            ensure!(h.shared.returned.contains(&id), "wrong loan to the caller");
+                            let Action::Borrow { access, .. } = e.action else {
+                                bail!("missing returned borrow")
+                            };
+                            Claim::ReturnBorrow(who, access)
                         }
                         _ => bail!("borrow without receiver"),
                     },
@@ -1039,9 +1042,9 @@ impl Contract {
                     id,
                     row,
                     word.clone(),
-                    if h.shared.returned == Some(id) && matches!(dest, Call(_)) {
+                    if h.shared.returned.contains(&id) && matches!(e.action, Action::Borrow {access,..} if access.kind != BorrowKind::Mutable) {
                         Access::Read
-                    } else if moves || h.shared.returned == Some(id) {
+                    } else if moves || h.shared.returned.contains(&id) {
                         Access::None
                     } else {
                         col.full

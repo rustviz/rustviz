@@ -251,10 +251,7 @@ impl Arrow {
                 from: Supply::Address { access, .. },
                 ..
             } => Some(access),
-            Claim::ReturnBorrow(_) => Some(Borrowing {
-                kind: super::super::words::BorrowKind::Mutable,
-                through: true,
-            }),
+            Claim::ReturnBorrow(_, access) => Some(access),
             Claim::FieldBorrow { .. } | Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
             _ => None,
         }

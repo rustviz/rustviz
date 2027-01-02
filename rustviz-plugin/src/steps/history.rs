@@ -134,6 +134,12 @@ pub(super) struct Example {
 }
 
 impl History {
+    /// The arrow shows the value being passed on. A reborrow
+    /// delivered as &T can be copied even when the call gave &mut T.
+    pub fn moves(&self, id: Id, ty: &Kind) -> bool {
+        ty.moves() && !self.shared.weakens(id)
+    }
+
     /// The call starts while the argument still requires the same
     /// receipt. A loan ending at this call has its ordinary end mark.
     pub fn activation(&self, issue: Id) -> Option<Id> {
@@ -144,7 +150,7 @@ impl History {
             return None;
         }
         let call = self.shared.arguments[&issue].call;
-        (self.shared.returned == Some(issue)
+        (self.shared.returned.contains(&issue)
             || self
                 .shared
                 .ends
@@ -754,6 +760,15 @@ fn prefix(slots: &[Slot]) -> bool {
 /// pending installation has no name yet and can leave a list empty.
 pub(super) type AcrossStorage = std::collections::BTreeMap<Id, Vec<Holder>>;
 
+// Keep the wire spelling of the existing one-input cases.
+fn returned<S: serde::Serializer>(issues: &BTreeSet<Id>, s: S) -> Result<S::Ok, S::Error> {
+    if issues.len() == 1 {
+        issues.first().unwrap().serialize(s)
+    } else {
+        issues.serialize(s)
+    }
+}
+
 /// Each installation starts a new receipt.
 /// Each loan either reaches the caller through the return value
 /// or has exactly one local end on the walk that issues it.
@@ -770,10 +785,13 @@ pub(super) struct Shared {
     pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
-    /// The final reborrow of a mutable parameter. No local release
-    /// is owed or permitted for a loan still live at Return.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub returned: Option<Id>,
+    /// The public issues still live through the return place on
+    /// this visit. No local release is owed or permitted for them.
+    #[serde(
+        skip_serializing_if = "BTreeSet::is_empty",
+        serialize_with = "returned"
+    )]
+    pub returned: BTreeSet<Id>,
     /// Deduplicate by issue only here. Each call keeps the immediate
     /// edges, so following one route never requires unfolding a tree.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -1005,7 +1023,7 @@ impl Shared {
             && self.slices.is_empty()
             && self.references.is_empty()
             && self.loans.is_empty()
-            && self.returned.is_none()
+            && self.returned.is_empty()
             && self.results.is_empty()
             && self.contributing.is_empty()
             && self.forwarded.is_empty()

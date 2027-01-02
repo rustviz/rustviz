@@ -395,3 +395,62 @@ fn reading_through_a_call() {
         },
     );
 }
+
+#[test]
+fn reading_the_returned_title() {
+    let files = [
+        (
+            "84/returning_a_title".to_owned(),
+            include_str!("../../../rustviz-plugin/steps/84/returning_a_title.rs").to_owned(),
+            25,
+        ),
+        (
+            "84/passing_the_title".to_owned(),
+            include_str!("../../../rustviz-plugin/steps/84/passing_the_title.rs").to_owned(),
+            23,
+        ),
+    ];
+    common::run(
+        "the result of a reborrow",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!(r.bodies, count);
+            assert_eq!(r.drawn, count, "{path}");
+            assert!(rv.notes().is_empty());
+            let panel = rv.timeline_panel_string();
+            match path {
+                "84/returning_a_title" => {
+                    assert!(panel.contains("Rust reborrows what p points to and gives the caller this immutable reference."));
+                    assert!(panel
+                        .contains("The mutable reference that same returns goes to the caller."));
+                    assert!(panel
+                        .contains("The mutable reference that choose returns goes to the caller."));
+                    assert!(panel.contains("This borrow stays active through the return."));
+                }
+                "84/passing_the_title" => {
+                    assert!(panel
+                        .contains("The mutable reference that same returns is passed to push."));
+                    assert!(panel.contains(
+                        "same returns a mutable reference. An immutable reborrow is passed to len."
+                    ));
+                    assert!(panel.contains(
+                        "q holds an immutable reborrow of the reference returned by same."
+                    ));
+                    for (name, at) in [
+                        ("p", 53),
+                        ("p", 65),
+                        ("q", 65),
+                        ("p", 72),
+                        ("p", 78),
+                        ("p", 89),
+                    ] {
+                        assert!(!gap(r, name, at), "{name} still borrowed after L{at}");
+                    }
+                    assert!(gap(r, "p", 38));
+                }
+                _ => unreachable!(),
+            }
+        },
+    );
+}

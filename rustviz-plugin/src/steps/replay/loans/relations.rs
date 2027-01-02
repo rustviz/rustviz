@@ -1,7 +1,7 @@
 //! Compare the input relations with the MIR and with the actual
 //! outlives graph used by the default borrow checker.
 use super::{bad, Check, PoloniusInput, Regions, Walk};
-use crate::steps::history::{Origin, Shared};
+use crate::steps::history::{Action, History, Id, Input, Origin};
 use rustc_borrowck::consumers::PoloniusLocationTable;
 use rustc_middle::{
     mir::{
@@ -443,12 +443,62 @@ pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<Suppliers> {
     Ok(spread(&users(w)?.users, seeds, |_, _| true))
 }
 
+// Starting with the actual input occurrences, check the private
+// reborrows of intermediate results too. A forwarded address need
+// never have been installed in a named variable.
+fn result_trail(w: &Walk<'_, '_>, h: &History, call: Id, first: usize) -> Check<BTreeSet<usize>> {
+    let mut pending = vec![call];
+    let mut seen = BTreeSet::new();
+    let mut expected = BTreeSet::new();
+    while let Some(k) = pending.pop() {
+        if !seen.insert(k) {
+            continue;
+        }
+        if let Some(loan) = w.evidence.issues.get(&k) {
+            expected.insert(loan.index);
+        }
+        for link in w.evidence.forwarded.get(&k).into_iter().flatten() {
+            // The result local itself precedes the forwarding operation.
+            if w.path[..first]
+                .iter()
+                .any(|&at| super::position(at) == link.reserve)
+            {
+                expected.insert(link.index);
+            }
+        }
+        match &h.events[k].action {
+            Action::Call { args, requires, .. } => {
+                for need in requires {
+                    if let Input::From(v) = *args[need.position].address(&h.events) {
+                        if v >= k {
+                            return Err(bad(first, "forward argument source"));
+                        }
+                        pending.push(v);
+                    }
+                }
+            }
+            Action::Read { receipt, .. }
+            | Action::Borrow {
+                receipt,
+                access: super::Access { through: true, .. },
+                ..
+            } => match h.shared.references[receipt].origin {
+                Origin::Issue(v) | Origin::Result(v) => pending.push(v),
+                Origin::Literal | Origin::Parameter(_) | Origin::Element(_) => {}
+            },
+            _ => {}
+        }
+    }
+    Ok(expected)
+}
+
 pub(super) fn origins(
     w: &mut Walk<'_, '_>,
     raw: &PoloniusInput,
     regions: &Regions,
-    shared: &Shared,
+    h: &History,
 ) -> Check<BTreeSet<super::Slot>> {
+    let shared = &h.shared;
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
         graph
@@ -592,8 +642,9 @@ pub(super) fn origins(
     let none = BTreeSet::new();
     // The region promised to the caller receives the issues
     // of *all* arms. On one visit the return place holds a
-    // single chain. Check both sets against local transfers.
-    let outgoing = if let Some(k) = shared.returned {
+    // selected address. Check both sets against local transfers.
+    let mut from_promise = vec![false; graph.num_sccs()];
+    let outgoing = if !shared.returned.is_empty() {
         let output = w
             .carriers
             .first(mir::RETURN_PLACE)
@@ -604,20 +655,31 @@ pub(super) fn origins(
             .ok_or(bad(0, "missing return transfers"))?;
         if promise == 0
             || output.region != r
-            || !match output.origin {
-                Some(Origin::Issue(v)) => v == k,
-                Some(Origin::Result(call)) => {
-                    shared.results.get(&call).is_some_and(|ks| ks == &[k])
-                }
-                _ => false,
-            }
-            || output.trail.iter().copied().collect::<BTreeSet<_>>() != w.reserved
-            || every.len() != w.facts.borrow_set.location_map().len()
-            || !w.reserved.is_subset(every)
+            || output
+                .origin
+                .is_none_or(|origin| shared.obligations(origin) != shared.returned)
+            || output
+                .trail
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .iter()
+                .ne(every.intersection(&w.reserved))
         {
             return Err(bad(0, "wrong loans at the return place"));
         }
-        Some((promise, component(promise)?, &output.trail, every))
+        // The output lifetime can also flow into a different, shorter
+        // reborrow of the same parameter. Follow this direction only.
+        let group = component(promise)?;
+        from_promise[group.as_usize()] = true;
+        for node in graph.all_sccs().collect::<Vec<_>>().into_iter().rev() {
+            if from_promise[node.as_usize()] {
+                for &next in graph.successors(node) {
+                    from_promise[next.as_usize()] = true;
+                }
+            }
+        }
+        Some((promise, group, &output.trail, every))
     } else {
         None
     };
@@ -634,43 +696,14 @@ pub(super) fn origins(
             }
             Some(origin @ Origin::Result(call)) => {
                 let required = shared.obligations(*origin);
-                let mut expected = required
-                    .iter()
-                    .flat_map(|issue| {
-                        let forwarded = w
-                            .evidence
-                            .forwarded
-                            .get(issue)
-                            .into_iter()
-                            .flatten()
-                            .map(|v| v.index);
-                        w.evidence
-                            .issues
-                            .get(issue)
-                            .into_iter()
-                            .map(|v| v.index)
-                            .chain(forwarded)
-                    })
-                    .collect::<BTreeSet<_>>();
-                // The chosen arm can take a private reborrow of a
-                // returned mutable address before installing it. Count
-                // that issue from its definition onwards. The call's
-                // own result local precedes that instruction.
-                for link in w.evidence.forwarded.get(call).into_iter().flatten() {
-                    if w.path
-                        .iter()
-                        .take(c.first)
-                        .any(|&at| super::position(at) == link.reserve)
-                    {
-                        expected.insert(link.index);
-                    }
-                }
+                let expected = result_trail(w, h, *call, c.first)?;
                 public.copied().collect::<BTreeSet<_>>() == required
                     && c.trail.iter().copied().collect::<BTreeSet<_>>() == expected
             }
         };
         let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
-        if let Some((_, group, path, every)) = outgoing {
+        let node = component(c.region)?;
+        if let Some((_, _, path, every)) = outgoing.filter(|&(_, group, _, _)| group == node) {
             let generated = all
                 .get(&l)
                 .unwrap_or(&none)
@@ -679,8 +712,7 @@ pub(super) fn origins(
             if !supplied
                 || selected.len() != c.trail.len()
                 || selected.iter().copied().ne(generated)
-                || !path.starts_with(&c.trail)
-                || component(c.region)? != group
+                || !selected.iter().all(|k| path.contains(k))
                 || actual != every
             {
                 return Err(bad(c.first, "unrelated issue on return path"));
@@ -698,7 +730,10 @@ pub(super) fn origins(
             || !expected.is_subset(actual)
             || !through.is_subset(actual)
             || !actual.difference(expected).all(|k| {
-                through.contains(k) || redundant.get(&l).is_some_and(|set| set.contains(k))
+                through.contains(k)
+                    || redundant.get(&l).is_some_and(|set| set.contains(k))
+                    || from_promise[node.as_usize()]
+                        && outgoing.is_some_and(|(_, _, _, every)| every.contains(k))
             })
         {
             return Err(bad(c.first, "unrelated loan"));

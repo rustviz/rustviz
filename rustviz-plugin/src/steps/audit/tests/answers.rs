@@ -4,6 +4,7 @@
 use super::*;
 use history::{Demand, Holder, Loss, State, Through};
 
+mod outgoing;
 mod reservations;
 mod returned;
 mod sentences;

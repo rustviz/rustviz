@@ -346,27 +346,14 @@ pub(super) fn predict(
             Inspect { slot, receipt } if f.bindings[*slot].ty.is_reference() => (*slot, *receipt),
             Return {
                 input: Input::From(k),
-            } if f.result.is_mutable_reference() => {
-                if !matches!(events[*k].action, Borrow { source, access, .. }
-                    if source.slot < f.parameters && access.through && access.kind == BorrowKind::Mutable)
-                    || shared.returned.replace(*k).is_some()
-                {
-                    return Err(Error::Carrier);
-                }
-                continue;
-            }
-            Return {
-                input: Input::From(call),
-            } if matches!(f.result, Kind::Shared(_)) => {
-                if let Some(loans) = shared.results.get(call).filter(|ks| !ks.is_empty()) {
-                    let &[k] = loans.as_slice() else {
-                        return Err(Error::Carrier);
-                    };
-                    if !matches!(events[k].action, Borrow { source, receipt, access }
-                        if source.slot < f.parameters && access.through && access.kind == BorrowKind::Shared
+            } if f.result.is_reference() => {
+                let origin = operands.get(k).ok_or(Error::Carrier)?;
+                for &issue in origin.issues(&shared.results) {
+                    if !matches!(events[issue].action, Borrow { source, receipt, access }
+                        if source.slot < f.parameters && access.through
+                        && (!f.result.is_mutable_reference() || access.kind != BorrowKind::Shared && !shared.weakens(issue))
                         && matches!(events[receipt].action, Enter {slot} if slot == source.slot))
-                        || shared.loans.len() != 1
-                        || shared.returned.replace(k).is_some()
+                        || !shared.returned.insert(issue)
                     {
                         return Err(Error::Carrier);
                     }

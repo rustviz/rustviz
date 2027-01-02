@@ -10,7 +10,7 @@ pub(super) struct Sources {
     pub references: BTreeMap<Id, Reference>,
     pub results: history::Results,
     pub contributing: BTreeMap<Id, BTreeSet<Id>>,
-    pub returned: Option<Id>,
+    pub returned: BTreeSet<Id>,
     pub returned_by: BTreeMap<Id, Id>,
     pub loans: BTreeMap<Id, Loan>,
     pub paths: BTreeMap<Id, Vec<Id>>,
@@ -102,7 +102,7 @@ impl Basis<'_> {
             && f.bindings[..f.parameters]
                 .iter()
                 .any(|b| matches!(b.ty, Kind::Mutable(_)));
-        let mut returned = None;
+        let mut returned = BTreeSet::new();
         let mut returned_by = BTreeMap::<Id, Id>::new();
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
         let mut last = BTreeMap::new();
@@ -361,42 +361,36 @@ impl Basis<'_> {
                     continue;
                 }
                 Return {
-                    input: Input::From(call),
-                } if view => {
-                    ensure!(call < id, "forward result");
-                    let Call {
-                        ref args,
-                        ref requires,
-                        ..
-                    } = self.events[call].action
-                    else {
-                        bail!("missing operation on the parameter")
+                    input: Input::From(v),
+                } if reference(&f.result) => {
+                    ensure!(v < id, "forward result");
+                    let origin = match self.events[v].action {
+                        Borrow { .. } => Origin::Issue(v),
+                        Read { receipt, .. } => {
+                            references
+                                .get(&receipt)
+                                .context("no returned receipt")?
+                                .origin
+                        }
+                        Call { .. } => Origin::Result(v),
+                        Compute { .. } => Origin::Element(
+                            elements::copy(f, self.events, v)?
+                                .context("no returned element")?
+                                .0,
+                        ),
+                        _ => bail!("wrong origin at return"),
                     };
-                    let Some(&Input::From(k)) = args.first() else {
-                        bail!("missing receiver")
-                    };
-                    ensure!(
-                        k < call
-                            && requires.len() == 1
-                            && requires[0].position == 0
-                            && matches!(self.events[k].action, Borrow { source, access, receipt }
-                                if source.slot < f.parameters && access.through && access.kind == BorrowKind::Shared
-                                && matches!(self.events[receipt].action, Enter { slot } if slot == source.slot))
-                            && returned.replace(k).is_none(),
-                        "wrong returned view"
-                    );
-                    continue;
-                }
-                Return {
-                    input: Input::From(k),
-                } if matches!(f.result, Kind::Mutable(_)) => {
-                    ensure!(
-                        k < id
-                            && matches!(self.events[k].action,Borrow{source,access,..}
-                        if source.slot<f.parameters && access.through && access.kind==BorrowKind::Mutable)
-                            && returned.replace(k).is_none(),
-                        "wrong returned reborrow"
-                    );
+                    for &k in heads(&results, &origin)? {
+                        ensure!(
+                            k <= v
+                                && matches!(self.events[k].action, Borrow {source, access, receipt}
+                            if source.slot < f.parameters && access.through
+                            && (access.kind != BorrowKind::Shared || matches!(f.result, Kind::Shared(_)))
+                            && matches!(self.events[receipt].action, Enter {slot} if slot == source.slot))
+                                && returned.insert(k),
+                            "wrong returned reborrow"
+                        );
+                    }
                     continue;
                 }
                 Compute { .. } if elements::reference(&self.events[id].action) => {
@@ -502,7 +496,7 @@ impl Basis<'_> {
         }
         ensure!(due.is_empty(), "missing named destruction");
         ensure!(
-            returned.is_some() == (matches!(f.result, Kind::Mutable(_)) || view),
+            !returned.is_empty() == (matches!(f.result, Kind::Mutable(_)) || view),
             "missing final reborrow"
         );
         let exit = changes

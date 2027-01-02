@@ -191,7 +191,9 @@ impl Wording<'_> {
                             && *v == name
                     }
                     Referent::Reborrow(v) => {
-                        reborrow && matches!(result, Kind::Mutable(_)) && *v == name
+                        (reborrow || h.shared.weakens(call))
+                            && matches!(result, Kind::Mutable(_))
+                            && *v == name
                     }
                     _ => false,
                 }

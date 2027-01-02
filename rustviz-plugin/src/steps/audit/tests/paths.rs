@@ -3316,7 +3316,7 @@ fn the_mutable_return_keeps_the_chosen_parameter_and_every_adjustment() {
         "88/higher_score",
         "bigger",
         |_, h| {
-            let k = h.shared.returned.unwrap();
+            let k = *h.shared.returned.first().unwrap();
             h.shared.forwarded.get_mut(&k).unwrap().pop().unwrap();
             None
         },

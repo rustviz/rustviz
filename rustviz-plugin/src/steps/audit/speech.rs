@@ -7,8 +7,8 @@ use crate::steps::words::{
     Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, BranchName, CallInput,
     CallInputs, Change, Continuation, Coverage, Delivery, ElementRead, ElementUse, EndCause, Exit,
     Ground, Hidden, Join, KeptBy, Line, Movement, Need, NextValue, Pointee, Product, ReadFor,
-    Readers, Receipt, Referent, Remaining, Repetition, Restriction, ResultForm, Supply, Survival,
-    To, WriteFrom,
+    Readers, Receipt, Referent, Remaining, Repetition, Restriction, ResultForm, ResultUse, Supply,
+    Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -1384,6 +1384,21 @@ impl Reader<'_> {
                     }
                 }
             }
+            (_, ResultForm::SharedReborrow) => {
+                self.take(call)?;
+                self.take(" returns a mutable reference. ")?;
+                match to {
+                    Receipt::Argument(f) => {
+                        self.take("An immutable reborrow is passed to ")?;
+                        self.take(f)?;
+                    }
+                    Receipt::Binding(x) => {
+                        self.take(format!("{x} receives an immutable reborrow"))?
+                    }
+                    Receipt::Caller => self.take("The caller receives an immutable reborrow")?,
+                    _ => bail!("unexpected weakening"),
+                }
+            }
             (Receipt::Binding(x), ResultForm::Mutable) => {
                 self.take(x)?;
                 self.take(" is assigned the mutable reference that ")?;
@@ -1394,6 +1409,16 @@ impl Reader<'_> {
                 self.take("The mutable reference that ")?;
                 self.take(call)?;
                 self.take(" returns isn’t used")?;
+            }
+            (Receipt::Caller | Receipt::Argument(_), ResultForm::Mutable) => {
+                self.take("The mutable reference that ")?;
+                self.take(call)?;
+                if let Receipt::Argument(name) = to {
+                    self.take(" returns is passed to ")?;
+                    self.take(name)?;
+                } else {
+                    self.take(" returns goes to the caller")?;
+                }
             }
             (_, ResultForm::Mutable) => bail!("unexpected use of a mutable result"),
             (_, ResultForm::Original) if brackets => {
@@ -1449,13 +1474,7 @@ impl Reader<'_> {
         if !owners.is_empty() || !alternatives.is_empty() {
             match to {
                 Receipt::Unused | Receipt::Element(_) => return Ok(()),
-                Receipt::Caller => {
-                    ensure!(
-                        owners.len() == 1 && alternatives.is_empty(),
-                        "expected one returned loan"
-                    );
-                    self.take(". Using it")?;
-                }
+                Receipt::Caller => self.take(". Using it")?,
                 Receipt::Part => bail!("a contribution has its own text"),
                 Receipt::Binding(x) if brackets => self.take(format!(". Using {x}"))?,
                 Receipt::Binding(x) => self.take(format!(". By {call}’s signature, using {x}"))?,
@@ -1581,7 +1600,9 @@ impl Reader<'_> {
                 line
             }
             BorrowDate::Reassigned { .. } => bail!("unexpected replacement"),
-            BorrowDate::Return => bail!("unexpected return date"),
+            BorrowDate::Return => {
+                return self.take(". This borrow stays active through the return")
+            }
         };
         self.take(line.to_string())
     }
@@ -1714,7 +1735,7 @@ impl Reader<'_> {
                     copy.owner == owner
                         && !joined
                         && !slice
-                        && !c.slice_result
+                        && c.delivery == ResultUse::Direct
                         && access.kind == BorrowKind::Shared,
                     "unexpected borrow for element"
                 );
@@ -1743,12 +1764,12 @@ impl Reader<'_> {
         }
         if matches!(c.to, Receipt::Caller) || c.until == BorrowDate::Return {
             ensure!(
-                matches!(c.to, Receipt::Caller)
+                matches!(c.to, Receipt::Caller | Receipt::Argument(_))
                     && c.until == BorrowDate::Return
                     && access.through
                     && !joined
                     && still.is_none()
-                    && !c.slice_result,
+                    && c.delivery != ResultUse::Slice,
                 "wrong receiver for returned loan"
             );
         }
@@ -1757,7 +1778,8 @@ impl Reader<'_> {
                 !joined
                     && argument.is_none()
                     && !slice
-                    && (!c.slice_result
+                    && c.delivery != ResultUse::SharedReborrow
+                    && (c.delivery != ResultUse::Slice
                         || matches!(c.to, Receipt::Binding(_) | Receipt::Argument(_)))
                     && still.is_none()
                     && access.kind == BorrowKind::Shared
@@ -1765,7 +1787,9 @@ impl Reader<'_> {
                 "unexpected loan for index"
             );
             match &c.to {
-                Receipt::Binding(x) if !c.slice_result => self.take(format!("{x} borrows "))?,
+                Receipt::Binding(x) if c.delivery != ResultUse::Slice => {
+                    self.take(format!("{x} borrows "))?
+                }
                 Receipt::Binding(_)
                 | Receipt::Element(_)
                 | Receipt::Part
@@ -1778,7 +1802,7 @@ impl Reader<'_> {
             if matches!(c.to, Receipt::Unused) {
                 return self.take(format!(" for {call}. The reference isn’t used"));
             }
-            if c.slice_result {
+            if c.delivery == ResultUse::Slice {
                 let (Receipt::Binding(x) | Receipt::Argument(x)) = &c.to else {
                     bail!("missing recipient of the slice")
                 };
@@ -1822,11 +1846,11 @@ impl Reader<'_> {
                     }
                 }
                 self.take(". ")?;
-                if c.slice_result {
+                if c.delivery==ResultUse::Slice {
                     self.take("Rust takes a slice through the returned reference. That slice")?;
-                } else {
-                    self.take("Its result")?;
-                }
+                } else if c.delivery==ResultUse::SharedReborrow {
+                    self.take("An immutable reborrow of its result")?;
+                } else {self.take("Its result")?;}
                 match &c.to {
                     Receipt::Part => self.take(" becomes part of the new value")?,
                     Receipt::Binding(name) => self.take(format!(" goes to {name}"))?,
@@ -2541,10 +2565,17 @@ impl Reader<'_> {
                 self.take(" refers to goes")?;
                 self.destination(to)?;
             }
-            ReturnBorrow(x) => {
+            ReturnBorrow(x, access) => {
                 self.take("Rust reborrows what ")?;
                 self.take(x)?;
-                self.take(" points to and gives the caller this mutable reference")?;
+                ensure!(access.through, "return without reborrow");
+                self.take(" points to and gives the caller this ")?;
+                self.take(match access.kind {
+                    BorrowKind::Shared => "immutable",
+                    BorrowKind::Mutable => "mutable",
+                    _ => bail!("reservation without a call"),
+                })?;
+                self.take(" reference")?;
             }
             FieldBorrow { place, as_slice } => {
                 self.take("The caller receives ")?;

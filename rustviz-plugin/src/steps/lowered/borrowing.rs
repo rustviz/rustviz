@@ -37,7 +37,7 @@ pub(super) enum Receiver {
 impl Receiver {
     fn reborrow(self, mode: BorrowKind) -> Option<Self> {
         match self {
-            Self::Selected if mode == BorrowKind::Shared => Some(Self::Address(mode)),
+            Self::Selected => Some(Self::Address(mode)),
             Self::Address(BorrowKind::Shared | BorrowKind::Mutable) | Self::Literal => {
                 Some(Self::Adjusted(mode))
             }

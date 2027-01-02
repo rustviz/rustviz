@@ -527,8 +527,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                         ty::Ref(_, _, mir::Mutability::Mut)
                     ) && c.origin.is_some()
                     {
-                        let root = c.root.ok_or(bad(i, "unnamed mutable argument"))?;
-                        self.writes.entry(call).or_default().push(root);
+                        if let Some(root) = c.root {
+                            self.writes.entry(call).or_default().push(root);
+                        } else if !matches!(c.origin, Some(Origin::Result(k)) if c.operand==Some(k) && input==&Input::From(k))
+                        {
+                            return Err(bad(i, "unnamed mutable argument"));
+                        }
+                        // A result passed straight on has no named
+                        // contents. Its arguments are still required.
                     }
                     (
                         c.region,

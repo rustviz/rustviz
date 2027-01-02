@@ -98,6 +98,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             None
         };
         Ok(Form::Call {
+            forward: None,
             path,
             definition: tcx.def_path_str(id),
             parameters: if text.is_some() {

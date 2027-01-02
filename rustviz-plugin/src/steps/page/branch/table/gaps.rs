@@ -432,7 +432,9 @@ impl Table<'_> {
                                     };
                                     let label = self.labels.calls[&path.start].clone();
                                     origins.push(path);
-                                    if matches!(direct, history::Origin::Issue(_)) {
+                                    if matches!(direct, history::Origin::Issue(_))
+                                        || h.shared.weakens(call)
+                                    {
                                         Referent::Reborrow(label)
                                     } else {
                                         Referent::Result(label)

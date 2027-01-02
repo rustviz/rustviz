@@ -201,6 +201,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let path = self.file.written(brackets)?;
         self.charge(path);
         Ok(Form::Call {
+            forward: None,
             parameters: if !args[0].ty.inner_lifetimes().is_empty() {
                 // The result is &Self::Output. Every lifetime below
                 // the receiver lifetime also occurs below this address.

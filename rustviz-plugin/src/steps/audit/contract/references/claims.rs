@@ -181,7 +181,8 @@ impl Application<'_> {
             .map(|s| &self.f.bindings[s]);
         let converted = h.shared.slices.contains(&k);
         let valid = match form {
-            ResultForm::Mutable => matches!(result, Kind::Mutable(_)),
+            ResultForm::Mutable => matches!(result, Kind::Mutable(_)) && !h.shared.weakens(k),
+            ResultForm::SharedReborrow => matches!(result, Kind::Mutable(_)) && h.shared.weakens(k),
             ResultForm::Converted => converted,
             ResultForm::Into(x) => view.is_some_and(|b| *x == b.label && b.ty == Kind::STRING),
             ResultForm::Through(x) => view.is_some_and(|b| {
@@ -343,6 +344,12 @@ impl Application<'_> {
             _ => ensure!(!joined && still.is_none(), "end without release"),
         }
         if let Some(c) = result {
+            use crate::steps::words::ResultUse;
+            ensure!(
+                (c.delivery == ResultUse::Slice) == h.shared.slices.contains(&saved.call)
+                    && (c.delivery == ResultUse::SharedReborrow) == h.shared.weakens(saved.call),
+                "wrong conversion of delivered reference"
+            );
             let to = self.target(saved.call, &c.to)?;
             let mut links = vec![source.token, path];
             let complete = |mut links: Vec<Site>| {
@@ -353,12 +360,11 @@ impl Application<'_> {
                 }
                 links
             };
-            if matches!(c.to, Receipt::Caller) {
+            if h.shared.returned.contains(&k) {
+                links.extend(to);
                 ensure!(
-                    to.is_none()
-                        && !c.slice_result
+                    matches!(c.to, Receipt::Caller | Receipt::Argument(_))
                         && !joined
-                        && h.shared.returned == Some(k)
                         && c.until == BorrowDate::Return
                         && word.sites == complete(links),
                     "wrong evidence of a returned loan"
@@ -422,7 +428,7 @@ impl Application<'_> {
                 }
             };
             ensure!(
-                c.slice_result == h.shared.slices.contains(&saved.call) && c.until == expected,
+                c.until == expected,
                 "wrong adjustment or date through result"
             );
             links.extend(to);
