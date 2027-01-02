@@ -523,7 +523,7 @@ fn returned_field(file: &File, f: &Function, proof: &Proof) -> Result<()> {
 // The argument span and storage instruction come from the MIR
 // walk. HIR independently determines the end of the destruction
 // scope, including a generated block at an assertion.
-fn temporary_borrows(file: &File, proof: &Proof) -> Result<()> {
+fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
     let h = &proof.observed;
     let mut loans = proof.loans.temporaries();
     let printed = h
@@ -557,19 +557,9 @@ fn temporary_borrows(file: &File, proof: &Proof) -> Result<()> {
         let Lend { value, address, .. } = e.action else {
             continue;
         };
-        let ty = match &h
-            .events
-            .get(value)
-            .context("missing temporary source")?
-            .action
-        {
-            Call { result, .. } | Build { result, .. } | Compute { result, .. }
-                if value < issue =>
-            {
-                result
-            }
-            _ => bail!("wrong temporary producer"),
-        };
+        ensure!(value < issue, "wrong temporary producer");
+        let ty =
+            contract::temporary_type(f, &h.events, value).context("wrong temporary producer")?;
         if !contract::drops(ty) {
             continue;
         }
@@ -745,7 +735,7 @@ pub(super) fn verify(
     proof: &Proof,
     future: &Continuations,
 ) -> Result<()> {
-    temporary_borrows(file, proof)?;
+    temporary_borrows(file, f, proof)?;
     returned_field(file, f, proof)?;
     results(file, proof)?;
     arguments(&proof.observed)?;

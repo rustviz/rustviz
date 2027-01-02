@@ -179,12 +179,36 @@ fn the_boundary_is_the_producer_and_the_result_type() {
             ("calculation", "Inside"),
             ("indirect", "Outside"),
             ("forward", "Inside"),
-            ("changed", "Outside"),
+            ("changed", "Inside"),
             ("last", "Inside"),
             ("nested", "Inside"),
         ]
     );
-    assert_eq!(rows[7]["written"]["Err"]["reason"], "ChangedOperand");
+    // The first number is in the printer's own place before
+    // the block in the second call assigns to n.
+    let h = &rows[7]["values"]["Ok"];
+    let events = h["events"].as_array().unwrap();
+    let reads = events
+        .iter()
+        .filter(|e| e["op"] == "Read")
+        .collect::<Vec<_>>();
+    let calls = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e["op"] == "Call")
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    let write = events.iter().position(|e| e["op"] == "Write").unwrap();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0] < write && write < calls[1] && calls[1] < calls[2]);
+    assert_eq!(
+        events[calls[2]]["args"],
+        json!([{"From":calls[0]}, {"From":calls[1]}])
+    );
+    assert_eq!(reads.len(), 2);
+    assert_eq!(reads[0]["receipt"], 0);
+    assert_eq!(reads[1]["receipt"], write);
+    assert_eq!(gap(h, 31)[0]["assign"], true);
 }
 
 #[test]

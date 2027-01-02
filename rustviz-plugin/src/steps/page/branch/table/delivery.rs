@@ -328,6 +328,13 @@ impl Deliveries {
                         to[*value] = if h.private_temporary(*value) {
                             Use::Calculation
                         } else {
+                            if let Save {
+                                input: Input::From(k),
+                                ..
+                            } = h.events[*value].action
+                            {
+                                to[k] = Use::Temporary(i);
+                            }
                             Use::Temporary(i)
                         }
                     }

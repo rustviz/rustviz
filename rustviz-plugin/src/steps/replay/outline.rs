@@ -57,6 +57,8 @@ pub(super) struct Receipt {
     pub point: usize,
     pub brace: Option<Site>,
     pub arm_value: Option<Site>,
+    /// The first choice on the result path, even through a block.
+    pub choice: Option<Site>,
     /// From the last transfer back to the supplier.
     pub transfers: Vec<Transfer>,
 }
@@ -595,13 +597,14 @@ fn receipt<'tcx>(
             transfers.push(Transfer::Move(at));
         }
     }
-    let mut chosen = false;
+    let mut choice = None;
     while !e.span.from_expansion() {
         let (next, extent) = if let Some(arm) = route.selected.get(&e.hir_id) {
             // An unbraced match arm has its own delivery point.
-            chosen = true;
+            let at = site(file, e.span)?;
+            choice.get_or_insert(at);
             brace = None;
-            (*arm, site(file, e.span)?)
+            (*arm, at)
         } else if let E::Block(b, _) = e.kind {
             let scope = site(file, b.span)?;
             brace = Some(scope);
@@ -617,6 +620,7 @@ fn receipt<'tcx>(
                 point: extent.end - 1,
                 brace: Some(extent),
                 arm_value: None,
+                choice,
                 transfers,
             });
         };
@@ -638,7 +642,8 @@ fn receipt<'tcx>(
     Ok(Receipt {
         point,
         brace,
-        arm_value: (chosen && !unit).then_some(leaf),
+        arm_value: (choice.is_some() && !unit).then_some(leaf),
+        choice,
         transfers,
     })
 }
@@ -1276,6 +1281,7 @@ impl Outline {
                     transfers: vec![],
                     point: site(file, e.span)?.end,
                     brace: None,
+                    choice: None,
                     arm_value: None,
                 },
             });
@@ -1305,7 +1311,7 @@ impl Outline {
             .promotions
             .values()
             .chain(program.temporaries.addresses.constants.values())
-            .filter(|p| p.product())
+            .filter(|p| p.folded())
             .flat_map(|p| p.steps.iter().map(|s| s.site))
             .collect::<std::collections::BTreeSet<_>>();
         let mut calculations = vec![];
@@ -1371,6 +1377,7 @@ impl Outline {
                 if !route.entered(e.span) {
                     continue;
                 }
+                inputs::printed(file, types, &route, op, e, &mut arguments)?;
                 let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
                 if op.site != outer
                     || calls

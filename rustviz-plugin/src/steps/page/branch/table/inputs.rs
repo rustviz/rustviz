@@ -38,10 +38,16 @@ impl Marks {
             }
         }
         if left.is_empty()
-            && !h
-                .events
-                .iter()
-                .any(|e| matches!(e.action,Lend{value,..} if h.private_temporary(value)))
+            && !h.events.iter().any(|e| {
+                matches!(e.action,Lend{value,..} if h.private_temporary(value))
+                    || matches!(
+                        e.action,
+                        Call {
+                            format: Some(_),
+                            ..
+                        }
+                    )
+            })
         {
             return Ok(());
         }

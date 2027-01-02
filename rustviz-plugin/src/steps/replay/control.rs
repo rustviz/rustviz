@@ -525,6 +525,26 @@ impl<'tcx> Machine<'_, 'tcx> {
         // destruction to date it. Stay on the same side of every
         // such end as the written insertion. This also puts a gap
         // after a nested scope beyond all its silent deaths.
+        // The generated address of an earlier field has already
+        // taken over its loans at a break in this argument. That
+        // handoff can be silent. Use tuple order, including implicit
+        // captures, rather than the order of the source spans.
+        for (i, loc) in self.path.iter().enumerate() {
+            let Some(&(op, Role::Address(field))) = self.program.formats.steps.get(loc) else {
+                continue;
+            };
+            let fields = &self.program.formats.calls[op].addresses;
+            if let Some(here) = fields
+                .iter()
+                .position(|a| a.token.start < start && end_of_gap < a.token.end)
+            {
+                if field < here {
+                    first = first.max(i + 1);
+                } else {
+                    last = last.min(i);
+                }
+            }
+        }
         for v in &self.outline.vars {
             if let Some(&dead) = self.dead.get(&v.local) {
                 if v.scope.end <= start {

@@ -67,6 +67,12 @@ impl Scan<'_> {
                 Kind::Shared(target.clone())
             }
             Action::Call { result, .. } => result.clone(),
+            Action::Compute {
+                operator: history::Operator::Literal,
+                result: Kind::STR,
+                args,
+                ..
+            } if args.as_slice() == [Input::Constant] => Kind::STR,
             action @ Action::Compute { result, .. } if elements::reference(action) => {
                 result.clone()
             }

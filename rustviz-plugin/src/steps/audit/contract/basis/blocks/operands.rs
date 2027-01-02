@@ -122,20 +122,22 @@ impl Scan<'_> {
     pub(super) fn owner(&mut self, x: &Expr, access: history::Access, at: Site) -> Result<Input> {
         ensure!(
             (whole(&x.ty) || scalar(&x.ty) && x.ty != Kind::UNIT)
-                && (x.logical().is_some()
-                    || matches!(
-                        x.form,
-                        Form::Call { .. }
-                            | Form::Build { .. }
-                            | Form::Format { .. }
-                            | Form::Calculate { .. }
-                    ))
+                && (matches!(
+                    x.form,
+                    Form::Choose { .. } | Form::Block(_) | Form::Mention { .. }
+                ) || matches!(
+                    x.form,
+                    Form::Call { .. }
+                        | Form::Build { .. }
+                        | Form::Format { .. }
+                        | Form::Calculate { .. }
+                ))
                 && at.start <= x.site.start
                 && x.site.end <= at.end
                 && !access.through,
             "wrong temporary supplier"
         );
-        let (Input::From(k) | Input::Computed(k)) = self.expression_input(x)? else {
+        let (Input::From(k) | Input::Computed(k)) = self.saved_input(x)? else {
             bail!("missing temporary")
         };
         let address = at;
@@ -245,6 +247,10 @@ impl Scan<'_> {
             _ => bail!("missing aggregate or calculation"),
         }
     }
+    fn saved_input(&mut self, x: &Expr) -> Result<Input> {
+        let supplied = self.operand(x)?;
+        Ok(self.input(supplied))
+    }
     pub(super) fn formatting(&mut self, e: &Expr) -> Result<Id> {
         let Form::Format {
             path,
@@ -264,15 +270,17 @@ impl Scan<'_> {
                 FormatInput::Produced(x) => {
                     ensure!(
                         (scalar(&x.ty) || whole(&x.ty) || matches!(x.ty, Kind::Shared(_)))
-                            && (matches!(&x.form,Form::Choose { arms, .. } if matches!(arms[0].label, history::Label::Right(_)))
-                                || matches!(
-                                    x.form,
-                                    Form::Call { .. }
-                                        | Form::Calculate { .. }
-                                        | Form::Borrow { .. }
-                                        | Form::Build { .. }
-                                        | Form::Format { .. }
-                                )),
+                            && (matches!(
+                                &x.form,
+                                Form::Choose { .. } | Form::Block(_) | Form::Mention { .. }
+                            ) || matches!(
+                                x.form,
+                                Form::Call { .. }
+                                    | Form::Calculate { .. }
+                                    | Form::Borrow { .. }
+                                    | Form::Build { .. }
+                                    | Form::Format { .. }
+                            )),
                         "wrong format result"
                     );
                     if whole(&x.ty)
@@ -286,15 +294,24 @@ impl Scan<'_> {
                     {
                         self.owner(x, history::Access::SHARED, at)?
                     } else {
-                        self.expression_input(x)?
+                        self.saved_input(x)?
                     }
                 }
             };
             let (Input::From(id) | Input::Computed(id)) = input else {
                 bail!("missing scalar producer")
             };
+            let point = match arg {
+                FormatInput::Produced(x)
+                    if !matches!(self.basis.events[id].action, Lend { .. } | Save { .. }) =>
+                {
+                    self.selected_tail(x)?.end
+                }
+                _ => at.end,
+            };
             ensure!(
-                self.basis.positions[id] == at.end,
+                matches!(self.basis.events[id].action,Save{choice,..} if at.start <= choice.start && choice.end <= at.end)
+                    || self.basis.positions[id] == point,
                 "wrong format operand position"
             );
             fields.push(input);

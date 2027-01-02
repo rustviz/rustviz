@@ -1997,6 +1997,23 @@ impl<'tcx> Walk<'_, 'tcx> {
 
     // Keep the contributing names in evaluation order. An unnamed
     // return may gather several lifetimes from its selected inputs.
+    /// A join local can have more borrowing sources than its current
+    /// value. A literal supplies no loan on the arm that writes it.
+    fn selected_origins(
+        &self,
+        h: &History,
+        operand: Id,
+        c: &Carrier,
+        all: &BTreeSet<usize>,
+    ) -> BTreeSet<usize> {
+        let mut selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
+        for (_, _, origins) in self.named_inputs(&h.shared, &h.events, operand) {
+            selected.extend(origins);
+        }
+        selected.retain(|index| all.contains(index));
+        selected
+    }
+
     fn named_inputs<'b>(
         &'b self,
         shared: &Shared,

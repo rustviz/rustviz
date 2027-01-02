@@ -886,3 +886,105 @@ fn borrowing_a_fresh_title() {
         },
     );
 }
+
+#[test]
+fn printing_an_input() {
+    let files = [
+        (
+            "84/printing_a_number".into(),
+            include_str!("../../../rustviz-plugin/steps/84/printing_a_number.rs").to_owned(),
+            21usize,
+        ),
+        (
+            "84/printing_a_book".into(),
+            include_str!("../../../rustviz-plugin/steps/84/printing_a_book.rs").to_owned(),
+            19usize,
+        ),
+        (
+            "84/printing_a_reference".into(),
+            include_str!("../../../rustviz-plugin/steps/84/printing_a_reference.rs").to_owned(),
+            17usize,
+        ),
+        (
+            "84/printing_a_constant".into(),
+            include_str!("../../../rustviz-plugin/steps/84/printing_a_constant.rs").to_owned(),
+            14usize,
+        ),
+    ];
+    common::run(
+        "printing a value chosen in an argument",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!((r.bodies, r.drawn), (count, count), "{path}");
+            assert!(rv.notes().is_empty());
+            let drawing = rv.timeline_panel_string();
+            let doc = roxmltree::Document::parse(&drawing).unwrap();
+            let marks = |line: &str, what: &str| {
+                doc.descendants()
+                    .filter(|node| {
+                        node.attribute("data-rv-line") == Some(line)
+                            && node.attribute("data-rv-kind") == Some(what)
+                    })
+                    .map(|node| {
+                        (
+                            node.attribute("data-rv-label").unwrap(),
+                            node.attribute("data-rv-ways"),
+                            node.attribute("data-rv-details").unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if path.ends_with("/printing_a_number") {
+                assert!(marks("8", "arrow")[0]
+                    .2
+                    .contains("x is copied into println!"));
+                assert!(marks("15", "dot")[0].2.contains("x is read here."));
+                assert!(gap(r, "x", 8));
+                assert!(gap(r, "x", 15));
+            } else if path.ends_with("/printing_a_book") {
+                let arrows = marks("8", "arrow");
+                assert_eq!(arrows.len(), 3);
+                for (i, (label, ways, range)) in [
+                    ("red", "1", "[8,30,33]"),
+                    ("blue", "2", "[8,43,47]"),
+                    ("the temporary String", "3", "[8,19,49]"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (from, visits, detail) = arrows[i];
+                    assert_eq!((from, visits), (label, Some(ways)));
+                    assert!(detail.contains(range));
+                }
+                assert!(arrows[2]
+                    .2
+                    .contains("borrows the temporary String immutably"));
+                let drops = marks("8", "dot")
+                    .into_iter()
+                    .filter(|m| m.2.contains("is dropped here."))
+                    .map(|m| (m.0, m.1))
+                    .collect::<Vec<_>>();
+                assert_eq!(drops, [("the temporary String", Some("3"))]);
+            } else if path.ends_with("/printing_a_reference") {
+                for name in ["red", "blue"] {
+                    for line in ["39", "40"] {
+                        assert!(marks(line, "line").iter().any(|&(label, ways, words)| {
+                            label == name
+                                && ways == Some("3")
+                                && words.contains("may be borrowed immutably by println!")
+                                && words.contains("ends on L43.")
+                        }));
+                    }
+                    assert!(gap(r, name, 43));
+                }
+                assert!(marks("105", "line")[0].2.contains("title owns a String."));
+                assert!(marks("112", "line")[0]
+                    .2
+                    .contains("title is borrowed immutably by println!"));
+            } else {
+                assert!(!drawing.contains("the temporary i32"));
+            }
+        },
+    );
+}

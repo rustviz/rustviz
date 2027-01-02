@@ -1278,26 +1278,41 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let value = self.scratch[input.source.index()]
                         .take()
                         .ok_or(Error::Operand)?;
+                    let value = self.take_input(value, op.path, i)?;
                     let k = match value.input {
                         Input::Computed(k) if matches!(self.events[k].action, Compute { .. }) => k,
                         Input::From(k)
                             if matches!(
                                 self.events[k].action,
-                                Call { .. } | Build { .. } | Borrow { .. }
+                                Call { .. }
+                                    | Build { .. }
+                                    | Borrow { .. }
+                                    | Save { .. }
+                                    | Read { .. }
+                                    | Load { .. }
                             ) =>
                         {
                             k
                         }
                         _ => return Err(Error::Operand),
                     };
+                    // The selected supplier can be a logical result.
+                    // Its physical definition may precede the Save.
+                    let definition = match self.events[k].action {
+                        Save {
+                            input: Input::Computed(id),
+                            ..
+                        } => id,
+                        _ => k,
+                    };
                     let step = self
                         .booleans
                         .writes
-                        .get(&k)
+                        .get(&definition)
                         .copied()
                         .unwrap_or(self.points[k]);
                     if !temp.receives(self.body, self.path[step - 1])
-                        || self.parts[k] != input.token.end
+                        || !(input.token.start < self.parts[k] && self.parts[k] <= input.token.end)
                     {
                         return Err(Error::Operand);
                     }
@@ -2106,7 +2121,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
                         .formats
                         .promotions
                         .values()
-                        .filter(|p| p.product() && self.path.contains(&p.load)),
+                        .filter(|p| p.folded() && self.path.contains(&p.load)),
                 )
                 .map(|p| (p.pointer.map_or(p.token, |(site, _)| site), p.steps.clone()))
                 .collect(),

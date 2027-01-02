@@ -132,7 +132,10 @@ pub(super) fn supplier(h: &History, input: &Input, source: Site) -> Result<()> {
         bail!("unexpected print constant")
     };
     let supplied = match h.events.get(i).context("missing format operand")?.action {
-        Action::Borrow { source, .. } => source.token,
+        Action::Read { source, .. }
+        | Action::Load { source, .. }
+        | Action::Borrow { source, .. } => source.token,
+        Action::Save { choice, .. } => choice,
         Action::Compute { site, .. } | Action::Lend { site, .. } => site,
         Action::Call { path, .. } => path,
         _ => bail!("wrong address in format tuple"),

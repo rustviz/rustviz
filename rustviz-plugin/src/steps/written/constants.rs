@@ -3,7 +3,7 @@
 use super::*;
 
 impl<'tcx> Reader<'_, 'tcx> {
-    fn closed_field(&self, e: &hir::Expr<'tcx>) -> bool {
+    pub(super) fn closed_field(&self, e: &hir::Expr<'tcx>) -> bool {
         self.closed(e)
             || !e.span.from_expansion()
                 && self.types.expr_adjustments(e).is_empty()

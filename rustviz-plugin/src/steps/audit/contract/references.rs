@@ -150,7 +150,7 @@ impl Contract {
                         path, ref result, ..
                     } if reference(result) => (Origin::Result(k), path),
                     Action::Lend { value, site, .. }
-                        if scalar(temporary_type(h.events, value)?) =>
+                        if scalar(temporary_type(f, h.events, value)?) =>
                     {
                         (Origin::Literal, site)
                     }
@@ -697,6 +697,18 @@ impl Contract {
 }
 
 impl Facts<'_> {
+    // Saving the result of a choice precedes the shared loan.
+    // The transfer into the private owner is paid at the supplier.
+    pub(super) fn producer(&self, id: Id) -> Result<Id> {
+        match self.events[id].action {
+            Action::Save {
+                input: Input::From(k),
+                ..
+            } if k < id => Ok(k),
+            Action::Save { .. } => bail!("temporary without a supplier"),
+            _ => Ok(id),
+        }
+    }
     // The private address is consumed at the read. Its sign also
     // bears the single outgoing transfer of the stored reference.
     pub(super) fn visible_source(&self, id: Id) -> Result<Id> {

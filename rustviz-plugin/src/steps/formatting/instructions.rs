@@ -42,7 +42,7 @@ pub(crate) struct Address {
 /// Its unnamed destination is lent once to this format operation.
 pub(crate) struct Temporary {
     pub producers: Vec<Location>,
-    borrow: Location,
+    pub(in crate::steps) borrow: Location,
     storage: InputStorage,
 }
 
@@ -854,7 +854,7 @@ impl Program {
                 .chain(&assertions.boolean.support)
                 .copied()
                 .collect();
-            program.storage(file, b, &path, &other)?;
+            program.storage(tcx, file, b, &path, &other)?;
         }
         program.bindings.extend(assertions.private.iter().copied());
         Ok((program, temps))
@@ -878,10 +878,11 @@ impl Program {
             .map(|(&at, &(index, _))| (at, self.calls[index].sink))
     }
 
-    fn storage(
+    fn storage<'tcx>(
         &mut self,
+        tcx: TyCtxt<'tcx>,
         file: &File,
-        b: &Body<'_>,
+        b: &Body<'tcx>,
         path: &[Location],
         other_storage: &BTreeSet<Location>,
     ) -> Check<()> {
@@ -978,7 +979,9 @@ impl Program {
                     {
                         let d = &b.local_decls[l];
                         let site = d.source_info.span;
-                        if !d.ty.is_ref()
+                        // A match scrutinee can live through the print. Its
+                        // comparison and every use stay ordinary instructions.
+                        if !(d.ty.is_ref() || lowered::scalar(tcx, d.ty).is_some())
                             || d.is_user_variable()
                             || l.index() <= b.arg_count
                             || site.from_expansion()

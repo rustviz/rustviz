@@ -96,7 +96,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         span: Span,
     ) -> Check<Vec<FormatInput>> {
         let mut inputs = vec![];
-        for elem in elements {
+        for (index, elem) in elements.iter().enumerate() {
             let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, arg) = elem.kind else {
                 return Err((Projection, elem.span));
             };
@@ -105,10 +105,16 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             // The generated & either borrows the slot itself (even
             // for a pointer) or materializes a computed result.
+            let base = self.pending.len();
+            let after = self.later_delivery;
+            self.later_delivery |= index + 1 < elements.len();
             inputs.push(match arg.kind {
                 E::Path(..) if !self.closed_product(arg) => FormatInput::Variable(self.place(arg)?),
                 E::Index(..) => FormatInput::Produced(Box::new(self.indexed_place(arg)?)),
-                E::Lit(_)
+                E::Block(_, None)
+                | E::If(..)
+                | E::Match(..)
+                | E::Lit(_)
                 | E::Path(..)
                 | E::Call(..)
                 | E::MethodCall(..)
@@ -117,8 +123,17 @@ impl<'tcx> Reader<'_, 'tcx> {
                 | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
                 | E::Tup(..)
                 | E::Struct(..) => {
-                    let mut value = self.value_under_address(arg)?;
-                    if matches!(value.form, Form::Literal(_)) {
+                    let mut tail = arg;
+                    while let E::Block(b, None) = tail.kind {
+                        tail = b.expr.ok_or((Type, b.span))?;
+                    }
+                    let promoted = tail.hir_id != arg.hir_id && self.closed_field(tail);
+                    let mut value = if promoted {
+                        self.expr_in(arg, Some(Use::Promoted))?
+                    } else {
+                        self.value_under_address(arg)?
+                    };
+                    if promoted || matches!(value.form, Form::Literal(_)) {
                         value = Expr {
                             site: value.site,
                             ungrouped: value.ungrouped,
@@ -130,15 +145,17 @@ impl<'tcx> Reader<'_, 'tcx> {
                         };
                     }
                     if value.ty.is_mutable_reference()
-                        || !(value.logical().is_some()
-                            || matches!(
-                                value.form,
-                                Form::Call { .. }
-                                    | Form::Borrow { .. }
-                                    | Form::Calculate { .. }
-                                    | Form::Build { .. }
-                                    | Form::Format { .. }
-                            ))
+                        || !(matches!(
+                            value.form,
+                            Form::Choose { .. } | Form::Block(_) | Form::Mention { .. }
+                        ) || matches!(
+                            value.form,
+                            Form::Call { .. }
+                                | Form::Borrow { .. }
+                                | Form::Calculate { .. }
+                                | Form::Build { .. }
+                                | Form::Format { .. }
+                        ))
                     {
                         return Err((Type, arg.span));
                     }
@@ -146,6 +163,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 _ => return Err((Expansion, span)),
             });
+            // Every argument is already in its own place at the
+            // generated address. A later input cannot change that copy.
+            self.later_delivery = after;
+            self.finish(base)?;
         }
         Ok(inputs)
     }

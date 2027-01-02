@@ -99,7 +99,21 @@ pub(in crate::steps) fn earlier_reads(
                 Input::From(k) | Input::Computed(k) if k < i => k,
                 _ => return Err(Error::Order),
             };
-            before[k] = if test.is_some() { (k, limit.1) } else { limit };
+            // Each printed input has its own private destination.
+            // Its generated address can keep the value waiting, but
+            // cannot postpone the calculation until after later inputs.
+            before[k] = if test.is_some()
+                || matches!(
+                    event.action,
+                    Call {
+                        format: Some(_),
+                        ..
+                    }
+                ) {
+                (k, limit.1)
+            } else {
+                limit
+            };
             silent[k] = matches!(event.action, Compute { .. });
         }
     }

@@ -76,6 +76,7 @@ fn producer(h: &History, k: Id) -> Result<Span> {
         Action::Read { source, .. } => source.token.into(),
         Action::Build { shape, .. } => shape.head.into(),
         Action::Compute { site, .. } => (*site).into(),
+        Action::Save { choice, .. } => (*choice).into(),
         _ => bail!("no producer of a temporary"),
     })
 }

@@ -65,9 +65,8 @@ impl Page<'_, '_> {
                 } else {
                     prior.contains(&s)
                         || t.labels
-                            .columns
-                            .get(s - self.f.bindings.len())
-                            .is_some_and(|p| p.choice.start <= fork.extent.start)
+                            .production(s - self.f.bindings.len())
+                            .is_some_and(|p| p.start <= fork.extent.start)
                 };
                 if before {
                     split.insert(s);

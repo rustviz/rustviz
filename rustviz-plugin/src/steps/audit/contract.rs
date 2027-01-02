@@ -309,12 +309,20 @@ pub(super) fn supply<'a>(
     })
 }
 
-fn temporary_type(events: &[history::Event], id: Id) -> Result<&Kind> {
+pub(super) fn temporary_type<'a>(
+    f: &'a Function,
+    events: &'a [history::Event],
+    id: Id,
+) -> Result<&'a Kind> {
     match &events.get(id).context("unknown temporary")?.action {
         Action::Compute { result, .. } | Action::Call { result, .. } if scalar(result) => {
             Ok(result)
         }
-        Action::Call { result, .. } | Action::Build { result, .. } if whole(result) => Ok(result),
+        Action::Call { .. } | Action::Build { .. } | Action::Read { .. } | Action::Save { .. } => {
+            let ty = supply(f, events, id)?;
+            ensure!(whole(ty), "not an owned temporary");
+            Ok(ty)
+        }
         _ => bail!("missing temporary producer"),
     }
 }
@@ -745,7 +753,12 @@ impl Contract {
                 address: site,
                 ..
             } => {
-                let Slot(s) = self.transfers.get(&value).context("unowned temporary")?.to else {
+                let Slot(s) = self
+                    .transfers
+                    .get(&h.producer(value)?)
+                    .context("unowned temporary")?
+                    .to
+                else {
                     bail!("temporary without a column")
                 };
                 (Slot(s), site, false)
@@ -1380,7 +1393,7 @@ impl Contract {
         for visit in &member.visits {
             for e in visit.events {
                 if let Lend { value, site, .. } = e.action {
-                    let kind = temporary_type(visit.events, value)?;
+                    let kind = temporary_type(f, visit.events, value)?;
                     if whole(kind) {
                         owners.push((site, kind));
                     }
@@ -1450,7 +1463,7 @@ impl Contract {
         for (i, e) in h.events.iter().enumerate() {
             let mut row = e.row;
             if let Lend { value, .. } | EndTemporary { value, .. } = e.action {
-                if scalar(temporary_type(h.events, value)?) {
+                if scalar(temporary_type(f, h.events, value)?) {
                     if matches!(e.action, Lend { .. }) {
                         ensure!(value < i && seen.insert(value), "reused private input");
                     }
@@ -1689,7 +1702,7 @@ impl Contract {
                         previous = Some(*k);
                         if let Input::From(k) = arg {
                             if let Lend { value, .. } = h.events[*k].action {
-                                if scalar(temporary_type(h.events, value)?) {
+                                if scalar(temporary_type(f, h.events, value)?) {
                                     ensure!(seen.insert(*k), "reused private address");
                                     continue;
                                 }
@@ -1897,14 +1910,47 @@ impl Contract {
                 ),
                 Lend { value, site, .. } => {
                     let &(_, column) = temporary.get(&site.bounds()).context("unseen temporary")?;
-                    c.use_input(h, *value, Destination::Discard(column), &mut seen)?;
+                    if matches!(h.events[*value].action, Save { .. }) {
+                        let head = h.events[i + 1..]
+                            .iter()
+                            .find_map(|e| {
+                                if let Call {
+                                    path,
+                                    args,
+                                    format: Some(_),
+                                    ..
+                                } = &e.action
+                                {
+                                    args.contains(&Input::From(i)).then_some(*path)
+                                } else {
+                                    None
+                                }
+                            })
+                            .context("no argument for temporary")?;
+                        let (kind, _, source) =
+                            results::chosen_input(&c, h, *value, i, head, &mut seen)?;
+                        ensure!(
+                            whole(kind) && source == Some(h.producer(*value)?),
+                            "wrong source of temporary"
+                        );
+                    }
+                    c.use_input(
+                        h,
+                        h.producer(*value)?,
+                        Destination::Discard(column),
+                        &mut seen,
+                    )?;
                 }
                 EndTemporary {
                     value,
                     end,
                     dropped,
                 } => {
-                    let Subject::Slot(s) = c.transfers.get(value).context("missing owner")?.to
+                    let Subject::Slot(s) = c
+                        .transfers
+                        .get(&h.producer(*value)?)
+                        .context("missing owner")?
+                        .to
                     else {
                         bail!("wrong temporary closing")
                     };

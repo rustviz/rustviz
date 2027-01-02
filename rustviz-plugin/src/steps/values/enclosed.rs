@@ -511,9 +511,14 @@ impl Visit {
 // An output of a call is delivered on the very edge where the
 // inputs are consumed. Complete and Call share that boundary.
 pub(super) fn start(events: &[Event], id: Id) -> Id {
+    // A printer can lend a saved whole. Follow both links to
+    // keep its contents required from the selected transfer.
     let id = match events[id].action {
-        Lend { value, .. }
-        | Save {
+        Lend { value, .. } => value,
+        _ => id,
+    };
+    let id = match events[id].action {
+        Save {
             input: Input::From(value),
             ..
         } => value,

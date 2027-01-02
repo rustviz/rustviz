@@ -33,6 +33,19 @@ impl<'h> Table<'h> {
 }
 
 impl Labels {
+    /// A column whose value is first supplied on an arm gets only
+    /// a join. Both a waiting assignment and a borrowed temporary
+    /// can have that shape.
+    pub(super) fn production(&self, index: usize) -> Option<Site> {
+        if let Some(p) = self.columns.get(index) {
+            Some(p.choice)
+        } else {
+            self.temporary
+                .get(index - self.columns.len())
+                .map(|&(site, _)| site)
+        }
+    }
+
     pub(super) fn later(&self, slot: Slot, line: usize) -> Ways {
         let Some(uses) = self.reads.get(&slot) else {
             return 0;

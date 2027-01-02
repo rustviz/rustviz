@@ -64,13 +64,13 @@ impl<'tcx> Machine<'_, 'tcx> {
         if p.token != token || p.address != at || !self.path.contains(&p.load) {
             return Err(Error::Order);
         }
-        if p.product() {
+        if p.folded() {
             let root = p.steps.last().ok_or(Error::Operand)?;
             let result = root.result.clone();
             let span = construction::inner_span(
                 self.file,
                 p.source,
-                root.product == Some(Product::Tuple),
+                root.site == token && root.product == Some(Product::Tuple),
             )?;
             let row = self.file.original_site(span).ok_or(Error::Source)?.last;
             return Ok(Input::Computed(self.record(

@@ -3595,7 +3595,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "print_limits",
             include_str!("../../rustviz-plugin/steps/everyday/print_limits.rs"),
-            (8, 0, 2),
+            (9, 0, 1),
         ),
         (
             "tokens",

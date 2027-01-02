@@ -430,6 +430,32 @@ pub(in crate::steps::audit) fn forks(
                         );
                         fork.spent.insert(s);
                         fork.columns.insert(s);
+                    } else if col.changes.first().is_some_and(|d| inside(&d.order))
+                        && col
+                            .changes
+                            .last()
+                            .is_some_and(|d| d.order >= t.end && d.after.is_none())
+                    {
+                        // The definition on each visit reaches one
+                        // common loan and the same later destruction.
+                        let Action::EndTemporary { value, .. } =
+                            h.events[col.changes.last().unwrap().order].action
+                        else {
+                            bail!("wrong final use of a selected temporary")
+                        };
+                        let receipt = first_receipt(col, paid)?;
+                        let region = t.fork.arms[t.arm].body.context("temporary on a skip")?;
+                        let event = &h.events[value];
+                        let leaf = event.arm_value.context("unselected temporary")?;
+                        ensure!(
+                            matches!(event.action,Action::Save {input: history::Input::From(k),..} if k==receipt.order)
+                                && inside(&value)
+                                && region.start <= leaf.start
+                                && leaf.end <= region.end
+                                && fresh.replace(s).is_none(),
+                            "wrong selected temporary"
+                        );
+                        fork.columns.insert(s);
                     } else if fork.spent.contains(&s) {
                         ensure!(
                             col.changes.len() == 2

@@ -20,6 +20,9 @@ pub(in crate::steps) struct Promotion {
     pub load: Location,
     pub address: Location,
     pub token: Site,
+    /// The calculation may be just the tail of a printed block.
+    /// Preserve its own interval for the overflow checks.
+    printed_tail: Option<Site>,
     pub steps: Vec<Calculation>,
     pub pointer: Option<(Site, bool)>,
 }
@@ -53,7 +56,9 @@ pub(in crate::steps) struct Calculation {
 fn source_of(file: &File, token: Site, root: Site, explicit: bool) -> bool {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     if !explicit {
-        return root == token;
+        // The reader of the typed argument independently requires
+        // precisely the tail expression at the end of this interval.
+        return token.start <= root.start && root.end <= token.end;
     }
     if root.start <= token.start || root.end > token.end {
         return false;
@@ -88,6 +93,10 @@ fn set<'a, 'tcx>(s: &'a mir::Statement<'tcx>) -> Option<(Local, &'a R<'tcx>)> {
 impl Promotion {
     pub(in crate::steps) fn product(&self) -> bool {
         self.steps.last().is_some_and(|step| step.product.is_some())
+    }
+
+    pub(in crate::steps) fn folded(&self) -> bool {
+        self.printed_tail.is_some() || self.product()
     }
 
     pub(in crate::steps) fn read<'tcx>(
@@ -345,8 +354,15 @@ impl Promotion {
         {
             return None;
         }
+        let printed_tail = match origin {
+            Address::Formatting | Address::Comparison(_) if steps.last()?.site != token => {
+                Some(steps.last()?.site)
+            }
+            _ => None,
+        };
         Some(Self {
             source,
+            printed_tail,
             load,
             address,
             token,
@@ -378,18 +394,19 @@ pub(super) fn diagnostics<'a>(
     // A statement is selected by containment, never by its first byte.
     let mut sites = BTreeMap::new();
     for p in promotions {
-        if sites.insert(p.token.bounds(), p).is_some() {
+        if sites
+            .insert(p.printed_tail.unwrap_or(p.token).bounds(), p)
+            .is_some()
+        {
             return Err((UnsupportedValue, b.span));
         }
     }
     if sites.is_empty() {
         return Ok(paid);
     }
-    if !sites
-        .values()
-        .zip(sites.values().skip(1))
-        .all(|(a, b)| a.token.end <= b.token.start)
-    {
+    if !sites.values().zip(sites.values().skip(1)).all(|(a, b)| {
+        a.printed_tail.unwrap_or(a.token).end <= b.printed_tail.unwrap_or(b.token).start
+    }) {
         return Err((UnsupportedValue, b.span));
     }
     let mut used = BTreeMap::new();
@@ -412,7 +429,7 @@ pub(super) fn diagnostics<'a>(
         let Some((_, &input)) = sites.range(..=(site.start, usize::MAX)).next_back() else {
             continue;
         };
-        if site.end > input.token.end {
+        if site.end > input.printed_tail.unwrap_or(input.token).end {
             continue;
         }
         if input.load == loc {

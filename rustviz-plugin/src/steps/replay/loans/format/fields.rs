@@ -49,12 +49,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if load != value.load
                 || at != value.address
                 || slots.steps[&load] >= start
-                || events.len()
-                    != if value.product() {
-                        1
-                    } else {
-                        value.steps.len()
-                    }
+                || events.len() != if value.folded() { 1 } else { value.steps.len() }
                 || events.end != k + 1
                 || self.facts.borrow_set.location_map().contains_key(&at)
                 || !matches!(h.events[k].action, Compute{site,..} if site == input.token)
@@ -137,6 +132,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                 needed.push(k);
             }
         }
+        // The private loan belongs to the stored value. The address
+        // inside it still has the carrier of the selected input.
+        let supplied = Input::From(k);
+        let supplier = match *supplied.address(&h.events) {
+            Input::From(p) => Some(p),
+            Input::Constant => None,
+            _ => return Err(bad(start, "not an address")),
+        };
         let content = from.len();
         from.extend(regions.into_iter().collect::<Check<Vec<_>>>()?);
         if b.local_decls[input.source].ty.is_ref() {
@@ -150,7 +153,9 @@ impl<'tcx> Walk<'_, 'tcx> {
             let received = if temporary.is_none() {
                 c.receipt == Some(h.shared.loans[&k].receipt)
             } else {
-                c.receipt.is_none() && c.operand == Some(k)
+                c.receipt.is_none()
+                    && c.operand == supplier
+                    && (supplier.is_some() || c.origin == Some(Origin::Literal))
             };
             if !received {
                 return Err(bad(start, "format receipt"));
@@ -159,21 +164,29 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(start, "format reference region"));
             }
             needed.extend(c.issues(&h.shared.results));
-            if let Some(all) = self.origins.get(&input.source) {
+            if let (Some(k), Some(all)) = (supplier, self.origins.get(&input.source)) {
+                let selected;
+                let origins = if temporary.is_none() {
+                    all
+                } else {
+                    selected = self.selected_origins(h, k, c, all);
+                    &selected
+                };
                 let by = Some(Holder::Argument { operand: k, call });
-                self.packed.extend(all.iter().map(|&index| Held {
+                self.packed.extend(origins.iter().map(|&index| Held {
                     start,
                     until,
                     index,
                     by,
                 }));
-                self.last_operand.record(call, k, all);
+                self.last_operand.record(call, k, origins);
             }
         }
         slots.copy(proof, input.local, &from)?;
         if needed.is_empty() {
             return Ok(());
         }
+        let k = supplier.ok_or(bad(start, "literal needs a loan"))?;
         if h.shared
             .arguments
             .insert(

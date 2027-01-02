@@ -672,6 +672,9 @@ enum Use {
     Receiver,
     // The argument checker has taken off the last shared address.
     SavedResult(Option<BorrowKind>),
+    // Constants in a block can be in a promoted body while the
+    // statements and all departures are still evaluated here.
+    Promoted,
     Arithmetic,
 }
 
@@ -1393,6 +1396,12 @@ impl<'tcx> Reader<'_, 'tcx> {
             _ => self.file.ungrouped(e)?,
         };
         let mut form = match e.kind {
+            _ if usage == Use::Promoted && !matches!(e.kind, E::Block(..)) => {
+                if !self.closed_field(e) {
+                    return Err((Expression, e.span));
+                }
+                Form::Literal(site)
+            }
             // A bare unit Self can disappear into an operand.
             // Require a materialized value for this spelling.
             E::Path(ref q)

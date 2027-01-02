@@ -177,9 +177,12 @@ impl Rows {
             }
             Form::Format { path, args, .. } => {
                 self.add(path.first, 1);
-                for (arg, at) in format_sites(args, e.ungrouped) {
+                for (i, (arg, at)) in format_sites(args, e.ungrouped).enumerate() {
                     if let FormatInput::Produced(x) = arg {
+                        let prior = self.later_delivery;
+                        self.later_delivery |= i + 1 < args.len();
                         self.term(x, false);
+                        self.later_delivery = prior;
                     }
                     self.add(at.last, 1);
                 }

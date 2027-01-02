@@ -82,6 +82,10 @@ fn no_arrival_chooses_the_page_for_another() {
         "17/surviving",
         "84/borrowing_a_fresh_title",
         "84/a_title_for_a_call",
+        "84/printing_a_number",
+        "84/printing_a_book",
+        "84/printing_a_reference",
+        "84/printing_a_constant",
     ] {
         let mut count = 0;
         inspect(source, |_, _| count += 1);

@@ -218,7 +218,7 @@ impl Application<'_> {
         };
         let Subject::Slot(s) = self
             .transfers
-            .get(&value)
+            .get(&h.producer(value)?)
             .context("missing printed value")?
             .to
         else {

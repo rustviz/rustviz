@@ -31,7 +31,7 @@ impl Operators {
 pub(super) struct Argument {
     call: Site,
     index: usize,
-    choice: Site,
+    extent: Site,
     supply: Receipt,
 }
 
@@ -43,13 +43,69 @@ pub(super) fn collect<'tcx>(
     args: impl IntoIterator<Item = &'tcx hir::Expr<'tcx>>,
     arguments: &mut Vec<Argument>,
 ) -> Check<()> {
-    for (index, arg) in args.into_iter().enumerate() {
-        if route.selected.contains_key(&arg.hir_id) {
+    selected(
+        file,
+        types,
+        route,
+        call,
+        args.into_iter().enumerate(),
+        arguments,
+    )
+}
+
+/// A generated address consumes a chosen value at its Ref. The
+/// tuple moves the address afterwards. Use the same labelled input
+/// as for an ordinary call, with the consumer at the first use.
+pub(super) fn printed<'tcx>(
+    file: &File,
+    types: &rustc_middle::ty::TypeckResults<'tcx>,
+    route: &Route<'tcx>,
+    op: &crate::steps::formatting::instructions::Expansion,
+    expression: &'tcx hir::Expr<'tcx>,
+    arguments: &mut Vec<Argument>,
+) -> Check<()> {
+    #[derive(Default)]
+    struct Roots<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
+    impl<'tcx> Visitor<'tcx> for Roots<'tcx> {
+        fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+            self.0.push(e);
+        }
+    }
+    let mut roots = Roots::default();
+    crate::steps::expansion::visit_written_inputs(expression, &mut roots);
+    let args = op.addresses.iter().enumerate().flat_map(|(i, address)| {
+        roots
+            .0
+            .iter()
+            .copied()
+            .filter(move |e| file.exact(address.token, e.span))
+            .map(move |arg| (i, arg))
+    });
+    selected(file, types, route, op.path, args, arguments)
+}
+
+fn selected<'tcx>(
+    file: &File,
+    types: &rustc_middle::ty::TypeckResults<'tcx>,
+    route: &Route<'tcx>,
+    call: Site,
+    args: impl Iterator<Item = (usize, &'tcx hir::Expr<'tcx>)>,
+    arguments: &mut Vec<Argument>,
+) -> Check<()> {
+    for (index, arg) in args {
+        if route.selected.contains_key(&arg.hir_id)
+            || (matches!(arg.kind, E::Block(_, None))
+                && !arg.span.from_expansion()
+                && !types.expr_ty(arg).is_unit())
+        {
             let supply = receipt(file, types, route, arg, Destination::Value)?;
+            if supply.choice.is_none() {
+                continue;
+            }
             arguments.push(Argument {
                 call,
                 index,
-                choice: site(file, arg.span)?,
+                extent: site(file, arg.span)?,
                 supply,
             });
         }
@@ -77,28 +133,25 @@ pub(super) fn stages<'tcx>(
     }
     let mut seen = HashSet::new();
     let mut take =
-        |call: Site, index, consume: Location, op: &Operand<'tcx>, span: Option<Span>| {
+        |call: Site, index, consume: Location, source: Option<Local>, span: Option<Span>| {
             let Some(a) = by_call.remove(&(call, index)) else {
                 return Ok(());
             };
-            let Operand::Move(p) = op else {
-                return Err(Error::Operand);
-            };
-            let src = p.as_local().ok_or(Error::Operand)?;
+            let src = source.ok_or(Error::Operand)?;
             // A MIR aggregate has no argument spans. Its operand's
             // private declaration must cover the whole choice.
             let span = span.unwrap_or(b.local_decls[src].source_info.span);
             if a.call != call
-                || site(file, span)? != a.choice
+                || site(file, span)? != a.extent
                 || slots[src.index()].is_some()
                 || src == rustc_middle::mir::RETURN_PLACE
-                || !seen.insert(a.choice)
+                || !seen.insert(a.extent)
             {
                 return Err(Error::Operand);
             }
             let stage = Stage {
                 receiver: Receiver::Argument { call, index },
-                choice: a.choice,
+                choice: a.supply.choice.ok_or(Error::Operand)?,
                 supply: a.supply,
                 consume,
             };
@@ -107,6 +160,17 @@ pub(super) fn stages<'tcx>(
             }
             Ok(())
         };
+    for op in &program.formats.calls {
+        for (index, address) in op.addresses.iter().enumerate() {
+            if let Some(place) = program.formats.temporaries.get(&address.source) {
+                take(op.path, index, place.borrow, Some(address.source), None)?;
+            }
+        }
+    }
+    let moved = |op: &Operand<'tcx>| match op {
+        Operand::Move(p) => p.as_local(),
+        _ => None,
+    };
     for (block, data) in b.basic_blocks.iter_enumerated() {
         if data.is_cleanup {
             continue;
@@ -115,6 +179,7 @@ pub(super) fn stages<'tcx>(
             func: Operand::Constant(callee),
             call_source,
             args,
+            target: Some(_),
             ..
         } = &data.terminator().kind
         else {
@@ -133,7 +198,7 @@ pub(super) fn stages<'tcx>(
                         return Err(Error::Operand);
                     };
                     for (index, op) in items.iter().enumerate() {
-                        take(v.path, index, store, op, None)?;
+                        take(v.path, index, store, moved(op), None)?;
                     }
                     continue;
                 }
@@ -149,7 +214,7 @@ pub(super) fn stages<'tcx>(
             continue;
         };
         for (index, arg) in args.iter().enumerate() {
-            take(call, index, loc, &arg.node, Some(arg.span))?;
+            take(call, index, loc, moved(&arg.node), Some(arg.span))?;
         }
     }
     Ok(())

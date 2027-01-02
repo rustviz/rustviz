@@ -346,6 +346,15 @@ impl Links {
                         let source = match &h.events[id].action {
                             history::Action::Lend { site, .. } if site.start >= lit.end => continue,
                             history::Action::Borrow { source, .. } => source,
+                            history::Action::Read { source, .. }
+                            | history::Action::Load { source, .. }
+                                if source.token.start >= lit.end =>
+                            {
+                                continue
+                            }
+                            history::Action::Save { choice, .. } if choice.start >= lit.end => {
+                                continue
+                            }
                             history::Action::Call {
                                 path,
                                 format: None,

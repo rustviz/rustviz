@@ -354,8 +354,12 @@ impl Frame<'_> {
     // An immediate choice fills the operand before closing the arm.
     // Its consumer can be an assignment, a built-in update or a call.
     fn operand(&mut self, e: &Expr) -> Check<Pending> {
-        if e.arm_result() {
-            self.branch(e, e.site, Delivery::direct(Destination::Temporary(e.site)))?
+        let supplied = match &e.form {
+            Form::Block(b) => b.result().unwrap_or(e),
+            _ => e,
+        };
+        if supplied.arm_result() {
+            self.arm(e, Delivery::direct(Destination::Temporary(supplied.site)))?
                 .ok_or(Error::MissingResult)
         } else {
             self.eval(e)
@@ -447,7 +451,7 @@ impl Frame<'_> {
 
     fn lend(&mut self, e: &Expr, access: Access, address: Site) -> Check<Pending> {
         let entry = self.temporaries.len();
-        let (Input::From(value) | Input::Computed(value)) = self.eval(e)?.input else {
+        let (Input::From(value) | Input::Computed(value)) = self.operand(e)?.input else {
             return Err(Error::MissingResult);
         };
         // Storage death is scheduled on entry. Only a completed
@@ -624,7 +628,7 @@ impl Frame<'_> {
                         {
                             self.lend(expr, Access::SHARED, expr.site)?.input
                         }
-                        FormatInput::Produced(expr) => self.eval(expr)?.input,
+                        FormatInput::Produced(expr) => self.operand(expr)?.input,
                     };
                     inputs.push(input);
                 }

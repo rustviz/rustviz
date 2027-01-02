@@ -46,7 +46,7 @@ impl Definitions {
     }
 
     // Generated tuple fields and the loads of promoted addresses
-    // have one definition. An ordinary bool can have several.
+    // have one definition. The borrowed value can have several.
     pub(super) fn single(&self, local: Local) -> Option<(usize, Location)> {
         let &[at] = self.writes.get(&local)?.as_slice() else {
             return None;
@@ -109,32 +109,38 @@ impl<'tcx> Reader<'_, 'tcx> {
         if matches!(*self.ty(local).kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
             return None;
         }
+        // For a directly printed vec! or format! the generated
+        // address can itself be in the definition of that macro.
+        // The producer then identifies its written invocation.
         if let [at] = writes[..] {
-            let span = self.body.source_info(at).span;
-            let same = (span.lo(), span.hi()) == (address.lo(), address.hi());
             if let Some(&site) = self.macro_results.get(&at) {
-                // A format field has the generated coordinates of
-                // the inner expansion. A comparison borrows by its
-                // complete written extent.
-                return (if address.from_expansion() {
-                    same
-                } else {
-                    self.file.exact(site, address)
-                })
-                .then(|| (site, writes.clone()));
+                let span = self.body.source_info(at).span;
+                if address.from_expansion()
+                    && (span.lo(), span.hi()) == (address.lo(), address.hi())
+                {
+                    return Some((site, writes.clone()));
+                }
             }
-            if !same || span.from_expansion() {
+        }
+        // A block or choice lends the place filled by its selected
+        // tail. The definition can precede a departure. Check *every*
+        // definition against this input. inputs() checks one per visit.
+        let outer = self.file.original_site(address)?;
+        for at in writes {
+            let span = self.body.source_info(*at).span;
+            let source = if let Some(&site) = self.macro_results.get(at) {
+                site
+            } else {
+                if span.from_expansion() {
+                    return None;
+                }
+                self.file.original_site(span)?
+            };
+            if source.start < outer.start || source.end > outer.end {
                 return None;
             }
-        } else if !self.ty(local).is_bool()
-            || !writes.iter().all(|&at| {
-                let span = self.body.source_info(at).span;
-                !span.from_expansion() && address.contains(span)
-            })
-        {
-            return None;
         }
-        Some((self.file.original_site(address)?, writes.clone()))
+        Some((outer, writes.clone()))
     }
 }
 

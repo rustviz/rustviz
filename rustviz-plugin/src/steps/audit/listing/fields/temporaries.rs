@@ -44,6 +44,7 @@ fn lent<'tcx>(
 /// Follow the loan back to this product. Scope actions between
 /// the two have their own instruction positions.
 fn producer<'a>(
+    function: &'a crate::steps::written::Function,
     h: &'a history::History,
     positions: &[usize],
     value: usize,
@@ -51,7 +52,10 @@ fn producer<'a>(
     site: Site,
 ) -> Result<&'a Kind> {
     ensure!(
-        value < loan && positions.get(value) == Some(&site.end),
+        value < loan
+            && positions
+                .get(value)
+                .is_some_and(|&p| site.start < p && p <= site.end),
         "wrong temporary producer"
     );
     let (head, result) = match &h.events[value].action {
@@ -60,6 +64,8 @@ fn producer<'a>(
             site: path, result, ..
         } => (*path, result),
         Build { shape, result, .. } => (shape.head, result),
+        Save { choice, result, .. } => (*choice, result),
+        Read { source, .. } => (source.token, &function.bindings[source.slot].ty),
         _ => bail!("temporary without a product"),
     };
     ensure!(
@@ -73,6 +79,7 @@ pub(super) fn inspect<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
     types: &ty::TypeckResults<'tcx>,
+    function: &crate::steps::written::Function,
     calls: &[(Site, &'tcx hir::Expr<'tcx>)],
     proof: &crate::steps::replay::Proof,
     locate: &dyn Fn(Span) -> Option<Site>,
@@ -153,7 +160,7 @@ pub(super) fn inspect<'tcx>(
                         && k < by,
                     "wrong printed temporary"
                 );
-                let ty = producer(h, positions, value, k, site)?;
+                let ty = producer(function, h, positions, value, k, site)?;
                 let consume = h.events[..by]
                     .iter()
                     .rposition(|e| matches!(e.action,Complete{call} if call==by))
@@ -218,7 +225,7 @@ pub(super) fn inspect<'tcx>(
                 !access.through
                     && locate(owner.span.source_callsite()) == Some(site)
                     && h.events[k].row == site.last
-                    && *producer(h, positions, value, k, site)? == ty,
+                    && *producer(function, h, positions, value, k, site)? == ty,
                 "wrong temporary producer"
             );
 

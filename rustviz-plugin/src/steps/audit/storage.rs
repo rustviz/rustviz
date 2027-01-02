@@ -13,22 +13,41 @@ pub(super) fn scheduled(site: Site, glue: bool) -> (usize, bool, Reverse<usize>)
     }
 }
 
-pub(super) fn check(file: &File, events: &[Event], positions: &[usize]) -> Result<()> {
+pub(super) fn check(
+    file: &File,
+    f: &Function,
+    events: &[Event],
+    positions: &[usize],
+) -> Result<()> {
     let mut borrowed = BTreeMap::new();
     let mut last = None;
     for (id, event) in events.iter().enumerate() {
         match event.action {
             Lend { value, site, .. } => {
-                let Some(Call { result, .. } | Build { result, .. } | Compute { result, .. }) =
-                    events.get(value).map(|e| &e.action)
-                else {
-                    bail!("missing temporary owner")
-                };
+                let result = contract::temporary_type(f, events, value)?;
                 let glue = contract::drops(result);
                 ensure!(
                     value < id && borrowed.insert(value, (site, glue)).is_none(),
                     "repeated temporary loan"
                 );
+            }
+            // A call completion and the end of an argument can
+            // share even their byte position. Check occupancy
+            // when the call returns, before retiring its inputs.
+            Complete { call } => {
+                let Some(Call { args, .. }) = events.get(call).map(|e| &e.action) else {
+                    bail!("missing call")
+                };
+                for arg in args {
+                    if let history::Input::From(k) = *arg.address(events) {
+                        if let Some(Lend { value, .. }) = events.get(k).map(|e| &e.action) {
+                            ensure!(
+                                borrowed.contains_key(value),
+                                "temporary ended before consumer"
+                            );
+                        }
+                    }
+                }
             }
             EndTemporary {
                 value,

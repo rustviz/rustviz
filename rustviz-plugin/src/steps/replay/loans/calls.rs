@@ -711,11 +711,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             // carrier and the lifetimes of its contributing names.
             // Keep every global demand when computing loan liveness.
             if let Some(all) = self.origins.get(&local) {
-                let mut selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
-                for (_, _, origins) in self.named_inputs(&h.shared, &h.events, operand) {
-                    selected.extend(origins);
-                }
-                selected.retain(|index| all.contains(index));
+                let selected = self.selected_origins(h, operand, c, all);
                 self.last_operand.record(call, operand, &selected);
                 saved.indices = selected;
                 if self.saved.insert(local, saved).is_some() {

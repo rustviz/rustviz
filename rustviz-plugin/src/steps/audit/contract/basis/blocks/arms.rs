@@ -264,7 +264,7 @@ impl Scan<'_> {
     // A constant has no event of its own. Follow the selected
     // tails to distinguish it from an earlier literal in the
     // same arm, even when both share a line.
-    fn selected_tail(&self, mut e: &Expr) -> Result<Site> {
+    pub(super) fn selected_tail(&self, mut e: &Expr) -> Result<Site> {
         loop {
             e = match &e.form {
                 Form::Block(b) => b.tail.as_ref().context("missing tail of selected block")?,
@@ -293,8 +293,13 @@ impl Scan<'_> {
         if reference(&value.ty) {
             self.reference_input(producer, &value.ty)?;
         }
-        if value.arm_result() {
-            let saved = self.need(At::Save(value.site))?;
+        let mut subject = value;
+        while let Form::Block(b) = &subject.form {
+            let Some(tail) = b.tail.as_ref() else { break };
+            subject = tail;
+        }
+        if subject.arm_result() {
+            let saved = self.need(At::Save(subject.site))?;
             let site = self.selected_tail(value)?;
             ensure!(
                 self.basis.events[saved].arm_value == Some(site),

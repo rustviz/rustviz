@@ -41,6 +41,7 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
             e.kind,
             E::If(..)
                 | E::Match(..)
+                | E::Block(_, None)
                 | E::Lit(_)
                 | E::Struct(..)
                 | E::Call(..)
@@ -133,7 +134,19 @@ pub(super) fn inspect(
             result.as_ref(),
             &locate,
         )?;
-        temporaries::inspect(tcx, file, types, &calls, &path.value, &locate)?;
+        temporaries::inspect(
+            tcx,
+            file,
+            types,
+            record
+                .written
+                .as_ref()
+                .ok()
+                .context("missing input types")?,
+            &calls,
+            &path.value,
+            &locate,
+        )?;
     }
     Ok(())
 }

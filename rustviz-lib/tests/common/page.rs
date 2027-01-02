@@ -771,7 +771,7 @@ struct Temporary {
     subject: Option<usize>,
     split: bool,
     receipt: Option<((usize, Option<usize>), u64, usize)>,
-    ring: Option<(usize, u64, usize)>,
+    rings: Vec<(usize, u64, usize)>,
     endings: BTreeMap<Option<usize>, ((usize, Option<usize>), u64, usize)>,
 }
 
@@ -808,8 +808,21 @@ impl Temporary {
                     end[0].as_u64().unwrap() as usize,
                     Some(end[1].as_u64().unwrap() as usize),
                 );
-                let leg = end[3].as_u64().unwrap() as usize;
-                assert!(self.endings.insert(Some(leg), (site, ways, y)).is_none());
+                let leg = end[3].as_u64().map(|n| n as usize);
+                assert!(leg.is_some() || end[3].is_null());
+                assert!(self.endings.insert(leg, (site, ways, y)).is_none());
+            } else if let Some(release) = fact["ReleaseAt"].as_array() {
+                // A loan to a call in the test can end before the
+                // two possible storage ends, even on the test row.
+                assert_eq!(release.len(), 2);
+                assert!(!drop);
+            } else {
+                // Initial transfer from the selected arm. The join
+                // check below requires one supplier per visit.
+                assert!(matches!(
+                    fact["At"][2].as_str(),
+                    Some("Read" | "Build" | "Call")
+                ));
             }
         } else if drop {
             let site = fact["TestEnd"][0].as_u64().unwrap() as usize;
@@ -823,22 +836,51 @@ impl Temporary {
         }
     }
 
-    fn verify(self, bounds: &BTreeMap<usize, (usize, usize)>, paths: &BTreeMap<usize, Vec<u64>>) {
+    fn verify(
+        mut self,
+        bounds: &BTreeMap<usize, (usize, usize)>,
+        paths: &BTreeMap<usize, Vec<u64>>,
+        mut joined: impl FnMut(usize, u64, usize),
+    ) {
         let (call, ways, receipt) = self.receipt.unwrap();
+        // An isolated ring before the loan joins the arms that
+        // supplied the value. One after the loan starts the two
+        // ways on which a tested subject can be dropped.
+        if self.subject.is_none() {
+            assert!(!self.rings.is_empty());
+            self.rings.retain(|&(choice, visits, y)| {
+                if y < receipt {
+                    assert!(call.0 <= choice && choice < call.1.unwrap());
+                    assert_eq!(visits & !ways, 0);
+                    joined(choice, visits, y);
+                    false
+                } else {
+                    true
+                }
+            });
+            self.split = !self.rings.is_empty();
+            if !self.split {
+                assert_eq!(self.endings.len(), 1);
+                let (path, visits, y) = self.endings[&None];
+                assert_eq!((path, visits), (call, ways));
+                assert!(receipt < y);
+                return;
+            }
+        }
         let choice = if let Some(start) = self.subject {
             let mut matches = bounds.range(start..=call.0);
             let (&choice, _) = matches.next().unwrap();
             assert!(matches.next().is_none());
             choice
         } else {
-            self.ring.unwrap().0
+            self.rings[0].0
         };
         let (top, bottom) = bounds[&choice];
         assert!(receipt < top);
         let arms = &paths[&choice];
         assert_eq!(ways, arms.iter().fold(0, |set, arm| set | arm));
         if self.split {
-            assert_eq!(self.ring, Some((choice, ways, top)));
+            assert_eq!(self.rings, [(choice, ways, top)]);
             assert_eq!(arms.len(), 2);
             assert_eq!(self.endings.len(), 2);
             for (i, &leg) in arms.iter().enumerate() {
@@ -847,7 +889,7 @@ impl Temporary {
                 assert!(top < y && y < bottom);
             }
         } else {
-            assert!(self.ring.is_none());
+            assert!(self.rings.is_empty());
             assert_eq!(self.endings.len(), 1);
             let (path, visits, y) = self.endings[&None];
             assert_eq!((path, visits), (call, ways));
@@ -1376,15 +1418,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     {
         if let Some(slot) = ring.attribute("data-rv-var") {
             if unnamed.contains(slot) && ring.children().filter(Node::is_element).count() == 1 {
-                assert!(tested
-                    .insert(
-                        slot,
-                        Temporary {
-                            split: true,
-                            ..Temporary::default()
-                        }
-                    )
-                    .is_none());
+                tested.entry(slot).or_default();
             }
         }
     }
@@ -1418,8 +1452,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             let ways = mask(mark, "data-rv-ways");
             let y = number(outer, "cy");
             if let Some(t) = tested.get_mut(slot) {
-                assert!(t.split && circles.len() == 1);
-                assert!(t.ring.replace((site, ways, y)).is_none());
+                assert_eq!(circles.len(), 1);
+                t.rings.push((site, ways, y));
             } else {
                 joins.push((site, slot, ways, y, circles.len()));
             }
@@ -1918,8 +1952,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     assert!(forks.is_empty());
     assert!(paths.values().all(|v| v.len() >= 2));
-    for test in tested.into_values() {
-        test.verify(&bounds, &paths);
+    for (slot, test) in tested {
+        test.verify(&bounds, &paths, |site, ways, y| {
+            joins.push((site, slot, ways, y, 1));
+        });
     }
     // A new destination can show *all* the legs with just a join.
     // Its first dot on a visit belongs to exactly one alternative.

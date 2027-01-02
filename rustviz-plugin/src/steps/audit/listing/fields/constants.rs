@@ -39,6 +39,18 @@ pub(super) fn account<'tcx>(
         };
         let target = match root.kind {
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, t) => t,
+            E::Block(_, None) => {
+                let mut leaf = *root;
+                while let E::Block(b, None) = leaf.kind {
+                    ensure!(
+                        checked.insert(leaf.hir_id) && types.expr_adjustments(leaf).is_empty(),
+                        "adjusted constant input"
+                    );
+                    leaf = b.expr.context("block without terminal value")?;
+                }
+                ensure!(Some(item) == locate(leaf.span), "wrong promoted tail");
+                leaf
+            }
             _ if item == *site && steps[last].product.is_some() => *root,
             _ => bail!("no borrow of a constant"),
         };

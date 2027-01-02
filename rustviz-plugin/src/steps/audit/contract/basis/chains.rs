@@ -77,9 +77,12 @@ impl Basis<'_> {
     // Lend and Save forward a value produced by an earlier
     // event. The private input begins at that production.
     pub(super) fn operand_start(&self, id: Id) -> Id {
+        let id = match self.events[id].action {
+            Lend { value, .. } => value,
+            _ => id,
+        };
         let producer = match self.events[id].action {
-            Lend { value, .. }
-            | Save {
+            Save {
                 input: Input::From(value),
                 ..
             } => value,
@@ -308,6 +311,7 @@ impl Basis<'_> {
                             };
                             ensure!(!access.through && value < v, "not a fresh loan");
                             if super::super::whole(super::super::temporary_type(
+                                f,
                                 self.events,
                                 value,
                             )?) {

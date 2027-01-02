@@ -74,7 +74,7 @@ impl Basis<'_> {
             scan.result.turns.len() == self.via.len(),
             "extra choice in word"
         );
-        storage::check(file, self.events, self.positions)?;
+        storage::check(file, self.f, self.events, self.positions)?;
         scan.lines(file)?;
         for block in &scan.result.closes {
             for pair in block.statements.windows(2) {
