@@ -8,6 +8,10 @@ to `a`? No. Both loans are in rustc’s set at the call.
 these answers fit together, and why simply drawing each visit to a
 join in isolation would be unsound.
 
+The [general rule](67-carriers.md) now covers this case. The
+specialized checks described here are in `written/branches/fresh.rs`
+and `lowered/paired.rs` at `980af6043`.
+
 ## Rule
 
 Keep [27](27-suppliers.md). Add the following family, subject to
@@ -36,7 +40,7 @@ fn f(c: bool, a: String, b: String) {
   of these forms, including at the common unary call taking
   `&String` and returning unit. No explicit return.
 
-The [source rule](../src/steps/written/branches/fresh.rs) sees
+The source rule sees
 the two definitions together. In the result form there is a
 single written let with two suppliers. Counting assignments to
 `r` would give the wrong test. There is no borrowing expression
@@ -87,7 +91,7 @@ assignment via a temporary and the shared coercion of an input.
 The shared reborrows through a shared pointer add no index to
 `BorrowSet` on the pin. None changes the owner receipt.
 
-The [instruction test](../src/steps/lowered/paired.rs) starts
+The instruction test starts
 with the reference local which has two definitions. Call it `J`.
 On each ordinary walk it requires one chain of reference destinations. The first source
 is a named `String`. Each subsequent source is the immediately
