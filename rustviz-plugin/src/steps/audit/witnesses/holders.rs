@@ -643,6 +643,7 @@ fn retirements(
 // repeated occurrences. Clip each public link separately, including
 // when its pointer disappears before a child receives the address.
 fn gaps(
+    file: &File,
     h: &History,
     held: &[Holding],
     last: &BTreeMap<Id, &Holding>,
@@ -651,23 +652,21 @@ fn gaps(
 ) -> Result<()> {
     for g in &h.gaps {
         ensure!(g.active.len() == g.slots.len(), "wrong holder columns");
+        // Taking a bypass can advance past the test and the
+        // entire choice without another event. Use the insertion
+        // byte to break ties, just as we date an entrance in until.
+        let byte = g
+            .inline
+            .or_else(|| file.lines.get(g.first.checked_sub(1)?).copied())
+            .context("missing insertion row")?;
+        let at = (g.cut, byte);
         let mut due = BTreeMap::<Slot, Vec<Demand>>::new();
         for v in held {
-            if g.cut <= v.start {
-                continue;
-            }
-            let live = match v.departure {
-                Some(n) => {
-                    let t = &h.turns[n];
-                    g.cut < t.start || g.cut == t.start && g.first <= t.fork.test.last
-                }
-                None => g.cut <= v.end,
-            };
-            if !live {
+            if g.cut <= v.start || at > v.until(h) {
                 continue;
             }
             for &issue in &v.issues {
-                if issue >= g.cut || last.get(&issue).is_none_or(|v| v.until(h).0 < g.cut) {
+                if issue >= g.cut || last.get(&issue).is_none_or(|v| v.until(h) < at) {
                     continue;
                 }
                 let owner = h.shared.loans[&issue].owner;
@@ -1179,5 +1178,5 @@ pub(super) fn verify(
     let replaced = replacements(h)?;
     let last = connected(h, &held)?;
     ends(file, proof, &last, &retired, &replaced)?;
-    gaps(h, &held, &last, &retired, &replaced)
+    gaps(file, h, &held, &last, &retired, &replaced)
 }

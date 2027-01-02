@@ -165,6 +165,79 @@ fn both_books_are_restricted_after_the_match() {
 }
 
 #[test]
+fn after_a_skip_the_insertion_byte_distinguishes_two_edits_on_one_row() {
+    let src = include_str!("../108/after_skip.rs");
+    let page = draw("108/after_skip");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (owner, prefix, ways, words, edit, error) in [
+        (
+            "e",
+            "let q = &e;",
+            "7",
+            "e is borrowed immutably by q.",
+            " e = 0;",
+            Some(("E0506", 4, 4)),
+        ),
+        (
+            "e",
+            r#"if n { println!("{q}"); }"#,
+            "3",
+            "e holds an i32. The if block.",
+            " e = 0;",
+            None,
+        ),
+        (
+            "a",
+            "let r = big(&mut a, &mut b);",
+            "3",
+            "By big’s signature, using r keeps a borrowed mutably",
+            " a = 0;",
+            Some(("E0506", 12, 12)),
+        ),
+        (
+            "a",
+            "if c { *r = 3; }",
+            "3",
+            "a holds an i32.",
+            " a = 0;",
+            None,
+        ),
+        (
+            "b",
+            "if c { *r = 3; }",
+            "3",
+            "b holds an i32.",
+            " b = 0;",
+            None,
+        ),
+        (
+            "text",
+            "if c { r.push('!'); }",
+            "3",
+            "text is borrowed mutably by r",
+            " text.clear();",
+            Some(("E0499", 16, 16)),
+        ),
+    ] {
+        let byte = src.find(prefix).unwrap() + prefix.len();
+        let mut candidates = marks(&doc, "line").filter(|&n| {
+            n.attribute("data-rv-label") == Some(owner)
+                && details(n)["items"][0]["fact"]["Inline"][0] == byte
+        });
+        let answer = candidates.next().unwrap();
+        assert!(candidates.next().is_none());
+        assert_eq!(answer.attribute("data-rv-ways"), Some(ways));
+        assert!(answer
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with(words));
+        let mut changed = src.to_owned();
+        changed.insert_str(byte, edit);
+        check_compiler(&changed, error.as_slice());
+    }
+}
+
+#[test]
 fn an_inline_answer_in_an_arm_still_names_the_arm() {
     let page = draw("90/close_the_library");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

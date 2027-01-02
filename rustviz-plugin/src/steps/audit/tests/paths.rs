@@ -9,12 +9,17 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
     refused_at(source, function, change, message, None);
 }
 
+enum Additional {
+    Member(&'static str),
+    Listing(&'static str),
+}
+
 fn refused_at(
     source: &str,
     function: &'static str,
     change: impl Fn(usize, &mut History) -> Option<usize> + Send,
     message: &'static str,
-    listing_error: Option<&'static str>,
+    additional: Option<Additional>,
 ) {
     with_compiler(source, move |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -59,12 +64,17 @@ fn refused_at(
         )
         .err()
         .expect("accepted shared mistake");
-        assert!(Member::derive(tcx, &file, &grid, record).is_err());
+        let page = Member::derive(tcx, &file, &grid, record)
+            .err()
+            .expect("accepted by the page check");
+        if let Some(Additional::Member(reason)) = additional {
+            assert!(format!("{page:#}").contains(reason), "{function}: {page:#}");
+        }
         assert!(
             format!("{error:#}").contains(message),
             "{function}: {error:#}"
         );
-        if let Some(reason) = listing_error {
+        if let Some(Additional::Listing(reason)) = additional {
             let error = listing::inspect(tcx, &file, &records).unwrap_err();
             assert!(
                 format!("{error:#}").contains(reason),
@@ -347,6 +357,48 @@ fn a_result_needs_each_input_at_the_choice_and_on_every_arm() {
 }
 
 const SAMPLE: &str = "43/one_visit";
+
+#[test]
+fn a_bypass_can_finish_before_an_edit_with_the_same_event_count() {
+    refused_at(
+        "108/after_skip",
+        "nested",
+        |_, h| {
+            if h.turns.len() == 2 && h.turns[1].arm == 1 {
+                let mut inline = h.gaps.iter_mut().filter(|g| g.inline.is_some());
+                let before = inline.next().unwrap();
+                let after = inline.next().unwrap();
+                assert_eq!(before.first, after.first);
+                assert_eq!(after.cut, h.turns[1].start);
+                assert_eq!(after.cut, h.turns[1].end);
+                assert!(after.slots[2].demands.is_empty());
+                after.slots[2].demands.push(before.slots[2].demands[0]);
+            }
+            None
+        },
+        "wrong permissions at break",
+        Some(Additional::Member("wrong holders at gap")),
+    );
+    refused_at(
+        "108/after_skip",
+        "still_needed",
+        |_, h| {
+            if h.turns[0].arm == 1 {
+                let after = h
+                    .gaps
+                    .iter_mut()
+                    .filter(|g| g.inline.is_some())
+                    .nth(1)
+                    .unwrap();
+                assert_eq!(after.cut, h.turns[0].end);
+                after.slots[1].demands.pop().unwrap();
+            }
+            None
+        },
+        "wrong permissions at break",
+        Some(Additional::Member("wrong holders at gap")),
+    );
+}
 
 #[test]
 fn recover_which_visits_enter_a_scope_and_where_the_questions_fall() {
@@ -1456,7 +1508,7 @@ fn a_key_or_bound_uses_the_tail_of_its_own_block() {
                 None
             },
             INPUT,
-            Some("wrong index source"),
+            Some(Additional::Listing("wrong index source")),
         );
     }
     refused_at(
@@ -1470,7 +1522,7 @@ fn a_key_or_bound_uses_the_tail_of_its_own_block() {
             None
         },
         INPUT,
-        Some("expected literal index"),
+        Some(Additional::Listing("expected literal index")),
     );
     refused_at(
         "99/last_bound",
@@ -1483,7 +1535,7 @@ fn a_key_or_bound_uses_the_tail_of_its_own_block() {
             None
         },
         INPUT,
-        Some("wrong index source"),
+        Some(Additional::Listing("wrong index source")),
     );
 }
 
