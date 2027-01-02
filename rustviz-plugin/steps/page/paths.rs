@@ -74,9 +74,60 @@ fn different_calls_can_agree_that_the_book_moved() {
         .unwrap();
     assert_eq!(
         conflict.attribute("data-tooltip-text"),
-        Some("The borrow behind first can’t extend past an action on L14.")
+        Some("book moved on L14 or was reassigned on L14. A borrow needed to use first can’t extend this far.")
     );
     assert_eq!(details(conflict)["items"][0]["fact"]["Along"][1], 3);
+}
+
+#[test]
+fn the_two_calls_have_different_visits_inside_the_print() {
+    let page = draw("101/after_push");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let reasons = "b was borrowed mutably on L15, and a may have been borrowed mutably on L13";
+    let gap = marks(&doc, "line").find(|&n| at(n, "15", "r")).unwrap();
+    assert!(gap
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .starts_with(&format!("{reasons}, so you can’t use r.")));
+    let line = marks(&doc, "connector")
+        .find(|&n| at(n, "16", "r"))
+        .unwrap();
+    let d = details(line);
+    assert_eq!(line.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        d["items"],
+        json!([{
+            "text": format!("{reasons}. A borrow needed to use r can’t extend this far."),
+            "fact": {"Along":[3,3]}, "pieces": [1,2,3,4,5,6,7]
+        }])
+    );
+    assert_eq!(
+        d["pieces"],
+        json!([
+            [[11, 8, 9]],
+            [[10, 21, 22]],
+            [[11, 18, 19]],
+            [[13, 10, 14]],
+            [[10, 36, 37]],
+            [[11, 22, 23]],
+            [[15, 6, 10]]
+        ])
+    );
+}
+
+#[test]
+fn one_visit_or_both_may_rule_out_the_borrow() {
+    let page = draw("101/before_print");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, support, words) in [
+        ("8", 1, "a may have been borrowed mutably on L6, so r may no longer be usable."),
+        ("18", 3, "a was borrowed mutably on L14 or was reassigned on L16. A borrow needed to use r can’t extend this far."),
+    ] {
+        let line = marks(&doc, "connector").find(|&n| at(n, row, "r")).unwrap();
+        assert_eq!(line.attribute("data-rv-ways"), Some("3"));
+        assert_eq!(details(line)["items"][0]["fact"]["Along"][1], support);
+        assert_eq!(line.attribute("data-tooltip-text"), Some(words));
+    }
 }
 
 #[test]

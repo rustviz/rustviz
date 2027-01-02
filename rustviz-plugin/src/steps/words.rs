@@ -815,40 +815,10 @@ impl Stretch {
                 };
                 format!("{call} reserves a mutable borrow of {what}. That borrow ends when {call} returns.")
             }
-            Self::Conflict(facts) => {
-                let first = &facts.acts[0];
-                let cause = &first.change;
-                let line = first.line;
-                if facts
-                    .acts
-                    .iter()
-                    .any(|a| a.change != *cause || a.line != line)
-                {
-                    let mut lines: Vec<_> = facts.acts.iter().map(|a| a.line).collect();
-                    lines.sort_unstable();
-                    lines.dedup();
-                    return format!(
-                        "The borrow behind {x} can’t extend past an action {}.",
-                        dates(&lines)
-                    );
-                }
-                let what = match cause {
-                    Change::Move => "move",
-                    Change::Assignment => "assignment",
-                    Change::End => "closing brace",
-                    Change::Borrow => "mutable borrow",
-                    Change::Activation(Some(call)) => return format!(
-                        "Once {call}’s arguments are ready on L{line}, the borrow behind {x} can’t continue."
-                    ),
-                    Change::Activation(None) => "call",
-                    Change::Read => "read",
-                    Change::Update => "update",
-                    Change::SharedBorrow => "immutable borrow",
-                    Change::Formatting => "call, which ends",
-                    Change::Reservation => "reservation",
-                };
-                format!("The borrow behind {x} can’t extend past this {what} on L{line}.")
-            }
+            Self::Conflict(facts) => format!(
+                "{}. A borrow needed to use {x} can’t extend this far.",
+                facts.explain(true)
+            ),
             Self::Temporary(end) => format!("The value in {x} is dropped on L{end}."),
             Self::Returning => format!("{x} goes out of scope as the function returns."),
         }

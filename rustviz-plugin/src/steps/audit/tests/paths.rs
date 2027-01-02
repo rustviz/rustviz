@@ -2762,6 +2762,31 @@ fn a_return_has_both_a_supplier_and_a_physical_transfer() {
 }
 
 #[test]
+fn an_inside_line_needs_each_action_and_its_own_degree_of_certainty() {
+    let both = "b was borrowed mutably on L15, and a may have been borrowed mutably on L13. A borrow needed";
+    refuse_phrases("101/after_push", &[
+        (both, "b may have been borrowed mutably on L15, and a may have been borrowed mutably on L13. A borrow needed"),
+        (both, "b was borrowed mutably on L15, and a was borrowed mutably on L13. A borrow needed"),
+        (both, "b was borrowed mutably on L15. A borrow needed"),
+        (both, "b was borrowed mutably on L13, and a may have been borrowed mutably on L15. A borrow needed"),
+        (". A borrow needed to use r can’t extend this far.", ", so r may no longer be usable."),
+    ]);
+    refuse_phrases(
+        "101/before_print",
+        &[
+            (
+                "on L6, so r may no longer be usable.",
+                "on L6. A borrow needed to use r can’t extend this far.",
+            ),
+            (
+                "or was reassigned on L16. A borrow needed",
+                "or moved on L16. A borrow needed",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn an_example_is_no_proof_of_an_unconditional_action() {
     refuse_phrases(
         "69/first_kept",

@@ -4349,6 +4349,16 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "after_push",
+            include_str!("../../rustviz-plugin/steps/101/after_push.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "before_print",
+            include_str!("../../rustviz-plugin/steps/101/before_print.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

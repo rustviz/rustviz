@@ -1634,31 +1634,10 @@ impl Reader<'_> {
                 self.take(format!(". That borrow ends when {call} returns"))
             }
             Conflict(facts) => {
-                let causes: BTreeSet<_> = facts.acts.iter().map(|a| (&a.change, a.line)).collect();
-                if causes.len() != 1 {
-                    let dates: BTreeSet<_> = causes.iter().map(|&(_, line)| line).collect();
-                    self.take(format!("The borrow behind {x} can’t extend past an action"))?;
-                    return self.dates(&dates.into_iter().collect::<Vec<_>>());
-                }
-                let (cause, line) = *causes.first().unwrap();
-                if let Change::Activation(Some(call)) = cause {
-                    self.take(format!("Once {call}’s arguments are ready on L{line}, "))?;
-                    return self.take(format!("the borrow behind {x} can’t continue"));
-                }
-                self.take(format!("The borrow behind {x} can’t extend past this "))?;
-                self.take(match cause {
-                    Change::End => "closing brace",
-                    Change::Activation(_) => "call",
-                    Change::Reservation => "reservation",
-                    Change::Borrow => "mutable borrow",
-                    Change::SharedBorrow => "immutable borrow",
-                    Change::Formatting => "call, which ends",
-                    Change::Move => "move",
-                    Change::Update => "update",
-                    Change::Read => "read",
-                    Change::Assignment => "assignment",
-                })?;
-                self.take(format!(" on L{line}"))
+                self.conflicts(facts, false)?;
+                self.take(format!(
+                    ". A borrow needed to use {x} can’t extend this far"
+                ))
             }
             Temporary(row) => self.take(format!("The value in {x} is dropped on L{row}")),
             Returning => self.take(format!("{x} goes out of scope as the function returns")),
