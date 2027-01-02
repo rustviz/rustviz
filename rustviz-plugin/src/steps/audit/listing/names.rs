@@ -21,7 +21,8 @@ fn path(tcx: TyCtxt<'_>, mut id: DefId) -> (String, String) {
         id = tcx.parent(id);
     }
     if primitive
-        || (parts.len() == 1 && ["String", "Option", "Box", "Vec"].contains(&parts[0].as_str()))
+        || (parts.len() == 1
+            && ["String", "Option", "Box", "Vec", "Result"].contains(&parts[0].as_str()))
     {
         parts.push("crate".into());
     }

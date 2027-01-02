@@ -129,3 +129,52 @@ fn the_arm_receives_after_selection_and_ends_after_its_body() {
         .iter()
         .all(|v| v["drawn"] == true));
 }
+
+#[test]
+fn both_arguments_survive_the_alias() {
+    let rows = checked("112/outcomes");
+    assert_eq!(rows.len(), 6);
+    assert!(
+        rows[..5].iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    let choose = &rows[0]["written"]["Ok"];
+    assert_eq!(
+        choose["tail"]["ty"]["Whole"]["name"],
+        "Result<String, Failure>"
+    );
+    for (i, name) in ["Ok", "Err"].into_iter().enumerate() {
+        let e = rows[0]["values"]["Ok"][i]["value"]["events"]
+            .as_array()
+            .unwrap();
+        let constructor = e
+            .iter()
+            .find_map(|e| e["shape"]["constructor"].get("Variant"))
+            .unwrap();
+        assert_eq!(constructor["index"], i);
+        assert_eq!(constructor["name"], name);
+    }
+    let names = &rows[2]["written"]["Ok"]["bindings"];
+    assert_eq!(names[0]["ty"]["Whole"]["name"], "crate::Result");
+    assert_eq!(
+        names[1]["ty"]["Whole"]["name"],
+        "Result<crate::Result, Failure>"
+    );
+    let values = &rows[4]["values"]["Ok"]["events"];
+    assert_eq!(values[1]["mode"], "Copy");
+    assert_eq!(values[3]["mode"], "Copy");
+    let page = page::draw("112/outcomes");
+    assert_eq!(
+        page["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["drawn"] == true)
+            .count(),
+        5
+    );
+    for reading in ["written", "lowered"] {
+        assert_eq!(rows[5][reading]["Err"]["reason"], "Type");
+    }
+}

@@ -71,6 +71,7 @@ enum Head {
     Local(DefId),
     String,
     Option,
+    Result,
     Box,
     Vec,
 }
@@ -146,6 +147,10 @@ impl<'tcx> Graph<'tcx> {
                         );
                     }
                     (Local(id), choices)
+                } else if tcx.is_diagnostic_item(sym::Result, id) && args.len() == 2 {
+                    let ok = self.intern(args[0].as_type().ok_or(bad)?);
+                    let err = self.intern(args[1].as_type().ok_or(bad)?);
+                    (Result, vec![vec![ok], vec![err]])
                 } else if Some(id) == items.string() && args.is_empty() {
                     (String, vec![])
                 } else {
@@ -185,7 +190,7 @@ impl<'tcx> Graph<'tcx> {
         for (i, node) in self.nodes.iter().enumerate() {
             match node.head {
                 Head::Primitive | Head::String | Head::Option | Head::Vec => ready.push(i),
-                Head::Tuple | Head::Local(_) | Head::Box => {
+                Head::Tuple | Head::Local(_) | Head::Box | Head::Result => {
                     for fields in &node.choices {
                         if fields.is_empty() {
                             ready.push(i);
@@ -255,6 +260,13 @@ impl<'tcx> Graph<'tcx> {
                                     todo.push(Text(", "));
                                 }
                             }
+                        }
+                        Head::Result => {
+                            out.push_str("Result<");
+                            todo.push(Text(">"));
+                            todo.push(Node(node.choices[1][0]));
+                            todo.push(Text(", "));
+                            todo.push(Node(node.choices[0][0]));
                         }
                         Head::Vec | Head::Box | Head::Option => {
                             out.push_str(match node.head {
@@ -424,8 +436,10 @@ pub(super) fn names(tcx: TyCtxt<'_>, file: &File) -> BTreeMap<u32, Option<Title>
         let id = d.to_def_id();
         let group = tcx.def_path(id).to_string_no_crate_verbose();
         let mut name = local_path(tcx, id);
-        if matches!(name.as_str(), "Box" | "Vec" | "String" | "Option")
-            || rustc_hir::PrimTy::from_name(tcx.item_name(id)).is_some()
+        if matches!(
+            name.as_str(),
+            "Box" | "Vec" | "String" | "Option" | "Result"
+        ) || rustc_hir::PrimTy::from_name(tcx.item_name(id)).is_some()
         {
             name.insert_str(0, "crate::");
         }

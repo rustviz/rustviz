@@ -186,7 +186,7 @@ impl Kind {
             let name = &w.name;
             if name.chars().count() > 32 && !name.contains(" (L") {
                 if let Some((head, _)) = name.split_once('<') {
-                    if matches!(head, "Vec" | "Box" | "Option") {
+                    if matches!(head, "Vec" | "Box" | "Option" | "Result") {
                         return whole_noun(&format!("{head}<…>"));
                     }
                 }

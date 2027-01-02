@@ -28,6 +28,10 @@ fn string(tcx: TyCtxt<'_>, d: ty::AdtDef<'_>, args: ty::GenericArgsRef<'_>) -> b
     args.is_empty() && tcx.is_lang_item(d.did(), rustc_hir::LangItem::String)
 }
 
+fn result(tcx: TyCtxt<'_>, id: DefId, args: ty::GenericArgsRef<'_>) -> bool {
+    !id.is_local() && tcx.get_diagnostic_item(sym::Result) == Some(id) && args.len() == 2
+}
+
 // Match the public contracts only. A user-written default allocator
 // or an additional argument cannot stand for Global.
 fn library<'tcx>(
@@ -119,6 +123,13 @@ fn closed<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, at: Span) -> Check<()> {
                     clauses.push((t, fields));
                 }
             }
+            ty::Adt(d, args) if result(tcx, d.did(), args) => {
+                for arg in args {
+                    let child = arg.as_type().ok_or(bad)?;
+                    clauses.push((t, vec![child]));
+                    todo.push(child);
+                }
+            }
             ty::Adt(d, args) if string(tcx, d, args) => {
                 finite.insert(t);
             }
@@ -204,6 +215,13 @@ impl Name {
                 self.charge(title.bytes, at)
             }
             ty::Adt(d, args) if string(tcx, d, args) => self.put("String", at),
+            ty::Adt(d, args) if result(tcx, d.did(), args) => {
+                self.put("Result<", at)?;
+                self.read(tcx, file, args.type_at(0), at)?;
+                self.put(", ", at)?;
+                self.read(tcx, file, args.type_at(1), at)?;
+                self.put(">", at)
+            }
             ty::Adt(d, args) => {
                 let (head, element) = library(tcx, d.did(), args).ok_or((Type, at))?;
                 self.put(&format!("{head}<"), at)?;

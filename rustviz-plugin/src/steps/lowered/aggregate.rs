@@ -49,6 +49,7 @@ pub(super) fn check<'tcx>(
                 && (d.is_struct() || d.is_enum())
                 && (id.is_local()
                     || Some(id) == tcx.lang_items().option_type()
+                    || Some(id) == tcx.get_diagnostic_item(rustc_span::sym::Result)
                     || indexing::generated(at)
                         && indexing::bounds(tcx, result) == Some(args.len())) =>
         {

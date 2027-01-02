@@ -102,7 +102,7 @@ fn abbreviated(name: &str) -> String {
     if letters.len() <= 32 || name.contains(" (L") {
         return name.into();
     }
-    for head in ["Option<", "Vec<", "Box<"] {
+    for head in ["Option<", "Vec<", "Box<", "Result<"] {
         if name.starts_with(head) {
             return format!("{head}…>");
         }
