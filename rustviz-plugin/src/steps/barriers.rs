@@ -270,10 +270,7 @@ impl<'tcx> Search<'_, 'tcx> {
                 E::Ret(_) if Some(e.hir_id) != self.last => self.record(e.span, EarlyReturn),
                 E::Loop(_, _, hir::LoopSource::While, _) => (),
                 E::Loop(_, _, hir::LoopSource::Loop, _)
-                    if self.types.expr_ty(e).is_never() || self.types.expr_ty(e).is_unit() =>
-                {
-                    ()
-                }
+                    if self.types.expr_ty(e).is_never() || self.types.expr_ty(e).is_unit() => {}
                 E::Loop(..) => self.record(e.span, Loop),
                 _ => {}
             }
