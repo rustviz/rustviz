@@ -268,9 +268,7 @@ impl Accesses {
                     why: cause,
                     line: *line,
                     bit,
-                    links: i.word.pieces[1 + usize::from(hidden.is_some())..]
-                        .try_into()
-                        .expect("owner, issue and conflict"),
+                    links: i.obstacle.expect("invalid address without witness"),
                 }),
                 Line::Borrowed {
                     restriction,
@@ -355,7 +353,8 @@ impl Accesses {
                 // Give each distinct first obstruction all three of its
                 // links, even when neighbouring triples share a token.
                 // A healthy arrival's address isn't part of this claim.
-                word.pieces = word.pieces[..1 + usize::from(hidden.is_some())].to_vec();
+                word.pieces = vec![b.token];
+                word.pieces.extend(hidden.map(|s| f.bindings[s].token));
                 let mut seen = BTreeSet::new();
                 for loss in &losses {
                     if seen.insert((loss.links[1].start, loss.links[2].start)) {
@@ -442,6 +441,7 @@ impl Accesses {
             word = repeat::qualify(file, syntax, histories, (*v, k), s, name, word);
         }
         Interval {
+            obstacle: None,
             first: first.first,
             last: first.last,
             word,

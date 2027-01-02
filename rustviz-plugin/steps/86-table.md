@@ -82,3 +82,28 @@ either way out of the decision in `take_a_ticket` the argument
 of the test has moved. A use on the way into the next test
 requires a new value in the body.
 
+
+## Where the address goes
+
+In `exchange_addresses`, just before `q = previous`, the borrow
+behind the assignment `r = q` is still needed. The compiler
+permits replacing q, but does not permit a new write through q
+there. It can require the object through r or its successors
+even after q gets a new address.
+
+There are two dates. The first is the end of the restriction
+on the old **pointer**. It has a payment at the replacement.
+The second is the last need for the **object** reached through
+it. This date can lie beyond the edge. A dot at the first date
+is compatible with no final date yet for the second. The same
+reasoning applies if local storage ends first. Publication must
+check the later requirement for that precise issue, including
+a replacement or a storage end carrying it. A suspension of an
+unrelated loan would prove nothing.
+
+The page previously stopped at the premise for q on L12. Rust
+accepts the exchange. All proposed edit permissions agreed,
+including the refusal of a write through q before the replacement.
+The compiler history gives a local replacement and a later need
+for the same issue. Testing only membership of the restrictions
+which cross the edge discarded that need.

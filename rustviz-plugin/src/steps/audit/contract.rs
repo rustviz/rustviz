@@ -208,6 +208,9 @@ pub(super) struct Contract {
     pub release_rank: Vec<usize>,
     pub free: BTreeMap<Id, FreeSign>,
     pub calls: BTreeMap<Id, (String, Site)>,
+    // Witnesses indexed by the actual receipt on this row.
+    // A repeated issue can have the same site as its conflict.
+    pub obstacles: BTreeMap<Id, [Site; 3]>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,

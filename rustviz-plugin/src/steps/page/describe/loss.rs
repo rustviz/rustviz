@@ -6,7 +6,9 @@ use history::Loss;
 
 #[derive(Clone)]
 pub(super) struct Obstruction {
-    pub dot: Fact,
+    // A conflict before the entry can still justify a refusal.
+    // It owes no new change of ink in this piece.
+    pub dot: Option<Fact>,
     pub source: Place,
     pub through: bool,
     pub cause: Change,
@@ -15,6 +17,14 @@ pub(super) struct Obstruction {
 }
 
 impl Obstruction {
+    pub(super) fn links(&self, f: &Function) -> [Site; 3] {
+        [
+            f.bindings[self.source.slot].token,
+            self.source.token,
+            self.site,
+        ]
+    }
+
     fn new(file: &File, f: &Function, h: &History, issue: Id, loss: Loss) -> Self {
         let Borrow { source, .. } = h.events[issue].action else {
             unreachable!()
@@ -27,7 +37,7 @@ impl Obstruction {
                 Load { .. } => (true, h.events[i].row),
                 _ => unreachable!("access invalidating a reference"),
             };
-            (Fact::Event(i), through, cause, site, line)
+            (Some(Fact::Event(i)), through, cause, site, line)
         };
         let (dot, through, cause, site, line) = match loss {
             Loss::Move(i) => mark(i, Change::Move),
@@ -37,7 +47,7 @@ impl Obstruction {
             Loss::Reservation(i) => mark(i, Change::Reservation),
             Loss::Close(s) => {
                 let end = last_byte(f.bindings[s].scope);
-                (Fact::End(s), false, Change::End, end, end.last)
+                (Some(Fact::End(s)), false, Change::End, end, end.last)
             }
             Loss::Replace(i) | Loss::Update(i) => {
                 // The first conflicting event can be the replacing
@@ -55,51 +65,48 @@ impl Obstruction {
                 } else {
                     Change::Assignment
                 };
-                (Fact::Event(i), through, verb, token, token.first)
+                (Some(Fact::Event(i)), through, verb, token, token.first)
             }
             Loss::Activation(call) => {
-                // The reservation still permits an immutable loan.
-                // The conflict is at the end of the argument list.
-                let (end, after, receiver, through) = h
-                    .shared
-                    .ends
+                // The receiver and completion belong to the call
+                // even when the payment for it was on a prior visit.
+                let Call {
+                    path: site,
+                    ref args,
+                    ..
+                } = h.events[call].action
+                else {
+                    unreachable!()
+                };
+                let (reservation, receiver, through) = args
                     .iter()
-                    .enumerate()
-                    .find_map(|(id, e)| {
-                        let last = e.last()?;
-                        let Holder::Argument { call: c, .. } = last.by else {
-                            return None;
-                        };
+                    .find_map(|arg| {
+                        let Input::From(id) = *arg else { return None };
                         let Borrow {
                             access,
                             source: other,
                             ..
-                        } = h.events[e.issue].action
+                        } = h.events[id].action
                         else {
-                            unreachable!()
+                            return None;
                         };
-                        (call == c
-                            && access.kind == BorrowKind::Reserved
-                            && other.slot == source.slot)
-                            .then_some((id, last.after, other.token.first, access.through))
+                        (access.kind == BorrowKind::Reserved && other.slot == source.slot)
+                            .then_some((id, other.token.first, access.through))
                     })
-                    .expect("a reservation has one end");
-                let Call { path: site, .. } = h.events[call].action else {
-                    unreachable!()
-                };
-                let row = h.events[after].row;
+                    .expect("receiver of the conflicting call");
+                let row = h.events[call - 1].row;
                 let name = (receiver.min(site.first) < row).then(|| path(file, site));
-                (
-                    Fact::Release(end),
-                    through,
-                    Change::Activation(name),
-                    site,
-                    row,
-                )
+                let dot = h
+                    .shared
+                    .ends
+                    .iter()
+                    .position(|e| e.issue == reservation)
+                    .map(Fact::Release);
+                (dot, through, Change::Activation(name), site, row)
             }
         };
         Self {
-            dot,
+            dot: dot.filter(|_| !loss.before(h.first())),
             source,
             through,
             cause,

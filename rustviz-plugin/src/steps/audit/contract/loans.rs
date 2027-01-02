@@ -396,6 +396,10 @@ impl Loans<'_> {
     fn gaps(&self, c: &mut Contract) -> Result<()> {
         let (h, f, file) = (self.h, self.f, self.file);
         let conflicts = self.conflicts(c)?;
+        c.obstacles = conflicts
+            .iter()
+            .map(|(&receipt, conflict)| (receipt, conflict.links))
+            .collect();
         let mut until = BTreeMap::new();
         for e in &h.shared.ends {
             ensure!(until.insert(e.issue, e).is_none(), "two ends on a chain");

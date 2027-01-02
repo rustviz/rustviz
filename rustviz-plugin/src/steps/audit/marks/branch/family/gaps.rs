@@ -293,19 +293,24 @@ impl Arrivals<'_> {
                         ptr == name
                             && a.invalid.is_some()
                             && self.state == Access::None
-                            && *hidden == self.winner
-                            && w.sites.len() == 4 + usize::from(self.winner.is_some()),
+                            && *hidden == self.winner,
                         "wrong unusable reference"
                     );
-                    let triple = &w.sites[w.sites.len() - 3..];
+                    let State::Full(receipt) = a.state else {
+                        bail!("no receipt for conflict")
+                    };
+                    let c = visits[bit.trailing_zeros() as usize].1;
+                    let triple = c
+                        .obstacles
+                        .get(&receipt)
+                        .context("no conflict for receipt")?;
                     if !obstructions.contains(&triple) {
                         obstructions.push(triple);
                     }
                     // A previous occurrence of this spelling may have
                     // supplied the loss. Arm containment proves certainty
                     // only without a return edge. Otherwise count premises.
-                    let certain =
-                        f.iteration.is_none() && self.certain(forks, *w.sites.last().unwrap());
+                    let certain = f.iteration.is_none() && self.certain(forks, triple[2]);
                     if certain {
                         proof.certain.insert(n);
                     }

@@ -240,6 +240,9 @@ impl Moment {
 }
 
 pub(super) struct Interval {
+    // Before joining the visits, keep each role even when
+    // the old issue and the new conflict share a source span.
+    pub obstacle: Option<[Site; 3]>,
     pub first: usize,
     pub last: usize,
     pub brush: Brush,

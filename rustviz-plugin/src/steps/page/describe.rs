@@ -206,7 +206,7 @@ impl Book<'_> {
             };
             let loss = &self.losses[&receipt];
             let owner = &f.bindings[loss.source.slot];
-            links.extend([owner.token, loss.source.token, loss.site]);
+            links.extend(loss.links(f));
             Line::Invalid {
                 through: loss.through,
                 name,
@@ -566,10 +566,8 @@ fn unsettled(
     }
     for (&receipt, loss) in losses {
         let slot = h.shared.references[&receipt].slot;
-        if matches!(loss.dot,Fact::Event(k) if k<h.first()) {
-            continue;
-        }
-        match (loss.dot, &loss.cause) {
+        let Some(dot) = loss.dot else { continue };
+        match (dot, &loss.cause) {
             (Fact::Event(k), Change::Assignment | Change::Update) => {
                 rows[slot].push((h.events[k].row, finish(loss.site)));
             }
@@ -621,13 +619,9 @@ pub(super) fn body(
     let mut unsettled = unsettled(file, f, h, &losses);
     let mut stops = vec![BTreeMap::new(); f.bindings.len()];
     for (&id, loss) in &losses {
-        if h.shared.references[&id]
-            .lost
-            .is_some_and(|l| l.before(h.first()))
-        {
-            continue;
+        if let Some(dot) = loss.dot {
+            stops[h.shared.references[&id].slot].insert(id, dot);
         }
-        stops[h.shared.references[&id].slot].insert(id, loss.dot);
     }
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();
@@ -859,7 +853,14 @@ pub(super) fn body(
             } else {
                 Brush::Missing
             };
+            let obstacle = match answer.state {
+                State::Full(receipt) if answer.invalid.is_some() => {
+                    Some(book.losses[&receipt].links(f))
+                }
+                _ => None,
+            };
             book.body.intervals[slot].push(Interval {
+                obstacle,
                 first: gap.first,
                 last: gap.last,
                 // An added read can extend a different loan. The ink

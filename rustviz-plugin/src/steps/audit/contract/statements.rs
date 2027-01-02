@@ -284,10 +284,18 @@ impl Interval {
                     && a.invalid.is_none()
                     && *several == many
                     && if last == (h.events.len(), usize::MAX) {
-                        until.is_empty()
-                            && a.demands
-                                .iter()
-                                .any(|d| h.shared.suspended.contains_key(&d.issue))
+                        // A write or storage end retires the pointer,
+                        // even if the requirement on its object reaches
+                        // a later visit. Check each maximal witness.
+                        until.is_empty() && h.to.is_some()
+                            && a.demands.iter().all(|d| {
+                                h.through_use[&(d.issue,d.by)]!=last
+                                    || h.shared.suspended.contains_key(&d.issue)
+                                    || h.shared.ends.iter().any(|end| end.issue==d.issue
+                                        && matches!(end.last().map(|u|u.by),
+                                            Some(Holder::Replaced{last,..}|Holder::Storage{last,..})
+                                                if last==history::Requirement::Across{cut:h.events.len()}))
+                            })
                     } else {
                         *until == [h.date(last)?.0]
                     }
