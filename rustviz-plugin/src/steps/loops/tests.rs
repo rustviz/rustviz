@@ -12,6 +12,7 @@ mod continuing;
 mod leaving;
 mod plain;
 mod positions;
+mod tested;
 mod words;
 
 #[test]

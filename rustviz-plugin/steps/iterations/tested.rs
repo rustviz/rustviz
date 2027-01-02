@@ -246,14 +246,6 @@ fn a_tested_value_ends_where_its_way_leaves_it() {
     let shapes: Vec<_> = shapes().into_iter().enumerate().collect();
     assert_eq!(shapes.len(), 540);
     let groups: Vec<_> = shapes.chunks(15).collect();
-    if let Some(to) = std::env::var_os("TABLE_TO") {
-        let mut all = HELP.to_owned();
-        for &(i, shape) in &shapes {
-            let p = Program::write(shape, &format!("way_{i}"), 1);
-            all.push_str(&format!("// {shape:?}\n{}", p.text));
-        }
-        return std::fs::write(to, all).unwrap();
-    }
     let failures = side_by_side(&groups, |dir, group| {
         let mut source = HELP.to_owned();
         let mut programs = vec![];
@@ -313,7 +305,12 @@ fn a_tested_value_ends_where_its_way_leaves_it() {
                     "find result₃" => 2,
                     _ => panic!("{label}"),
                 };
-                ends[k].push(dot.attribute("data-rv-line").unwrap().parse::<usize>().unwrap());
+                ends[k].push(
+                    dot.attribute("data-rv-line")
+                        .unwrap()
+                        .parse::<usize>()
+                        .unwrap(),
+                );
             }
             for rows in &mut ends {
                 rows.sort();
@@ -340,4 +337,21 @@ fn a_tested_value_ends_where_its_way_leaves_it() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+// In on_one_line.rs the jump has its arm to itself and the other arm
+// has actions. The loop's own arrow once counted as one of them.
+#[test]
+fn the_jumps_out_of_a_test_are_drawn() {
+    for (name, functions) in [
+        ("125/leaving_a_test", 6),
+        ("125/on_one_line", 2),
+        ("125/borrows_and_ends", 6),
+    ] {
+        let page = crate::page::draw(name);
+        let all = page["inventory"].as_array().unwrap();
+        let looked: Vec<_> = all.iter().filter(|e| e["drawn"] == true).collect();
+        assert_eq!(looked.len(), all.len(), "{name} {all:?}");
+        assert!(all.len() >= functions, "{name}");
+    }
 }
