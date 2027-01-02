@@ -9,6 +9,7 @@ mod construction;
 mod format;
 mod indexing;
 mod interface;
+mod library;
 mod operators;
 mod parameters;
 mod pointers;
@@ -351,8 +352,8 @@ pub(super) enum Form {
         range: Option<SliceRange>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         selected: Vec<usize>,
-        // Only the standard String constructor receives an immediate
-        // literal directly here. Other references are ordinary args.
+        // A lone literal delivered directly by value.
+        // Adjusted and named references are ordinary arguments.
         text: Option<Site>,
     },
 }
@@ -597,27 +598,6 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
 // Count all elided positions, including those under a container.
 // Method parameters already supplied by Self have erased lifetimes.
 // An output tied to an input by the binder belongs to returned borrows.
-fn independent_inputs(sig: ty::PolyFnSig<'_>) -> bool {
-    let mut seen = BTreeSet::new();
-    for &t in sig.skip_binder().inputs() {
-        for r in t.walk().filter_map(|arg| arg.as_region()) {
-            match r.kind() {
-                ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound)
-                    if seen.insert(bound.var) => {}
-                ty::ReErased => {}
-                _ => return false,
-            }
-        }
-    }
-    seen.len() == sig.bound_vars().len()
-        && !sig
-            .skip_binder()
-            .output()
-            .walk()
-            .filter_map(|a| a.as_region())
-            .any(|r| !r.is_erased())
-}
-
 pub(super) fn ordinary_header(sig: &hir::FnSig<'_>) -> bool {
     sig.decl.opt_delegation_sig_id().is_none()
         && sig.header.is_safe()
@@ -673,14 +653,7 @@ impl Reader<'_, '_> {
             E::MethodCall(..) => self
                 .types
                 .type_dependent_def_id(node.hir_id)
-                .is_some_and(|id| {
-                    !id.is_local()
-                        && (self.on_str(id)
-                            || self.cx.is_diagnostic_item(
-                                rustc_span::Symbol::intern("string_as_str"),
-                                id,
-                            ))
-                }),
+                .is_some_and(|id| !id.is_local() && self.cx.associated_item(id).is_method()),
             _ => false,
         };
         let Some((receiver, bounds)) = args.split_first() else {
@@ -953,44 +926,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((id, f, args))
     }
 
-    // The ordinary and expanded spellings of the same library
-    // call have the same instantiated signature obligation.
-    fn container(
-        &self,
-        e: &hir::Expr<'tcx>,
-        f: &hir::Expr<'tcx>,
-        args: &[hir::Expr<'tcx>],
-        id: DefId,
-    ) -> Check<()> {
-        let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
-            return Err((Call, f.span));
-        };
-        let boxed = self.cx.is_diagnostic_item(rustc_span::sym::box_new, id);
-        // The closed result grammar has already checked the
-        // allocator. Match this call's own type argument too.
-        let ty::Adt(container, types) = *self.types.expr_ty(e).kind() else {
-            return Err((Call, f.span));
-        };
-        let expected = if boxed {
-            Some(container.did()) == self.cx.lang_items().owned_box()
-        } else {
-            self.cx
-                .is_diagnostic_item(rustc_span::sym::Vec, container.did())
-        };
-        if def != id
-            || !expected
-            || params.len() != 1
-            || args.len() != usize::from(boxed)
-            || types.first() != params.first()
-            || args
-                .first()
-                .is_some_and(|arg| Some(self.types.expr_ty(arg)) != params[0].as_type())
-        {
-            return Err((Call, f.span));
-        }
-        Ok(())
-    }
-
     fn call(
         &mut self,
         e: &hir::Expr<'tcx>,
@@ -1027,11 +962,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Block, f.span));
         }
         self.charge(path);
-        let definition = self.cx.def_path_str(id);
         if role == DefKind::Fn && standard_drop(self.cx, q, id) {
             return Err((DropCall, f.span));
         }
-        let (args, text) = match role {
+        match role {
             DefKind::Fn | DefKind::AssocFn if id.is_local() => {
                 // The formal regions at a direct call are fresh. An explicit
                 // lifetime argument could fix one in the caller instead.
@@ -1057,105 +991,19 @@ impl<'tcx> Reader<'_, 'tcx> {
                     }
                 }
                 let local = id.as_local().ok_or((Call, f.span))?;
-                return self.program_call(local, path, f.span, ty, None, args);
+                self.program_call(local, path, f.span, ty, None, args)
             }
-            DefKind::AssocFn
-                if self.on_str(id)
-                    || (!id.is_local()
-                        && self.cx.is_diagnostic_item(
-                            rustc_span::Symbol::intern("string_as_str"),
-                            id,
-                        )) =>
-            {
-                let [receiver, rest @ ..] = args else {
-                    return Err((Call, f.span));
-                };
+            DefKind::Fn | DefKind::AssocFn => {
                 let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
                     return Err((Call, f.span));
                 };
-                if def != id || segment.args().span_ext().is_some() {
+                if def != id {
                     return Err((Call, f.span));
                 }
-                if self.on_str(id) {
-                    return self.str_call(path, id, ty, receiver, rest, params);
-                }
-                if !params.is_empty() || !rest.is_empty() {
-                    return Err((Call, f.span));
-                }
-                return self.string_view(path, id, ty, receiver);
+                self.library(e, path, id, params, ty, None, args)
             }
-            DefKind::AssocFn
-                if !id.is_local()
-                    && (self.cx.is_diagnostic_item(rustc_span::sym::box_new, id)
-                        || super::vectors::is_new(self.cx, id)) =>
-            {
-                self.container(e, f, args, id)?;
-                let values = args
-                    .iter()
-                    .map(|arg| self.borrowed_argument(arg))
-                    .collect::<Check<Vec<_>>>()?;
-                (values, None)
-            }
-            DefKind::AssocFn
-                if args.is_empty()
-                    && !id.is_local()
-                    && ty == Kind::STRING
-                    && self
-                        .cx
-                        .is_diagnostic_item(rustc_span::Symbol::intern("string_new"), id) =>
-            {
-                let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
-                    return Err((Call, f.span));
-                };
-                if def != id || !params.is_empty() {
-                    return Err((Call, f.span));
-                }
-                (vec![], None)
-            }
-            DefKind::AssocFn => {
-                let [arg] = args else {
-                    return Err((Call, f.span));
-                };
-                self.plain(arg)?;
-                // The special String constructor takes a literal constant
-                // directly, without an intermediate reference value.
-                if !self.types.expr_adjustments(arg).is_empty() {
-                    return Err((Adjustment, arg.span));
-                }
-                let E::Lit(lit) = arg.kind else {
-                    return Err((Call, arg.span));
-                };
-                if ty != Kind::STRING
-                    || !self
-                        .cx
-                        .is_diagnostic_item(rustc_span::Symbol::intern("from_fn"), id)
-                    || !matches!(lit.node, rustc_ast::LitKind::Str(..))
-                    || !matches!(self.types.expr_ty(arg).kind(),ty::Ref(_,inner,m) if !m.is_mut() && inner.is_str())
-                {
-                    return Err((Call, f.span));
-                }
-                (vec![], Some(self.file.written(lit.span)?))
-            }
-            _ => return Err((Call, f.span)),
-        };
-        let ty::FnDef(_, params) = *self.types.expr_ty(f).kind() else {
-            return Err((Call, f.span));
-        };
-        Ok(Form::Call {
-            path,
-            definition,
-            parameters: if text.is_some() {
-                vec![]
-            } else {
-                self.parameters(id, params, f.span)?
-            },
-            args,
-            views: Default::default(),
-            selected: vec![],
-            slice_of: None,
-            range: None,
-            text,
-        })
+            _ => Err((Call, f.span)),
+        }
     }
 
     fn block(&mut self, block: &'tcx hir::Block<'tcx>, outer: bool, usage: Use) -> Check<Scope> {

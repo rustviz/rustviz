@@ -331,10 +331,16 @@ pub(super) fn element_region(t: ty::Ty<'_>) -> Option<usize> {
     Some(v.as_usize())
 }
 
-fn users(w: &Walk<'_, '_>) -> Check<Uses> {
+struct Transfers {
+    users: Uses,
+    calls: Vec<(Local, Local)>,
+}
+
+fn users(w: &Walk<'_, '_>) -> Check<Transfers> {
     use mir::{Operand as O, Rvalue as R, StatementKind as S};
     let b = &w.facts.body;
     let mut users = BTreeMap::<Local, BTreeSet<Local>>::new();
+    let mut calls = Vec::new();
     for block in b.basic_blocks.iter() {
         for stmt in &block.statements {
             let S::Assign(a) = &stmt.kind else { continue };
@@ -371,18 +377,25 @@ fn users(w: &Walk<'_, '_>) -> Check<Uses> {
         if !b.local_decls[dst].ty.is_ref() || w.formats.private.contains_key(&dst) {
             continue;
         }
-        let ty::FnDef(def, _) = *func.const_.ty().kind() else {
+        let ty::FnDef(def, params) = *func.const_.ty().kind() else {
             return Err(bad(0, "indirect reference call"));
         };
+        let library;
         let selected: &[usize] = if let Some(local) = def.as_local() {
             &w.interfaces
                 .get(&local.local_def_index.as_u32())
                 .ok_or(bad(0, "no call interface"))?
                 .selected
         } else {
-            // The admitted library calls returning references are
-            // String views, trim, Deref and Index. All use input zero.
-            &[0]
+            let sig = w
+                .tcx
+                .fn_sig(def)
+                .instantiate(w.tcx, params)
+                .skip_norm_wip()
+                .skip_binder();
+            library = crate::steps::call_types::required(sig)
+                .ok_or(bad(0, "unresolved result lifetime"))?;
+            &library
         };
         for &n in selected {
             match &args.get(n).ok_or(bad(0, "missing contributor"))?.node {
@@ -391,12 +404,13 @@ fn users(w: &Walk<'_, '_>) -> Check<Uses> {
                     if p.projection.is_empty() && b.local_decls[p.local].ty.is_ref() =>
                 {
                     users.entry(p.local).or_default().insert(dst);
+                    calls.push((p.local, dst));
                 }
                 _ => return Err(bad(0, "expected contributing pointer")),
             }
         }
     }
-    Ok(users)
+    Ok(Transfers { users, calls })
 }
 
 fn spread(
@@ -426,7 +440,7 @@ pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<Suppliers> {
         .values()
         .enumerate()
         .map(|(i, d)| (d.assigned_place().local, i));
-    Ok(spread(&users(w)?, seeds, |_, _| true))
+    Ok(spread(&users(w)?.users, seeds, |_, _| true))
 }
 
 pub(super) fn origins(
@@ -506,10 +520,11 @@ pub(super) fn origins(
             seeds.extend(reach[component(r)?.as_usize()].iter().map(|&k| (dst, k)));
         }
     }
+    let transfers = users(w)?;
     let opened = if seeds.is_empty() {
         Suppliers::new()
     } else {
-        spread(&users(w)?, seeds, |_, _| true)
+        spread(&transfers.users, seeds, |_, _| true)
     };
     let mut result = Suppliers::new();
     let inner = super::pointer_arguments::transfers(w, tcx, raw)?;
@@ -556,13 +571,12 @@ pub(super) fn origins(
             result.entry(l).or_default().extend(issues);
         }
     }
-    let addresses = crate::steps::lowered::indexing::addresses(tcx, body);
     // The element lifetime can reach the outer lifetime of a
     // borrowed view, including a copy or reborrow of that view.
     // Follow this second route only while the same issue is
     // already required at an interior position of every pointer.
     let mut roots = Vec::new();
-    for (&dest, source) in w.temporaries.views.private.iter().chain(&addresses) {
+    for &(ref source, dest) in &transfers.calls {
         if let Some(indices) = result.get(source) {
             roots.extend(indices.iter().map(|&k| (dest, k)));
         }
@@ -570,7 +584,7 @@ pub(super) fn origins(
     let redundant = if roots.is_empty() {
         Suppliers::new()
     } else {
-        spread(&users(w)?, roots, |l, k| {
+        spread(&transfers.users, roots, |l, k| {
             result.get(&l).is_some_and(|set| set.contains(&k))
         })
     };

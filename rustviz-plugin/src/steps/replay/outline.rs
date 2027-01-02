@@ -1036,7 +1036,7 @@ impl Outline {
                 types.expr_ty(receiver).kind(),
                 rustc_middle::ty::Ref(_, _, hir::Mutability::Not)
             ) && (method.is_local() && tcx.inherent_impl_of_assoc(method).is_some()
-                || tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), method)
+                || types.expr_ty(e).is_ref()
                 || tcx.inherent_impl_of_assoc(method).is_some_and(|imp| {
                     tcx.type_of(imp)
                         .instantiate_identity()
@@ -1098,7 +1098,13 @@ impl Outline {
                         types.expr_ty(part).kind(),
                         rustc_middle::ty::Ref(_, _, hir::Mutability::Not)
                     );
-                if !slice && types.expr_ty_adjusted(part).is_ref() && named_place(part) {
+                // A reference passed by value (for example, the
+                // two arguments of &i32 + &i32) needs no autoref.
+                if !slice
+                    && matches!(types.expr_adjustments(part).last(),
+                    Some(adjustment) if matches!(adjustment.kind,rustc_middle::ty::adjustment::Adjust::Borrow(_)))
+                    && named_place(part)
+                {
                     syntax.addresses.push(part);
                 }
             }

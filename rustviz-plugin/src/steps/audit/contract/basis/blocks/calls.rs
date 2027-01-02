@@ -68,6 +68,7 @@ impl Scan<'_> {
             "conversion without an operand"
         );
         let mut inputs = Vec::new();
+        ensure!(site.literal == *text, "wrong immediate literal");
         if let Some(literal) = text {
             ensure!(
                 matches!(site.target, Callee::Value)
@@ -163,7 +164,8 @@ impl Scan<'_> {
 
                 &[0]
             }
-            Callee::Trim | Callee::Index(_) => &[0],
+            Callee::Index(_) => &[0],
+            Callee::Returned(ref positions) => positions,
             Callee::Value => &[],
         };
         let key = match site.target {

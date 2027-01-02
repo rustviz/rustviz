@@ -198,7 +198,14 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         let arm = match (prefix, f.args) {
             ([], [])
                 if tokens.empty()
-                    && lowered::container(tcx, self.body, f.id, f.params, f.args, f.result) =>
+                    && is("vec_new")
+                    && matches!(f.params.as_slice(),[t] if t.as_type().is_some_and(|v|self.same(v,item)))
+                    && crate::steps::call_types::ordinary(tcx, f.id, f.params).is_some_and(
+                        |call| {
+                            call.shape.inputs().is_empty()
+                                && self.same(call.shape.output(), f.result)
+                        },
+                    ) =>
             {
                 Arm::Empty(f.annotation.ok_or(bad)?)
             }

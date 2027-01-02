@@ -234,15 +234,18 @@ fn character() -> String { String::from('a') }
         "Header",
         "Header",
         "Type",
-        "Adjustment",
-        "Call",
     ];
-    assert_eq!(rows.len(), reasons.len());
+    assert_eq!(rows.len(), reasons.len() + 2);
     for (r, reason) in rows.iter().zip(reasons) {
         assert_eq!(r["decision"], "Outside", "{r}");
         assert_eq!(r["written"]["Err"]["reason"], reason, "{r}");
     }
-    for (i, reason) in [(4, "Header"), (5, "Header"), (6, "Type"), (8, "Call")] {
+    for row in &rows[7..] {
+        assert_eq!(row["decision"], "Inside", "{row}");
+        assert!(row["written"]["Ok"].is_object());
+        assert!(row["lowered"]["Ok"].is_object());
+    }
+    for (i, reason) in [(4, "Header"), (5, "Header"), (6, "Type")] {
         assert_eq!(rows[i]["lowered"]["Err"]["reason"], reason, "{}", rows[i]);
     }
 }
@@ -419,7 +422,10 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
         assert_eq!(rows[i]["written"]["Err"]["reason"], why);
         assert_eq!(rows[i]["lowered"]["Err"]["reason"], why);
     }
-    assert_eq!(rows[6]["written"]["Err"]["reason"], "Call");
+    // The instantiated constructor is readable. TEXT is a named
+    // constant, which is neither a literal nor a local input.
+    assert_eq!(rows[6]["written"]["Err"]["reason"], "Projection");
+    assert_eq!(rows[6]["lowered"]["Err"]["reason"], "UnsupportedOperand");
 }
 
 #[test]
@@ -915,11 +921,13 @@ fn compiler_spans_recover_raw_names_and_qualified_calls() {
         [
             ("keep", "Inside"),
             ("paths", "Inside"),
-            ("adjusted", "Outside")
+            ("adjusted", "Inside")
         ]
     );
-    assert_eq!(p[2]["written"]["Err"]["reason"], "Adjustment");
-    assert_eq!(p[2]["lowered"]["Err"]["reason"], "Call");
+    let adjusted = &p[2]["values"]["Ok"]["events"];
+    assert_eq!(adjusted[0]["call"], 1);
+    assert_eq!(adjusted[1]["path"]["first"], 18);
+    assert_eq!(adjusted[2]["row"], 18);
     let e = &p[1]["values"]["Ok"]["events"];
     assert_eq!(e[1]["row"], 10);
     assert_eq!(e[2]["path"]["first"], 8);

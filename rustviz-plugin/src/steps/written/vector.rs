@@ -85,7 +85,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         let standard = |name| self.cx.is_diagnostic_item(Symbol::intern(name), id);
         let (constructor, fields) = match args {
             [] if vectors::is_new(self.cx, id) && tokens.body.is_empty() => {
-                self.container(e, f, args, id)?;
+                let ty::FnDef(_, call_args) = *self.types.expr_ty(f).kind() else {
+                    return Err((Call, inv.span));
+                };
+                if !matches!(call_args.as_slice(), [t] if t.as_type()==Some(item)) {
+                    return Err((Call, inv.span));
+                }
                 (Constructor::EmptyVector, vec![])
             }
             [write] if standard("box_assume_init_into_vec_unsafe") => {

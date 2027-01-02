@@ -111,3 +111,69 @@ addition, named inputs to String::from, a call before
 each use and a call after a choice. Include references
 inside collections and compare calls with similar names
 but different lifetimes.
+
+## Three mistakes in the first generalization
+
+* The receiver of addition can be a reference passed by
+  value. In the first trial of `x + y` for two shared
+  references the page said it could not check the function.
+  Rustc copies both references into the call. The replay
+  had put both names in the queue for an autoref merely
+  because the adjusted types are references. Require the
+  actual borrow adjustment.
+* A shared reference returned by another call can already
+  have the whole conversion to str. The common receiver
+  rule must keep that input. Lending a new temporary
+  in its place would give the loan to another value.
+* An actual type argument can be the private address of a
+  pointer, as in `text.contains(&query)` for query of type
+  &str. Such an argument has two lifetime positions even
+  though no heading can name that private **outer** pointer.
+  Its checked transfer remains the rule for a saved pointer.
+
+A first check of all the former drawings found two more
+distinctions. A mutable receiver of sort goes through
+DerefMut. Its private mutable address has an ordinary outer
+lifetime equality with the receiver. There is already a proof
+of its sole reborrow and user. A restriction on displaying
+a mutable **result** cannot remove this private edge. Also,
+a trait can call to_string on &str. Its reborrow has its
+own instruction. Only the copy operation accepted for the
+actual receiver kind can account for it.
+
+For `list.as_slice()` on a vector of references, the issue
+inside each element can also reach the outer lifetime of the
+result. Apply the [two routes proof](84-borrowed-rows.md)
+to the results of all calls. Start from the relation between
+each selected actual and the returned pointer. Follow only
+edges along which that loan is an interior requirement of
+both endpoints.
+
+## Immediate input, saved input and no named owner
+
+The first pass at `Vec::from("abc")` was unchecked. Rustc
+passes a constant to the same generic From operation used
+in `String::from("abc")`. One reader assumed a String
+constructor, the other assumed any From operation. Instead
+recognize a sole by-value type parameter instantiated with
+the literal's type and a result with no lifetime. A direct
+literal is already available in this case. An adjustment
+such as the one in `<String as From<&str>>::from("x")` has
+its own delivery, including the edge to the actual formal.
+A named reference requires that same ordinary account.
+
+An address of an unnamed temporary carries no public owner
+loan in the current argument history. Lend says that the
+call can borrow that temporary until it returns. This is
+inadequate if the return itself keeps the temporary borrowed,
+for example `String::from(" a").trim().len()`. The loan
+must survive trim and reach len. A signature with a selected
+input therefore requires a transferable origin at that
+input. Keep the notice until the temporary loan can be
+followed to that later call and its end.
+
+The rule for libraries cannot replace checking a local
+declaration. The former checks on local impls and trait
+methods still apply. A Where clause, explicit receiver
+type or pointer as Self can change which local declaration
+has to be read.

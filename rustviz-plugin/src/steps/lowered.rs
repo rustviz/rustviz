@@ -3,6 +3,7 @@
 mod aggregate;
 pub(super) mod indexing;
 mod interface;
+mod library;
 pub(super) mod pointers;
 pub(super) mod temporaries;
 pub(super) mod views;
@@ -415,68 +416,6 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
     Err((Type, at))
 }
 
-// Every late-bound input occurs once, including positions in
-// products. A method can also have a previously instantiated element
-// parameter. Its lifetime must not stand for one of these binders.
-fn interface<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    file: &File,
-    bound: ty::PolyFnSig<'tcx>,
-    at: Span,
-    method: bool,
-) -> Check<()> {
-    let sig = bound.skip_binder();
-    if !sig.is_fn_trait_compatible() {
-        return Err((Header, at));
-    }
-    let erased = tcx.instantiate_bound_regions_with_erased(bound);
-    let mut lifetimes = BTreeSet::new();
-    for (&t, &input) in sig.inputs().iter().zip(erased.inputs()) {
-        // A slice pointer has no public local. For every such
-        // argument the storage scan requires a whole Vec supplier.
-        match *input.kind() {
-            ty::Ref(_, t, m) if method && !m.is_mut() && t.is_ref() => {
-                classify(tcx, file, t, at)?;
-            }
-            ty::Ref(_, t, _) if method && t.is_slice() => {
-                let ty::Slice(item) = *t.kind() else {
-                    return Err((Type, at));
-                };
-                classify(tcx, file, item, at)?;
-            }
-            _ => {
-                classify(tcx, file, input, at)?;
-            }
-        }
-        for p in t.walk() {
-            if let Some(r) = p.as_region() {
-                if method && matches!(r.kind(), ty::ReErased | ty::ReVar(_)) {
-                    continue;
-                }
-                let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
-                    return Err((Generic, at));
-                };
-                if !lifetimes.insert(arg.var) {
-                    return Err((Call, at));
-                }
-            }
-        }
-    }
-    if lifetimes.len() != bound.bound_vars().len() {
-        return Err((Generic, at));
-    }
-    let result = classify(tcx, file, erased.output(), at)?;
-    if result.is_reference()
-        || sig.output().walk().any(|p| {
-            p.as_region()
-                .is_some_and(|r| !method || !matches!(r.kind(), ty::ReErased | ty::ReVar(_)))
-        })
-    {
-        return Err((Type, at));
-    }
-    Ok(())
-}
-
 // The borrowed MIR renumbers even the inner lifetime positions
 // of otherwise identical operands. This comparison is only about
 // type structure. Check the lifetime relations in replay::loans.
@@ -639,99 +578,6 @@ fn statement<'tcx>(
         }
         _ => Err((UnsupportedStatement, at)),
     }
-}
-
-/// The two String constructors. The nonempty argument list must
-/// contain a literal, without forwarding through a reference local.
-fn string<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    id: rustc_hir::def_id::DefId,
-    generics: ty::GenericArgsRef<'tcx>,
-    args: &[rustc_span::Spanned<Operand<'tcx>>],
-    dest: Ty<'tcx>,
-) -> bool {
-    if id.is_local()
-        || tcx.def_kind(id) != DefKind::AssocFn
-        || !matches!(dest.kind(),ty::Adt(a,params) if params.is_empty() && Some(a.did())==tcx.lang_items().string())
-    {
-        return false;
-    }
-    if generics.is_empty() && args.is_empty() {
-        if tcx.get_diagnostic_item(rustc_span::Symbol::intern("string_new")) != Some(id) {
-            return false;
-        }
-        let sig = tcx
-            .fn_sig(id)
-            .instantiate_identity()
-            .skip_norm_wip()
-            .skip_binder();
-        return sig.inputs().is_empty() && sig.output() == dest;
-    }
-    let [input] = args else {
-        return false;
-    };
-    if generics.len() != 2
-        || tcx.get_diagnostic_item(rustc_span::Symbol::intern("from_fn")) != Some(id)
-        || generics[0].as_type() != Some(dest)
-    {
-        return false;
-    }
-    let Operand::Constant(c) = &input.node else {
-        return false;
-    };
-    let mir::Const::Val(mir::ConstValue::Slice { .. }, kind) = c.const_ else {
-        return false;
-    };
-    let shared = |t: Ty<'tcx>| matches!(t.kind(),ty::Ref(_,r,m) if !m.is_mut() && matches!(r.kind(),ty::Str));
-    shared(kind) && generics[1].as_type().is_some_and(shared)
-}
-
-// The actual instantiated signature must consume exactly the element
-// (Box) or nothing (Vec), and return this particular global container.
-pub(super) fn container<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    b: &Body<'tcx>,
-    id: DefId,
-    params: ty::GenericArgsRef<'tcx>,
-    args: &[rustc_span::Spanned<Operand<'tcx>>],
-    dest: Ty<'tcx>,
-) -> bool {
-    if id.is_local() || params.len() != 1 || tcx.def_kind(id) != DefKind::AssocFn {
-        return false;
-    }
-    let Some(element) = params[0].as_type() else {
-        return false;
-    };
-    let ty::Adt(adt, actual) = *dest.kind() else {
-        return false;
-    };
-    if actual.len() != 2
-        || !actual[0].as_type().is_some_and(|t| same(tcx, t, element))
-        || !matches!(actual[1].as_type().map(|a| a.kind()),
-            Some(ty::Adt(a,p)) if Some(a.did()) == tcx.lang_items().global_alloc_ty() && p.is_empty())
-    {
-        return false;
-    }
-    let sig = tcx
-        .fn_sig(id)
-        .instantiate(tcx, params)
-        .skip_norm_wip()
-        .skip_binder();
-    same(tcx, sig.output(), dest)
-        && match args {
-            [arg] => {
-                Some(id) == tcx.get_diagnostic_item(rustc_span::sym::box_new)
-                    && Some(adt.did()) == tcx.lang_items().owned_box()
-                    && sig.inputs() == [element]
-                    && same(tcx, arg.node.ty(&b.local_decls, tcx), element)
-            }
-            [] => {
-                Some(id) == tcx.get_diagnostic_item(rustc_span::Symbol::intern("vec_new"))
-                    && tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
-                    && sig.inputs().is_empty()
-            }
-            _ => false,
-        }
 }
 
 // Rust uses a call terminator for an overloaded dereference. Admit
@@ -922,9 +768,7 @@ fn instructions<'tcx>(
                     borrowing::Receiver::Address(super::history::BorrowKind::Shared),
                 );
             } else if declared.is_some()
-                || container(tcx, b, id, params, args, result)
-                || borrowing::str_call(tcx, b, id, params, args, result)
-                || borrowing::method(tcx, file, b, id, params, args, result, &mut receivers)
+                || library::application(tcx, file, b, id, params, args, result, at, &mut receivers)
             {
                 if let Some(declared) = declared {
                     if params.iter().any(|arg| arg.as_region().is_none()) {
@@ -956,7 +800,7 @@ fn instructions<'tcx>(
                 for arg in args.iter() {
                     operand(tcx, file, b, &arg.node, arg.span)?;
                 }
-            } else if !string(tcx, id, params, args, result) {
+            } else {
                 return Err((Call, at));
             }
         }

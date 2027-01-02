@@ -16,7 +16,7 @@ use rustc_span::Symbol;
 pub(super) enum Callee {
     Local(DefId),
     StringView,
-    Trim,
+    Returned(Vec<usize>),
     Index(Option<SliceRange>),
     Value,
 }
@@ -26,6 +26,7 @@ pub(super) struct Occurrence {
     pub name: String,
     pub target: Callee,
     pub operands: Vec<Site>,
+    pub literal: Option<Site>,
     // An explicit address of a temporary pays for the value
     // inside the prefix. Keep both exact source occurrences.
     pub owners: Vec<Site>,
@@ -278,6 +279,29 @@ impl Program {
             // Ordinary methods without a returned address need a
             // closed call type. Declarations track shared receivers,
             // associated functions, and the lifetimes of free functions.
+            let literal = match e.kind {
+                E::Call(_, [a])
+                    if !id.is_local()
+                        && types.expr_adjustments(a).is_empty()
+                        && !types.expr_ty(e).walk().any(|x| x.as_region().is_some()) =>
+                {
+                    let generic = tcx
+                        .fn_sig(id)
+                        .instantiate_identity()
+                        .skip_norm_wip()
+                        .skip_binder();
+                    match (generic.inputs(), a.kind) {
+                        ([t], E::Lit(value))
+                            if matches!(t.kind(), ty::Param(_))
+                                && matches!(value.node, rustc_ast::LitKind::Str(..)) =>
+                        {
+                            Some(site(value.span)?)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
             let needs_declaration = tcx.def_kind(id) != DefKind::AssocFn
                 || !tcx.associated_item(id).is_method()
                 || matches!(
@@ -323,8 +347,30 @@ impl Program {
                 Callee::Index(range)
             } else if tcx.is_diagnostic_item(Symbol::intern("string_as_str"), id) {
                 Callee::StringView
-            } else if tcx.is_diagnostic_item(Symbol::intern("str_trim"), id) {
-                Callee::Trim
+            } else if types.expr_ty(e).is_ref() && !id.is_local() {
+                // Resolve independently. Only an actual outer
+                // parameter bound like the result can pay here.
+                let declared = tcx
+                    .fn_sig(id)
+                    .instantiate_identity()
+                    .skip_norm_wip()
+                    .skip_binder();
+                let ty::Ref(output, _, rustc_hir::Mutability::Not) = *declared.output().kind()
+                else {
+                    bail!("missing shared result")
+                };
+                ensure!(matches!(output.kind(), ty::ReBound(..)), "unbound result");
+                let positions: Vec<_> = declared
+                    .inputs()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(n, t)| {
+                        matches!(*t.kind(),ty::Ref(r,_,rustc_hir::Mutability::Not) if r==output)
+                            .then_some(n)
+                    })
+                    .collect();
+                ensure!(!positions.is_empty(), "reference without a source");
+                Callee::Returned(positions)
             } else {
                 Callee::Value
             };
@@ -337,6 +383,7 @@ impl Program {
                             target,
                             name: tcx.def_path_str(id),
                             operands,
+                            literal,
                             owners,
                             addresses
                         }

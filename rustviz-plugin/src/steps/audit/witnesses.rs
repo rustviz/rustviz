@@ -108,9 +108,7 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
             }
             ensure!(
                 a.definition.is_local()
-                    || index
-                    || standard
-                    || Some(a.definition) == proof.str_trim,
+                    || matches!(result, Kind::Shared(_)) && !requires.is_empty(),
                 "unexpected reference operation"
             );
             let supplier = if standard {

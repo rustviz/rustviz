@@ -88,8 +88,6 @@ pub(super) struct Proof {
     #[serde(skip)]
     pub(super) string_view: Option<rustc_hir::def_id::DefId>,
     #[serde(skip)]
-    pub(super) str_trim: Option<rustc_hir::def_id::DefId>,
-    #[serde(skip)]
     pub(super) index: Option<rustc_hir::def_id::DefId>,
     /// Retain the compiler history as the independent source of
     /// obligations for the reader of the serialized page.
@@ -1616,10 +1614,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                     let views = views.arguments.get(&loc).cloned().unwrap_or_default();
                     let definition = self.tcx.def_path_str(id);
-                    let reference_call = self
-                        .tcx
-                        .get_diagnostic_item(rustc_span::Symbol::intern("from_fn"))
-                        != Some(id)
+                    let text = crate::steps::call_types::immediate(
+                        self.tcx,
+                        id,
+                        self.body.local_decls[destination.local].ty,
+                    ) && matches!(&args[..],[arg] if matches!(&arg.node,Operand::Constant(c)
+                            if matches!(c.const_,mir::Const::Val(mir::ConstValue::Slice{..},_))));
+                    let reference_call = !text
                         && args.iter().any(|arg| {
                             arg.node
                                 .ty(&self.body.local_decls, self.tcx)
@@ -1720,14 +1721,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                     };
                     let mut requires = vec![];
                     if result.is_reference() {
-                        let selected = if index
-                            || string_view
-                            || (!id.is_local()
-                                && self
-                                    .tcx
-                                    .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id))
-                        {
-                            vec![0]
+                        let selected = if !id.is_local() {
+                            let sig = self
+                                .tcx
+                                .fn_sig(id)
+                                .instantiate(self.tcx, params)
+                                .skip_norm_wip()
+                                .skip_binder();
+                            crate::steps::call_types::required(sig).ok_or(Error::Operand)?
                         } else {
                             let local = id.as_local().ok_or(Error::Operand)?;
                             self.program
@@ -2057,9 +2058,6 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
                     .map(|item| item.def_id)
                     .find(|&id| self.tcx.item_name(id).as_str() == "index")
             }),
-            str_trim: self
-                .tcx
-                .get_diagnostic_item(rustc_span::Symbol::intern("str_trim")),
             string_view: self
                 .tcx
                 .get_diagnostic_item(rustc_span::Symbol::intern("string_as_str")),

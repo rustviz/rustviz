@@ -44,8 +44,16 @@ impl<'tcx> Reader<'_, 'tcx> {
                         if !actual.walk().any(|part| part.as_region().is_some()) {
                             continue;
                         }
-                        let k = kind(self.cx, self.file, self.types.hir_owner.def_id, actual, at)?;
-                        let count = k.inner_lifetimes().len() + usize::from(k.is_reference());
+                        // The temporary address of a pointer has an
+                        // additional outer position, even though only
+                        // the pointer itself can appear in a heading.
+                        let (base, extra) = match *actual.kind() {
+                            ty::Ref(_, inner, hir::Mutability::Not) if inner.is_ref() => (inner, 1),
+                            _ => (actual, 0),
+                        };
+                        let k = kind(self.cx, self.file, self.types.hir_owner.def_id, base, at)?;
+                        let count =
+                            extra + k.inner_lifetimes().len() + usize::from(k.is_reference());
                         let range = match ranges.entry(p.index) {
                             std::collections::hash_map::Entry::Occupied(e) => {
                                 shared = true;

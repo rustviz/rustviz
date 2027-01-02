@@ -199,3 +199,26 @@ fn both_characters_of_a_comparison_and_both_borrows_are_owed() {
         }
     });
 }
+
+#[test]
+fn a_pattern_has_its_own_loan_but_the_text_supplies_the_result() {
+    alter_both(
+        "84/the_heading",
+        "heading",
+        "wrong required argument or extent",
+        |h| {
+            let Action::Call { requires, .. } = &mut h.events[5].action else {
+                panic!("where is trim_start_matches?")
+            };
+            assert_eq!(requires.len(), 1);
+            assert_eq!(requires[0].position, 0);
+            requires[0].position = 1;
+        },
+    );
+    alter_both("84/the_heading", "heading", "wrong String guarantee", |h| {
+        let Action::Call { slice_of, .. } = &mut h.events[5].action else {
+            panic!("where is trim_start_matches?")
+        };
+        assert!(slice_of.replace(0).is_none());
+    });
+}

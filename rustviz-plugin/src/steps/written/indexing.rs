@@ -30,7 +30,7 @@ impl<'tcx> Reader<'_, 'tcx> {
     pub(super) fn indexed_place(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
         let base = self.pending.len();
         let raw = self.types.expr_ty(e);
-        let ty = if raw.is_slice() {
+        let ty = if raw.is_slice() || raw.is_str() {
             let (place, mode) = self.autoref(e)?;
             if place != raw || mode != BorrowKind::Shared {
                 return Err((Adjustment, e.span));

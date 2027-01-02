@@ -372,7 +372,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         // Take a closed Self by value exactly as a first argument.
         // In particular no implicit dereference can supply a copy.
         if self.types.expr_adjustments(e).is_empty() {
-            if self_ty.is_ref() || self.types.expr_ty(e) != self_ty {
+            if self.types.expr_ty(e) != self_ty {
                 return Err((Adjustment, e.span));
             }
             return self.expr_in(e, Some(Use::Argument));
@@ -503,72 +503,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    // A direct path can take &s or an existing shared reference.
-    // Method notation on that reference can also add a built-in
-    // dereference and reborrow. plain() checks that exact adjustment.
-    pub(super) fn string_view(
-        &mut self,
-        path: Site,
-        id: DefId,
-        result: Kind,
-        receiver: &hir::Expr<'tcx>,
-    ) -> Check<Form> {
-        if result != Kind::STR {
-            return Err((Call, receiver.span));
-        }
-        let arg = if self.types.expr_ty(receiver).is_ref() {
-            self.expr(receiver)?
-        } else {
-            let (base, mode) = self.autoref(receiver)?;
-            if mode != BorrowKind::Shared || base != self.types.expr_ty(receiver) {
-                return Err((Adjustment, receiver.span));
-            }
-            self.receiver(receiver, base)?
-        };
-        if arg.ty != Kind::Shared(Ground::String) {
-            return Err((Type, receiver.span));
-        }
-        let slot = match arg.form {
-            Form::Read(p) if self.bindings[p.slot].ty == arg.ty => Some(p.slot),
-            Form::Borrow {
-                source,
-                access,
-                forward: None,
-            } if access.kind == BorrowKind::Shared
-                && self.bindings[source.slot].ty
-                    == if access.through {
-                        Kind::Mutable(Ground::String)
-                    } else {
-                        Kind::STRING
-                    } =>
-            {
-                Some(source.slot)
-            }
-            // A reference delivered by another call (including Index)
-            // still determines this result. There is no named String.
-            Form::Call { .. }
-            | Form::Calculate {
-                op: Operator::CopyElement,
-                ..
-            } => None,
-            _ => return Err((Expression, receiver.span)),
-        };
-        Ok(Form::Call {
-            path,
-            definition: self.cx.def_path_str(id),
-            views: Views::new(),
-            parameters: vec![],
-            args: vec![arg],
-            selected: vec![0],
-            range: None,
-            slice_of: slot,
-            text: None,
-        })
-    }
-
     // A shared address of a clone can be the slice argument
     // of push_str. Its String is dropped at this statement.
-    fn pushed_slice(&mut self, e: &hir::Expr<'tcx>, statement: Site) -> Check<Expr> {
+    pub(super) fn pushed_slice(&mut self, e: &hir::Expr<'tcx>, statement: Site) -> Check<Expr> {
         let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) = e.kind else {
             return self.expr(e);
         };
@@ -605,76 +542,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             ungrouped,
             ty: Kind::STR,
             form: Form::Slice(Box::new(address)),
-        })
-    }
-
-    pub(super) fn on_str(&self, id: DefId) -> bool {
-        crate::steps::call_types::Text::of(self.cx, id).is_some()
-    }
-
-    pub(super) fn str_call(
-        &mut self,
-        path: Site,
-        id: DefId,
-        result: Kind,
-        receiver: &hir::Expr<'tcx>,
-        rest: &[hir::Expr<'tcx>],
-        params: ty::GenericArgsRef<'tcx>,
-    ) -> Check<Form> {
-        use crate::steps::call_types::Text;
-        let method = Text::of(self.cx, id).ok_or((Call, receiver.span))?;
-        let mut views = Views::new();
-        let arg = match self.types.expr_ty(receiver).kind() {
-            ty::Ref(_, _, hir::Mutability::Not) => self.expr(receiver)?,
-            ty::Str if matches!(receiver.kind, E::Index(..)) => {
-                self.positions.require(receiver, Entry::Receiver)?;
-                Expr {
-                    site: self.file.written(receiver.span)?,
-                    ungrouped: self.file.ungrouped(receiver)?,
-                    ty: Kind::STR,
-                    form: self.subscript(receiver)?,
-                }
-            }
-            _ => self
-                .view(receiver, Some(self.cx.types.str_), 0, &mut views)?
-                .ok_or((Adjustment, receiver.span))?,
-        };
-        let mut args = vec![arg];
-        if method == Text::Search {
-            let ([pattern], [p]) = (rest, params.as_slice()) else {
-                return Err((Call, receiver.span));
-            };
-            let actual = self.types.expr_ty_adjusted(pattern);
-            if p.as_type() != Some(actual) {
-                return Err((Type, pattern.span));
-            }
-            // P occurs once in the signature and never in the answer.
-            args.push(self.argument(pattern, 1, &mut views)?);
-        } else if !params.is_empty() || !rest.is_empty() {
-            return Err((Call, receiver.span));
-        }
-        let expected = match method {
-            Text::Trim => Kind::STR,
-            Text::Empty | Text::Search => Kind::Value(Ground::Bool),
-            Text::Length => Kind::Value(Ground::Usize),
-        };
-        if result != expected || args[0].ty != Kind::STR {
-            return Err((Type, receiver.span));
-        }
-        Ok(Form::Call {
-            path,
-            definition: self.cx.def_path_str(id),
-            views,
-            parameters: vec![],
-            args,
-            selected: if method == Text::Trim {
-                vec![0]
-            } else {
-                vec![]
-            },
-            range: None,
-            slice_of: None,
-            text: None,
         })
     }
 
@@ -715,98 +582,16 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.charge(path);
             return self.program_call(local, path, e.span, result, Some(receiver), rest);
         }
-        if self.on_str(id) {
-            let path = self.file.written(segment.ident.span)?;
-            self.charge(path);
-            return self.str_call(
-                path,
-                id,
-                result,
-                receiver,
-                rest,
-                self.types.node_args(e.hir_id),
-            );
-        }
-        if self.cx.inherent_impl_of_assoc(id).is_some()
-            && self
-                .cx
-                .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id)
-        {
-            if !rest.is_empty() || !self.types.node_args(e.hir_id).is_empty() {
-                return Err((Call, e.span));
-            }
-            let path = self.file.written(segment.ident.span)?;
-            self.charge(path);
-            return self.string_view(path, id, result, receiver);
-        }
-        let tcx = self.cx;
-        let params = self.types.node_args(e.hir_id);
-        if result.is_reference()
-            || segment.args.is_some()
-            || tcx.def_kind(id) != DefKind::AssocFn
-            || !tcx.associated_item(id).is_method()
-            || !tcx.generics_of(id).own_params.is_empty()
-            || params.iter().any(|a| a.as_type().is_none())
-        {
-            return Err((Call, e.span));
-        }
-        // A method taking `self` for Self = &T can get the very
-        // same autoref as a method taking `&self` for Self = T.
-        let self_ty = if let Some(imp) = tcx.inherent_impl_of_assoc(id) {
-            tcx.type_of(imp).instantiate(tcx, params).skip_norm_wip()
-        } else if tcx.trait_of_assoc(id).is_some() && params.len() == 1 {
-            params[0].expect_ty()
-        } else {
-            return Err((Call, e.span));
-        };
-        let bound = crate::steps::call_types::signature(tcx, id, params).ok_or((Call, e.span))?;
-        if !bound.is_fn_trait_compatible() || !independent_inputs(bound) {
-            return Err((Call, e.span));
-        }
-        // The adjusted operands are checked below by the ordinary
-        // expression rules. Only their outer lifetimes may differ.
-        let sig = tcx.instantiate_bound_regions_with_erased(bound);
-        let supplied = std::iter::once(receiver)
-            .chain(rest)
-            .map(|arg| tcx.erase_and_anonymize_regions(self.types.expr_ty_adjusted(arg)));
-        if sig.output() != self.types.expr_ty(e) || !sig.inputs().iter().copied().eq(supplied) {
-            return Err((Call, e.span));
-        }
-
-        let mut views = Views::new();
-        let first = match self.view(receiver, Some(self_ty), 0, &mut views)? {
-            Some(value) => value,
-            // An inherent str method accepts an existing slice just
-            // like len. Keep the normal reborrow for a trait receiver.
-            None if self_ty.is_str()
-                && tcx.inherent_impl_of_assoc(id).is_some()
-                && matches!(self.types.expr_ty(receiver).kind(), ty::Ref(_,text, hir::Mutability::Not) if text.is_str()) =>
-            {
-                self.expr(receiver)?
-            }
-            None => self.receiver(receiver, self_ty)?,
-        };
-        let mut args = vec![first];
-        for a in rest {
-            args.push(match usage{
-                Use::MethodStatement(stmt) if self_ty.is_adt() && self.cx.item_name(id).as_str()=="push_str" && self.string_slice(a)
-                  && matches!(a.kind,E::AddrOf(_,_,inner) if matches!(inner.kind,E::MethodCall(..)) && self.types.type_dependent_def_id(inner.hir_id)==self.cx.lang_items().clone_fn()) =>
-                    self.pushed_slice(a,stmt)?,
-                _=>self.argument(a,args.len(),&mut views)?,
-            });
-        }
         let path = self.file.written(segment.ident.span)?;
         self.charge(path);
-        Ok(Form::Call {
+        self.library(
+            e,
             path,
-            definition: self.cx.def_path_str(id),
-            parameters: self.parameters(id, params, e.span)?,
-            text: None,
-            views,
-            range: None,
-            slice_of: None,
-            selected: vec![],
-            args,
-        })
+            id,
+            self.types.node_args(e.hir_id),
+            result,
+            Some((receiver, usage)),
+            rest,
+        )
     }
 }

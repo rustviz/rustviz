@@ -30,10 +30,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err(err);
         }
-        let bound = crate::steps::call_types::signature(tcx, id, params).ok_or(err)?;
-        let sig = tcx.instantiate_bound_regions_with_erased(bound);
-        if !bound.is_fn_trait_compatible()
-            || !independent_inputs(bound)
+        let application = crate::steps::call_types::ordinary(tcx, id, params).ok_or(err)?;
+        let sig = application.shape;
+        if !application.selected.is_empty()
             || sig.output() != self.types.expr_ty(e)
             || !sig.inputs().iter().copied().eq([left, right]
                 .map(|arg| tcx.erase_and_anonymize_regions(self.types.expr_ty_adjusted(arg))))
