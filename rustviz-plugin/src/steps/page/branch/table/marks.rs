@@ -38,6 +38,17 @@ pub(super) struct Marks {
     pub unused: Vec<BTreeMap<Id, super::super::Fact>>,
 }
 
+// A visible input already has a receiving sign, including
+// when the value was copied through a pointer on just one arm.
+fn input_arrow(source: &Action) -> bool {
+    use Action::*;
+    match source {
+        Call { result, .. } => result.marked_result() || result.is_reference(),
+        Read { .. } | Borrow { .. } | Build { .. } | Load { .. } => true,
+        _ => false,
+    }
+}
+
 impl Marks {
     // Prefer the last delivery into a call whose reference
     // result is discarded. Even a nested call can be its supplier.
@@ -49,12 +60,7 @@ impl Marks {
         let mut signs = BTreeMap::new();
         for (id, dest) in uses.iter().enumerate() {
             let Use::Call(call) = *dest else { continue };
-            let visible = match &h.events[id].action {
-                Call { result, .. } => result.marked_result() || result.is_reference(),
-                Read { .. } | Borrow { .. } | Build { .. } | Load { .. } => true,
-                _ => false,
-            };
-            if discarded(call) && visible {
+            if discarded(call) && input_arrow(&h.events[id].action) {
                 signs.insert(call, Fact::Event(id));
             }
         }
@@ -218,20 +224,13 @@ impl Marks {
                     _ => silent,
                 }
             }
-            Save {
-                choice,
-                input,
-                result,
-            } => {
+            Save { choice, input, .. } => {
                 if matches!(usage, Use::Calculation) {
                     return silent;
                 }
                 if let Use::Call(j) = usage {
                     if let Input::From(k) = *input {
-                        if matches!(h.events[k].action, Read { .. })
-                            || result.marked_result()
-                            || result.is_reference()
-                        {
+                        if input_arrow(&h.events[k].action) {
                             return silent;
                         }
                     }

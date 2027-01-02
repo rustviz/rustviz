@@ -7,6 +7,26 @@ fills the argument. In `braced` the arms fill it directly.
 In both functions the first sign for `say` belongs at the
 literal. The literal has no read event to put a sign on.
 
+## When does an argument need its own sign?
+
+In [choose](110/from_pointer.rs) the first argument is the
+reference `p`. The second is an integer. On the right arm
+`*p` copies it from `b`. The star, arrow and receiving ƒ
+all identify that copy. There is no further delivery on
+the arm.
+
+Count the [visible inputs](../src/steps/page/branch/table/marks.rs)
+on each visit. A binding, a borrow, a copied pointee, a
+construction and a marked result supply an arrow. The
+receiving sign at its tip explains the selected input. A
+literal, a computation and a scalar forwarded straight from
+another call need a separate receiving sign. The
+[reader](../src/steps/audit/contract/results.rs) checks the
+supplier and destination of the transfer when the input
+has a source, requiring its absence for the directly
+forwarded scalar. The [tests](page/choices.rs) distinguish
+both cases on the same call.
+
 ## Which transfer finishes the arm?
 
 Start with the [position](75-roles.md) and the

@@ -482,15 +482,18 @@ pub(super) fn argument(
     );
     if let Some(k) = source {
         c.use_input(h, k, Destination::Argument(call), seen)?;
-        // The receiving sign identifies the argument on this arm.
-        // A whole result has a second sign for its own supplier.
-        if !scalar(kind)
-            || matches!(
-                h.events[k].action,
-                Action::Read { .. } | Action::Build { .. }
-            )
-        {
-            ensure!(c.transfers.contains_key(&k), "missing argument transfer");
+        // Only a scalar forwarded straight from another call has
+        // no transfer. A copy through a pointer still has a sender.
+        // Its receiving sign explains that argument on this arm.
+        if matches!(&h.events[k].action, Action::Call { result, .. } if scalar(result)) {
+            ensure!(!c.transfers.contains_key(&k), "extra scalar transfer");
+        } else {
+            ensure!(
+                c.transfers
+                    .get(&k)
+                    .is_some_and(|t| t.to == Subject::Call(call)),
+                "missing argument transfer"
+            );
             c.explained.insert(k);
             return Ok(());
         }

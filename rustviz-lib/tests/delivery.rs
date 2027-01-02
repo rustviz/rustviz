@@ -4435,6 +4435,11 @@ fn moves_and_omissions_reach_the_library() {
             (7, 0, 0),
         ),
         (
+            "from_pointer",
+            include_str!("../../rustviz-plugin/steps/110/from_pointer.rs"),
+            (5, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),
