@@ -111,8 +111,8 @@ fn assignment(h: &History, start: Id) -> (Site, bool) {
         .expect("a replacement or update has an installation")
 }
 
-// Underline the operation at its name. "Ends" and "after" cite
-// completion. These can all differ from the placement of its dot.
+// The link identifies the operand. The row of the operation is
+// both the date in the sentence and the position of the release.
 struct Demand {
     site: Site,
     end: usize,
@@ -120,33 +120,25 @@ struct Demand {
 
 fn demand(f: &Function, h: &History, id: Id) -> Demand {
     let e = &h.events[id];
-    let (site, end) = match e.action {
-        Read { source, .. } => (source.token, source.token.first),
-        Load {
+    let site = match e.action {
+        Read { source, .. }
+        | Load {
             source,
             implicit: false,
             ..
-        } => (source.token, e.row),
-        Write { target, rhs, .. } | Store { target, rhs, .. } => (target.token, rhs.last),
-        Inspect { slot, receipt } => {
-            let Write { rhs, .. } = h.events[receipt].action else {
-                unreachable!("only a new binding is inspected")
-            };
-            (f.bindings[slot].token, rhs.last)
-        }
-        Retire { slot } => {
-            let close = last_byte(f.bindings[slot].scope);
-            (close, close.first)
-        }
+        } => source.token,
+        Write { target, .. } | Store { target, .. } => target.token,
+        Inspect { slot, .. } => f.bindings[slot].token,
+        Retire { slot } => last_byte(f.bindings[slot].scope),
         Complete { call } => {
             let Call { path, .. } = h.events[call].action else {
                 unreachable!()
             };
-            (path, e.row)
+            path
         }
         _ => unreachable!("last demand for a local reference"),
     };
-    Demand { site, end }
+    Demand { site, end: e.row }
 }
 
 impl Book<'_> {
@@ -388,12 +380,12 @@ fn statement_end(h: &History, token: Site) -> usize {
         .last
 }
 
-// A mark can lie above or below the row where its change happens.
-// An assignment is dated by its operand but happens at the end of
-// its statement. A loan ending there waits for it too. A macro
-// borrows a name where it's written, but has its dot on the last
-// row. A parameter belongs to the body, so nothing above the row of
-// its brace settles it. The borrow checker skips code after a final return.
+// Even after the last token a probe can extend an operand
+// before its semicolon. In name = name followed by a lone ;
+// putting a use after the RHS but inside the assignment observes
+// the move before the write. Mask that ambiguity through the item.
+// A formatting borrow can also precede its dot. A parameter only
+// belongs to the body. Rust skips code after a final return.
 fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
     let mut rows = vec![vec![]; f.bindings.len()];
     if let Some(end) = f.body.return_end() {
@@ -1079,10 +1071,36 @@ impl Book<'_> {
         self.transfer(row, from, Port::Column(owner), false, word, dots);
     }
 
+    // A result sign names the supplier at delivery. Unlike a
+    // column it has no continuing state to update at its own use.
+    fn delivery_row(&self, id: Id) -> usize {
+        let event = &self.h.events[id];
+        if let (Call { .. } | Build { .. }, Destination::Store(w, _)) = (&event.action, self.to[id])
+        {
+            return self.h.events[w].row;
+        }
+        event.row
+    }
+
     fn supply(&mut self, id: Id, from: Port, token: Site, ty: &Kind) {
-        let row = self.h.events[id].row;
-        let moved = ty.moves();
         let receiver = self.to[id];
+        let row = self.delivery_row(id);
+        let moved = ty.moves();
+        if let (Port::Column(s), Destination::Store(w, p)) = (from, receiver) {
+            if indirect::separate(self.h, id, w, p) {
+                let claim = Claim::ForAssignment(self.f.bindings[s].label.clone(), moved);
+                let word = Word::new(Fact::Event(id), claim, token).also(p.token);
+                let brush = if moved {
+                    Brush::Missing
+                } else {
+                    self.access(s, (id, None))
+                };
+                self.body
+                    .moments
+                    .push(Moment::dots(row, vec![self.named(s, word, brush)]));
+                return;
+            }
+        }
         if matches!(receiver, Destination::Calculation) {
             if let Port::Column(s) = from {
                 if self
@@ -1434,22 +1452,30 @@ impl Book<'_> {
                     let Destination::Store(write, p) = self.to[id] else {
                         unreachable!("borrow without a destination")
                     };
-                    let claim = Claim::Borrow {
-                        access: *access,
-                        weakened: access.kind == BorrowKind::Mutable
-                            && !f.bindings[p.slot].ty.is_mutable_reference(),
-                        name: f.bindings[p.slot].label.clone(),
-                        owner: f.bindings[source.slot].label.clone(),
+                    let separate = indirect::separate(h, id, write, p);
+                    let owner = f.bindings[source.slot].label.clone();
+                    let claim = if separate {
+                        Claim::BorrowForAssignment(owner, *access)
+                    } else {
+                        Claim::Borrow {
+                            access: *access,
+                            weakened: access.kind == BorrowKind::Mutable
+                                && !f.bindings[p.slot].ty.is_mutable_reference(),
+                            name: f.bindings[p.slot].label.clone(),
+                            owner,
+                        }
                     };
                     let word = Word::new(fact, claim, source.token).also(p.token);
-                    let dots = vec![
-                        self.named(
-                            source.slot,
-                            word.clone(),
-                            self.access(source.slot, (id, None)),
-                        ),
-                        self.receipt(write, p, word.clone()),
-                    ];
+                    let start = self.named(
+                        source.slot,
+                        word.clone(),
+                        self.access(source.slot, (id, None)),
+                    );
+                    if separate {
+                        self.body.moments.push(Moment::dots(row, vec![start]));
+                        continue;
+                    }
+                    let dots = vec![start, self.receipt(write, p, word.clone())];
                     self.transfer(
                         row,
                         Port::Column(source.slot),
@@ -1469,7 +1495,7 @@ impl Book<'_> {
                     }
                 }
                 Store { target, input, .. } | Write { target, input, .. } if matches!(input, Input::From(k) if indirect::separate(h,*k,id,*target)) => {
-                    self.receive_copy(id, *target, input)
+                    self.receive_saved(id, *target, input)
                 }
                 Store {
                     target,

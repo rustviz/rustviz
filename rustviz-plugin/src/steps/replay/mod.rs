@@ -299,6 +299,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             let part = store.point;
             let row = match (store.brace, &value.input) {
+                _ if target.token != self.outline.vars[slot].token => store.rhs.last,
                 (Some(b), Input::From(_))
                     if self.outline.vars[slot].kind.is_mutable_reference() =>
                 {
@@ -324,7 +325,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     b.last
                 }
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
-                _ => value.row.unwrap_or(target.token.first),
+                _ => value.row.unwrap_or(store.rhs.last),
             };
             // Which, if any, visible slot received this copy at
             // the very same instruction? A scratch transfer or an
@@ -441,7 +442,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             args.push(self.argument(left, span)?.input);
         }
         let right = self.argument(last, span)?;
-        let row = calc.last.or(right.row).ok_or(Error::Operand)?;
+        let row = calc.finish;
         let at = calc.site.end;
         if let Some(target) = calc.target {
             if !matches!(first,Some(Operand::Copy(p)) if *p==dst)
@@ -623,8 +624,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let v = &self.outline.vars[slot];
                     if v.kind.is_reference() {
                         let receipt = self.named[slot].ok_or(Error::Ownership)?;
-                        let row = v.initializer_close.unwrap_or(self.events[receipt].row);
-                        self.record(v.declared.end, row, Inspect { slot, receipt });
+                        let Write { rhs, .. } = self.events[receipt].action else {
+                            return Err(Error::Destination);
+                        };
+                        self.record(v.declared.end, rhs.last, Inspect { slot, receipt });
                     }
                 }
             }
@@ -927,18 +930,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                         .ok_or(Error::Operand)?;
                     let part = call.point;
                     let mut inputs = Vec::new();
-                    let mut row = path.first.max(call.wait);
+                    let row = call.finish.max(call.wait);
                     for arg in args.iter() {
-                        let v = self.operand(&arg.node, arg.span)?;
-                        if let Some(at) = v.row {
-                            row = row.max(at);
-                        }
-                        inputs.push(v.input);
+                        inputs.push(self.operand(&arg.node, arg.span)?.input);
                     }
                     if reference_call {
                         let next = self.events.len() + 1;
                         self.record(part, call.finish, Complete { call: next });
-                        row = row.max(call.finish);
                     }
                     let ty = self.body.local_decls[destination.local].ty;
                     let result = lowered::classify(self.tcx, self.file, ty, t.source_info.span)

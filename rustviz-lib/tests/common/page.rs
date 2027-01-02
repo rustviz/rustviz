@@ -647,6 +647,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         fresh.push('_');
     }
     let load = format!("let {fresh} = *");
+    dates::writes(group, source);
     let mut visible_names = BTreeSet::new();
     let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();

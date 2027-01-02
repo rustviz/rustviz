@@ -6,9 +6,9 @@ use super::*;
 #[test]
 fn an_assignment_cites_the_target_even_if_its_dot_is_lower() {
     for (lesson, name, after, pointer, count) in [
-        ("15/joins", "assigned", 40, "r", 3),
-        ("15/parentheses", "pack", 35, "old", 3),
-        ("15/stops", "nested", 7, "old", 2),
+        ("15/joins", "assigned", 40, "r", 2),
+        ("15/parentheses", "pack", 35, "old", 2),
+        ("15/stops", "nested", 7, "old", 1),
         ("15/stops", "whole", 15, "old", 2),
         ("18/store_tracks", "through", 9, "old", 2),
         ("18/store_tracks", "update", 17, "old", 2),
@@ -104,6 +104,26 @@ fn borrow_ends_after_the_write() {
         std::fs::write(&file, &src).unwrap();
         let page = output("page", "count_pages", &file);
         let xml = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        // The extra pair closes on L11. Check both the ink and the
+        // number before trying edits on either side of the write.
+        let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+        let tracks = last_tracks(&code);
+        let dots: Vec<_> = marks(&xml, "dot").filter(|&n| at(n, "10", "r")).collect();
+        let (write, end) = match (op, dots.as_slice()) {
+            ("=", &[write, end]) => (write, end),
+            ("+=", &[read, write, end]) => {
+                assert!(tracks[9] < center(read) && center(read) < center(write));
+                (write, end)
+            }
+            _ => panic!("missing read, write or release for {op}"),
+        };
+        assert!(tracks[9] < center(write) && center(write) < center(end));
+        assert_eq!(center(end), tracks[10]);
+        let back = marks(&xml, "arrow").find(|&n| at(n, "10", "r")).unwrap();
+        assert_eq!(calls::height(back), center(end));
+        assert_eq!(back.attribute("data-rv-to-label"), Some("pages"));
+        let input = marks(&xml, "dot").find(|&n| at(n, "8", "extra")).unwrap();
+        assert_eq!(center(input), tracks[8]);
         let tips: Vec<_> = xml
             .descendants()
             .filter_map(|m| m.attribute("data-tooltip-text"))

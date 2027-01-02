@@ -104,20 +104,15 @@ fn a_fact_can_be_about_a_demand_a_pending_assignment_or_a_departure() {
     for (a, b, text) in [
         ("20", "25", "This immutable borrow of book ends on L25."),
         ("25", "25", "book owns a String."),
-        ("33", "35", "fresh has no value yet."),
-        ("35", "36", "This assignment gives fresh an i32."),
-        (
-            "39",
-            "40",
-            "The borrow behind r can’t extend past this assignment on L37.",
-        ),
+        ("33", "36", "fresh has no value yet."),
+        ("37", "40", "r holds an immutable reference to an i32."),
         (
             "64",
             "65",
             "name goes out of scope as the function returns.",
         ),
         (
-            "76",
+            "78",
             "79",
             "The value in the temporary String is dropped on L79.",
         ),

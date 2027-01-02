@@ -52,15 +52,42 @@ impl Basis<'_> {
         scan.scope(&self.f.body, true)?;
         scan.lines(file)?;
         for event in self.events {
-            if let Action::Write { target, rhs, .. } | Action::Store { target, rhs, .. } =
-                event.action
-            {
-                ensure!(
-                    scan.writes.get(&target.token.start) == Some(&rhs)
-                        && file.lines.partition_point(|&n| n < rhs.end) == rhs.last,
-                    "wrong right operand"
-                );
-            }
+            let (token, why) = match event.action {
+                Action::Write { target, rhs, .. } | Action::Store { target, rhs, .. } => {
+                    ensure!(
+                        scan.writes.get(&target.token.start) == Some(&rhs)
+                            && file.lines.partition_point(|&n| n < rhs.end) == rhs.last,
+                        "wrong right operand"
+                    );
+                    // A let can receive a tail directly before the
+                    // initializer closes. A later assignment cannot.
+                    if target.token == self.f.bindings[target.slot].token {
+                        continue;
+                    }
+                    (target.token, "wrong assignment date")
+                }
+                Action::Read {
+                    source,
+                    mode: Mode::Update,
+                    ..
+                }
+                | Action::Load {
+                    source,
+                    implicit: true,
+                    ..
+                } => (source.token, "early read of update target"),
+                Action::Inspect { slot, .. } => (
+                    self.f.bindings[slot].token,
+                    "inspection before the end of the initializer",
+                ),
+                _ => continue,
+            };
+            ensure!(
+                scan.writes
+                    .get(&token.start)
+                    .is_some_and(|rhs| rhs.last == event.row),
+                why
+            );
         }
         for block in &scan.result.closes {
             for pair in block.statements.windows(2) {
@@ -229,8 +256,18 @@ impl Scan<'_> {
                     self.expression(arg)?;
                 }
             }
-            Form::Update { value, target, .. } | Form::Assign { value, target } => {
-                self.writes.insert(target.place.token.start, value.site);
+            Form::Update { value, target, .. } | Form::Assign { value, target, .. } => {
+                let rhs = match &e.form {
+                    Form::Assign { rhs, .. } => *rhs,
+                    _ => value.site,
+                };
+                ensure!(
+                    rhs.end == e.ungrouped.end
+                        && rhs.start <= value.site.start
+                        && rhs.end >= value.site.end,
+                    "incomplete right operand"
+                );
+                self.writes.insert(target.place.token.start, rhs);
                 self.expression(value)?;
             }
             Form::Format { args, .. } => {

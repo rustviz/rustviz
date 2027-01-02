@@ -249,7 +249,7 @@ impl Book<'_> {
         else {
             unreachable!()
         };
-        let row = e.row;
+        let row = self.delivery_row(id);
         let n = match self.builds[&id] {
             Mount::Fresh(write, p) => {
                 let claim = Claim::Fresh(

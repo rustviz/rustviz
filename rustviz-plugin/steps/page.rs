@@ -101,15 +101,14 @@ fn an_unkept_result_has_a_column_and_an_onward_move_has_an_arrow() {
         .unwrap()
         .attribute("data-rv-drop")
         .is_none());
-    let long = marks(&timeline, "scope")
-        .find(|&e| at(e, "10", "x"))
-        .unwrap();
-    assert_eq!(long.attribute("data-rv-line-end"), Some("12"));
+    // No value on L10. The result arrives as the initializer ends.
+    assert!(!marks(&timeline, "scope").any(|e| e.attribute("data-rv-label") == Some("x")));
+    let x = marks(&timeline, "dot").find(|&e| at(e, "12", "x")).unwrap();
     assert_eq!(
-        long.attribute("data-tooltip-text"),
-        Some("x comes into scope after the ; on L12.")
+        x.attribute("data-tooltip-text"),
+        Some("keep moves a String into x.")
     );
-    assert_eq!(faded(long), ["5"]);
+    assert_eq!(details(x)["pieces"][0], json!([[10, 16, 20]]));
 }
 
 #[test]
@@ -206,7 +205,7 @@ fn omitted_drawings_keep_all_rows_and_all_original_dates() {
 fn nested_results_stand_by_the_call_they_feed() {
     let page = draw("2/results");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    for row in ["8", "12", "16"] {
+    for row in ["10", "12", "16"] {
         let signs = |name| {
             marks(&timeline, "fn")
                 .filter(move |&n| at(n, row, name))
@@ -235,7 +234,7 @@ fn a_qualified_path_is_visible_in_both_hovers() {
         ("arrow", "The String from <Text>::from moves to the caller."),
     ] {
         let mark = marks(&timeline, kind)
-            .find(|&n| at(n, "12", "<Text>::from"))
+            .find(|&n| at(n, "14", "<Text>::from"))
             .unwrap();
         assert_eq!(mark.attribute("data-tooltip-text"), Some(caption));
         assert_eq!(details(mark)["pieces"], json!([[[12, 4, 16]]]));
@@ -2668,9 +2667,6 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
     assert_eq!(
         pale,
         [
-            // An assignment is over at its semicolon.
-            (36, "fresh"),
-            (40, "r"),
             // The macro has its dots on the last row.
             (49, "price"),
             (50, "price"),
@@ -2680,30 +2676,22 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
             (65, "day"),
             (65, "name"),
             // The loan ends with the initializer.
-            (71, "name"),
             (71, "view"),
             // No name.
-            (77, "the temporary String"),
-            (78, "the temporary String"),
             (79, "the temporary String"),
-            // Not in scope yet, even inside its own string.
-            (84, "text"),
-            (85, "text"),
             // No body yet.
             (91, "day"),
             (92, "day"),
-            // An assignment after a move.
-            (142, "name"),
             // No body yet.
             (148, "name"),
             (149, "day"),
             (149, "name"),
-            // The move and the store share a dot.
+            // A probe inside the right side would still see the move.
             (163, "name"),
-            // The loan ends with the assignment.
+            // This probe can observe the loan before the write.
             (171, "name"),
             (171, "view"),
-            // These end too, but name isn't mut and stays readable.
+            // The lender is fixed and stays readable.
             (178, "first"),
             (182, "view"),
         ]

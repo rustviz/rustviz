@@ -4,7 +4,8 @@ In [through](18/store_tracks.rs) the old page says “What p points
 to was reassigned on L8”. The underline is on L7. On adding a
 read of `old`, rustc reports E0506 at `*p` on L7. It is possible
 to read `old` while evaluating the right side, before installing
-the result. The arrow and triangle still belong down on L8.
+the result. The [write and its triangle](19-rows.md) belong
+on L9 when the right operand closes.
 
 ## The mistake
 
@@ -76,15 +77,12 @@ in place of the second argument. A release that early would
 grant the edit. The link to the pointer and the rejection of
 an attempted use of an older borrower can both be correct.
 
-The row of the dot is chosen for a transfer. The last delivery
-or the position of a calculation can constrain that drawing.
-It need not be the source position of either the target or
-the end of the operation. Keep the dot. Give a write a second
-witness, the complete right operand, in both histories. The
-source walk knows the expression it evaluated. The instruction
-walk pairs this particular installation with its destination in
-the compiler's list of writes. Compare the extents, even when no
-sentence needs one.
+The [row of the dot](19-rows.md) makes a claim too. Give each write
+the complete right operand in both histories. The source walk
+knows the expression it evaluated. The instruction walk pairs
+this particular installation with its destination in the compiler's
+list of writes. Compare the extents even when no sentence needs
+one. Put its effects on the row of its last token.
 
 Here is the complete list of dated forms in the straight-line
 [grammar](../src/steps/words.rs). An access cites the place
@@ -120,8 +118,8 @@ final demand. The store itself still needs that pointer. The
 each written target with its own operand again and checks the
 row from the final byte. Shortening the operand in both histories
 fails this check. The intervening ink remains subject to the
-[delivery rule](delivery-proof.md). An early transfer dot on its
-own grants no edit.
+[delivery rule](delivery-proof.md). A mark for an earlier input
+does not give a date to the write.
 
 Read the printed number separately in the installed page. Match
 the operand, punctuation or operation in the original text. Use

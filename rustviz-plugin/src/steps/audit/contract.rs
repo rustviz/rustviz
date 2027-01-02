@@ -390,6 +390,31 @@ impl Contract {
         })
     }
 
+    // A store through a pointer keeps the pointer. Its one sentence
+    // already mentions the old value. A direct write replaces the slot.
+    fn accept(
+        &mut self,
+        h: &Facts<'_>,
+        write: Id,
+        p: written::Place,
+        drop: Option<Id>,
+        word: Sentence,
+    ) {
+        let row = h.events[write].row;
+        let col = &mut self.columns[p.slot];
+        if h.indirect.contains_key(&write) {
+            col.changes.push(Change {
+                order: write,
+                row,
+                words: vec![word],
+                destruction: drop,
+                after: Some(col.full),
+            });
+        } else {
+            col.install(write, row, word, drop.map(|d| (d, p.token)));
+        }
+    }
+
     fn use_input(
         &mut self,
         h: &Facts<'_>,
@@ -403,7 +428,12 @@ impl Contract {
             return self.deliver(h, id, to);
         }
         let e = &h.events[id];
-        let row = e.row;
+        let row = match to {
+            Destination::Binding(w, ..) if matches!(e.action, Action::Call { .. }) => {
+                h.events[w].row
+            }
+            _ => e.row,
+        };
         let (from, origin, moves) = match e.action {
             Action::Read {
                 source, ref mode, ..
@@ -439,15 +469,7 @@ impl Contract {
         };
         let who = self.name(from).to_owned();
         let indirect = match to {
-            Destination::Binding(write, place, drop) => {
-                if matches!(e.action, Action::Load { direct: None, .. })
-                    && self.saved(h, id, write, place)?
-                {
-                    ensure!(drop.is_none(), "destruction of a saved copy");
-                    return Ok(());
-                }
-                h.indirect.get(&write)
-            }
+            Destination::Binding(write, ..) => h.indirect.get(&write),
             _ => None,
         };
         let source = h.indirect.get(&id);
@@ -587,6 +609,12 @@ impl Contract {
                 _ => bail!("unexpected producer"),
             }
         };
+        if let (Slot(_), &Destination::Binding(write, p, drop)) = (from, &to) {
+            if let Some(receipt) = self.saved(h, id, write, p)? {
+                self.accept(h, write, p, drop, receipt);
+                return Ok(());
+            }
+        }
         let word = Sentence::event(id, claim, origin)
             .to(token)
             .to(source.and_then(|p| p.1))
@@ -606,23 +634,7 @@ impl Contract {
         match to {
             Destination::Binding(write, p, drop) => {
                 ensure!(row == h.events[write].row, "transfer dates differ");
-                if h.indirect.contains_key(&write) {
-                    let col = &mut self.columns[p.slot];
-                    col.changes.push(Change {
-                        order: write,
-                        row,
-                        words: vec![word.clone()],
-                        destruction: drop,
-                        after: Some(col.full),
-                    });
-                } else {
-                    self.columns[p.slot].install(
-                        write,
-                        row,
-                        word.clone(),
-                        drop.map(|d| (d, p.token)),
-                    );
-                }
+                self.accept(h, write, p, drop, word.clone());
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             _ => {}
@@ -766,9 +778,9 @@ impl Contract {
         Ok(Some(end_row(file, s, start)?))
     }
 
-    // Compare each dot with the place in the source where its change
-    // happens. Follow the required states down the column. An equal
-    // state on both sides is true in between, whatever its reason.
+    // A test inserted by extending an operand before its terminator
+    // can see the state just before a write, inspection or release.
+    // An equal state on both sides is true in between.
     fn settle(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
         let finish = |token: Site| {
             h.closes
@@ -1051,6 +1063,7 @@ impl Contract {
                     match *input {
                         Input::From(k)
                             if matches!(f.bindings[slot].ty, Kind::Mutable(_))
+                                && target.token == f.bindings[slot].token
                                 && matches!(e.action, Write { .. })
                                 && (h.events[k].row != row
                                     || k + 1 != i

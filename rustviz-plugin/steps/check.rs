@@ -543,9 +543,9 @@ fn call_results_flow_to_one_consumer_and_only_live_strings_drop() {
         [
             ("Enter", 7),
             ("Enter", 7),
-            ("Call", 8),
-            ("Call", 8),
-            ("Write", 8),
+            ("Call", 10),
+            ("Call", 10),
+            ("Write", 10),
             ("Call", 11),
             ("Write", 11),
             ("Call", 12),
@@ -705,7 +705,7 @@ fn split_calls_declarations_and_discards_have_distinct_token_dates() {
     );
     assert_eq!(ops(&h[8]), [("Call", 45), ("Drop", 46)]);
     assert_eq!(ops(&h[9]), [("Empty", 49)]);
-    assert_eq!(ops(&h[10]), [("Call", 53), ("Drop", 54)]);
+    assert_eq!(ops(&h[10]), [("Call", 54), ("Drop", 54)]);
 }
 
 #[test]
@@ -862,7 +862,9 @@ fn repeated_operands_preserve_evaluation_order_even_on_different_rows() {
     assert_eq!(e[1]["receipt"], 0);
     assert_eq!(e[3]["receipt"], 2);
     assert_eq!(e[4]["args"], json!([{"From":1},"Constant",{"From":3}]));
-    assert_eq!(e[4]["row"], 13);
+    assert_eq!(e[1]["row"], 9);
+    assert_eq!(e[3]["row"], 13);
+    assert_eq!(e[4]["row"], 15);
 }
 
 #[test]
@@ -881,8 +883,8 @@ fn compiler_spans_recover_raw_names_and_qualified_calls() {
     let e = &p[1]["values"]["Ok"]["events"];
     assert_eq!(e[1]["row"], 10);
     assert_eq!(e[2]["path"]["first"], 8);
-    assert_eq!(e[2]["row"], 10);
-    assert_eq!(e[4]["row"], 12);
+    assert_eq!(e[2]["row"], 11);
+    assert_eq!(e[4]["row"], 14);
 }
 
 #[test]
@@ -932,11 +934,11 @@ fn an_assignment_contributes_a_date_even_when_the_operand_is_unit() {
             ("Enter", 5),
             ("Write", 8),
             ("Write", 8),
-            ("Call", 8),
-            ("Write", 8),
+            ("Call", 12),
+            ("Write", 12),
             ("Read", 14),
             ("Write", 14),
-            ("Write", 14),
+            ("Write", 15),
             ("Read", 16),
             ("Return", 16),
         ]

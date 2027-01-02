@@ -69,7 +69,7 @@ impl Rows {
             }
             Form::Read(_) | Form::Literal(_) => {}
             Form::Block(b) => self.block(b, arithmetic),
-            Form::Assign { target, value } | Form::Update { target, value, .. } => {
+            Form::Assign { target, value, .. } | Form::Update { target, value, .. } => {
                 if target.through {
                     self.add(target.place.token.first, 1);
                 }
