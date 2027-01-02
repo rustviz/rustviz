@@ -305,15 +305,17 @@ fn the_borrow_of_books_and_the_two_borrows_of_titles_have_different_ends() {
 
 #[test]
 fn the_other_shelf_supplies_the_same_destination() {
-    reject_word_change(
-        "84/two_shelves",
-        "title holds an immutable reference copied out of day or night.",
-        "title holds an immutable reference copied out of day.",
-    );
     with_compiler("84/two_shelves", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let mut changed = page::render(&file, &records);
+        let text = &mut changed.timeline_panel;
+        let truth = "title holds an immutable reference copied out of day or night.";
+        assert!(text.matches(truth).count() >= 2);
+        *text = text.replace(truth, "title holds an immutable reference copied out of day.");
+        Document::parse(text).unwrap();
+        assert!(publish(tcx, &file, &records, changed).is_err());
         for (r, name) in records.iter_mut().take(2).zip([7, 5]) {
             let h = &mut r
                 .proof
