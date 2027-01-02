@@ -93,9 +93,9 @@ fn reasons(ways: Ways, losses: Vec<Loss<'_>>) -> Vec<Obstruction> {
             o
         })
         .collect();
-    // Put the subjects of each conjunction in written order.
-    // Keep separate sentences in first-witness order. A change
-    // inside an initializer can precede delivery to an earlier row.
+    // Put certainties in written order, followed by the possible
+    // first conflicts in first-witness order.
+    reasons.sort_by_key(|o| o.possible);
     for group in reasons.split_mut(|o| o.possible) {
         group.sort_by_key(|o| (o.causes[0].1[0], declarations[o.owner.as_str()]));
     }
@@ -273,7 +273,7 @@ impl Table<'_> {
             }
         }
         let mut losses = vec![];
-        let mut suppliers = vec![];
+        let mut supplier = None;
         let mut until = BTreeSet::new();
         let mut open = 0;
         let mut same = true;
@@ -304,7 +304,7 @@ impl Table<'_> {
                     let &(certain, update) = causes.get(r).context("unpaid cost")?;
                     let (prefix, triple) = i.word.pieces.split_at(i.word.pieces.len() - 3);
                     if let Some(why) = via {
-                        suppliers.push((why, &prefix[1 + usize::from(hidden.is_some())..]));
+                        supplier.get_or_insert((why, prefix[1 + usize::from(hidden.is_some())]));
                     }
                     losses.push(Loss {
                         owner,
@@ -409,24 +409,34 @@ impl Table<'_> {
             if !losses.is_empty() {
                 // Give each distinct first obstruction all three of its
                 // links, even when neighbouring triples share a token.
-                // A healthy arrival's address isn't part of this claim.
                 word.pieces = word.pieces[..1 + usize::from(hidden.is_some())].to_vec();
-                // A conflict with one required input can identify the
-                // supplying call. Include it in the common explanation
-                // only when the other arrivals have the same source
-                // and require the same owners.
-                if let Some(&(why, prefix)) = suppliers.first() {
-                    let same = q.answers.iter().all(|(r, a)| {
-                        let State::Full(receipt) = a.state else { return false };
+                // The same written call can require different owners on
+                // different arrivals. Account for all of its inputs,
+                // including those on a way where the value was usable.
+                if let Some((why, site)) = supplier {
+                    let mut inputs = vec![site];
+                    let owners: Option<Vec<_>> = q.answers.iter().map(|(r, a)| {
+                        let State::Full(receipt) = a.state else { return None };
                         let h = self.history(r);
                         let origin = h.shared.references[&receipt].origin;
-                        let history::Origin::Result(call) = describe::supplier(h, origin) else { return false };
-                        matches!(h.events[call].action, Action::Call{path,..} if Some(&path) == prefix.first())
-                            && describe::result_owners(f, h, call) == why.owners
-                    });
-                    if same {
-                        joint.via = Some(why.clone());
-                        for &site in suppliers.into_iter().flat_map(|(_, links)| links) {
+                        let history::Origin::Result(call) = describe::supplier(h, origin) else { return None };
+                        if !matches!(h.events[call].action, Action::Call{path,..} if path == site) {
+                            return None;
+                        }
+                        for &id in &h.shared.results[&call] {
+                            let Action::Borrow { source, .. } = h.events[id].action else { unreachable!() };
+                            inputs.push(source.token);
+                        }
+                        Some(describe::result_owners(f, h, call))
+                    }).collect();
+                    if let Some(sets) = owners {
+                        let (owners, alternatives) = describe::result_inputs(&sets);
+                        joint.via = Some(crate::steps::words::WouldKeep {
+                            signature: why.signature.clone(),
+                            owners,
+                            alternatives,
+                        });
+                        for site in inputs {
                             if !losses.iter().any(|l| l.links.contains(&site)) {
                                 word = word.also(site);
                             }

@@ -41,6 +41,7 @@ pub(super) struct Results<'a> {
     pub mutable: BTreeMap<Token, Token>,
     pub slices: BTreeSet<&'a str>,
     pub via_string: BTreeSet<Token>,
+    pub optional: BTreeSet<Token>,
     pub origins: BTreeMap<&'a str, Token>,
     pub calls: BTreeMap<Token, (&'a str, Option<String>)>,
     // A shared result can keep more than one argument alive.
@@ -320,6 +321,11 @@ impl Conflict {
             // an activation and its date. Disjunctions within a single
             // reason are read together.
             let mut rest = text.split_once(", so ").map_or(text, |(p, _)| p);
+            // A missing installation has no date. The following
+            // conflict supplies its own subject and verb.
+            if let Some((_, conflicts)) = rest.split_once(" may have no value yet, and ") {
+                rest = conflicts;
+            }
             let mut prior = None;
             while !rest.is_empty() {
                 // An alternative can have a new subject or just a
@@ -364,7 +370,9 @@ impl Conflict {
                     }));
                     self.actions.insert(Action::Mutable);
                 }
-                if let Some(inherited) = prior {
+                // "May have" starts a new clause even when a certain
+                // action shares its conclusion. It has its own verb.
+                if let Some(inherited) = prior.filter(|_| !possible) {
                     if last.is_none() && !phrase.contains("’s arguments were ready, on L") {
                         if subject {
                             assert!(phrase.starts_with(" on L"));
@@ -876,8 +884,20 @@ impl<'a> Loans<'a> {
                 let owners = kept.as_deref().expect("a result loss needs an owner");
                 let what = if old { "that value" } else { name };
                 let prefix = using(source, call, site);
+                // Recover the whole explanation from the delivery,
+                // including the boundaries between sets of owners.
+                let owners = owners
+                    .replace(" borrowed and also keeps ", " borrowed and also keep ")
+                    .replace(" borrowed and may also keep ", " borrowed and might also keep ");
+                let qualifier = if self.returns.optional.contains(&site) {
+                    " on some paths"
+                } else {
+                    ""
+                };
                 assert!(
-                    sentence.contains(&format!(".{prefix} {what} would keep {owners} borrowed.")),
+                    sentence.contains(&format!(
+                        ".{prefix} {what} would keep {owners} borrowed{qualifier}."
+                    )),
                     "{sentence}"
                 );
                 call_site = Some(site);

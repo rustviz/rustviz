@@ -1022,44 +1022,58 @@ impl Reader<'_> {
                 Receipt::Binding(x) => self.take(format!(". By {call}’s signature, using {x}"))?,
                 Receipt::Argument(_) => self.take(". Using it")?,
             }
-            if !owners.is_empty() {
-                self.take(" keeps ")?;
-                self.list(owners)?;
-                self.take(" borrowed")?;
-            }
-            if !alternatives.is_empty() {
-                let groups = alternatives
-                    .iter()
-                    .filter(|v| !v.is_empty())
-                    .collect::<Vec<_>>();
-                ensure!(
-                    !groups.is_empty() && alternatives.len() > 1,
-                    "missing alternative owner"
-                );
-                let required = groups.len() == alternatives.len();
-                if !owners.is_empty() {
-                    self.take(if required {
-                        " and also keeps "
-                    } else {
-                        " and may also keep "
-                    })?;
-                } else {
-                    self.take(if required { " keeps " } else { " may keep " })?;
+            self.requirements(owners, alternatives, false)?;
+        }
+        Ok(())
+    }
+
+    // Read each group as a whole before admitting a separator.
+    // A list of single names can still use an ordinary disjunction.
+    fn requirements(
+        &mut self,
+        common: &[String],
+        options: &[Vec<String>],
+        extra_use: bool,
+    ) -> Result<()> {
+        ensure!(!common.is_empty() || !options.is_empty(), "missing owner");
+        let keep = if extra_use { " would keep " } else { " keeps " };
+        if !common.is_empty() {
+            self.take(keep)?;
+            self.list(common)?;
+            self.take(" borrowed")?;
+        }
+        if options.is_empty() {
+            return Ok(());
+        }
+        let n = options.iter().filter(|g| !g.is_empty()).count();
+        ensure!(n > 0 && options.len() > 1, "missing alternative owner");
+        let optional = n < options.len();
+        if common.is_empty() {
+            self.take(if optional && !extra_use { " may keep " } else { keep })?;
+        } else if optional {
+            self.take(if extra_use { " and might also keep " } else { " and may also keep " })?;
+        } else {
+            self.take(if extra_use { " and also keep " } else { " and also keeps " })?;
+        }
+        let grouped = n > 1 && options.iter().any(|g| g.len() > 1);
+        if grouped {
+            self.take("either ")?;
+        }
+        for (i, g) in options.iter().filter(|g| !g.is_empty()).enumerate() {
+            if i > 0 {
+                if grouped || n > 2 {
+                    self.take(",")?;
                 }
-                for (i, g) in groups.iter().enumerate() {
-                    if i > 0 {
-                        if groups.len() > 2 {
-                            self.take(",")?;
-                        }
-                        if i + 1 == groups.len() {
-                            self.take(" or")?;
-                        }
-                        self.take(" ")?;
-                    }
-                    self.list(g)?;
+                if grouped || i + 1 == n {
+                    self.take(" or")?;
                 }
-                self.take(" borrowed")?;
+                self.take(" ")?;
             }
+            self.list(g)?;
+        }
+        self.take(" borrowed")?;
+        if optional && common.is_empty() && extra_use {
+            self.take(" on some paths")?;
         }
         Ok(())
     }
@@ -1078,9 +1092,7 @@ impl Reader<'_> {
             self.take(". Using ")?;
         }
         self.take(if old { "that value" } else { name })?;
-        self.take(" would keep ")?;
-        self.list(&why.owners)?;
-        self.take(" borrowed")
+        self.requirements(&why.owners, &why.alternatives, true)
     }
 
     fn joined(&mut self, join: &Join, allowed: Permissions, hidden: bool) -> Result<()> {

@@ -194,6 +194,7 @@ impl Wording<'_> {
                 Some(self.name(call)?)
             },
             owners,
+            alternatives: vec![],
         }))
     }
 

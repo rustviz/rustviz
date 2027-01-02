@@ -994,6 +994,53 @@ fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
 }
 
 #[test]
+fn replacing_group_boundaries_changes_the_claim() {
+    refuse_phrases(
+        "85/which_names",
+        &[
+            ("either name and nick, or title", "name and nick or title"),
+            (
+                "either name and nick, or title",
+                "either name, or nick and title",
+            ),
+            (
+                "would keep either name and nick, or title",
+                "would keep name and nick",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "85/three_titles",
+        &[
+            ("either a, or b and c, or d", "either a, b and c, or d"),
+            ("either a, or b and c, or d", "either a, or b, or c, or d"),
+            (
+                "other borrowed and also keeps",
+                "other borrowed or also keeps",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "85/lost_inputs",
+        &[
+            ("on L12, and a may have", "on L12. a may have"),
+            ("on L12, and a may have", "on L12, and a has"),
+            ("on L12, and a may have", "on L12, or a may have"),
+        ],
+    );
+    refuse_phrases(
+        "85/printed_or_blank",
+        &[
+            ("title borrowed on some paths.", "title borrowed."),
+            (
+                "might also keep heading borrowed",
+                "also keep heading borrowed",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn the_qualification_must_cover_the_claim_it_modifies() {
     for (path, changes) in [
         (

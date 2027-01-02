@@ -281,6 +281,38 @@ impl Family<'_> {
     }
 }
 
+// Count support by owner, then project each arrival onto just
+// those owners whose presence varies. Keep an empty projection.
+pub(super) fn owner_groups(sets: &[Vec<String>]) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut count = BTreeMap::new();
+    for labels in sets {
+        for name in labels {
+            *count.entry(name).or_insert(0) += 1;
+        }
+    }
+    let all = sets.len();
+    let common = sets[0]
+        .iter()
+        .filter(|x| count[x] == all)
+        .cloned()
+        .collect::<Vec<_>>();
+    let rest = sets
+        .iter()
+        .map(|set| {
+            set.iter()
+                .filter(|x| count[x] != all)
+                .cloned()
+                .collect::<BTreeSet<_>>()
+        })
+        .collect::<BTreeSet<_>>();
+    let options = rest
+        .into_iter()
+        .filter(|s| !s.is_empty() || common.len() != count.len())
+        .map(|s| s.into_iter().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    (common, options)
+}
+
 impl Family<'_> {
     // Regroup by the written expression after checking the result,
     // its required positions and the individual visit's owners. A
@@ -299,33 +331,7 @@ impl Family<'_> {
         }
         let mut groups = BTreeMap::new();
         for (site, sets) in visits {
-            let mut count = BTreeMap::new();
-            for labels in &sets {
-                for name in labels {
-                    *count.entry(name).or_insert(0) += 1;
-                }
-            }
-            let all = sets.len();
-            let common = sets[0]
-                .iter()
-                .filter(|x| count[x] == all)
-                .cloned()
-                .collect::<Vec<_>>();
-            let rest = sets
-                .iter()
-                .map(|set| {
-                    set.iter()
-                        .filter(|x| count[x] != all)
-                        .cloned()
-                        .collect::<BTreeSet<_>>()
-                })
-                .collect::<BTreeSet<_>>();
-            let options = rest
-                .into_iter()
-                .filter(|s| !s.is_empty() || common.len() != count.len())
-                .map(|s| s.into_iter().collect::<Vec<_>>())
-                .collect::<Vec<_>>();
-            groups.insert(site, (common, options));
+            groups.insert(site, owner_groups(&sets));
         }
         for v in &mut self.visits {
             let c = &mut v.c;

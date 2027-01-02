@@ -3,6 +3,28 @@
 use super::*;
 use crate::steps::words::{BorrowDate, Continuation, Receipt, ResultForm};
 
+// Use the owners on the visits reaching this particular question.
+// Keep one set per way until the common names have been removed.
+pub(in crate::steps::page) fn result_inputs(
+    ways: &[Vec<String>],
+) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut common = ways[0].clone();
+    common.retain(|name| ways.iter().all(|owners| owners.contains(name)));
+    let mut choices = Vec::new();
+    for set in ways {
+        let mut others = set.clone();
+        others.retain(|name| !common.contains(name));
+        others.sort();
+        choices.push(others);
+    }
+    choices.sort();
+    choices.dedup();
+    if choices.len() == 1 {
+        choices.clear();
+    }
+    (common, choices)
+}
+
 impl Book<'_> {
     fn receipt_of(&self, call: Id) -> (Receipt, Option<Site>) {
         match self.to[call] {
@@ -24,25 +46,6 @@ impl Book<'_> {
         }
     }
 
-    fn result_inputs(&self, path: Site) -> (Vec<String>, Vec<Vec<String>>) {
-        let ways = &self.view.names().inputs[&path.start];
-        let mut common = ways[0].clone();
-        common.retain(|name| ways.iter().all(|owners| owners.contains(name)));
-        let mut choices = Vec::new();
-        for set in ways {
-            let mut others = set.clone();
-            others.retain(|name| !common.contains(name));
-            others.sort();
-            choices.push(others);
-        }
-        choices.sort();
-        choices.dedup();
-        if choices.len() == 1 {
-            choices.clear();
-        }
-        (common, choices)
-    }
-
     pub(super) fn result_word(&self, call: Id) -> Word {
         let Call {
             result,
@@ -55,7 +58,7 @@ impl Book<'_> {
             unreachable!()
         };
         let (to, target) = self.receipt_of(call);
-        let (owners, alternatives) = self.result_inputs(*path);
+        let (owners, alternatives) = result_inputs(&self.view.names().inputs[&path.start]);
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
             brackets: self.file.snippet(*path).starts_with('['),

@@ -272,7 +272,22 @@ impl JointEvidence {
                             "unrelated owner of a result"
                         );
                         if let Some(common) = &a.via {
-                            ensure!(call == common, "different signatures at join");
+                            // A premise accounts for exactly one of the complete
+                            // owner sets recovered for the common supplying call.
+                            let mut extra = call.owners.clone();
+                            extra.retain(|owner| !common.owners.contains(owner));
+                            extra.sort();
+                            ensure!(
+                                call.signature == common.signature
+                                    && call.alternatives.is_empty()
+                                    && common.owners.iter().all(|o| call.owners.contains(o))
+                                    && if common.alternatives.is_empty() {
+                                        extra.is_empty()
+                                    } else {
+                                        common.alternatives.contains(&extra)
+                                    },
+                                "different signatures or owners at join"
+                            );
                             needed = true;
                         }
                     }

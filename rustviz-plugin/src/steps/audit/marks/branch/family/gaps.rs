@@ -204,7 +204,7 @@ impl Arrivals<'_> {
         let mut obstructions = vec![];
         let mut related = vec![];
         let mut atoms = vec![];
-        let mut sources = Vec::new();
+        let mut supplier = None;
         let mut several = false;
         let mut updates = BTreeSet::new();
         for (n, (_, w)) in self.reasons.iter().enumerate() {
@@ -315,7 +315,8 @@ impl Arrivals<'_> {
                     );
                     let (prefix, triple) = w.sites.split_at(w.sites.len() - 3);
                     if let Some(call) = via {
-                        sources.push((call, &prefix[1 + usize::from(self.winner.is_some())..]));
+                        supplier
+                            .get_or_insert((call, prefix[1 + usize::from(self.winner.is_some())]));
                     }
                     if !obstructions.contains(&triple) {
                         obstructions.push(triple);
@@ -391,8 +392,10 @@ impl Arrivals<'_> {
         }
         // Check the supplying expression against every actual installation,
         // including arrivals where a different obstacle came first.
-        if let Some(&(why, prefix)) = sources.first() {
-            let mut common = true;
+        let mut required = Vec::new();
+        if let Some((why, written)) = supplier {
+            required.push(written);
+            let mut sets = Vec::new();
             for &(bit, w) in &self.reasons {
                 let (h, c) = visits[bit.trailing_zeros() as usize];
                 let Fact::Gap(k, _) = w.fact else {
@@ -408,22 +411,26 @@ impl Arrivals<'_> {
                     },
                     _ => None,
                 };
-                let Some(call) = call else {
-                    common = false;
-                    break;
-                };
+                let Some(call) = call else { break };
                 let (head, site) = &c.calls[&call];
-                let owners = h.result_owners(f, call)?;
-                if *site != prefix[0]
-                    || owners != why.owners
-                    || why.signature.as_ref().is_some_and(|x| x != head)
-                {
-                    common = false;
+                if *site != written || why.signature.as_ref().is_some_and(|x| x != head) {
                     break;
                 }
+                sets.push(h.result_owners(f, call)?);
+                for &issue in &h.shared.results[&call] {
+                    let Action::Borrow { source, .. } = h.events[issue].action else {
+                        bail!("missing required input");
+                    };
+                    required.push(source.token);
+                }
             }
-            if common {
-                proof.via = Some(why.clone());
+            if sets.len() == self.reasons.len() {
+                let (owners, alternatives) = super::payments::owner_groups(&sets);
+                proof.via = Some(crate::steps::words::WouldKeep {
+                    signature: why.signature.clone(),
+                    owners,
+                    alternatives,
+                });
             }
         }
         let mut general =
@@ -466,6 +473,7 @@ impl Arrivals<'_> {
                         .collect(),
                 });
             }
+            obstacles.sort_by_key(|o| o.possible);
             for conjuncts in obstacles.chunk_by_mut(|a, b| !a.possible && !b.possible) {
                 conjuncts.sort_by_key(|o| {
                     (
@@ -502,11 +510,9 @@ impl Arrivals<'_> {
                     output.sites.push(f.bindings[k].token);
                 }
                 if proof.via.is_some() {
-                    for (_, prefix) in sources {
-                        for &s in prefix {
-                            if !obstructions.iter().any(|links| links.contains(&s)) {
-                                output = output.to(Some(s));
-                            }
+                    for site in required {
+                        if !obstructions.iter().any(|links| links.contains(&site)) {
+                            output = output.to(Some(site));
                         }
                     }
                 }

@@ -599,6 +599,7 @@ impl Loans<'_> {
                             Some(crate::steps::words::WouldKeep {
                                 signature: (!brackets).then_some(call),
                                 owners: owners.clone(),
+                                alternatives: vec![],
                             })
                         }
                         _ => None,

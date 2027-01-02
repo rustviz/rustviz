@@ -1063,8 +1063,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         loans::using(source, call, d.pieces[0][0])
                     ))
                     .and_then(|s| {
-                        s.strip_prefix("keeps ")
-                            .or_else(|| s.strip_prefix("may keep "))
+                        s.strip_prefix("keeps ").or_else(|| {
+                            let names = s.strip_prefix("may keep ")?;
+                            assert!(returns.optional.insert(d.pieces[0][0]));
+                            Some(names)
+                        })
                     })
                     .and_then(|s| s.strip_suffix(" borrowed."))
                     .unwrap()

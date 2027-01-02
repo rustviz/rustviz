@@ -71,17 +71,24 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn conflict(&mut self, group: &[Obstruction], before: Option<&Obstruction>) -> Result<()> {
+    fn conflict(
+        &mut self,
+        group: &[Obstruction],
+        before: Option<&Obstruction>,
+        initial: bool,
+    ) -> Result<()> {
         let o = &group[0];
         ensure!(!o.causes.is_empty(), "missing cause of loss");
         if let Some(prev) = before {
             ensure!(
-                o.possible == prev.possible,
-                "different certainty in a group"
+                !prev.possible || o.possible,
+                "certainty after possible loss"
             );
-            self.target(&o.owner, o.through)?;
-        } else {
+        }
+        if initial {
             self.subject(&o.owner, o.through)?;
+        } else {
+            self.target(&o.owner, o.through)?;
         }
         for (i, item) in group.iter().enumerate().skip(1) {
             self.take(if i + 1 != group.len() {
@@ -172,20 +179,69 @@ impl Reader<'_> {
             self.take(x)?;
             self.addresses(&a.targets, allowed.through().is_some())?;
         }
-        if a.empty {
-            next(self)?;
-            self.take(format!("{x} may have no value yet"))?;
-        }
-        if !a.moves.is_empty() {
-            next(self)?;
-            self.take(format!("{x} may have moved"))?;
-            self.dates(&a.moves)?;
-        }
         let missing = a.empty || !a.moves.is_empty();
-        if missing && !hidden && a.obstacles.is_empty() {
-            ensure!(!allowed.read(), "read despite missing value");
+        let lost = missing || !a.obstacles.is_empty();
+        if lost {
+            next(self)?;
+        }
+        if missing {
+            self.take(x)?;
+            if a.empty {
+                self.take(" may have no value yet")?;
+                if !a.moves.is_empty() {
+                    self.take(" or")?;
+                }
+            }
+            if !a.moves.is_empty() {
+                self.take(" may have moved")?;
+                self.dates(&a.moves)?;
+            }
+        }
+        let mut run = 0;
+        let mut i = 0;
+        while i < a.obstacles.len() {
+            let o = &a.obstacles[i];
+            let mut end = i + 1;
+            if !o.possible
+                && o.causes.len() == 1
+                && o.causes[0].1.len() == 1
+                && !matches!(o.causes[0].0, Change::Activation(Some(_)))
+            {
+                while a
+                    .obstacles
+                    .get(end)
+                    .is_some_and(|x| !x.possible && x.causes == o.causes)
+                {
+                    end += 1;
+                }
+            }
+            let before = i.checked_sub(1).map(|n| &a.obstacles[n]);
+            if let Some(previous) = before {
+                if o.possible {
+                    self.take(if previous.possible { ", or " } else { ", and " })?;
+                } else {
+                    let more = a.obstacles.get(end).is_some_and(|r| !r.possible);
+                    self.take(match (more, run) {
+                        (true, _) => ", ",
+                        (false, 1) => " and ",
+                        _ => ", and ",
+                    })?;
+                }
+            } else if missing {
+                self.take(", and ")?;
+            }
+            self.conflict(&a.obstacles[i..end], before, !missing && i == 0)?;
+            run = if o.possible { 0 } else { run + 1 };
+            i = end;
+        }
+        if lost && (!hidden || !a.obstacles.is_empty()) {
+            ensure!(!allowed.read(), "read despite loss");
             self.take(format!(", so you can’t use {x}"))?;
-            self.offer(" until you assign it a new value", allowed)?;
+            if a.via.is_some() {
+                self.offer("’s old value", allowed)?;
+            } else {
+                self.offer(" until you assign it a new value", allowed)?;
+            }
         }
         if a.opposite {
             ensure!(
@@ -213,49 +269,11 @@ impl Reader<'_> {
                 self.restriction(x, r)?;
             }
         }
-        let mut run = 0;
-        let mut i = 0;
-        while i < a.obstacles.len() {
-            let o = &a.obstacles[i];
-            let mut end = i + 1;
-            if !o.possible
-                && o.causes.len() == 1
-                && o.causes[0].1.len() == 1
-                && !matches!(o.causes[0].0, Change::Activation(Some(_)))
-            {
-                while a
-                    .obstacles
-                    .get(end)
-                    .is_some_and(|x| !x.possible && x.causes == o.causes)
-                {
-                    end += 1;
-                }
-            }
-            let mut before = None;
-            if o.possible && i != 0 && a.obstacles[i - 1].possible {
-                before = Some(&a.obstacles[i - 1]);
-                self.take(", or ")?;
-            } else if run == 0 || o.possible {
-                next(self)?;
-            } else {
-                let more = a.obstacles.get(end).is_some_and(|r| !r.possible);
-                self.take(match (more, run) {
-                    (true, _) => ", ",
-                    (false, 1) => " and ",
-                    _ => ", and ",
-                })?;
-                before = Some(&a.obstacles[i - 1]);
-            }
-            self.conflict(&a.obstacles[i..end], before)?;
-            run = if o.possible { 0 } else { run + 1 };
-            i = end;
-        }
         if let Some(e) = &a.extension {
             next(self)?;
             self.extension(x, e)?;
         }
         ensure!(!first, "no reason");
-        let lost = missing || !a.obstacles.is_empty();
         if a.extension.is_some() {
             ensure!(
                 !lost && !hidden && !allowed.read(),
@@ -265,18 +283,7 @@ impl Reader<'_> {
             if self.offer(". You can reassign ", allowed)? {
                 self.take(x)?;
             }
-        } else if !a.obstacles.is_empty() {
-            ensure!(!allowed.read(), "read after conflict");
-            self.take(format!(", so you can’t use {x}"))?;
-            if a.via.is_some() {
-                ensure!(lost, "a restriction alone does not require a new value");
-                self.offer("’s old value", allowed)?;
-            } else {
-                if self.offer(" until you assign it a new value", allowed)? {
-                    ensure!(lost, "a restriction alone does not require a new value");
-                }
-            }
-        } else if !missing && !hidden && !allowed.read() && allowed.through().is_none() {
+        } else if !lost && !hidden && !allowed.read() && allowed.through().is_none() {
             let last = a.restrictions.last().context("no restriction")?;
             ensure!(
                 last.access.kind == BorrowKind::Mutable && !allowed.offers_assignment(),

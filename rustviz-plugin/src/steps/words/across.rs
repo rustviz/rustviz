@@ -41,13 +41,13 @@ impl Obstruction {
             && matches!(&self.causes[..],[(cause,lines)] if lines.len()==1 && !matches!(cause, Change::Activation(Some(_))))
     }
 
-    fn explain(group: &[Self], prior: Option<&Self>) -> String {
+    fn explain(group: &[Self], prior: Option<&Self>, initial: bool) -> String {
         let reason = &group[0];
         let names = group
             .iter()
             .enumerate()
             .map(|(i, o)| {
-                if i == 0 && prior.is_none() {
+                if i == 0 && initial {
                     subject(&o.owner, o.through)
                 } else if o.through {
                     format!("what {} points to", o.owner)
@@ -132,19 +132,45 @@ impl Across {
         if !self.targets.is_empty() {
             facts.push(self.addresses(allowed.through().is_some()));
         }
-        if self.empty {
-            facts.push(format!("{name} may have no value yet"));
-        }
+        // Absence, a move and each first conflict can explain
+        // the same refusal. A shared loan alone cannot do so.
+        let mut reasons = Vec::new();
         let missing = self.empty || !self.moves.is_empty();
-        if !self.moves.is_empty() {
-            facts.push(format!("{name} may have moved {}", dates(&self.moves)));
+        if missing {
+            let mut reason = format!("{name} may have ");
+            if self.empty {
+                reason.push_str("no value yet");
+            }
+            if !self.moves.is_empty() {
+                if self.empty {
+                    reason.push_str(" or may have ");
+                }
+                reason.push_str(&format!("moved {}", dates(&self.moves)));
+            }
+            reasons.push(reason);
         }
-        // A missing value already prevents a read. A later clause
-        // about a shared loan could never justify that refusal.
-        if missing && !hidden && self.obstacles.is_empty() {
-            let reason = facts.last_mut().unwrap();
-            reason.push_str(", ");
-            reason.push_str(&unavailable(name, allowed));
+        let mut prior = None;
+        for group in self.obstacles.chunk_by(|a, b| a.possible == b.possible) {
+            let mut clauses = Vec::new();
+            for subjects in group.chunk_by(Obstruction::together) {
+                let initial = !missing && prior.is_none();
+                clauses.push(Obstruction::explain(subjects, prior, initial));
+                prior = subjects.last();
+            }
+            reasons.push(if group[0].possible {
+                clauses.join(", or ")
+            } else {
+                conjunction(&clauses)
+            });
+        }
+        if !reasons.is_empty() {
+            let mut explanation = reasons.join(", and ");
+            if self.via.is_some() && allowed.offers_assignment() {
+                explanation.push_str(&format!(", so you can’t use {name}’s old value"));
+            } else if !hidden || !self.obstacles.is_empty() {
+                explanation.push_str(&format!(", {}", unavailable(name, allowed)));
+            }
+            facts.push(explanation);
         }
         if self.opposite {
             let who = self.restrictions[0].who();
@@ -157,19 +183,6 @@ impl Across {
             for k in &self.restrictions {
                 facts.push(k.borrowing(name));
             }
-        }
-        for group in self.obstacles.chunk_by(|a, b| a.possible == b.possible) {
-            let mut prior = None;
-            let mut clauses = Vec::new();
-            for reasons in group.chunk_by(Obstruction::together) {
-                clauses.push(Obstruction::explain(reasons, prior));
-                prior = reasons.last();
-            }
-            facts.push(if group[0].possible {
-                clauses.join(", or ")
-            } else {
-                conjunction(&clauses)
-            });
         }
         if let Some(e) = &self.extension {
             facts.push(e.explain(name));
@@ -185,13 +198,7 @@ impl Across {
             if allowed.offers_assignment() {
                 answer.push_str(&format!(". You can reassign {name}"));
             }
-        } else if !self.obstacles.is_empty() {
-            if self.via.is_some() && allowed.offers_assignment() {
-                answer.push_str(&format!(", so you can’t use {name}’s old value"));
-            } else {
-                answer.push_str(&format!(", {}", unavailable(name, allowed)));
-            }
-        } else if !hidden && !missing && !pointer && !allowed.read() {
+        } else if !hidden && !missing && self.obstacles.is_empty() && !pointer && !allowed.read() {
             answer.push_str(&format!(", so you can’t use {name} here"));
         }
         if !self.until.is_empty() {

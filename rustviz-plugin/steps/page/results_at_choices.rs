@@ -130,7 +130,7 @@ fn a_read_on_both_ways_is_the_first_obstacle_on_only_one() {
     assert_eq!(
         loss.attribute("data-tooltip-text"),
         Some(concat!(
-            "score may have been updated on L27. score was read on L29, so you can’t use p. ",
+            "score was read on L29, and score may have been updated on L27, so you can’t use p. ",
             "By counter’s signature, using p would keep score borrowed."
         ))
     );
@@ -212,7 +212,10 @@ fn one_required_owner_and_one_possible_owner_have_different_evidence() {
     let conflict = marks(&doc, "line").find(|n| at(*n, "11", "title")).unwrap();
     assert_eq!(
         conflict.attribute("data-tooltip-text"),
-        Some("b was borrowed mutably on L11, so you can’t use title.")
+        Some(concat!(
+            "b was borrowed mutably on L11, so you can’t use title. ",
+            "By choose’s signature, using title would keep b borrowed and might also keep a borrowed."
+        ))
     );
     let d = details(conflict);
     // Both triples point to the same declaration and push, but
@@ -221,13 +224,15 @@ fn one_required_owner_and_one_possible_owner_have_different_evidence() {
         d["pieces"],
         json!([
             [[9, 8, 13]],
+            [[9, 16, 22]],
+            [[8, 24, 25]],
             [[7, 30, 31]],
             [[9, 27, 28]],
             [[11, 6, 10]],
             [[8, 36, 37]]
         ])
     );
-    assert_eq!(d["items"][0]["pieces"], json!([1, 2, 3, 4, 2, 5, 4]));
+    assert_eq!(d["items"][0]["pieces"], json!([1, 2, 3, 4, 5, 6, 4, 7, 6]));
 }
 
 #[test]
@@ -270,6 +275,93 @@ fn two_applications_of_view_have_distinct_origins_and_conflicts() {
             "let copy = title;",
             &[("E0502", 14, 9), ("E0502", 15, 11)],
         );
+    }
+}
+
+#[test]
+fn an_owner_list_keeps_each_whole_alternative() {
+    let p = draw("85/which_names");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let receipt = marks(&doc, "arrow")
+        .find(|n| at(*n, "16", "first"))
+        .unwrap();
+    assert_eq!(receipt.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        receipt.attribute("data-tooltip-text"),
+        Some(concat!(
+            "w is assigned the immutable reference that first returns. ",
+            "By first’s signature, using w keeps either name and nick, or title borrowed."
+        ))
+    );
+    let expired = marks(&doc, "line").find(|n| at(*n, "18", "w")).unwrap();
+    assert_eq!(
+        expired.attribute("data-tooltip-text"),
+        Some(concat!(
+            "name was borrowed mutably on L18, so you can’t use w. ",
+            "By first’s signature, using w would keep either name and nick, or title borrowed."
+        ))
+    );
+    // Retain nick and title even though only name has a first conflict.
+    assert_eq!(
+        details(expired)["pieces"],
+        json!([
+            [[16, 8, 9]],
+            [[16, 12, 17]],
+            [[12, 32, 36]],
+            [[14, 17, 22]],
+            [[9, 21, 25]],
+            [[12, 25, 29]],
+            [[18, 9, 13]]
+        ])
+    );
+
+    let p = draw("85/three_titles");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (kind, row, label, wording) in [
+        (
+            "arrow",
+            "13",
+            "choose",
+            "keeps other borrowed and also keeps",
+        ),
+        ("line", "15", "w", "would keep other borrowed and also keep"),
+    ] {
+        let n = marks(&doc, kind).find(|n| at(*n, row, label)).unwrap();
+        assert_eq!(n.attribute("data-rv-ways"), Some("7"));
+        let text = n.attribute("data-tooltip-text").unwrap();
+        assert!(
+            text.ends_with(&format!(
+                "using w {wording} either a, or b and c, or d borrowed."
+            )),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn all_reasons_for_one_refusal_share_one_sentence() {
+    let p = draw("85/lost_inputs");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let after = marks(&doc, "line").find(|n| at(*n, "12", "r")).unwrap();
+    assert_eq!(
+        after.attribute("data-tooltip-text"),
+        Some(concat!(
+            "b was borrowed mutably on L12, and a may have been borrowed mutably on L10, ",
+            "so you can’t use r. By pick’s signature, using r would keep a and b borrowed."
+        ))
+    );
+    let p = draw("85/printed_or_blank");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, reason) in [
+        ("9", "would keep title borrowed on some paths."),
+        (
+            "20",
+            "would keep body borrowed and might also keep heading borrowed.",
+        ),
+    ] {
+        let n = marks(&doc, "line").find(|n| at(*n, row, "shown")).unwrap();
+        let text = n.attribute("data-tooltip-text").unwrap();
+        assert!(text.ends_with(reason), "{text}");
     }
 }
 

@@ -4,6 +4,7 @@ pub(super) mod construction;
 mod indirect;
 pub(super) mod loss;
 mod results;
+pub(super) use results::result_inputs;
 mod stretches;
 
 use super::{model::*, *};
@@ -306,6 +307,7 @@ impl Book<'_> {
                         signature: (!self.file.snippet(self.body.calls[&id].1).starts_with('['))
                             .then_some(call),
                         owners: result_owners(self.f, self.h, id),
+                        alternatives: vec![],
                     })
                 }
                 _ => None,

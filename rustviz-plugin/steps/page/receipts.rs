@@ -519,7 +519,7 @@ fn a_missing_value_and_a_borrow_can_object_to_different_edits() {
         line.attribute("data-tooltip-text").unwrap()
     };
     assert_eq!(line(11,"book"),"book may have moved on L5, so you can’t use book. book may be borrowed immutably by r. This borrow ends on L11.");
-    assert_eq!(line(30,"p"),"p may have no value yet. p may have moved on L25, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x. This borrow ends on L30.");
+    assert_eq!(line(30,"p"),"p may have no value yet or may have moved on L25, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x. This borrow ends on L30.");
     assert_eq!(line(53,"p"),"p may have no value yet, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x. What p points to may be borrowed mutably by y. Any such borrow ends on L53 or L54.");
     assert_eq!(line(54,"p"),"p may have no value yet, so you can’t use p until you assign it a new value. What p points to may be borrowed mutably by y. This borrow ends on L54.");
 }

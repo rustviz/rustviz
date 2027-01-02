@@ -4117,6 +4117,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "which_names",
+            include_str!("../../rustviz-plugin/steps/85/which_names.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "three_titles",
+            include_str!("../../rustviz-plugin/steps/85/three_titles.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "lost_inputs",
+            include_str!("../../rustviz-plugin/steps/85/lost_inputs.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "printed_or_blank",
+            include_str!("../../rustviz-plugin/steps/85/printed_or_blank.rs"),
+            (4, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

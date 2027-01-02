@@ -3144,10 +3144,10 @@ fn dates_need_the_right_extent_and_one_cause_per_verb() {
         ("29/flip", "reassigned on L12", "reassigned on L8"),
         ("29/two_rows", "reassigned on L6", "reassigned on L5"),
         ("29/two_rows", "reassigned on L13", "reassigned on L12"),
-        ("29/which_assignment","s may have been reassigned on L5. s was reassigned on L9","s was reassigned on L5 or L9"),
+        ("29/which_assignment","s was reassigned on L9, and s may have been reassigned on L5","s was reassigned on L5 or L9"),
         ("29/which_assignment","s was reassigned on L9,","s was reassigned on L4,"),
-        ("35/a_reserved_borrow","ready, on L9. v moved on L11","ready, on L9, or moved on L11"),
-        ("66/common_reads","l may have no value yet. n was read on L18","l may have no value yet. n may have been read on L18"),
+        ("35/a_reserved_borrow","v moved on L11, and v may have been borrowed mutably once push’s arguments were ready, on L9","v may have been borrowed mutably once push’s arguments were ready, on L9, or moved on L11"),
+        ("66/common_reads","l may have no value yet, and n was read on L18","l may have no value yet, and n may have been read on L18"),
         (
             "29/until_its_turn",
             "That’s allowed while r borrows v, because this immutable borrow ends before push uses its mutable borrow.",

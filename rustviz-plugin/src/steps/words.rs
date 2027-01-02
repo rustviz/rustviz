@@ -619,6 +619,8 @@ pub enum Readers {
 pub struct WouldKeep {
     pub signature: Option<String>,
     pub owners: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<Vec<String>>,
 }
 
 impl WouldKeep {
@@ -628,10 +630,8 @@ impl WouldKeep {
             Some(call) => format!(" By {call}’s signature, using"),
             None => " Using".into(),
         };
-        format!(
-            "{prefix} {what} would keep {} borrowed.",
-            conjunction(&self.owners)
-        )
+        let needs = requirements(&self.owners, &self.alternatives, true);
+        format!("{prefix} {what}{needs}.")
     }
 }
 
@@ -1219,6 +1219,46 @@ fn subject(owner: &str, through: bool) -> String {
     } else {
         owner.to_owned()
     }
+}
+
+// Each inner list names owners needed *together* on an arrival.
+// An empty list records a visit needing only the common owners.
+fn requirements(owners: &[String], alternatives: &[Vec<String>], extra_use: bool) -> String {
+    let mut text = String::new();
+    let verb = if extra_use { " would keep " } else { " keeps " };
+    if !owners.is_empty() {
+        text.push_str(verb);
+        text.push_str(&conjunction(owners));
+        text.push_str(" borrowed");
+    }
+    if !alternatives.is_empty() {
+        let mixed = alternatives.iter().any(|set| set.len() > 1);
+        let groups: Vec<_> = alternatives
+            .iter()
+            .filter(|set| !set.is_empty())
+            .map(|set| conjunction(set))
+            .collect();
+        let optional = groups.len() < alternatives.len();
+        text.push_str(match (owners.is_empty(), optional, extra_use) {
+            (true, true, false) => " may keep ",
+            (true, _, _) => verb,
+            (false, true, false) => " and may also keep ",
+            (false, true, true) => " and might also keep ",
+            (false, false, false) => " and also keeps ",
+            (false, false, true) => " and also keep ",
+        });
+        if mixed && groups.len() > 1 {
+            text.push_str("either ");
+            text.push_str(&groups.join(", or "));
+        } else {
+            text.push_str(&disjunction(&groups));
+        }
+        text.push_str(" borrowed");
+        if extra_use && owners.is_empty() && optional {
+            text.push_str(" on some paths");
+        }
+    }
+    text
 }
 
 fn disjunction(list: &[String]) -> String {
@@ -2027,21 +2067,7 @@ impl Claim {
                         Receipt::Argument(_) | Receipt::Caller => text.push_str(" Using it"),
                         Receipt::Unused | Receipt::Element(_) => return text,
                     }
-                    if !owners.is_empty() {
-                        text.push_str(&format!(" keeps {} borrowed",conjunction(owners)));
-                    }
-                    if !alternatives.is_empty() {
-                        let optional = alternatives.iter().any(Vec::is_empty);
-                        text.push_str(match (owners.is_empty(),optional) {
-                            (true,true) => " may keep ",
-                            (true,false) => " keeps ",
-                            (false,true) => " and may also keep ",
-                            (false,false) => " and also keeps ",
-                        });
-                        let groups = alternatives.iter().filter(|v| !v.is_empty()).map(|v| conjunction(v)).collect::<Vec<_>>();
-                        text.push_str(&disjunction(&groups));
-                        text.push_str(" borrowed");
-                    }
+                    text.push_str(&requirements(owners, alternatives, false));
                     text.push('.');
                 }
                 text
@@ -2565,7 +2591,7 @@ mod tests {
         assert_eq!(
             replaceable(Line::Invalid {
                 through: false,
-                via: Some(WouldKeep{signature:Some("pair".into()),owners: vec![x(), "y".into()]}),
+                via: Some(WouldKeep{signature:Some("pair".into()),owners: vec![x(), "y".into()], alternatives: vec![]}),
                 name: r(),
                 owner: x(),
                 cause: Change::Assignment,
