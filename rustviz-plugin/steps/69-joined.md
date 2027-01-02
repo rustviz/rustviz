@@ -85,6 +85,17 @@ and the brace after the operand identify the transfer. Thus a
 later edit using the new pointer charges its actual supplier
 even when there was no arrow.
 
+In particular the [installed reader](../../rustviz-lib/tests/common/page/dates.rs)
+can decide between one stop and two without consulting the
+coordinates it is testing. On a branching page a separate receipt
+has its own `StoreAt` with the same two links. Otherwise a single
+transfer from an operand of an assignment to its target denotes
+the delivery, including for a call result. Locate the target
+and the extent of its right operand in the syntax. In
+[the swap test](../../rustviz-lib/tests/delivery.rs), moving just
+the outer parenthesis down a row changes the receiving date in
+both cases. With two stops the supply keeps its earlier date.
+
 Use the marked date of each change before gathering equal
 reasons. A formatting borrow grouped at the end of a call names
 that end. Its operand link can precede it. A past conflict gives

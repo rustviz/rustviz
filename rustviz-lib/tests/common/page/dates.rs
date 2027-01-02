@@ -7,7 +7,7 @@ use syn::{spanned::Spanned, visit::Visit, Expr};
 pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
     entries: BTreeMap<usize, usize>,
-    assignments: BTreeMap<usize, usize>,
+    assignments: BTreeMap<usize, (usize, Bytes)>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
     macros: Vec<(Bytes, usize)>,
@@ -132,8 +132,10 @@ impl Ends {
     fn write(&mut self, left: &Expr, right: &Expr) {
         let place = operand(left);
         self.add(place, right);
-        self.assignments
-            .insert(place.span().byte_range().start, right.span().end().line);
+        self.assignments.insert(
+            place.span().byte_range().start,
+            (right.span().end().line, right.span().byte_range()),
+        );
     }
 }
 
@@ -293,7 +295,7 @@ pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
 
 pub(super) fn assignment_end(source: &Source<'_>, target: [usize; 3]) -> usize {
     let (prefix, ends) = index(source);
-    ends.assignments[&(source.bytes(target).start - prefix)]
+    ends.assignments[&(source.bytes(target).start - prefix)].0
 }
 
 pub(super) fn completion(source: &Source<'_>, byte: usize) -> usize {
@@ -370,17 +372,23 @@ fn close(mark: Node<'_, '_>, source: &Source<'_>, d: &Details, row: usize, at: u
 // A saved input and its receipt have the same two links. Distinguish
 // them in evaluation order before looking at any row or coordinate.
 #[derive(Default)]
-pub(super) struct Transfers(BTreeMap<([usize; 3], [usize; 3]), u64>);
+pub(super) struct Transfers {
+    last: BTreeMap<([usize; 3], [usize; 3]), u64>,
+    separate: BTreeSet<([usize; 3], [usize; 3])>,
+}
 
 impl Transfers {
     pub(super) fn record(&mut self, d: &Details) {
         for item in &d.items {
-            if let (Some(id), &[a, b, ..]) = (item.fact["Event"].as_u64(), item.pieces.as_slice()) {
-                let last = self
-                    .0
-                    .entry((d.pieces[a - 1][0], d.pieces[b - 1][0]))
-                    .or_default();
+            let &[a, b, ..] = item.pieces.as_slice() else {
+                continue;
+            };
+            let pair = (d.pieces[a - 1][0], d.pieces[b - 1][0]);
+            if let Some(id) = item.fact["Event"].as_u64() {
+                let last = self.last.entry(pair).or_default();
                 *last = (*last).max(id);
+            } else if item.fact["StoreAt"].is_number() {
+                self.separate.insert(pair);
             }
         }
     }
@@ -417,11 +425,22 @@ impl Transfers {
                     }
                     if let [_, second, rest @ ..] = links.as_slice() {
                         let to = second[0];
-                        if event.is_some() && self.0.get(&(at, to)).copied() == event {
-                            if let Some(&write) = ends.assignments.get(&key(to)) {
-                                date = write;
+                        // Event numbers distinguish the two stops on a
+                        // straight page. In a family the second stop has
+                        // its own StoreAt. Without it a single transfer
+                        // into an assignment gives the delivery date to
+                        // both ends, including a function result.
+                        let receipt = match event {
+                            Some(id) => self.last.get(&(at, to)) == Some(&id),
+                            None => !self.separate.contains(&(at, to)),
+                        };
+                        if receipt {
+                            if let Some((write, right)) = ends.assignments.get(&key(to)) {
+                                if event.is_some() || right.contains(&start) {
+                                    date = *write;
+                                }
                             } else if let [close] = rest {
-                                if source.token(close[0]) == "}" {
+                                if event.is_some() && source.token(close[0]) == "}" {
                                     date = close[0][0];
                                 }
                             }

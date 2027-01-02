@@ -3294,6 +3294,14 @@ fn the_receipt_must_belong_to_this_program() {
             "rename(mut book: String)",
             "book = String::from(\n        \"Rust\"",
         ),
+        (
+            "edition(new: bool)",
+            "let book; if new { let year = 2024; }\n    book = (\n        String::from(\"Rust\")",
+        ),
+        (
+            "title(new: bool, next: String)",
+            "let book; if new { let year = 2024; }\n    book = (\n        next",
+        ),
         ("discard()", "String::from(\n        \"Rust\""),
     ] {
         let program = |close| format!("fn {signature} {{\n    {body}\n{close}\n    ;\n}}\n");
