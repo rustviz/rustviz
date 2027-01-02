@@ -153,7 +153,7 @@ fn an_assignment_points_to_its_target_and_waits_for_its_value() {
         assert!(lost
             .attribute("data-tooltip-text")
             .unwrap()
-            .contains(&format!("reassigned on L{target}")));
+            .contains(&format!("reassigned on L{complete}")));
         let cap = details(lost);
         assert_eq!(cap["pieces"][3][0][0], target);
         // The target names the conflict. The old value lasts
@@ -181,6 +181,11 @@ fn an_assignment_points_to_its_target_and_waits_for_its_value() {
             .unwrap()
             .contains("old holds"));
         if slot == "book" {
+            let together = marks(&d, "line").find(|&m| at(m, "12", "old")).unwrap();
+            assert_eq!(
+                together.attribute("data-tooltip-text"),
+                Some("book was reassigned on L9 or L11, so you can’t use old.")
+            );
             let sent = marks(&d, "dot").find(|&n| at(n, "8", "a")).unwrap();
             assert_eq!(center(sent), last[transfer]);
             assert_eq!(

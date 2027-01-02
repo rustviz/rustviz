@@ -1655,11 +1655,11 @@ fn dates_need_the_right_extent_and_one_cause_per_verb() {
             "What v points to was borrowed mutably once push’s arguments were ready, on L20",
             "v was borrowed mutably once push’s arguments were ready, on L20",
         ),
-        ("29/flip", "reassigned on L8", "reassigned on L12"),
-        ("29/two_rows", "reassigned on L5", "reassigned on L6"),
-        ("29/two_rows", "reassigned on L12", "reassigned on L13"),
-        ("29/which_assignment","s may have been reassigned on L5. s was reassigned on L4","s was reassigned on L4 or L5"),
-        ("29/which_assignment","s was reassigned on L4,","s was reassigned on L9,"),
+        ("29/flip", "reassigned on L12", "reassigned on L8"),
+        ("29/two_rows", "reassigned on L6", "reassigned on L5"),
+        ("29/two_rows", "reassigned on L13", "reassigned on L12"),
+        ("29/which_assignment","s may have been reassigned on L5. s was reassigned on L9","s was reassigned on L5 or L9"),
+        ("29/which_assignment","s was reassigned on L9,","s was reassigned on L4,"),
         ("35/a_reserved_borrow","ready, on L9. v moved on L11","ready, on L9, or moved on L11"),
         ("66/common_reads","l may have no value yet. n was read on L18","l may have no value yet. n may have been read on L18"),
         (
@@ -2790,19 +2790,26 @@ fn read_both_ends_of_a_handoff_and_the_intervening_close() {
 fn even_two_matching_texts_must_explain_the_right_loan() {
     for (example, before, after) in [
         ("19/braces", " add still needs the reference.", ""),
+        ("18/store_tracks", "reassigned on L9", "reassigned on L7"),
+        ("18/store_tracks", "assignment on L9", "assignment on L7"),
         (
             "19/last_pointer",
-            "r was borrowed immutably on L7",
-            "What r points to was borrowed immutably on L7",
+            "r was borrowed immutably by the call that ended on L9",
+            "What r points to was borrowed immutably by the call that ended on L9",
         ),
         (
             "17/last_loan",
-            "price was borrowed immutably on L26",
-            "price was borrowed immutably on L28",
+            "price was borrowed immutably by the call that ended on L28",
+            "price was borrowed immutably by the call that ended on L26",
         ),
         (
             "19/last_pointer",
-            "r was borrowed immutably on L7",
+            "r was borrowed immutably by the call that ended on L9",
+            "r was borrowed immutably by the call that ended on L7",
+        ),
+        (
+            "19/last_pointer",
+            "r was borrowed immutably by the call that ended on L9",
             "r was borrowed immutably on L9",
         ),
         (

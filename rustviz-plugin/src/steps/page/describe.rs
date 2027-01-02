@@ -545,7 +545,7 @@ fn unsettled(
             }
             // A formatting argument can be borrowed before the
             // invocation's last row.
-            (Fact::Event(k), Change::SharedBorrow) => {
+            (Fact::Event(k), Change::SharedBorrow | Change::Formatting) => {
                 rows[slot].push((loss.site.first, h.events[k].row))
             }
             _ => (),

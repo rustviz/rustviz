@@ -276,6 +276,8 @@ pub enum Change {
     Read,
     Update,
     SharedBorrow,
+    /// A grouped mark dates the end of the formatting call.
+    Formatting,
 }
 
 /// A written `&mut` excludes readers immediately. A reservation
@@ -704,6 +706,7 @@ impl Stretch {
                     Change::Read => "read",
                     Change::Update => "update",
                     Change::SharedBorrow => "immutable borrow",
+                    Change::Formatting => "call, which ends",
                     Change::Reservation => "reservation",
                 };
                 format!("The borrow behind {x} can’t extend past this {what} on L{line}.")
@@ -1123,9 +1126,11 @@ impl Change {
             }
             (Self::Read, false) => "was read",
             (Self::SharedBorrow, false) => "was borrowed immutably",
+            (Self::Formatting, false) => "was borrowed immutably by the call that ended",
             (Self::Update, false) => "was updated",
             (Self::Read, true) => "been read",
             (Self::SharedBorrow, true) => "been borrowed immutably",
+            (Self::Formatting, true) => "been borrowed immutably by the call that ended",
             (Self::Update, true) => "been updated",
         };
         let when = dates(lines);

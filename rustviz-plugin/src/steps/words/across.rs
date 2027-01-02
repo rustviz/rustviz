@@ -19,6 +19,7 @@ impl Extension {
                 Change::Read => "read",
                 Change::Update => "update",
                 Change::SharedBorrow => "immutable borrow",
+                Change::Formatting => "call, which ends",
                 Change::Reservation => "reservation",
                 Change::Borrow => "mutable borrow",
                 Change::Activation(_) => "call",

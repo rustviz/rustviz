@@ -170,16 +170,13 @@ impl Question<'_> {
                                 context()
                             );
                             if let Some(line) = c.line {
-                                // A later conflict moved down by the line we inserted.
-                                let line = (line + usize::from(site.start >= offset)) as u64;
-                                assert!(
-                                    spans.iter().any(|s| {
-                                        s["is_primary"] == !end
-                                            && covers(s, &translated(site))
-                                            && s["line_start"].as_u64().unwrap() <= line
-                                            && line <= s["line_end"].as_u64().unwrap()
-                                    }),
-                                    "L{line} outside the conflict span: {}",
+                                // The diagnostic just located the place in
+                                // the edited file. The number describes the
+                                // completed operation in the original file.
+                                assert_eq!(
+                                    line,
+                                    super::super::dates::completion(source, site.start),
+                                    "wrong conflict date: {}",
                                     context()
                                 );
                             }

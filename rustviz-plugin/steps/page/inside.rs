@@ -116,6 +116,12 @@ fn the_last_use_and_the_first_conflict_need_their_own_row() {
     change(src, 29, "let _ = &mut price; }", &[]);
     change(src, 29, "let _ = &old; }", &[("E0502", 26, 29)]);
 
+    // A capture in the format string is borrowed after the
+    // explicit arguments. The two calls have the same kind of dot.
+    let captured = include_str!("../19/call_ends.rs");
+    change(captured, 31, "{ let _ = &old; day }", &[]);
+    change(captured, 33, "let _ = &old; }", &[("E0502", 30, 33)]);
+
     // The implicit read of a compound assignment still waits.
     change(src, 34, "{ let _ = &old; 1 }", &[]);
     change(src, 36, "let _ = &old; }", &[("E0503", 33, 36)]);

@@ -601,9 +601,9 @@ fn each_kind_has_its_own_visible_explanation() {
                 "next(x) has an arrow from x, next(x + 1) has none."
             ),
             concat!(
-                "An arrow between two dots on different rows. You can also see two dots for a copy ",
-                "through * if they share a column or a borrow ends in between. In let b = &a; a = *b; ",
-                "the copy comes first, then the borrow ends, then the write."
+                "An arrow when a value leaves on one row and arrives on a later one. You see two dots; ",
+                "point at each to read where the value goes. The same happens on one row in ",
+                "let b = &a; a = *b;: first the copy, then the borrow ends, then the write."
             ),
             "Numbers, bool, char and () that go straight from one call into another.",
             "A call that neither takes nor gives back anything the drawing shows, such as hello().",

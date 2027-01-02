@@ -719,10 +719,11 @@ impl Reader<'_> {
                     self.take("’s arguments were ready,")?;
                 }
             }
-            Change::SharedBorrow | Change::Read | Change::Update => {
+            Change::SharedBorrow | Change::Formatting | Change::Read | Change::Update => {
                 self.take(if possible { " been" } else { " was" })?;
                 self.take(match cause {
                     Change::SharedBorrow => " borrowed immutably",
+                    Change::Formatting => " borrowed immutably by the call that ended",
                     Change::Read => " read",
                     _ => " updated",
                 })?;
@@ -1017,6 +1018,7 @@ impl Reader<'_> {
                     Change::Reservation => "reservation",
                     Change::Borrow => "mutable borrow",
                     Change::SharedBorrow => "immutable borrow",
+                    Change::Formatting => "call, which ends",
                     Change::Move => "move",
                     Change::Update => "update",
                     Change::Read => "read",

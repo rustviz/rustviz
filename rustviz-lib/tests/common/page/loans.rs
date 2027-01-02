@@ -60,6 +60,11 @@ impl Conflict {
                 " been borrowed immutably on L",
                 "E0502",
             ),
+            (
+                " was borrowed immutably by the call that ended on L",
+                " been borrowed immutably by the call that ended on L",
+                "E0502",
+            ),
         ];
         for text in sentence.split(". ") {
             // Conjuncts divide at dates, never at the comma between
@@ -137,7 +142,7 @@ impl Conflict {
             "assignment" => "E0506",
             "end of the scope" => "E0597",
             "read" => "E0503",
-            "immutable borrow" => "E0502",
+            "immutable borrow" | "call, which ends" => "E0502",
             "reservation" | "mutable borrow" if mutable => "E0499",
             "mutable borrow" | "call" => "E0502",
             "update" if mutable => "E0503",

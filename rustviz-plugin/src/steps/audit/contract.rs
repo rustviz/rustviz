@@ -891,10 +891,9 @@ impl Contract {
         Ok(())
     }
 
-    // Recover the actual write for the loss. The cited line is
-    // the written target. A replacing drop must be on the dot
-    // that installs the new value, even on a different line.
-    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<written::Place> {
+    // Return the date of the act and the token identifying its place.
+    // A replacing drop must be on this very dot.
+    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<(usize, written::Place)> {
         let cause = h.events.get(k).context("missing cause of loss")?;
         let (slot, dropped) = match cause.action {
             Action::Drop {
@@ -927,7 +926,7 @@ impl Contract {
             target.slot == slot && cause.row == store.row && store.row == dot.row,
             "split replacement"
         );
-        Ok(target)
+        Ok((dot.row, target))
     }
 
     // In an explicit return the operand can have grouping of its own.
@@ -1026,8 +1025,8 @@ impl Contract {
                         rows.push((source.token.first, dot.row));
                     }
                     Some(Loss::Replace(k) | Loss::Update(k)) => {
-                        let target = self.assignment(h, k)?;
-                        rows.push((h.events[k].row, finish(target.token)?));
+                        let (row, target) = self.assignment(h, k)?;
+                        rows.push((row, finish(target.token)?));
                     }
                     _ => (),
                 }

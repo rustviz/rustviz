@@ -173,7 +173,7 @@ There are two corrections inherited from step 6 that also affect
 straight walks. In [nested](15/stops.rs) the old line says L6.
 Reading `old` afterwards gives E0506 on L5, at `book =`.
 Date the replacement at the end of its right operand and cite
-the target in the explanation of the conflict. In [external](17/surviving.rs)
+the target by underlining it in the explanation of the conflict. In [external](17/surviving.rs)
 the loan goes through `r` after it acquired `p`. Even beyond the
 inner block the object addressed by `q` is the caller's. Follow
 the carriers to `p` for the reference link, as the independent
@@ -244,3 +244,27 @@ after the assignment with E0506 at `*p` on L5. Date the move
 from `other` at L6. Describe the destruction and installation at
 L7 as the drop and then the transfer **of the value from** `other`.
 At this point the source binding has already given up that value.
+
+## Which date survives the join?
+
+Choose the first conflict **on each visit** and give its marked
+occurrence the row in [19-rows](19-rows.md). Carry that date with
+the change and the separate links to its witnesses. Only then
+combine equal changes, collect dates and qualify partial claims.
+Using the start of a link instead would give “L7 or L11” in
+[choose](36/which_write.rs). The write on the first arm finishes
+on L9. The common piece says “L9 or L11” and still links `book`
+on L7 and L11. In `through` the call itself ends on L19 and
+the replacement ends on L20. A grouped formatting borrow also
+keeps its qualification on a shared stretch. The date tells
+when the call ended, even if the conflict began in an argument.
+
+The installed check starts from source expressions and both ends of
+each shaft. A straight history orders deliveries by event number.
+A fork identifies an occurrence. For a separate receipt look up
+the destination, even if its first link goes back to an earlier
+move. For a return on entry use the chosen pattern or doorway.
+For an end of the test use its end link. Check the column as one
+interval only on straight paths. The fork reader checks each way
+through a branching column. Two bent arrows can end at one sign.
+Their tips must meet its two attachment points.

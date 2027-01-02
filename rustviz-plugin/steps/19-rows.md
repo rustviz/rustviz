@@ -17,8 +17,8 @@ E0499. It accepts one on line 12 of the same statement.
 Give an event its own date once. The words “ends here”, the dot,
 the return arrow and a change of state due to that event all
 use the date. A link still identifies the token that explains
-the event. A [conflict](19-lines.md) still cites the conflicting
-place. In [through](18/store_tracks.rs), those rules yield
+the event. For a [conflict](19-lines.md), underline the place and
+use the event date for the number. In [through](18/store_tracks.rs), those rules yield
 line 7 for the place, line 8 for the call, line 9 for the
 replacement and the end of the borrow.
 
@@ -95,15 +95,50 @@ changes both histories. Another moves both release dots, the
 shaft, arrowhead and hit area while preserving the right sentence.
 Neither agreement is enough.
 
+## Reading the two printed panels
+
 An [installed reader](../../rustviz-lib/tests/common/page/dates.rs)
-parses the file independently. For a linked assignment target
-it compares the last linked event dot and each replacement
-triangle with the last row of the right operand. The dot's
-centre must be nearest its own printed row. It also compares
-a release bearing “isn’t used after” with that number. The
-[argument tests](page/inside.rs) try the lender, older reference
-and original owner in the last input and after the write. The
-[grouping tests](page/grouping.rs) add pairs and move their ends
-apart. These tests are evidence for these programs. The
-argument assumes the admitted grammar, rustc's operand spans
-and the ordinary path reaching the operation.
+has only the original file, the public claims and links, and the
+two SVGs. Use the following order.
+
+1. Identify each operation **before measuring**. The first link
+   gives the input or operation. For a receipt, look up the
+   target in the syntax. Two separate dots may cite the very same
+   operand and destination. The earlier event supplies the value.
+   The final event with that pair delivers it. A shared transfer
+   has a single event number. A replacing triangle with its own
+   claim links the target directly. Choosing the lowest linked dot
+   would let a misplaced write borrow the date of a copy.
+2. Read the end of the relevant operand, call, field or block
+   from the syntax. A declaration can link just the name. Follow
+   its initializer to the supplying tail. A call at a block tail
+   can finish before the brace and deliver `()` at that brace.
+   When the two dates differ, try `{ let _: () = call(); }` on a
+   copy to distinguish that type. This small type check runs
+   even without the optional tests of every edit.
+3. [Measure](../../rustviz-lib/tests/common/page/positions.rs) the
+   dots, signs and shafts. Match the arrowhead and hit area to
+   the shaft. Both ends must be present at its height. The same
+   function can have several signs. Each accompanies the particular
+   transfer there. Unpaired results carry their own event. Every
+   measured mark belongs in its source row.
+4. The ink and its hit areas partition each column from first to
+   last dot. Every dot is a stop. A reference can turn dashed
+   when an access on **another** column prevents further use.
+   Require that linked occurrence at the very joint. Shadows,
+   edits and uncertain stretches can introduce other cuts.
+5. Check [numbers](19-lines.md) separately. No sentence chooses
+   the height of a mark. A final semicolon may be an extra link
+   for a same-row edit.
+
+The [swap test](../../rustviz-lib/tests/delivery.rs) exchanges
+whole timelines between correct programs whose closing parentheses
+differ by one row. The [argument tests](page/inside.rs) try the
+lender, older reference and original owner in the last input and
+after the write. The [grouping tests](page/grouping.rs) move the
+ends of additional pairs apart.
+
+These tests assume the admitted language and the public identities
+and links. The plugin separately owes the existence, ordering,
+meaning and exact layout of those events. The argument assumes the
+pinned compiler’s spans and the ordinary path reaching the operation.
