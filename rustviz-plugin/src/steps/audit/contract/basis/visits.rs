@@ -44,7 +44,6 @@ pub(in crate::steps::audit) enum Use {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Inputs {
     returning: bool,
-    installs: BTreeSet<(Slot, usize)>,
     last_store: BTreeMap<Slot, usize>,
     moved: BTreeMap<Slot, usize>,
 }
@@ -53,7 +52,6 @@ impl Inputs {
     fn after(f: &Function, events: &[Event], returning: bool) -> Result<Self> {
         let mut state = Self {
             returning,
-            installs: BTreeSet::new(),
             last_store: BTreeMap::new(),
             moved: BTreeMap::new(),
         };
@@ -78,10 +76,6 @@ impl Inputs {
             };
             if f.bindings[slot].scope != f.body.block {
                 continue;
-            }
-            state.installs.insert((slot, site.start));
-            if let Some(leaf) = e.arm_value {
-                state.installs.insert((slot, leaf.start));
             }
             state.last_store.insert(slot, site.start);
             state.moved.remove(&slot);

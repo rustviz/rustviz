@@ -20,12 +20,16 @@ struct Point {
     ways: u64,
     missing: Vec<bool>,
     prior: Prior,
+    // At least one paid suffix gets here from the header
+    // without ending this binding's storage.
+    survives: Vec<bool>,
 }
 
 pub(super) struct Census<'tcx> {
     data: MoveData<'tcx>,
     roots: Vec<MovePathIndex>,
     points: BTreeMap<Cut, Point>,
+    header: Option<Prior>,
     next: u32,
 }
 
@@ -73,6 +77,7 @@ impl<'tcx> Census<'tcx> {
             data,
             roots,
             points: BTreeMap::new(),
+            header: None,
             next: 0,
         })
     }
@@ -91,6 +96,7 @@ impl<'tcx> Census<'tcx> {
             data,
             roots,
             points,
+            header,
             next,
         } = self;
         let way = 1u64.checked_shl(*next).ok_or(Error::Choices)?;
@@ -98,6 +104,11 @@ impl<'tcx> Census<'tcx> {
         let b = m.body;
         let mut full: Vec<Option<Id>> = vec![None; roots.len()];
         let mut prior = Prior::new_empty(data.inits.len());
+        let mut survives = if h.piece.as_ref().is_some_and(|p| p.from.is_some()) {
+            vec![true; roots.len()]
+        } else {
+            vec![]
+        };
 
         // Index by the successor cut. A destination of a call gets
         // its initialization on the successful edge. An unwind store
@@ -166,6 +177,9 @@ impl<'tcx> Census<'tcx> {
                                 return Err(bad(slot));
                             }
                             full[slot] = None;
+                            if step > first && !survives.is_empty() {
+                                survives[slot] = false;
+                            }
                             for &k in &data.init_path_map[roots[slot]] {
                                 prior.remove(k);
                             }
@@ -285,6 +299,14 @@ impl<'tcx> Census<'tcx> {
             if step < first {
                 continue;
             }
+            // Every generation reaching the loop head is made on
+            // the prelude or some returning edge. Carrying a bit
+            // through another turn cannot generate a new one.
+            if step == m.path.len() && returning.is_some() {
+                header
+                    .get_or_insert_with(|| Prior::new_empty(data.inits.len()))
+                    .union(&prior);
+            }
             // The same successor state contributes to an incoming edge
             // and to the possibly shared instruction just beyond it.
             let mut add = |cut| {
@@ -293,12 +315,20 @@ impl<'tcx> Census<'tcx> {
                     ways: 0,
                     missing: vec![false; roots.len()],
                     prior: Prior::new_empty(data.inits.len()),
+                    survives: vec![],
                 });
                 p.ways |= way;
                 for (missing, value) in p.missing.iter_mut().zip(&full) {
                     *missing |= value.is_none();
                 }
                 p.prior.union(&prior);
+                if p.survives.is_empty() {
+                    p.survives.clone_from(&survives);
+                } else {
+                    for (to, &from) in p.survives.iter_mut().zip(&survives) {
+                        *to |= from;
+                    }
+                }
             };
             if loc.statement_index == 0 && step > first {
                 add(Cut::incoming(m, step, loc)?);
@@ -338,6 +368,7 @@ impl<'tcx> Census<'tcx> {
             data,
             roots,
             points,
+            header,
             ..
         } = self;
         let mut uninit = MaybeUninitializedPlaces::new(tcx, body, &data)
@@ -353,10 +384,16 @@ impl<'tcx> Census<'tcx> {
             let mut bits = Vec::with_capacity(roots.len());
             for (slot, &root) in roots.iter().enumerate() {
                 let missing = uninit.get().contains(root);
+                // Add any incoming bit that could have travelled
+                // along a represented suffix without a StorageDead.
+                let incoming = header
+                    .as_ref()
+                    .filter(|_| p.survives.get(slot) == Some(&true));
                 if missing != p.missing[slot]
-                    || data.init_path_map[root]
-                        .iter()
-                        .any(|&k| p.prior.contains(k) != ever.get().contains(k))
+                    || data.init_path_map[root].iter().any(|&k| {
+                        (p.prior.contains(k) || incoming.is_some_and(|h| h.contains(k)))
+                            != ever.get().contains(k)
+                    })
                 {
                     return Err(Error::Initialization { step: p.step, slot });
                 }
@@ -482,6 +519,79 @@ fn a_shared_instruction_needs_each_installation_and_each_edge_keeps_its_own_stat
                 matches!(census.verify(tcx,b), Err(Error::Initialization {slot:s,..}) if s==slot),
                 "{edit}"
             );
+        }
+    });
+}
+
+#[test]
+fn earlier_assignments_still_count_but_a_closed_local_does_not() {
+    use crate::steps::{compiler_test::with_compiler, read, values};
+    with_compiler("122/new_assignments", |tcx, mut file| {
+        let records = read(tcx, &mut file);
+        for r in records.iter().skip(3) {
+            let f = r.written.as_ref().ok().unwrap();
+            let program = r.lowered.as_ref().ok().unwrap();
+            let count = match r.name.as_str() {
+                "choose_a_book" => 35,
+                "keep_the_last_book" => 7,
+                "check_the_next_ticket" => 31,
+                _ => panic!("{}", r.name),
+            };
+            let expected = values::evaluate(f).unwrap();
+            assert_eq!(expected.len(), count, "{}", r.name);
+            let proofs = super::check(tcx, &file, r.def, f, &expected, program).unwrap();
+            assert_eq!(proofs.len(), count);
+            if r.name != "keep_the_last_book" {
+                continue;
+            }
+            let b =
+                &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, r.def).body;
+            for name in ["book", "cover"] {
+                let (_, mut census) = super::visits::enumerate(
+                    tcx,
+                    &file,
+                    r.def,
+                    f,
+                    program,
+                    program.iteration.as_ref().unwrap(),
+                )
+                .unwrap();
+                let slot = program.roots.iter().position(|v| v.name == name).unwrap();
+                let inits = &census.data.init_path_map[census.roots[slot]];
+                let header = census.header.as_mut().unwrap();
+                if name == "book" {
+                    // On an unwind the cleanup block also installs
+                    // the replacement. Only ordinary edges reach us.
+                    assert_eq!(inits.iter().filter(|&&k| header.contains(k)).count(), 4);
+                    for &k in inits {
+                        let cleanup = matches!(census.data.inits[k].location,
+                            InitLocation::Statement(loc) if b[loc.block].is_cleanup);
+                        assert_ne!(cleanup, header.contains(k));
+                    }
+                    // One arm supplies the representative returning
+                    // path. The other leaves a bit but no receipt.
+                    let lost = inits
+                        .iter()
+                        .find(|&&k| {
+                            header.contains(k)
+                                && census.points.values().any(|p| {
+                                    p.survives.get(slot) == Some(&true)
+                                        && !p.prior.contains(k)
+                                        && inits.iter().filter(|&&i| p.prior.contains(i)).count()
+                                            == 3
+                                })
+                        })
+                        .unwrap();
+                    assert!(header.remove(*lost));
+                } else {
+                    assert_eq!(inits.len(), 1);
+                    assert!(header.insert(inits[0]));
+                }
+                assert!(
+                    matches!(census.verify(tcx, b), Err(Error::Initialization { slot:s, .. }) if slot == s),
+                    "{name}"
+                );
+            }
         }
     });
 }

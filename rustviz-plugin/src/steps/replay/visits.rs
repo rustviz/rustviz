@@ -9,19 +9,14 @@ mod edits;
 struct Arrival {
     entry: usize,
     back: bool,
-    // The occupying definition or unhealed take, plus every
-    // installation during the current storage lifetime.
-    locals: Vec<LocalState>,
-}
-
-#[derive(Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct LocalState {
-    last: Option<(bool, usize)>,
-    initialized: BTreeSet<usize>,
+    // An unhealed take and the occupying definition have
+    // different obligations. Prior inits are checked at their
+    // own cuts by places::Census, outside this comparison.
+    locals: Vec<Option<(bool, usize)>>,
 }
 
 fn arrival(m: &Machine<'_, '_>, entry: usize, back: bool) -> Check<Arrival> {
-    let mut locals = vec![LocalState::default(); m.named.len()];
+    let mut locals = vec![None; m.named.len()];
     for e in &m.events {
         // MIR can store to the same written place in both arms.
         // The checked operands carry the destination token. Keep
@@ -30,7 +25,7 @@ fn arrival(m: &Machine<'_, '_>, entry: usize, back: bool) -> Check<Arrival> {
             Enter { slot } => (slot, true, m.outline.vars[slot].token.start),
             Write { target, .. } => (target.slot, true, target.token.start),
             Empty { slot } => {
-                locals[slot] = LocalState::default();
+                locals[slot] = None;
                 continue;
             }
             Read {
@@ -40,19 +35,11 @@ fn arrival(m: &Machine<'_, '_>, entry: usize, back: bool) -> Check<Arrival> {
             } => (source.slot, false, source.token.start),
             _ => continue,
         };
-        locals[slot].last = Some((full, loc));
-        if full {
-            locals[slot].initialized.insert(loc);
-            // The EverInitializedPlaces check still owes the init
-            // bit for each producing arm even after a later store.
-            locals[slot]
-                .initialized
-                .extend(e.arm_value.map(|s| s.start));
-        }
+        locals[slot] = Some((full, loc));
     }
     for (v, state) in m.outline.vars.iter().zip(&mut locals) {
         if v.scope != m.outline.block {
-            *state = LocalState::default();
+            *state = None;
         }
     }
     Ok(Arrival {
@@ -280,6 +267,25 @@ pub(super) fn check(
     program: &lowered::Program,
     cycle: &Cycle,
 ) -> Check<Paths<Proof>> {
+    let (mut proofs, census) = enumerate(tcx, file, def, f, program, cycle)?;
+    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+    let b = &facts.body;
+    let verified = census.verify(tcx, b)?;
+    loans::coverage(tcx, facts, &mut proofs)?;
+    edits::check(b, program, &mut proofs)?;
+    control::join(&verified, program, &mut proofs)?;
+    loans::edits::check(facts, program, &mut proofs)?;
+    Ok(proofs)
+}
+
+pub(super) fn enumerate<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    def: LocalDefId,
+    f: &Function,
+    program: &lowered::Program,
+    cycle: &Cycle,
+) -> Check<(Paths<Proof>, places::Census<'tcx>)> {
     if !f.iteration.as_ref().is_some_and(|s| cycle.agrees(f, s)) {
         return Err(Error::Binding);
     }
@@ -339,14 +345,8 @@ pub(super) fn check(
         }
         trees.push(row);
     }
-    let mut proofs = Paths::from_entries(trees, paths).map_err(|_| Error::Choices)?;
-    let verified = reader.census.verify(tcx, b)?;
-    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
-    loans::coverage(tcx, facts, &mut proofs)?;
-    edits::check(b, program, &mut proofs)?;
-    control::join(&verified, program, &mut proofs)?;
-    loans::edits::check(facts, program, &mut proofs)?;
-    Ok(proofs)
+    let proofs = Paths::from_entries(trees, paths).map_err(|_| Error::Choices)?;
+    Ok((proofs, reader.census))
 }
 
 #[cfg(test)]

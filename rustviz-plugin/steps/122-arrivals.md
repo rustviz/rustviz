@@ -45,3 +45,31 @@ This does not identify different reference generations, change
 the capacity of a drawing, or collapse sequential independent
 choices. A static tree can by itself exceed the limit. So can
 a genuinely large set of live addresses.
+
+## Checks
+
+[Choose a book](122/new_assignments.rs) can make any of four
+replacements in order. The last assignment always supersedes
+the others. There are 35 paid visits. One reaches the header
+from above. Each of two entries to the test has a skip and
+sixteen returning paths. Dropping the option to keep a ticket
+across a continue would wrongly identify the two assignments
+to the ticket in the last function. Two installations and two
+possible addresses give four returning states and 31 visits.
+
+In the middle function one choice puts a cover into the book.
+The other replaces it with a new book. Both immediately change
+the book again. There are seven visits. In MIR I expected four
+initializations of the book including the argument. There are
+seven in the inventory. Each drop also leads to a cleanup
+installation in case of unwind. Exactly four reach the header.
+Delete the bit from the arm missing on the representative route
+or add one for the closed cover. The comparison with rustc
+rejects both changes.
+
+On the 144 examples generated in [121](121-positions.md) three
+shared examples exceeded 64 visits before this change. All 144
+now draw. I asked rustc about 61,382 proposed edits on those
+pages. It allowed 36,619 and refused 24,763, in each case as
+predicted. This tests the identification of the arrivals. It
+does not prove it.

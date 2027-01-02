@@ -101,7 +101,6 @@ struct Arrival {
 struct Binding {
     slot: Slot,
     value: Option<Occupant>,
-    installed: BTreeSet<usize>,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -111,20 +110,6 @@ enum Occupant {
 }
 
 fn arrival(frame: &Frame<'_>, at: Site, back: bool) -> Check<Arrival> {
-    let mut installed = vec![BTreeSet::new(); frame.slots.len()];
-    for event in &frame.events {
-        match event.action {
-            Enter { slot } => {
-                installed[slot].insert(frame.f.bindings[slot].token.start);
-            }
-            Empty { slot } => installed[slot].clear(),
-            Write { target, .. } => {
-                installed[target.slot].insert(target.token.start);
-                installed[target.slot].extend(event.arm_value.map(|s| s.start));
-            }
-            _ => (),
-        }
-    }
     let mut slots = vec![];
     for &slot in &frame.active {
         let value = match frame.slots[slot] {
@@ -146,11 +131,7 @@ fn arrival(frame: &Frame<'_>, at: Site, back: bool) -> Check<Arrival> {
                 Some(Occupant::Moved(source.token.start))
             }
         };
-        slots.push(Binding {
-            slot,
-            value,
-            installed: std::mem::take(&mut installed[slot]),
-        });
+        slots.push(Binding { slot, value });
     }
     Ok(Arrival {
         header: at.start,
