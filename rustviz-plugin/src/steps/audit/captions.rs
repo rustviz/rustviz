@@ -6,7 +6,6 @@ use super::*;
 pub(super) enum Fact {
     Heading(Slot),
     Control(usize, usize),
-    State(Slot),
     ResultColumn(usize),
     TestColumn(usize),
     TestEnd(usize, Option<usize>),

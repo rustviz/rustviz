@@ -12,7 +12,7 @@ pub(in crate::steps) mod construction;
 mod forever;
 mod leaving;
 mod outline;
-pub(in crate::steps) use outline::candidate;
+pub(in crate::steps) use outline::{candidate, local_calls};
 #[cfg(test)]
 mod tests;
 

@@ -1755,30 +1755,6 @@ impl Reader<'_> {
             LeaveWhile => self.take("This way leaves the loop, also after zero iterations")?,
             StartLoop => self.take("The loop starts here")?,
             BreakLoop => self.take("This break leaves the loop without another iteration")?,
-            PossiblyEmpty { name, moves } => {
-                self.take(name)?;
-                self.take(" may have no value yet")?;
-                if !moves.is_empty() {
-                    self.take(". It may also have moved")?;
-                    self.dates(moves)?;
-                }
-            }
-            Occupant(x, t) => {
-                self.take(format!("{x} {} ", possession(t)))?;
-                self.noun(t, false, true)?;
-            }
-            PriorMove {
-                name,
-                lines,
-                possible,
-            } => {
-                self.take(name)?;
-                if *possible {
-                    self.take(" may have")?;
-                }
-                self.take(" moved")?;
-                self.dates(lines)?;
-            }
             AtBreak(line, allowed) => self.line(line, *allowed)?,
             OtherBinding(spelling) => {
                 self.take(format!("Here {spelling} means another variable"))?

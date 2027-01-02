@@ -16,6 +16,7 @@ impl Continuations {
     ) -> Result<Self> {
         let mut all = Self::default();
         let proofs = proofs.collect::<Vec<_>>();
+        all.arrivals.header(&proofs)?;
         for proof in &proofs {
             all.arrivals.collect(proof)?;
         }
@@ -34,7 +35,7 @@ impl Continuations {
             // this switch. A mention of an empty name is a use, too.
             for &[first, entry] in &d.switches {
                 ensure!(
-                    0 < first && first <= entry && entry < d.path.len(),
+                    0 < first && first <= entry && all.arrivals.successor(proof, entry).is_some(),
                     "bad dispatch"
                 );
                 for (&slot, &local) in &d.named {

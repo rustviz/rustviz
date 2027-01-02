@@ -192,3 +192,47 @@ pub(super) fn departures<'t>(
     }
     Ok((breaks, continues))
 }
+
+// MIR can discard whole statements following an unconditional jump.
+// The function's interface check still covers their declarations.
+pub(in crate::steps) fn local_calls(
+    tcx: TyCtxt<'_>,
+    id: LocalDefId,
+) -> Vec<(LocalDefId, rustc_span::Span)> {
+    use hir::intravisit::{self, Visitor};
+    use rustc_middle::ty;
+    #[derive(Default)]
+    struct Calls<'t>(Vec<&'t hir::Expr<'t>>);
+    impl<'t> Visitor<'t> for Calls<'t> {
+        fn visit_expr(&mut self, e: &'t hir::Expr<'t>) {
+            if matches!(e.kind, E::Call(..) | E::MethodCall(..)) && !e.span.from_expansion() {
+                self.0.push(e);
+            }
+            intravisit::walk_expr(self, e);
+        }
+    }
+    let mut calls = Calls::default();
+    calls.visit_expr(tcx.hir_body_owned_by(id).value);
+    let types = tcx.typeck(id);
+    calls
+        .0
+        .into_iter()
+        .filter_map(|e| {
+            let def = match e.kind {
+                E::Call(head, _) => {
+                    let ty::FnDef(def, _) = *types.expr_ty(head).kind() else {
+                        return None;
+                    };
+                    def
+                }
+                E::MethodCall(..) => types.type_dependent_def_id(e.hir_id)?,
+                _ => return None,
+            };
+            use rustc_hir::def::DefKind;
+            if !matches!(tcx.def_kind(def), DefKind::Fn | DefKind::AssocFn) {
+                return None;
+            }
+            Some((def.as_local()?, e.span))
+        })
+        .collect()
+}

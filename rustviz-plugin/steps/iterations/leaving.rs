@@ -8,7 +8,7 @@ fn edit_before_or_after_a_break() {
         87,
         &[
             ("leaving", 9, 391, 280),
-            ("books_at_break", 12, 623, 419),
+            ("books_at_break", 12, 670, 454),
             ("borrow_and_leave", 12, 1393, 815),
             ("borrows_on_exit", 12, 912, 534),
             ("leaving_with_a_book", 12, 952, 625),

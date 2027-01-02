@@ -150,3 +150,52 @@ ends, drop triangles and the end of storage. On resumption
 the false test and all targeting breaks share the column, but
 only false tests pay the failed-test entrance. A break does
 not owe a receipt for a condition it never tested again.
+
+## What can be shared
+
+Use ordinary supports **within** a piece. Use the successor
+relation **between** pieces, including at an empty match arm.
+The ordered list extending the visits' orders may interleave
+a step after a break with the last body step of another visit.
+For a plain loop classify a position by whether its own visit
+already paid the jump. A structural join belongs to the part
+where it split. For a while the failed test can owe a contact
+on a proper subset of the resumed column.
+
+The loop needs the equivalence in [86](86-while.md) even with
+two written alternatives. Without it, returning to an unchanged
+state adds another visit forever. Equal incoming states can use
+the same next piece. Keep the return edge of each arm, even
+when two continues have the same successor instruction. The
+reader gets a direct successor from the instruction immediately
+after the common prelude on extended compiler walks. It checks
+dates at the boundary against this header as well as dates
+inside the current piece. The present limit of 64 represented
+ways remains. The loop closure does not coalesce ordinary
+sequences of independent forks.
+
+There are two further distinctions in the checks.
+
+* Rustc can erase a call after an unconditional jump. The written
+  family still includes the declaration. Obtain its function
+  type from the typed expression when no terminator supplies it.
+  The page check reads declarations independently, including
+  their lifetime bounds. Neither the declaration nor its printed
+  source contributes an instruction, an edit or a mark on the
+  unreachable suffix.
+* The span of StorageDead can still point at the closing brace.
+  The jump lies on a different row. Check the lexical extent
+  against the former and the abandoning edge against the latter.
+  A later transfer from a containing block has its own anchor.
+
+The page builder and the publication check both rely on the
+compiler and its source spans, syntax admitted for one loop,
+the chosen equivalence of entries, the vocabulary of claims,
+and the interpretation of the key. A wrong convention, an
+overly narrow admitted language, or an omitted distinction in
+that equivalence can agree on both sides. Missing roles in the
+compiler walk, changed jump targets, wrong cuts and wrong
+supports have independent checks. The compiler edits can expose
+a permission mistake even if the two sides agree about the mark.
+They cannot decide the English reason. Test that with changed
+uses, dates and links and by reading the pages.

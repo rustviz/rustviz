@@ -101,7 +101,11 @@ impl Page<'_, '_> {
             .copied()
             .partition(|&d| t.crossing(d) & initial != 0);
         let mut root = self.trail(&initials, initial, file)?;
-        let mut after = vec![];
+        let mut resume = Trail {
+            ways: leaving,
+            ..Trail::default()
+        };
+        let after;
         let (dispatch, body) = if let Some(test) = s.test {
             let (&span, fork) = t
                 .structure
@@ -120,8 +124,15 @@ impl Page<'_, '_> {
             let test_walk = self.trail(&rest[..before], heads, file)?;
             let skip = t.crossing(fork.entrances[1]);
             let body = self.trail(&t.structure.arms[&(span, 0)], heads & !skip, file)?;
-            after.extend_from_slice(&t.structure.arms[&(span, 1)]);
-            after.extend_from_slice(&rest[joined + 1..]);
+            // False tests are the only arrivals owing an entrance
+            // here. Breaks cross their contacts on the resumed line.
+            let no = fork.entrances[1];
+            ensure!(
+                t.structure.arms[&(span, 1)] == [no] && skip & !leaving == 0,
+                "unexpected operation on the false test"
+            );
+            self.levels(&mut resume, no, leaving)?;
+            after = rest[joined + 1..].to_vec();
             (
                 Some(Dispatch {
                     row: test.last,
@@ -134,20 +145,31 @@ impl Page<'_, '_> {
             // A break resumes outside all the arms enclosing the
             // jump. A structural join still closes such an arm,
             // even if every leaf departed.
-            let split = rest
-                .iter()
-                .position(|&d| {
-                    t.crossing(d) == leaving
-                        && t.continuing(heads, 0, d) & leaving == 0
-                        && !matches!(t.columns[d].position.role, Operation::Join(_))
-                })
-                .unwrap_or(rest.len());
-            after.extend_from_slice(&rest[split..]);
-            (None, self.trail(&rest[..split], heads, file)?)
+            // Positions on disjoint visits have no global order.
+            // Classify by the jump in the *same* visit. A join
+            // travels with its split, including after a loop.
+            let (inside, outside): (Vec<_>, Vec<_>) = rest.into_iter().partition(|&d| {
+                let at = match t.columns[d].position.role {
+                    Operation::Join(k) => t.structure.forks[&k].split,
+                    _ => d,
+                };
+                t.continuing(t.crossing(at), 0, at) != 0
+            });
+            after = outside;
+            (None, self.trail(&inside, heads, file)?)
         };
-        let leave = (leaving != 0)
-            .then(|| self.trail(&after, leaving, file))
-            .transpose()?;
+        let leave = if leaving == 0 {
+            ensure!(after.is_empty(), "positions after a loop with no exit");
+            None
+        } else {
+            let rest = self.trail(&after, leaving, file)?;
+            resume.stages.extend(rest.stages);
+            for (s, w) in rest.widths {
+                let width = resume.widths.entry(s).or_default();
+                *width = (*width).max(w);
+            }
+            Some(resume)
+        };
         for (r, _) in t.rows().filter(|(r, _)| r.bit() & leaving == 0) {
             for &slot in start.keys() {
                 self.strokes[r.0][slot]

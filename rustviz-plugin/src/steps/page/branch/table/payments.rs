@@ -130,12 +130,7 @@ impl Table<'_> {
         let a = self.arrivals[row.0];
         let id = match loss {
             Loss::Close(slot) => {
-                let close = self
-                    .structure
-                    .closing
-                    .get(&slot)
-                    .copied()
-                    .filter(|d| self.columns[*d].visits.get(row).is_some());
+                let close = self.structure.departure(row, slot);
                 ensure!(
                     close.is_some() || receipt < a.first,
                     "loss at a missing close"
@@ -187,7 +182,7 @@ impl Table<'_> {
             let a = self.arrivals[i];
             let h = a.history;
             let closing = |slot: Slot| -> Option<Local> {
-                let d = *self.structure.closing.get(&slot)?;
+                let d = self.structure.departure(row, slot)?;
                 self.columns[d].visits.get(row).copied()
             };
             self.payments.until.push(

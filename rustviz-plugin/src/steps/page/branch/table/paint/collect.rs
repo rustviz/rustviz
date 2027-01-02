@@ -118,7 +118,12 @@ impl Table<'_> {
                     .unwrap_or(date(Local::Event(i))?);
                 Ordinary(p)
             }
-            Fact::End(s) => Departure(self.structure.closing[&s], s),
+            Fact::End(s) => Departure(
+                self.structure
+                    .departure(r, s)
+                    .context("missing departure")?,
+                s,
+            ),
             Fact::Element(i, n) => Ordinary(date(Local::Element(i, n))?),
             Fact::TestEnd(..) => Ordinary(date(Local::Event(
                 m.dots[0].drop.context("missing temporary")?,
@@ -240,7 +245,8 @@ impl Drafts {
                     let s = d.slot;
                     ensure!(d.payment() == Fact::End(s), "mixed close");
                     d.words.iter_mut().for_each(word);
-                    let key = Departure(t.structure.closing[&s], s);
+                    let key =
+                        Departure(t.structure.departure(r, s).context("missing departure")?, s);
                     self.points
                         .entry(key)
                         .or_default()

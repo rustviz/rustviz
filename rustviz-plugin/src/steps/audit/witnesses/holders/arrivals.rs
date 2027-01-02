@@ -6,6 +6,9 @@ use crate::steps::history::Departed;
 
 #[derive(Default)]
 pub(in crate::steps::audit::witnesses) struct Arrivals {
+    // Date zero of the next piece is the first instruction
+    // following the loop's prelude, even on a direct match edge.
+    header: Option<[usize; 2]>,
     closes: BTreeMap<Vec<[usize; 2]>, Vec<(Slot, Id, Site)>>,
     edges: BTreeMap<Vec<[usize; 2]>, (usize, BTreeSet<Id>)>,
     uses: BTreeMap<Slot, BTreeMap<usize, Site>>,
@@ -16,6 +19,35 @@ fn goes_back(h: &History) -> bool {
 }
 
 impl Arrivals {
+    pub(super) fn header(&mut self, proofs: &[&Proof]) -> Result<()> {
+        for p in proofs {
+            if !p.observed.piece.as_ref().is_some_and(|v| v.from.is_none()) {
+                continue;
+            }
+            let before = &p.loans.instructions.path;
+            for next in proofs {
+                let path = &next.loans.instructions.path;
+                if path.len() > before.len() && path.starts_with(before) {
+                    let first = path[before.len()];
+                    ensure!(
+                        *self.header.get_or_insert(first) == first,
+                        "inconsistent loop headers"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn successor(&self, proof: &Proof, index: usize) -> Option<[usize; 2]> {
+        let path = &proof.loans.instructions.path;
+        if index == path.len() && goes_back(&proof.observed) {
+            self.header
+        } else {
+            path.get(index).copied()
+        }
+    }
+
     pub(super) fn collect(&mut self, proof: &Proof) -> Result<()> {
         let h = &proof.observed;
         let Some(p) = &h.piece else { return Ok(()) };

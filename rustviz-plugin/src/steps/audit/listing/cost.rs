@@ -586,7 +586,7 @@ pub(super) fn inspect(
                     && chain.normal.len() == f.ways,
                 "loop source cost"
             );
-            if !p.agrees(f, s) {
+            if !p.agrees(f, s) || f.interfaces != chain.interfaces {
                 Decision::Unchecked
             } else if let Some((line, transfers)) = row.filter(|(_, n)| *n > 16) {
                 Decision::Crowded {

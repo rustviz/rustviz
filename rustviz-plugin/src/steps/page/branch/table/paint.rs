@@ -173,8 +173,9 @@ impl Page<'_, '_> {
             let ways = t.continuing(ways, dates[0], at);
             ensure!(
                 t.crossing(at) == ways || matches!(t.columns[at].position.role, Operation::Join(_)),
-                "broken arm domain at {:?}",
-                t.columns[at].position
+                "broken arm domain at {:?}, expected {ways:x} got {:x}",
+                t.columns[at].position,
+                t.crossing(at)
             );
             match t.columns[at].position.role {
                 Operation::Question(_) => {
@@ -192,6 +193,13 @@ impl Page<'_, '_> {
                     let at = t
                         .together(at, |_, h, _| Some(h.piece.as_ref()?.departure?.site))
                         .context("unresolved departure")?;
+                    // Every incoming binding travels along the jump,
+                    // even when no event mentions it on this arm.
+                    for (s, b) in f.bindings.iter().enumerate() {
+                        if b.scope == f.body.block && b.token.start < at.start {
+                            out.widths.entry(s).or_insert(1);
+                        }
+                    }
                     out.stages.push(Stage::Jump(at));
                 }
                 Operation::Split(span) => {
@@ -246,15 +254,21 @@ impl Page<'_, '_> {
                 }
                 _ => {}
             }
-            for level in t.schedule.at.get(&at).into_iter().flatten() {
-                for &p in level.columns.keys() {
-                    out.widths.entry(t.labels.slot(p)?).or_insert(1);
-                }
-                let stage = self.level(level, ways)?;
-                out.stages.push(stage);
-            }
+            self.levels(&mut out, at, ways)?;
         }
         Ok(out)
+    }
+
+    fn levels(&mut self, out: &mut Trail, at: Date, ways: Ways) -> Result<()> {
+        let t = self.table;
+        for level in t.schedule.at.get(&at).into_iter().flatten() {
+            for &p in level.columns.keys() {
+                out.widths.entry(t.labels.slot(p)?).or_insert(1);
+            }
+            let stage = self.level(level, ways)?;
+            out.stages.push(stage);
+        }
+        Ok(())
     }
 }
 

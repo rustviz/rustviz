@@ -1708,6 +1708,16 @@ impl Book<'_> {
                 }
                 branch::Item::Close(k) => {
                     let end = &h.closes[k];
+                    let token = h
+                        .piece
+                        .as_ref()
+                        .and_then(|p| p.departure)
+                        .filter(|d| {
+                            d.target.start < end.block.start
+                                && end.block.start <= d.site.start
+                                && d.site.end <= end.block.end
+                        })
+                        .map_or_else(|| last_byte(end.block), |d| d.site);
                     let mut dots = vec![];
                     for &slot in &end.slots {
                         let reason = match h.exit[slot] {
@@ -1726,18 +1736,14 @@ impl Book<'_> {
                             paid: None,
                             witnesses: Vec::new(),
                             through: false,
-                            words: std::iter::once(Word::new(
-                                Fact::End(slot),
-                                claim,
-                                last_byte(end.block),
-                            ))
-                            .chain(self.view.storage(f, slot))
-                            .collect(),
+                            words: std::iter::once(Word::new(Fact::End(slot), claim, token))
+                                .chain(self.view.storage(f, slot))
+                                .collect(),
                             drop: self.view.exit(slot),
                             after: None,
                         });
                     }
-                    self.body.moments.push(Moment::dots(end.block.last, dots));
+                    self.body.moments.push(Moment::dots(token.last, dots));
                     continue;
                 }
             };

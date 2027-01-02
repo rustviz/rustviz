@@ -166,9 +166,16 @@ impl Walk<'_, '_> {
                 };
                 keep(a.0.local, i + 1, from);
             } else if matches!(block.terminator().kind, T::SwitchInt { .. }) {
-                let next = self.path.get(i + 1).ok_or(bad(i, "missing arm"))?;
-                let candidate = b[next.block].statements.is_empty()
-                    && matches!(b[next.block].terminator().kind, T::FalseEdge { .. });
+                // The selected arm can jump straight to the header.
+                // Count a candidate only when this piece crosses it.
+                let next = self.path.get(i + 1);
+                if next.is_none() && self.continuation.is_none() {
+                    return Err(bad(i, "missing arm"));
+                }
+                let candidate = next.is_some_and(|p| {
+                    b[p.block].statements.is_empty()
+                        && matches!(b[p.block].terminator().kind, T::FalseEdge { .. })
+                });
                 if i >= self.paid {
                     switches.push([i + 1, i + 1 + usize::from(candidate)]);
                 }

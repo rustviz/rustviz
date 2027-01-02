@@ -304,3 +304,31 @@ fn no_arrow_or_question_after_an_unconditional_break() {
         audit::publish(tcx, &file, &records, page).unwrap();
     });
 }
+
+#[test]
+fn a_declaration_survives_an_unreachable_call() {
+    with_compiler("87/after_a_break", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let read = records
+            .iter()
+            .find(|r| r.name == "read")
+            .unwrap()
+            .def
+            .local_def_index
+            .as_u32();
+        let body = records
+            .iter_mut()
+            .find(|r| r.name == "written_after_a_break")
+            .unwrap();
+        let written = body.written.as_mut().ok().unwrap();
+        let lowered = body.lowered.as_mut().ok().unwrap();
+        assert!(written.interfaces.remove(&read).is_some());
+        assert!(lowered.interfaces.remove(&read).is_some());
+        let error = audit::publish(tcx, &file, &records, page).expect_err("omitted declaration");
+        assert!(format!("{error:#}").contains("declarations"), "{error:#}");
+    });
+}

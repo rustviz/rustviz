@@ -10,7 +10,9 @@ pub(super) struct Structure {
     // Store departures in reverse declaration order, together
     // with the inverse for storage, losses and destruction.
     pub closes: BTreeMap<Date, Vec<Slot>>,
-    pub closing: BTreeMap<Slot, Date>,
+    // A jump abandons several lexical blocks. A binding has
+    // one actual departure on each visit which leaves it.
+    pub closing: BTreeMap<Slot, On<Date>>,
     pub forks: BTreeMap<Span, Choice>,
     pub arms: BTreeMap<Leg, Vec<Date>>,
 }
@@ -22,13 +24,17 @@ pub(super) struct Choice {
 }
 
 impl Structure {
+    pub fn departure(&self, row: Row, slot: Slot) -> Option<Date> {
+        self.closing.get(&slot)?.get(row).copied()
+    }
+
     pub fn collect(t: &Table<'_>) -> Result<Self> {
         use Operation::*;
         let mut s = Structure::default();
         for (date, c) in t.columns.iter().enumerate() {
             let pos = c.position;
             match pos.role {
-                Close(_) => {
+                Close(_) | LeaveScope(..) => {
                     let slots = t
                         .together(date, |_, h, k| {
                             let Local::Close(i) = k else { return None };
@@ -36,10 +42,10 @@ impl Structure {
                         })
                         .context("different departures at one close")?;
                     for &slot in &slots {
-                        ensure!(
-                            s.closing.insert(slot, date).is_none(),
-                            "ambiguous storage close"
-                        );
+                        let visits = s.closing.entry(slot).or_default();
+                        for (row, _) in c.visits.iter() {
+                            visits.put(row, date).context("ambiguous storage close")?;
+                        }
                     }
                     s.closes.insert(date, slots);
                 }

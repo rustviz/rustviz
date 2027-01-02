@@ -439,6 +439,7 @@ impl Ink<'_> {
         for i in 1..=(16 * ups.saturating_sub(1)).div_ceil(36) {
             let space = head + 36 * i as Px;
             grid.use_track(s.keyword.first, space, 6, 6)?;
+            grid.slope_above.insert(space);
             self.reserve(space, Use::Approach(i), r.continuing)?;
             prior = space;
         }
@@ -472,6 +473,7 @@ impl Ink<'_> {
                 let space = y - 36 * i as Px;
                 ensure!(prior < space, "insufficient space for arrows");
                 grid.use_track(s.body.last, space, 6, 6)?;
+                grid.slope_below.insert(space);
                 self.reserve(space, Use::Approach(i), r.leaving)?;
             }
         }
@@ -758,82 +760,6 @@ pub(super) fn question(
         need,
     };
     Ok(word)
-}
-
-// Reapply the actual changes up to this height on each incident row.
-// Earlier transfer dates are already in the incoming prefix. Neither
-// a future move nor one since repaired is evidence of a current loss.
-pub(super) fn occupant(
-    f: &Function,
-    family: &Family<'_>,
-    slot: Slot,
-    ways: Ways,
-    y: Px,
-) -> Result<Sentence> {
-    use history::{Action, Mode};
-    let b = f.bindings.get(slot).context("state of unnamed column")?;
-    let mut losses = BTreeSet::new();
-    let mut possible = false;
-    let mut empty = false;
-    let mut sites = BTreeMap::new();
-    for (i, v) in family.visits.iter().enumerate() {
-        if ways & (1 << i) == 0 {
-            continue;
-        }
-        let h = &v.history;
-        let mut state = None;
-        for (k, e) in h.events.iter().enumerate() {
-            let status = match e.action {
-                Action::Read {
-                    source,
-                    mode: Mode::Move,
-                    ..
-                } if source.slot == slot => Some(Some(source.token)),
-                Action::Write { target, .. } if target.slot == slot => Some(None),
-                Action::Enter { slot: s } if s == slot => Some(None),
-                Action::Empty { slot: s } if s == slot => None,
-                _ => continue,
-            };
-            if k >= h.first && v.geo.event_height(k)? > y {
-                // Receive the components in fresh storage. A previous
-                // visit's installation is not the present occupant.
-                if v.c.assembling(slot, k) {
-                    state = Some(None);
-                }
-                break;
-            }
-            state = Some(status);
-        }
-        match state.context("state predates declaration")? {
-            Some(Some(t)) => {
-                losses.insert(t.first);
-                sites.insert(t.start, t);
-            }
-            Some(None) => possible = true,
-            None => empty = true,
-        }
-    }
-    let claim = if empty {
-        if !possible && losses.is_empty() {
-            Claim::Empty(b.label.clone())
-        } else {
-            Claim::PossiblyEmpty {
-                name: b.label.clone(),
-                moves: losses.into_iter().collect(),
-            }
-        }
-    } else if losses.is_empty() {
-        ensure!(possible, "no occupant");
-        Claim::Occupant(b.label.clone(), b.ty.clone())
-    } else {
-        Claim::PriorMove {
-            name: b.label.clone(),
-            lines: losses.into_iter().collect(),
-            possible,
-        }
-    };
-    let w = Sentence::at(Fact::State(slot), claim, b.token);
-    Ok(sites.into_values().fold(w, |w, t| w.to(Some(t))))
 }
 
 // Use the proof's independently recovered obligations, then locate

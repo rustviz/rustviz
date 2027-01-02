@@ -7,7 +7,6 @@ use crate::steps::words::{Borrowing, Claim};
 pub(super) enum Fact {
     Heading(Slot),
     Control(usize, usize),
-    State(Slot),
     ResultColumn(usize),
     TestColumn(usize),
     /// The same call can have two alternative ends at one brace.

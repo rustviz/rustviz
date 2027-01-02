@@ -548,7 +548,8 @@ impl Drawing<'_> {
         // Separate the returning rails as they arrive at the same
         // ring. Reserve height before any mark in the next test.
         for _ in 0..(r.returns.len().saturating_sub(1) * 16).div_ceil(PITCH) {
-            self.allocate(first, Track::default());
+            let next = self.allocate(first, Track::default());
+            self.rows[first].slopes.insert(next.track);
         }
         let yes = r.body.ways;
         let tests = r.dispatch.as_ref().map_or(yes, |d| d.test.ways);
@@ -597,13 +598,19 @@ impl Drawing<'_> {
         // Nest the rails in order of departure. The earliest one
         // takes the outside. All point at the same resumption.
         let branches = jumps.len() + usize::from(dispatch.is_some());
-        for _ in 0..(branches.saturating_sub(1) * 16).div_ceil(PITCH) {
+        let approaches = (branches.saturating_sub(1) * 16).div_ceil(PITCH);
+        for _ in 0..approaches {
             self.allocate(last, Track::default());
         }
         let exit = r
             .leave
             .as_ref()
             .map(|leave| (self.allocate(last, Track::default()), leave.ways));
+        if let Some((end, _)) = exit {
+            self.rows[last]
+                .slopes
+                .extend(end.track + 1 - approaches..=end.track);
+        }
         for (s, brush) in exits {
             let center = self.x[s];
             let reach = 76

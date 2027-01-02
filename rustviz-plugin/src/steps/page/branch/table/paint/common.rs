@@ -218,12 +218,9 @@ impl Page<'_, '_> {
             "missing destruction at close"
         );
         if destroyed != 0 {
-            ensure!(
-                self.drops
-                    .insert((slot, Fact::End(slot)), destroyed)
-                    .is_none(),
-                "two departures"
-            );
+            let paid = self.drops.entry((slot, Fact::End(slot))).or_default();
+            ensure!(*paid & ways == 0, "two departures on one visit");
+            *paid |= destroyed;
         }
         let mut word = ds
             .unanimous(|_, d| {
@@ -279,7 +276,7 @@ impl Page<'_, '_> {
                     "unpaid storage"
                 );
             }
-            words.extend(items.words(t, self.f, slot, None));
+            words.extend(items.words(t, self.f, slot, at, None));
         } else {
             ensure!(
                 ds.iter().all(|(_, d)| d.words.len() == 1),

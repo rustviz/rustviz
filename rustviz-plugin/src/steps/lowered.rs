@@ -998,6 +998,18 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &vectors,
         &routes.controls,
     )?;
+    // Unreachable text after a jump can name a function which
+    // never appears as a MIR terminator. Check its declaration
+    // without adding a single call or operand to any walk.
+    if iteration.as_ref().is_some_and(|p| p.syntax.has_jumps()) {
+        for (local, at) in iteration::local_calls(tcx, id) {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                interfaces.entry(local.local_def_index.as_u32())
+            {
+                entry.insert(signature(tcx, file, local.to_def_id(), at).map_err(|_| (Call, at))?);
+            }
+        }
+    }
     interfaces.insert(id.local_def_index.as_u32(), own);
     let definitions = transfers::read(b, &routes.paths, &formats)?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;

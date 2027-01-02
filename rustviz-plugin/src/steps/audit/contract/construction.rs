@@ -69,14 +69,6 @@ impl Contract {
         Ok(out)
     }
 
-    // The receiver can be drawn from the first contribution.
-    // It has no value until the whole product is installed.
-    pub(in crate::steps::audit) fn assembling(&self, slot: Slot, write: Id) -> bool {
-        self.fresh
-            .values()
-            .any(|&(k, p)| k == write && p.slot == slot)
-    }
-
     fn constructions(
         &mut self,
         file: &File,

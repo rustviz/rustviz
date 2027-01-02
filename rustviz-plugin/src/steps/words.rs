@@ -1231,16 +1231,6 @@ pub enum Claim {
     OtherBinding(String),
     Between(String, Stretch),
     Possible(String, Stretch),
-    Occupant(String, Kind),
-    PossiblyEmpty {
-        name: String,
-        moves: Vec<usize>,
-    },
-    PriorMove {
-        name: String,
-        lines: Vec<usize>,
-        possible: bool,
-    },
     CannotMove {
         state: Box<Line>,
         allowed: Permissions,
@@ -2074,18 +2064,6 @@ impl Claim {
             LeaveWhile => "This way leaves the loop, also after zero iterations.".into(),
             StartLoop => "The loop starts here.".into(),
             BreakLoop => "This break leaves the loop without another iteration.".into(),
-            Occupant(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
-            PossiblyEmpty { name, moves } => {
-                let mut sentence = format!("{name} may have no value yet.");
-                if !moves.is_empty(){
-                    sentence.push_str(&format!(" It may also have moved {}.", dates(moves)));
-                }
-                sentence
-            }
-            PriorMove { name, lines, possible } => {
-                let tense = if *possible { "may have moved" } else { "moved" };
-                format!("{name} {tense} {}.", dates(lines))
-            }
             AtBreak(line, allowed) => line.say(*allowed),
             OtherBinding(x) => format!("Here {x} means another variable."),
             Between(x, fact) => fact.say(x),

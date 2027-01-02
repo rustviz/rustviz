@@ -7,7 +7,7 @@ fn edit_before_a_continue_or_after_its_arm() {
     borrows::edits(
         87,
         &[
-            ("continuing", 14, 611, 436),
+            ("continuing", 14, 617, 440),
             ("read_on_return", 10, 1047, 648),
             ("other_ways", 13, 403, 277),
             ("returning_a_book", 11, 1021, 620),

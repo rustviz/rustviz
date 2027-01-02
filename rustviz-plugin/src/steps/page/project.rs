@@ -52,7 +52,6 @@ impl Request {
         use Fact::*;
         match f {
             Heading(s)
-            | State(s)
             | Fixed(s)
             | Scope(s)
             | End(s)

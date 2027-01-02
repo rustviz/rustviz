@@ -731,12 +731,25 @@ fn retirements(
         )?;
         let scope = f.bindings[slot].scope;
         let at = file.original_site(span).context("storage source")?;
+        // The MIR span names the lexical brace even for a path
+        // abandoning it at a jump. Verify the span separately from
+        // the operation row, which the drawing must put on the jump.
+        let mut row = scope.last;
+        if let Some(d) = proof.observed.piece.as_ref().and_then(|p| p.departure) {
+            if d.target.start < scope.start
+                && scope.start < d.site.start
+                && d.site.end <= scope.end
+                && (d.first..d.end).contains(&e)
+            {
+                row = d.site.first;
+            }
+        }
         ensure!(
             at.end == scope.end
                 && at.last == scope.last
-                && proof.observed.events[e].row == scope.last
+                && proof.observed.events[e].row == row
                 && file.text[..scope.end].ends_with('}'),
-            "wrong storage date"
+            "wrong storage date for slot {slot}"
         );
         retired.insert(slot, e);
     }
@@ -993,7 +1006,10 @@ fn ends(
             ensure!(*turn == n && !departed.is_empty(), "wrong entrance");
             let [first, entry] = dates.switches[n];
             (first..=entry)
-                .find(|&i| dates.path[i - 1] == edge.after && dates.path[i] == edge.before)
+                .find(|&i| {
+                    dates.path[i - 1] == edge.after
+                        && arrivals.successor(proof, i) == Some(edge.before)
+                })
                 .context("wrong compiler edge at entrance")?
         } else {
             ensure!(
@@ -1006,7 +1022,7 @@ fn ends(
                     && if primary {
                         edge.before == edge.after
                     } else {
-                        dates.path.get(date) == Some(&edge.before)
+                        arrivals.successor(proof, date) == Some(edge.before)
                     },
                 "wrong compiler edge at loan end"
             );
