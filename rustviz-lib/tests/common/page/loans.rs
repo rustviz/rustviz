@@ -317,11 +317,20 @@ impl<'a> Loans<'a> {
             "full_privilege_uninit" => (false, false),
             s => panic!("unknown line state {s}"),
         };
-        let active_mut = sentence.contains(" borrowed mutably by ")
-            || sentence.contains(" borrowed mutably through ")
-            || sentence.contains(" borrowed mutably for ");
-        let active_shared = sentence.contains(" borrowed immutably by ")
-            || sentence.contains(" borrowed immutably for ");
+        // “was borrowed ... by the call” explains a past conflict.
+        // Only a present holder needs an issue on this column.
+        let present = |claim: &str| {
+            sentence.match_indices(claim).any(|(at, _)| {
+                [" is", " may be", " is still", " may still be"]
+                    .iter()
+                    .any(|verb| sentence[..at].ends_with(verb))
+            })
+        };
+        let active_mut = present(" borrowed mutably by ")
+            || present(" borrowed mutably through ")
+            || present(" borrowed mutably for ");
+        let active_shared =
+            present(" borrowed immutably by ") || present(" borrowed immutably for ");
         let reserved = sentence.contains(" has reserved a mutable borrow of ");
         let mut active = Vec::new();
         if active_shared || reserved || active_mut {
