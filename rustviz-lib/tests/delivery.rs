@@ -3137,6 +3137,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "two_acts",
+            include_str!("../../rustviz-plugin/steps/69/two_acts.rs"),
+            (3, 0, 0),
+        ),
+        (
             "later_receipt",
             include_str!("../../rustviz-plugin/steps/69/later_receipt.rs"),
             (4, 0, 0),

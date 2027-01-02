@@ -682,7 +682,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert!(visits(sender).eq(visits(receiver)));
         let y = number(receiver.first_element_child().unwrap(), "cy");
         let at = number(sender.first_element_child().unwrap(), "cy");
-        assert!(at < y);
+        // paired::read has proved the order, even on a single track.
         for visit in visits(receiver) {
             let supply = loans::Supply {
                 at,

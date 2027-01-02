@@ -74,10 +74,16 @@ an old receipt can promise a new value. In
 pair of target and installation date. A single named promise
 requires agreement on both. The independent forwards search
 takes the end of the checked right operand. The installed
-test pairs the two dots by both links, requires the same
-visits on them and follows the issue at the earlier dot.
-Thus a later edit using the new pointer charges its actual
-supplier even when there was no arrow.
+test pairs two contacts by their links, requires the same
+visits on them and follows the issue at the earlier contact.
+The [close of a local](69/two_acts.rs) can share its dot with
+either contact. Read the items in order, using the links of
+each. The receiving contact is lower, except that a transfer
+across a brace on a single row can fit on one track. In this
+case the distinct columns, the order of the two event numbers
+and the brace after the operand identify the transfer. Thus a
+later edit using the new pointer charges its actual supplier
+even when there was no arrow.
 
 Use the marked date of each change before gathering equal
 reasons. A formatting borrow grouped at the end of a call names

@@ -25,74 +25,93 @@ pub(in crate::common::page) fn read<'a, 'input>(
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
     {
-        let text = dot.attribute("data-tooltip-text").unwrap();
         let name = dot.attribute("data-rv-label").unwrap();
         let slot = dot.attribute("data-rv-var").unwrap();
         let pointer = pointers.contains(slot);
-        if text.ends_with(" is assigned an immutable reference to a string literal.") {
-            continue;
-        }
-        let block = text.starts_with("Rust borrows ") && text.contains(" for ");
-        let receipt = text.contains(" gets the mutable reference from L");
-        let sending = if block || text.ends_with(" moves out of the block.") {
-            Some(Sent::Block(block))
-        } else if text.starts_with("This assignment ")
-            || pointer
-                && (text == format!("{name} is copied for this assignment.")
-                    || text == format!("{name} moves out for this assignment."))
-        {
-            Some(Sent::Assignment)
-        } else if receipt
-            || pointer
-                && (text.starts_with(&format!("{name} is assigned "))
-                    || text.starts_with("The value from ")
-                        && text.ends_with(&format!(" goes into {name}.")))
-        {
-            None
-        } else {
-            continue;
-        };
+        // The close of a name can follow either end of a transfer
+        // on the same dot. Read the two acts separately, preserving
+        // their order and each act's own links.
         let d = caption(dot, source);
-        let [item] = d.items.as_slice() else {
-            panic!("combined receipt")
-        };
-        let links = dates::links(source, &d, item);
-        assert!(d.pieces.iter().all(|l| l.len() == 1));
-        let row = number(dot, "data-rv-line");
-        let key = if receipt || matches!(sending, Some(Sent::Block(_))) {
-            let &[start, end, brace] = links.as_slice() else {
-                panic!("incomplete transfer across a close")
+        for item in &d.items {
+            let text = item.text.as_str();
+            if text.ends_with(" is assigned an immutable reference to a string literal.") {
+                continue;
+            }
+            let block = text.starts_with("Rust borrows ") && text.contains(" for ");
+            let receipt = text.contains(" gets the mutable reference from L");
+            let sending = if block || text.ends_with(" moves out of the block.") {
+                Some(Sent::Block(block))
+            } else if text.starts_with("This assignment ")
+                || pointer
+                    && (text == format!("{name} is copied for this assignment.")
+                        || text == format!("{name} moves out for this assignment."))
+            {
+                Some(Sent::Assignment)
+            } else if receipt
+                || pointer
+                    && (text.starts_with(&format!("{name} is assigned "))
+                        || text.starts_with("The value from ")
+                            && text.ends_with(&format!(" goes into {name}.")))
+            {
+                None
+            } else {
+                continue;
             };
-            assert_eq!(source.token(brace), "}");
-            assert!(end < start && start < brace);
-            assert_eq!(row, if receipt { brace[0] } else { start[0] });
-            (start, end, Some(brace))
-        } else {
-            let &[start, end] = links.as_slice() else {
-                panic!("incomplete assignment")
+            assert!(["Event", "At", "StoreAt"]
+                .iter()
+                .any(|k| item.fact[*k].is_number()));
+            let links = dates::links(source, &d, item);
+            assert!(item.pieces.iter().all(|&i| d.pieces[i - 1].len() == 1));
+            let row = number(dot, "data-rv-line");
+            let key = if receipt || matches!(sending, Some(Sent::Block(_))) {
+                let &[start, end, brace] = links.as_slice() else {
+                    panic!("incomplete transfer across a close")
+                };
+                assert_eq!(source.token(brace), "}");
+                assert!(end < start && start < brace);
+                assert_eq!(row, if receipt { brace[0] } else { start[0] });
+                (start, end, Some(brace))
+            } else {
+                let &[start, end] = links.as_slice() else {
+                    panic!("incomplete assignment")
+                };
+                assert!(end < start);
+                let finish = dates::assignment_end(source, end);
+                assert!(start[0] < finish);
+                assert_eq!(row, if sending.is_some() { start[0] } else { finish });
+                (start, end, None)
             };
-            assert!(end < start);
-            let finish = dates::assignment_end(source, end);
-            assert!(start[0] < finish);
-            assert_eq!(row, if sending.is_some() { start[0] } else { finish });
-            (start, end, None)
-        };
-        if let Some(kind) = sending {
-            assert!(sent.insert(key, (dot, kind)).is_none());
-        } else {
-            assert!(arrivals.insert(key, dot).is_none());
+            let act = (dot, item.text.clone(), item.fact["Event"].as_u64());
+            if let Some(kind) = sending {
+                assert!(sent.insert(key, (act, kind)).is_none());
+            } else {
+                assert!(arrivals.insert(key, act).is_none());
+            }
         }
     }
 
     let mut pairs = Vec::new();
-    for (key, (sender, kind)) in sent {
-        let receiver = arrivals.remove(&key).expect("lost pointer receipt");
+    for (key, ((sender, before, i), kind)) in sent {
+        let (receiver, after, j) = arrivals.remove(&key).expect("lost pointer receipt");
+        let height = |dot: Node<'_, '_>| number(dot.first_element_child().unwrap(), "cy");
+        if height(sender) == height(receiver) {
+            // A close and both contacts can fit on one track.
+            // Recover their order from the operand, the brace
+            // and the two distinct history entries on this row.
+            let brace = key.2.expect("two rows of an assignment at one height");
+            assert_eq!(key.0[0], brace[0]);
+            assert_ne!(
+                sender.attribute("data-rv-var"),
+                receiver.attribute("data-rv-var")
+            );
+            assert!(i.unwrap() < j.unwrap());
+        } else {
+            assert!(height(sender) < height(receiver));
+        }
         let from = sender.attribute("data-rv-var").unwrap();
         let to = receiver.attribute("data-rv-var").unwrap();
         let x = sender.attribute("data-rv-label").unwrap();
         let y = receiver.attribute("data-rv-label").unwrap();
-        let before = sender.attribute("data-tooltip-text").unwrap();
-        let after = receiver.attribute("data-tooltip-text").unwrap();
         assert!(pointers.contains(to));
         let issue = match kind {
             Sent::Block(loan) => {
