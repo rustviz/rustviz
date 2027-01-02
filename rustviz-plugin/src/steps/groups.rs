@@ -3,7 +3,7 @@
 //! A column number identifies a place on this particular drawing.
 //! It never introduces a binding or a new value in the history.
 use super::{
-    history::{Event, Family, Gap, Parts, Selection, Subject},
+    history::{Action, Event, Family, Gap, Parts, Selection, Subject},
     written::{Function, Place, Slot},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,11 +87,23 @@ impl Groups {
         groups
     }
 
-    /// Product glue splits into fields even if no extra heading
-    /// is needed. An enum can have projections on this drawing
-    /// but uses the private tag table, or an ordinary whole Drop.
-    pub fn product(&self, f: &Function, root: Slot) -> bool {
-        self.families.contains_key(&root) && !f.bindings[root].members.sum()
+    /// A change to an exposed ordinary product pays for fields
+    /// even on a single column. Replacing an owner with its own
+    /// destructor pays for the whole. A write inside it still
+    /// pays for just the old field, possibly in that same column.
+    pub fn field_charges(&self, f: &Function, write: &Action) -> Option<bool> {
+        match write {
+            Action::WriteField { .. } => Some(true),
+            Action::Write { target, .. } => {
+                let b = &f.bindings[target.slot];
+                Some(
+                    self.families.contains_key(&target.slot)
+                        && !b.ty.destructor()
+                        && !b.members.sum(),
+                )
+            }
+            _ => None,
+        }
     }
 
     /// Include the owner even if this drawing needs no separate child.

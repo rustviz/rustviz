@@ -22,6 +22,9 @@ pub enum Transfer {
     Copy,
     Move,
     MoveWithDrop,
+    /// A local implementation of Drop. Such a value moves and
+    /// needs drop glue but a move cannot leave holes inside it.
+    Destructor,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -153,7 +156,14 @@ impl Kind {
     }
 
     pub fn needs_drop(&self) -> bool {
-        self.transfer() == Transfer::MoveWithDrop
+        matches!(
+            self.transfer(),
+            Transfer::MoveWithDrop | Transfer::Destructor
+        )
+    }
+
+    pub fn destructor(&self) -> bool {
+        self.transfer() == Transfer::Destructor
     }
 
     /// Unlike a scalar, this result has a mark even when forwarded
@@ -1404,6 +1414,7 @@ pub enum Claim {
     SubjectHeading(String, Kind),
     SubjectCall(String, Kind, bool),
     ReferencedField(String, Kind, String),
+    ProtectedField(String, Kind, String),
     Fixed(String),
     FixedField(String, String),
     SharedField(String, String),
@@ -2486,6 +2497,7 @@ impl Claim {
                     Delivery::Inspected => format!("◇{number} is complete. Its value is read here."),
                 }
             }
+            ProtectedField(x,ty,owner)=> format!("{x}: {}. You can’t move it out because the type of {owner} implements Drop.",ty.spelling()),
             ReferencedField(x,ty,owner)=> format!("{x}: {}. You can’t move it out through {owner}.",ty.spelling()),
             SubjectHeading(x,ty)=>format!("{x} is a temporary of type {}.",ty.spelling()),
             SubjectCall(f,ty,read)=>{

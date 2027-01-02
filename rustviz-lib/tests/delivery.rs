@@ -1651,6 +1651,26 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "seals",
+            include_str!("../../rustviz-plugin/steps/140/seals.rs"),
+            (23, 0, 2),
+        ),
+        (
+            "packs",
+            include_str!("../../rustviz-plugin/steps/140/packs.rs"),
+            (24, 0, 3),
+        ),
+        (
+            "handles",
+            include_str!("../../rustviz-plugin/steps/140/handles.rs"),
+            (21, 0, 3),
+        ),
+        (
+            "layers",
+            include_str!("../../rustviz-plugin/steps/140/layers.rs"),
+            (24, 0, 3),
+        ),
+        (
             "covers",
             include_str!("../../rustviz-plugin/steps/140/covers.rs"),
             (14, 0, 0),
@@ -3223,7 +3243,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "whole_limits",
             include_str!("../../rustviz-plugin/steps/13/whole_limits.rs"),
-            (4, 0, 11),
+            (5, 0, 10),
         ),
         (
             "constants",

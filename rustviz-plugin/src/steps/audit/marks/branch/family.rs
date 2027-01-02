@@ -288,10 +288,9 @@ impl Dot {
             wording.extend(storage::survivors(f, s, self.ways, &storage, visits)?);
             wording
         } else if let Some(mut old) = before {
-            let root = visits[0].c.places.place(s).slot;
             if let Some(bills) = self.variants(visits, s, false)? {
                 old.claim = Claim::OldCases(bills);
-            } else if visits[0].c.places.product(f, root) {
+            } else if self.field_charges(f, visits, s)? {
                 ensure!(
                     matches!(old.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)),
                     "invalid old field"

@@ -1359,23 +1359,22 @@ impl<'tcx> Machine<'_, 'tcx> {
                     None => self.named[slot].take(),
                     Some(i) => self.children[slot][i],
                 };
-                if members.sum() {
+                if members.sum() || at.is_none() && self.outline.vars[slot].kind.destructor() {
                     if at.is_some()
                         || kept.as_ref().is_some_and(|d| d.fields.is_some())
                         || receipt.is_some() != kept.is_some()
                     {
-                        return Err(Error::Elaboration("sum candidate"));
+                        return Err(Error::Elaboration("whole candidate"));
                     }
                     receipt.filter(|_| survives)
                 } else if receipt.is_some() && !members.is_empty() {
                     // A retained instruction pays the glue of its entire
                     // projected subtree. Two instructions may neither
-                    // overlap nor skip any remaining destructible leaf.
-                    let glue = |i: Option<usize>| {
-                        members
-                            .subtree(i)
-                            .filter(|&j| members.leaf(j) && members[j].drops())
-                    };
+                    // overlap nor skip a remaining leaf or destructor.
+                    // No path below a retained destructor can pay
+                    // such an obligation at this destruction site.
+                    let glue =
+                        |i: Option<usize>| members.subtree(i).filter(|&j| members.unit(at, j));
                     let mut due = glue(at).filter(|&i| self.children[slot][i].is_some());
                     let mut pay = |i| {
                         let mut count = 0;

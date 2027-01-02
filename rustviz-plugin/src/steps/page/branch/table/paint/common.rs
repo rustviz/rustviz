@@ -103,13 +103,13 @@ impl Page<'_, '_> {
             let root = t.groups.place(slot).slot;
             let mut before = On::default();
             let cases = self.variants(root, ds, false)?;
-            let parts = t
-                .groups
-                .product(self.f, root)
-                .then_some(())
-                .filter(|_| cases.is_none())
-                .map(|_| self.destroyed(root, ds))
-                .transpose()?;
+            let fields = ds
+                .unanimous(|r, d| {
+                    t.groups
+                        .field_charges(self.f, &t.history(r).events[d.install?].action)
+                })
+                .context("different kinds of replacement")?;
+            let parts = fields.then(|| self.destroyed(root, ds)).transpose()?;
             for (r, d) in ds.iter().filter(|(r, _)| r.bit() & older != 0) {
                 let mut word = d.words[0].clone();
                 if let Some(bills) = &cases {

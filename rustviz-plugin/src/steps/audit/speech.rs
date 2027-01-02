@@ -2223,6 +2223,13 @@ impl Reader<'_> {
             SavedCopy { pointer, owner } => {
                 self.take(format!("The copy read through {pointer} goes into {owner}"))?;
             }
+            ProtectedField(x, t, owner) => {
+                ensure!(takes(t), "protected field actually copies");
+                self.take(format!("{x}: {}", spelled(t)))?;
+                self.take(". You can’t move it out because the type of ")?;
+                self.take(owner)?;
+                self.take(" implements Drop")?;
+            }
             ReferencedField(x, t, owner) => {
                 ensure!(takes(t), "reference field actually copies");
                 self.take(format!("{x}: {}", spelled(t)))?;

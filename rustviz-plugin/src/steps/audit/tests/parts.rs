@@ -1171,3 +1171,81 @@ fn paying_for_the_only_child_does_not_replace_the_parent() {
         }
     });
 }
+
+#[test]
+fn the_first_destructor_depends_on_the_destination() {
+    use history::Portion;
+    // A drop of p.item closes all its fields. At the earlier
+    // replacement only p.item.first gets a new receipt.
+    for change in [
+        (|h: &mut History| h.parts.drops.get_mut(&6).unwrap()[0].index = 0) as fn(&mut History),
+        |h| {
+            h.parts.drops.get_mut(&13).unwrap()[0] = Portion {
+                index: 1,
+                receipt: 7,
+            }
+        },
+        |h| {
+            h.parts.drops.get_mut(&13).unwrap().push(Portion {
+                index: 1,
+                receipt: 7,
+            })
+        },
+        |h| h.gaps[4].slots[0].fields[1].take = Some(true),
+        |h| h.gaps[4].slots[0].fields[0].take = Some(false),
+    ] {
+        disputed_subject("140/packs", "reply", change);
+    }
+    disputed_subject("140/handles", "both", |h| {
+        let case = h.parts.ladders.get_mut(&0).unwrap().0.get_mut(&0).unwrap();
+        *case = history::Payment::Fields(vec![3, 4]);
+    });
+}
+
+#[test]
+fn the_page_names_the_enclosing_object_only_where_it_owns_the_drop() {
+    for (lesson, examples) in [
+        (
+            "140/packs",
+            [
+                (
+                    "because the type of p.item implements Drop.",
+                    "because the type of p implements Drop.",
+                ),
+                ("p.item is dropped here.", "p.item.first is dropped here."),
+                (
+                    "The String that p.item.first owned is dropped here.",
+                    "p.item is dropped here.",
+                ),
+            ],
+        ),
+        (
+            "140/layers",
+            [
+                ("x.right is dropped here.", "x is dropped here."),
+                (
+                    "If x still has a value, that value is dropped first.",
+                    "Its value is dropped first.",
+                ),
+                (
+                    "q.book is dropped here.",
+                    "q.book.inside.page is dropped here.",
+                ),
+            ],
+        ),
+    ] {
+        with_compiler(lesson, |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let make = || page::render(&file, &records);
+            publish(tcx, &file, &records, make()).unwrap();
+            for (from, to) in examples {
+                let mut p = make();
+                assert!(p.timeline_panel.matches(from).count() >= 2, "{from}");
+                p.timeline_panel = p.timeline_panel.replace(from, to);
+                Document::parse(&p.timeline_panel).unwrap();
+                assert!(publish(tcx, &file, &records, p).is_err(), "{to}");
+            }
+        })
+    }
+}

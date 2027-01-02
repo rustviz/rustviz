@@ -110,7 +110,7 @@ pub(super) fn check(
         );
         return Ok(());
     }
-    if (end && dot.partial(visits, s)) || (!end && visits[0].c.places.product(f, root)) {
+    if (end && dot.partial(visits, s)) || (!end && dot.field_charges(f, visits, s)?) {
         return dot.charges(visits, s, end, caption);
     }
     let mut empty = false;

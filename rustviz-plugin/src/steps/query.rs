@@ -29,6 +29,14 @@ impl Properties<'_> {
         self.ty.needs_drop(self.tcx, self.env)
     }
 
+    /// A local destructor protects fields against extraction.
+    /// The supported library containers are already opaque.
+    pub fn local_destructor(&self) -> bool {
+        self.ty
+            .ty_adt_def()
+            .is_some_and(|d| d.did().is_local() && d.destructor(self.tcx).is_some())
+    }
+
     pub fn is_copy(&self) -> bool {
         self.tcx.type_is_copy_modulo_regions(self.env, self.ty)
     }

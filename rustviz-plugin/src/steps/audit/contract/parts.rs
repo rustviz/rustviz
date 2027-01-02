@@ -30,6 +30,17 @@ impl Contract {
                 Fact::Heading(col),
                 if reference(&b.ty) && takes(&field.ty) {
                     Claim::ReferencedField(label.clone(), field.ty.clone(), parent.label.clone())
+                } else if let Some(depth) = basis::boundary(b, index).filter(|_| takes(&field.ty)) {
+                    let owner = if depth == 0 {
+                        parent.label.clone()
+                    } else {
+                        let i = b
+                            .members
+                            .index_of(&member.path[..depth])
+                            .context("no owner of protected field")?;
+                        crate::steps::audit::part(&parent.label, &b.members[i].name)
+                    };
+                    Claim::ProtectedField(label.clone(), field.ty.clone(), owner)
                 } else {
                     Claim::Heading(label.clone(), field.ty.clone())
                 },
@@ -110,22 +121,20 @@ impl Contract {
                 } => {
                     let Some(kept) = left.get(&s) else { continue };
                     let b = &f.bindings[s];
-                    let prefix = match cause {
+                    let root = match cause {
                         Cause::Field { index, .. } => {
                             if kept.iter().any(|p| p.index == index) {
                                 continue;
                             }
-                            &b.members[index].path[..]
+                            Some(index)
                         }
                         _ if kept.len() == b.members.len() => continue,
-                        _ => &[],
+                        _ => None,
                     };
+                    let prefix = root.map_or(&[][..], |i| &b.members[i].path[..]);
                     let due: Vec<_> = kept
                         .iter()
-                        .filter(|p| {
-                            let m = &b.members[p.index];
-                            m.path.starts_with(prefix) && m.drops() && b.members.leaf(p.index)
-                        })
+                        .filter(|p| b.members.unit(root, p.index))
                         .copied()
                         .collect();
                     ensure!(!due.is_empty(), "unpaid old fields");
@@ -247,11 +256,7 @@ impl Contract {
                 }
                 left.push(name);
             }
-            if member.drops()
-                && b.members
-                    .get(index + 1)
-                    .is_none_or(|next| !next.path.starts_with(&member.path))
-            {
+            if b.members.unit(None, index) {
                 portions.push(history::Portion { index, receipt });
             }
         }

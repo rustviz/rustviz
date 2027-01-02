@@ -9,7 +9,7 @@ use rustc_mir_dataflow::{
     impls::{
         EverInitializedPlaces, EverInitializedPlacesDomain as Prior, MaybeUninitializedPlaces,
     },
-    move_paths::{InitLocation, MoveData, MovePathIndex},
+    move_paths::{InitLocation, LookupResult, MoveData, MovePathIndex},
     Analysis,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Child {
     path: MovePathIndex,
     exact: bool,
+    /// Whose initialized state is represented by the bit? Below
+    /// a destructor, a replacing drop can retire a field without
+    /// ever clearing the bit of the enclosing object.
+    owner: Option<usize>,
 }
 struct Revision {
     installation: Option<Id>,
@@ -128,8 +132,19 @@ impl<'tcx> Census<'tcx> {
                         None => path,
                     },
                 };
+                let owner = match members.parent_of(i) {
+                    Some(j) if members[j].destructor() || children[j].owner != Some(j) => {
+                        children[j].owner
+                    }
+                    None if var.ty.destructor() && !members.sum() => None,
+                    _ => Some(i),
+                };
+                if owner != Some(i) && actual.is_some() {
+                    return Err(Error::Binding);
+                }
                 children.push(Child {
                     path: nearest,
+                    owner,
                     exact: actual.is_some(),
                 });
             }
@@ -206,7 +221,10 @@ impl<'tcx> Census<'tcx> {
                             point
                         }
                     };
-                    if installs.insert((point, slot, member), index).is_some() {
+                    if installs
+                        .insert((point, slot, member), Some(index))
+                        .is_some()
+                    {
                         return Err(Error::Order);
                     }
                 }
@@ -216,6 +234,55 @@ impl<'tcx> Census<'tcx> {
                             return Err(Error::Order);
                         }
                     }
+                }
+            }
+        }
+        // move_path_for stops at a destructor. A write inside
+        // that object has no InitIndex. Enumerate its destinations
+        // from the instructions, requiring the exact prefix where
+        // the compiler stopped. Keep the bijection with receipts.
+        if fields
+            .iter()
+            .any(|xs| xs.iter().enumerate().any(|(i, c)| c.owner != Some(i)))
+        {
+            for (&loc, &point) in &after {
+                let block = &b[loc.block];
+                let p = match block.statements.get(loc.statement_index) {
+                    Some(s) => match &s.kind {
+                        StatementKind::Assign(pair) => pair.0,
+                        _ => continue,
+                    },
+                    None => match block.terminator().kind {
+                        super::T::Call { destination, .. } => destination,
+                        _ => continue,
+                    },
+                };
+                if p.projection.is_empty() || p.is_indirect() {
+                    continue;
+                }
+                let Some(slot) = m.outline.named(p.local) else {
+                    continue;
+                };
+                let (route, _, _) = lowered::component(m.tcx, b, p).ok_or(Error::Binding)?;
+                let i = m.outline.vars[slot]
+                    .owned()
+                    .index_of(&route)
+                    .ok_or(Error::Binding)?;
+                let child = &fields[slot][i];
+                if child.owner == Some(i) {
+                    continue;
+                }
+                let path = match child.owner {
+                    Some(j) if fields[slot][j].exact => fields[slot][j].path,
+                    None => roots[slot],
+                    _ => return Err(Error::Binding),
+                };
+                if child.path != path
+                    || !matches!(data.rev_lookup.find(p.as_ref()), LookupResult::Parent(Some(k)) if k==path)
+                    || !data.init_loc_map[loc].is_empty()
+                    || installs.insert((point, slot, Some(i)), None).is_some()
+                {
+                    return Err(Error::Initialization { step: point, slot });
                 }
             }
         }
@@ -254,6 +321,7 @@ impl<'tcx> Census<'tcx> {
                         if !prior.insert(
                             installs
                                 .remove(&(step, slot, None))
+                                .flatten()
                                 .ok_or_else(|| bad(slot))?,
                         ) {
                             return Err(bad(slot));
@@ -263,12 +331,19 @@ impl<'tcx> Census<'tcx> {
                         target, ref field, ..
                     } => {
                         let slot = target.slot;
-                        if values[slot].installation.is_none()
-                            || !prior.insert(
-                                installs
-                                    .remove(&(step, slot, Some(field.index)))
-                                    .ok_or_else(|| bad(slot))?,
-                            )
+                        let state = &values[slot];
+                        let index = installs
+                            .remove(&(step, slot, Some(field.index)))
+                            .ok_or_else(|| bad(slot))?;
+                        let c = &fields[slot][field.index];
+                        if state.installation.is_none()
+                            || match index {
+                                Some(k) => !c.exact || !prior.insert(k),
+                                None => {
+                                    c.owner == Some(field.index)
+                                        || c.owner.is_some_and(|i| state.children[i].is_none())
+                                }
+                            }
                         {
                             return Err(bad(slot));
                         }
@@ -469,14 +544,15 @@ impl<'tcx> Census<'tcx> {
                                 };
                                 for j in members.subtree(projected) {
                                     if root.children[j].take().is_some()
-                                        && members.leaf(j)
-                                        && members[j].drops()
+                                        && members.unit(projected, j)
                                         && !empty
                                     {
                                         return Err(bad(slot));
                                     }
                                 }
-                                if members.is_empty() {
+                                if members.is_empty()
+                                    || projected.is_none() && m.outline.vars[slot].kind.destructor()
+                                {
                                     return Err(bad(slot));
                                 }
                             }
@@ -496,10 +572,13 @@ impl<'tcx> Census<'tcx> {
                 });
                 p.ways |= way;
                 let mut start = 0;
-                for (missing, value) in p.missing.iter_mut().zip(&values) {
+                for ((missing, value), descendants) in
+                    p.missing.iter_mut().zip(&values).zip(fields.iter())
+                {
                     *missing |= value.installation.is_none();
-                    for child in &value.children {
-                        p.children[start] |= value.installation.is_none() || child.is_none();
+                    for child in descendants {
+                        p.children[start] |= value.installation.is_none()
+                            || child.owner.is_some_and(|i| value.children[i].is_none());
                         start += 1;
                     }
                 }
@@ -709,5 +788,42 @@ fn a_shared_instruction_needs_each_installation_and_each_edge_keeps_its_own_stat
                 "{edit}"
             );
         }
+    });
+}
+
+#[test]
+fn an_assignment_below_drop_still_needs_its_instruction() {
+    use super::super::compiler_test::with_compiler;
+    with_compiler("140/seals", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "plain")
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut m = Machine::from_compiler(tcx, &file, def, &program).unwrap();
+        let mut h = m.trace().unwrap();
+        let check = |h: &History| {
+            let mut census = Census::new(tcx, m.body, &program)?;
+            let field = &census.fields[0][0];
+            assert!(!field.exact && field.owner.is_none() && field.path == census.roots[0]);
+            census.visit(&m, h)?;
+            census.verify(tcx, m.body)
+        };
+        check(&h).unwrap();
+        // h.number is Copy. No move or initialization bit
+        // distinguishes its assignment from a read of h.number.
+        let WriteField {
+            target, ref field, ..
+        } = h.events[5].action
+        else {
+            panic!()
+        };
+        h.events[5].action = Read {
+            source: target,
+            field: Some(field.clone()),
+            receipt: 0,
+            mode: Mode::Copy,
+        };
+        assert!(matches!(check(&h), Err(Error::Ownership)));
     });
 }

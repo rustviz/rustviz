@@ -70,6 +70,11 @@ pub(super) fn predict(
         .iter()
         .map(|b| vec![None; b.owned().len()])
         .collect();
+    // Count *potential* obligations to detect the transition to
+    // no glue. A destructor covers its children at the outer close
+    // but each can still owe a separate payment on replacement.
+    let component =
+        |tree: &[Member], i: usize| tree[i].destructor() || tree.leaf(i) && tree[i].drops();
     let mut due = vec![0usize; f.bindings.len()];
     let mut pending: Vec<Conflicts> = f
         .bindings
@@ -227,9 +232,7 @@ pub(super) fn predict(
                 let tree = members.subtree(Some(*index));
                 let count = tree
                     .clone()
-                    .filter(|&i| {
-                        members.leaf(i) && members[i].drops() && fields[*slot][i].is_some()
-                    })
+                    .filter(|&i| component(members, i) && fields[*slot][i].is_some())
                     .count();
                 if count == 0 || fields[*slot][*index] != Some(*value) {
                     return Err(Error::Carrier);
@@ -248,7 +251,7 @@ pub(super) fn predict(
                 }
                 for i in tree {
                     let old = fields[slot][i].replace(id);
-                    if members.leaf(i) && members[i].drops() {
+                    if component(members, i) {
                         if old.is_some() {
                             return Err(Error::Carrier);
                         }
@@ -298,11 +301,10 @@ pub(super) fn predict(
                 } else if b.owned().is_empty() {
                     usize::from(b.ty.needs_drop())
                 } else {
-                    b.members
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, m)| b.members.leaf(*i) && m.drops())
-                        .count()
+                    usize::from(b.ty.destructor())
+                        + (0..b.members.len())
+                            .filter(|&i| component(&b.members, i))
+                            .count()
                 };
                 if !b.ty.is_reference() {
                     if let Write {
@@ -361,7 +363,7 @@ pub(super) fn predict(
                             }
                             for i in members.subtree(Some(field.index)) {
                                 fields[slot][i].take().ok_or(Error::Carrier)?;
-                                if !members.sum() && members.leaf(i) && members[i].drops() {
+                                if !members.sum() && component(members, i) {
                                     due[slot] = due[slot].checked_sub(1).ok_or(Error::Carrier)?;
                                 }
                             }

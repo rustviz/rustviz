@@ -418,6 +418,7 @@ fn families<'tcx>(
                 let t = field.ty;
                 let props = crate::steps::query::properties(tcx, env, t);
                 let transfer = match (props.needs_drop(), props.is_copy()) {
+                    (true, false) if props.local_destructor() => Transfer::Destructor,
                     (true, false) => Transfer::MoveWithDrop,
                     (false, true) => Transfer::Copy,
                     (false, false) => Transfer::Move,

@@ -24,6 +24,7 @@ pub(in crate::steps::audit) use declarations::Program;
 mod edits;
 mod family;
 mod members;
+pub(super) use members::boundary;
 mod permissions;
 mod variants;
 

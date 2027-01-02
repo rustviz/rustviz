@@ -259,6 +259,9 @@ impl Frame<'_> {
         if moved {
             let hole = State::Moved(id);
             if let Some(index) = place.field {
+                if self.f.bindings[slot].drop_owner(index).is_some() {
+                    return Err(Error::MissingReceipt(slot));
+                }
                 self.change(slot, index, hole)?;
             } else {
                 self.slots[slot] = hole;
@@ -279,7 +282,7 @@ impl Frame<'_> {
         };
         // Reserve a position even for a candidate that will leave
         // no retained instruction. Its style is shared by all arrivals.
-        if b.owned().is_empty() || b.owned().sum() {
+        if b.owned().is_empty() || b.owned().sum() || b.ty.destructor() {
             if b.ty.needs_drop() {
                 self.emit(row, Drop { value, cause });
             }
@@ -287,7 +290,7 @@ impl Frame<'_> {
         }
         let due: Vec<_> = self
             .contents(slot)
-            .filter(|piece| b.members.leaf(piece.index) && b.members[piece.index].drops())
+            .filter(|piece| b.members.unit(None, piece.index))
             .collect();
         if !due.is_empty() {
             let at = self.emit(row, Drop { value, cause });
@@ -327,11 +330,7 @@ impl Frame<'_> {
                 if let State::Full(value) | State::Partial(value) = self.fields[slot][index] {
                     let due = self
                         .contents(slot)
-                        .filter(|p| {
-                            family.contains_path(Some(index), p.index)
-                                && family.leaf(p.index)
-                                && family[p.index].drops()
-                        })
+                        .filter(|p| family.unit(Some(index), p.index))
                         .collect::<Vec<_>>();
                     if !due.is_empty() {
                         let at = self.emit(
@@ -1666,7 +1665,10 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                             exclusive: read && writable,
                             through: None,
                             take: member.moves().then_some(
-                                !indirect && read && later[slot][i] != Some(Next::Demand),
+                                !indirect
+                                    && read
+                                    && binding.drop_owner(i).is_none()
+                                    && later[slot][i] != Some(Next::Demand),
                             ),
                             assign: installed
                                 && usable

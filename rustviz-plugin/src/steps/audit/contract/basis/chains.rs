@@ -748,9 +748,7 @@ impl Basis<'_> {
                             .iter()
                             .enumerate()
                             .any(|(i, s)| {
-                                matches!(s, State::Full(_))
-                                    && b.members.leaf(i)
-                                    && b.members[i].drops()
+                                matches!(s, State::Full(_)) && b.members.unit(None, i)
                             }) =>
                     {
                         Drop {

@@ -4,6 +4,20 @@
 use super::*;
 use history::{Action::*, Cause, Family as _, Mode, Parts, Portion};
 
+/// Depth of the nearest strict prefix with a destructor, including
+/// depth zero for a destructor on the binding itself.
+pub(in super::super) fn boundary(b: &written::Binding, i: usize) -> Option<usize> {
+    for n in (1..b.members[i].path.len()).rev() {
+        let p = &b.members[i].path[..n];
+        if let Some(j) = b.members.index_of(p) {
+            if b.members[j].destructor() {
+                return Some(n);
+            }
+        }
+    }
+    (behaviour(&b.ty) == Behaviour::Destructor).then_some(0)
+}
+
 #[derive(Default)]
 pub(super) struct Child {
     changes: Vec<(Id, State)>,
@@ -43,7 +57,11 @@ impl Basis<'_> {
                     .is_none_or(|next| !next.path.starts_with(&member.path));
                 // A sum has a separate ordered bill for each
                 // private answer. Keep the unrefined state here.
-                let glue = leaf && member.drops() && !declared.sum();
+                let glue = (leaf || member.destructor()) && member.drops() && !declared.sum();
+                // Only a replacement strictly inside the enclosing
+                // destructor can require a separate payment here.
+                let parent = boundary(binding, index);
+                let uncovered = |depth| parent.is_none_or(|p| p < depth);
                 let mut paid = None;
                 for (id, event) in self.events.iter().enumerate() {
                     let installed = match state {
@@ -57,7 +75,8 @@ impl Basis<'_> {
                         Empty { slot: s } if *s == slot => State::Empty,
                         Write { target, .. } if target.slot == slot => {
                             ensure!(
-                                paid.take() == owed.then_some(Cause::Replace(slot)),
+                                paid.take()
+                                    == (owed && uncovered(0)).then_some(Cause::Replace(slot)),
                                 "field destruction at overwrite"
                             );
                             holes.clear();
@@ -76,10 +95,12 @@ impl Basis<'_> {
                             if member.path.starts_with(&dest.path) {
                                 ensure!(
                                     paid.take()
-                                        == owed.then_some(Cause::Field {
-                                            slot,
-                                            index: field.index
-                                        }),
+                                        == (owed && uncovered(dest.path.len())).then_some(
+                                            Cause::Field {
+                                                slot,
+                                                index: field.index
+                                            }
+                                        ),
                                     "unpaid or spurious field replacement"
                                 );
                                 holes.clear();
@@ -126,6 +147,9 @@ impl Basis<'_> {
                                         && dest.visible,
                                     "different or inaccessible field"
                                 );
+                                if moves && dest.path == member.path {
+                                    ensure!(parent.is_none(), "move through a destructor");
+                                }
                                 if let Read { mode, .. } = &event.action {
                                     ensure!(
                                         matches!(
@@ -180,11 +204,14 @@ impl Basis<'_> {
                                 Cause::Replace(s) | Cause::Exit(s) if s == slot => &[][..],
                                 _ => continue,
                             };
-                            if declared.sum() {
+                            if declared.sum()
+                                || root.is_empty()
+                                    && behaviour(&binding.ty) == Behaviour::Destructor
+                            {
                                 continue;
                             }
                             let due = proof.drops.entry(id).or_default();
-                            if owed && member.path.starts_with(root) {
+                            if owed && uncovered(root.len()) && member.path.starts_with(root) {
                                 ensure!(paid.replace(*cause).is_none(), "twice destroyed");
                                 due.push(Portion {
                                     index,
@@ -214,7 +241,8 @@ impl Basis<'_> {
                     state = next;
                 }
                 ensure!(
-                    paid == (glue && matches!(state, State::Full(_))).then_some(Cause::Exit(slot)),
+                    paid == (glue && uncovered(0) && matches!(state, State::Full(_)))
+                        .then_some(Cause::Exit(slot)),
                     "field destruction at close"
                 );
                 proof.exit.entry(slot).or_default().push(state);

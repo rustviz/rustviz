@@ -205,6 +205,14 @@ impl Revision {
     }
 }
 
+fn extractable(var: &super::outline::Var, i: usize) -> bool {
+    matches!(var.kind, Kind::Value(_))
+        && !var.kind.destructor()
+        && !var.members[..i]
+            .iter()
+            .any(|p| p.destructor() && var.members[i].path.starts_with(&p.path))
+}
+
 pub(super) fn finish(
     file: &File,
     outline: &Outline,
@@ -316,6 +324,9 @@ pub(super) fn finish(
                     let mut children = v.children.clone();
                     let parent = match k {
                         Some(i) => {
+                            if !extractable(&outline.vars[slot], i) {
+                                return Err(Error::Ownership);
+                            }
                             for (j, s) in children.iter_mut().enumerate() {
                                 if members.contains_path(Some(i), j) {
                                     *s = State::Moved(id);
@@ -406,11 +417,7 @@ pub(super) fn finish(
                 }
                 let due: Vec<_> = v
                     .kept()
-                    .filter(|p| {
-                        members.contains_path(Some(*index), p.index)
-                            && members.leaf(p.index)
-                            && members[p.index].drops()
-                    })
+                    .filter(|p| members.unit(Some(*index), p.index))
                     .collect();
                 if due.is_empty() {
                     return Err(Error::RuntimeDrop);
@@ -435,10 +442,10 @@ pub(super) fn finish(
                     {
                         return Err(Error::RuntimeDrop);
                     }
-                } else if !var.owned().is_empty() {
+                } else if !var.owned().is_empty() && !var.kind.destructor() {
                     let fields: Vec<_> = v
                         .kept()
-                        .filter(|p| var.members.leaf(p.index) && var.members[p.index].drops())
+                        .filter(|p| var.members.unit(None, p.index))
                         .collect();
                     if fields.is_empty() {
                         return Err(Error::RuntimeDrop);
@@ -528,7 +535,7 @@ pub(super) fn finish(
                         exclusive: writable && read,
                         through: None,
                         take: member.moves().then(|| {
-                            matches!(var.kind, Kind::Value(_))
+                            extractable(var, i)
                                 && read
                                 && matches!(child, State::Full(id)
                             if last_use.get(&(id,Some(i))).is_none_or(|&k|k<cut))

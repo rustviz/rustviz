@@ -138,11 +138,8 @@ impl family::Dot {
             } else if end && matches!(h.exit[s], State::Partial(_)) {
                 refined = true;
                 let mut bill = vec![];
-                for (j, m) in b.members.iter().enumerate() {
-                    if m.drops()
-                        && b.members.leaf(j)
-                        && matches!(h.parts.exit[&s][j], State::Full(_))
-                    {
+                for j in 0..b.members.len() {
+                    if b.members.unit(None, j) && matches!(h.parts.exit[&s][j], State::Full(_)) {
                         bill.push(label(j));
                     }
                 }
@@ -183,6 +180,29 @@ impl family::Dot {
         Ok(refined.then_some(Disposals { lists, empty }))
     }
 
+    pub(super) fn field_charges(
+        &self,
+        f: &Function,
+        visits: &[Visit<'_>],
+        s: Slot,
+    ) -> Result<bool> {
+        let mut seen = None;
+        for &(v, i) in &self.changes {
+            let visit = &visits[v];
+            let k = visit.c.columns[s].changes[i].order;
+            let field = visit
+                .c
+                .places
+                .field_charges(f, &visit.history.events[k].action)
+                .context("no replacement")?;
+            ensure!(
+                *seen.get_or_insert(field) == field,
+                "different replacement accounts"
+            );
+        }
+        seen.context("missing charges")
+    }
+
     pub(super) fn costs(&self, f: &Function, visits: &[Visit<'_>], s: Slot) -> Result<Fields> {
         let root = visits[0].c.places.place(s).slot;
         let mut ledger = Ledger::new(f, root, self.ways);
@@ -214,8 +234,17 @@ impl family::Dot {
                 .drops
                 .get(&d)
                 .context("missing charged fields")?;
+            // Expand a paid prefix to compare names. The verified
+            // field list still contains the destructor just once.
+            let members = &f.bindings[root].members;
             for p in charged {
-                ledger.observe(v, p.index);
+                for (&j, support) in ledger.leaves.range_mut(p.index..) {
+                    if !members[j].path.starts_with(&members[p.index].path) {
+                        break;
+                    }
+                    ensure!(*support & (1 << v) == 0, "overlapping payments");
+                    *support |= 1 << v;
+                }
             }
         }
         let list = ledger.finish(target.context("no product visit")?)?;
@@ -322,11 +351,7 @@ impl family::Dot {
                 for (i, state) in h.parts.exit[&root].iter().enumerate() {
                     if let State::Full(receipt) = *state {
                         let members = &h.f.bindings[root].members;
-                        if members[i].drops()
-                            && members
-                                .get(i + 1)
-                                .is_none_or(|m| m.path.len() <= members[i].path.len())
-                        {
+                        if members.unit(None, i) {
                             list.push(history::Portion { index: i, receipt });
                         }
                     }

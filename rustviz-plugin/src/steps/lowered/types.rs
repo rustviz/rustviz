@@ -106,7 +106,6 @@ fn closed<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, at: Span) -> Check<()> {
                     || !args.is_empty()
                     || tcx.generics_of(id).count() != 0
                     || !tcx.predicates_of(id).predicates.is_empty()
-                    || d.destructor(tcx).is_some()
                     || d.async_destructor(tcx).is_some()
                 {
                     return Err(bad);
@@ -260,7 +259,11 @@ fn transfer<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<Transfer> {
         if props.is_copy() {
             return Err((Type, at));
         }
-        Transfer::MoveWithDrop
+        if props.local_destructor() {
+            Transfer::Destructor
+        } else {
+            Transfer::MoveWithDrop
+        }
     } else if props.is_copy() {
         Transfer::Copy
     } else {

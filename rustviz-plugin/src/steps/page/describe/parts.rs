@@ -184,6 +184,13 @@ impl Body {
                 Fact::Heading(col),
                 if b.ty.is_reference() && field.ty.moves() {
                     Claim::ReferencedField(label.clone(), field.ty.clone(), b.label.clone())
+                } else if let Some(prefix) = b.drop_owner(field.index).filter(|_| field.ty.moves())
+                {
+                    let owner = b.members.index_of(prefix).map_or_else(
+                        || b.label.clone(),
+                        |i| crate::steps::words::part(&b.label, &b.members[i].name),
+                    );
+                    Claim::ProtectedField(label.clone(), field.ty.clone(), owner)
                 } else {
                     Claim::Heading(label.clone(), field.ty.clone())
                 },

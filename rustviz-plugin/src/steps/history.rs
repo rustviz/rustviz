@@ -321,13 +321,21 @@ impl Member {
     }
 
     pub fn drops(&self) -> bool {
-        self.transfer == Some(super::words::Transfer::MoveWithDrop)
+        use super::words::Transfer;
+        matches!(
+            self.transfer,
+            Some(Transfer::MoveWithDrop | Transfer::Destructor)
+        )
+    }
+
+    pub fn destructor(&self) -> bool {
+        self.transfer == Some(super::words::Transfer::Destructor)
     }
 }
 
 /// The root (None) is implicit. Each subtree occupies a single
-/// interval. These operations express only the shape, never availability,
-/// history or which portions have to be destroyed.
+/// interval. These are properties of the declared type, independent
+/// of the operations and the availability of any particular field.
 pub(super) trait Family {
     /// A variant field is accessible by pattern but has no
     /// corresponding dot expression for an edit outside it.
@@ -336,6 +344,12 @@ pub(super) trait Family {
     fn parent_of(&self, i: usize) -> Option<usize>;
     fn subtree(&self, at: Option<usize>) -> std::ops::Range<usize>;
     fn leaf(&self, i: usize) -> bool;
+    /// Closest strict ancestor among the fields with its own Drop.
+    /// The binding itself is outside this tree.
+    fn enclosing_destructor(&self, i: usize) -> Option<usize>;
+    /// A unit of destruction within a given subtree, before
+    /// looking at availability. A destructor covers all children.
+    fn unit(&self, root: Option<usize>, i: usize) -> bool;
     fn contains_path(&self, outer: Option<usize>, inner: usize) -> bool;
     fn meet(&self, a: Option<usize>, b: Option<usize>) -> bool;
 }
@@ -359,6 +373,24 @@ impl Family for [Member] {
     fn leaf(&self, i: usize) -> bool {
         self.get(i + 1)
             .is_none_or(|m| m.path.len() <= self[i].path.len())
+    }
+    fn enclosing_destructor(&self, i: usize) -> Option<usize> {
+        let mut parent = self.parent_of(i);
+        while let Some(p) = parent {
+            if self[p].destructor() {
+                return Some(p);
+            }
+            parent = self.parent_of(p);
+        }
+        None
+    }
+    fn unit(&self, root: Option<usize>, i: usize) -> bool {
+        self[i].drops()
+            && (self.leaf(i) || self[i].destructor())
+            && self.contains_path(root, i)
+            && self
+                .enclosing_destructor(i)
+                .is_none_or(|p| !self.contains_path(root, p))
     }
     fn contains_path(&self, outer: Option<usize>, inner: usize) -> bool {
         outer.is_none_or(|a| self[inner].path.starts_with(&self[a].path))

@@ -96,7 +96,7 @@ impl Plan {
         let leaves = members
             .iter()
             .enumerate()
-            .filter(|(i, m)| m.drops() && members.leaf(*i))
+            .filter(|(i, _)| members.unit(None, *i))
             .map(|(i, m)| (i, m.path[0]))
             .collect::<Vec<_>>();
         let fallback = leaves

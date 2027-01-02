@@ -94,7 +94,10 @@ impl Machine<'_, '_> {
 
     pub(super) fn variants(&self, slot: Slot, receipt: Id, routes: &Table) -> Check<Ladder> {
         let tree = self.outline.vars[slot].owned();
-        if !tree.sum() || tree.iter().filter(|m| m.transfer.is_none()).count() != routes.len() {
+        if self.outline.vars[slot].kind.destructor()
+            || !tree.sum()
+            || tree.iter().filter(|m| m.transfer.is_none()).count() != routes.len()
+        {
             return Err(Error::Elaboration("private alternatives"));
         }
         let mut payments = Ladder::default();
@@ -111,7 +114,7 @@ impl Machine<'_, '_> {
                     }
                     let first = charged.len();
                     for j in tree.subtree(Some(i)) {
-                        if tree.leaf(j) && tree[j].drops() {
+                        if tree.unit(None, j) {
                             if self.children[slot][j] != Some(receipt)
                                 || charged.last().is_some_and(|&k| k >= j)
                             {

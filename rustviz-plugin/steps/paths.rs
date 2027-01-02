@@ -230,3 +230,112 @@ fn a_bounded_family_can_have_more_paths_than_field_definitions() {
     assert_eq!(inv[0]["limit"], 4096);
     assert_eq!(inv[1]["drawn"], true);
 }
+
+// The fixture also contains an implementation item for each
+// destructor. The body of the lesson is the free function.
+fn owner<'a>(records: &'a [Value], name: &str) -> &'a Value {
+    let r = records.iter().find(|r| r["name"] == name).unwrap();
+    assert_eq!(r["decision"], "Inside");
+    &r["values"]["Ok"]
+}
+
+#[test]
+fn replacing_a_field_of_an_object_that_has_its_own_destructor() {
+    let rows = checked("140/packs");
+    let h = owner(&rows, "reply");
+    // First the old String, later the entire Inbox. The
+    // destructor is called on the Inbox that received the new name.
+    assert_eq!(
+        h["parts"]["drops"],
+        json!({
+            "6": [{"index":1,"receipt":0}],
+            "13": [{"index":0,"receipt":0}]
+        })
+    );
+    let src = include_str!("140/packs.rs");
+    check_edit(src, h, 64, 0, "fields.0.take", "let _x = p.item;", &[]);
+    check_edit(
+        src,
+        h,
+        64,
+        0,
+        "fields.1.assign",
+        "p.item.first = String::new();",
+        &[],
+    );
+    check_edit(
+        src,
+        h,
+        64,
+        0,
+        "fields.1.exclusive",
+        "let _x = &mut p.item.first;",
+        &[],
+    );
+    assert_eq!(gap(h, 64)[0]["fields"][1]["take"], false);
+    let mut lines: Vec<_> = src.lines().collect();
+    lines.insert(63, "let _x = p.item.first;");
+    let ds = compiler_errors(&lines.join("\n"));
+    assert_eq!(ds.len(), 1);
+    assert_eq!(ds[0]["code"]["code"], "E0509");
+    assert!(ds[0]["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["is_primary"] == true && s["line_start"] == 64));
+}
+
+#[test]
+fn one_destructor_can_cover_several_fields_or_no_other_drop() {
+    let rows = checked("140/seals");
+    let file = owner(&rows, "original");
+    assert_eq!(file["parts"]["drops"], json!({}));
+    assert_eq!(file["events"][10]["cause"], json!({"Exit":0}));
+    let handle = owner(&rows, "plain");
+    assert_eq!(handle["events"][5]["op"], "WriteField");
+    assert_eq!(handle["events"][6]["cause"], json!({"Exit":0}));
+
+    let rows = checked("140/handles");
+    let visits = owner(&rows, "both").as_array().unwrap();
+    let tables = visits
+        .iter()
+        .map(|v| &v["value"]["parts"]["ladders"]["0"])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        json!(tables),
+        json!([
+            {"0":{"Fields":[2]}},
+            {"1":{"Fields":[7]}},
+            {"2":{"Fields":[]}}
+        ])
+    );
+}
+
+#[test]
+fn one_column_can_have_a_whole_and_a_projected_replacement() {
+    let rows = checked("140/layers");
+    let paths = owner(&rows, "uninit").as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    for (i, v) in paths.iter().enumerate() {
+        let h = &v["value"];
+        let mut costs = h["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e["op"] == "Drop")
+            .map(|(i, e)| (&e["cause"], &h["parts"]["drops"][i.to_string()]));
+        if i == 0 {
+            assert_eq!(json!(costs.next().unwrap()), json!([{"Replace":0},null]));
+        }
+        let installed = if i == 0 { 10 } else { 7 };
+        assert_eq!(
+            json!(costs.collect::<Vec<_>>()),
+            json!([
+                [{"Field":{"slot":0,"index":1}},[{"index":1,"receipt":installed}]],
+                [{"Exit":2},[{"index":0,"receipt":2}]],
+                [{"Exit":0},null]
+            ])
+        );
+    }
+}

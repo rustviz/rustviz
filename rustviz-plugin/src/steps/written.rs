@@ -164,6 +164,14 @@ impl Binding {
             &self.members
         }
     }
+    /// A move crosses every strict ancestor of a field. Even
+    /// the last use cannot take a field out of a Drop type.
+    pub fn drop_owner(&self, index: usize) -> Option<&[usize]> {
+        self.members
+            .enclosing_destructor(index)
+            .map(|i| self.members[i].path.as_slice())
+            .or_else(|| self.ty.destructor().then_some(&[]))
+    }
     pub fn fields_mutable(&self) -> bool {
         match self.ty {
             Kind::Value(_) => self.mutable,

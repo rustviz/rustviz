@@ -60,10 +60,8 @@ impl Page<'_, '_> {
                     .iter()
                     .enumerate()
                     .filter_map(|(i, state)| {
-                        (matches!(state, State::Full(_))
-                            && b.members.leaf(i)
-                            && b.members[i].drops())
-                        .then(|| crate::steps::words::part(&b.label, &b.members[i].name))
+                        (matches!(state, State::Full(_)) && b.members.unit(None, i))
+                            .then(|| crate::steps::words::part(&b.label, &b.members[i].name))
                     })
                     .collect());
             } else if let Claim::ReplacedParts(fields) = &d.words[0].claim {
@@ -148,7 +146,17 @@ impl Page<'_, '_> {
                     .drops
                     .get(&id)
                     .context("missing destruction of an owned product")?;
-                rows.push((r, portions.iter().map(|p| p.index).collect()));
+                // Charge an entire subtree for naming only. A
+                // destructor can stand at an internal node. Its
+                // descendants must never get separate names here.
+                let tree = &self.f.bindings[root].members;
+                rows.push((
+                    r,
+                    portions
+                        .iter()
+                        .flat_map(|p| tree.subtree(Some(p.index)))
+                        .collect(),
+                ));
             }
         }
         self.fields(root, target.context("no product payment")?, ds.ways, rows)

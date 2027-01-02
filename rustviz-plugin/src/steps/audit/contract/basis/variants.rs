@@ -145,6 +145,7 @@ impl Basis<'_> {
             ensure!(
                 tree.sum()
                     && drops(&b.ty)
+                    && behaviour(&b.ty) != Behaviour::Destructor
                     && tree.iter().filter(|m| m.transfer.is_none()).count() == table.len(),
                 "wrong private tag table"
             );
@@ -188,11 +189,7 @@ impl Basis<'_> {
                         let start = leaves.len();
                         next = pos;
                         while next < tree.len() && tree[next].path.starts_with(path) {
-                            if tree[next].drops()
-                                && tree
-                                    .get(next + 1)
-                                    .is_none_or(|c| !c.path.starts_with(&tree[next].path))
-                            {
+                            if unit(b, next) {
                                 if eligible {
                                     ensure!(
                                         children[slot][next].before(end)? == State::Full(value),
@@ -289,6 +286,18 @@ impl Arrival<'_> {
     }
 }
 
+// Only the outermost destructor on a path can be paid by
+// this ladder. Other leaves are ordinary obligations as before.
+fn unit(b: &written::Binding, i: usize) -> bool {
+    let m = &b.members[i];
+    m.drops()
+        && boundary(b, i).is_none()
+        && (m.destructor()
+            || b.members
+                .get(i + 1)
+                .is_none_or(|c| !c.path.starts_with(&m.path)))
+}
+
 pub(super) fn coverage(visits: &[Facts<'_>]) -> Result<()> {
     if visits.iter().all(|v| v.parts.ladders.is_empty()) {
         return Ok(());
@@ -346,7 +355,7 @@ pub(super) fn coverage(visits: &[Facts<'_>]) -> Result<()> {
     for ((slot, _), arrivals) in sites {
         let tree = visits[0].f.bindings[slot].owned();
         for (leaf, m) in tree.iter().enumerate() {
-            if !m.drops() || !tree.leaf(leaf) {
+            if !unit(&visits[0].f.bindings[slot], leaf) {
                 continue;
             }
             // The enum itself guards a field with no ordinary

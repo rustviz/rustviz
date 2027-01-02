@@ -168,7 +168,7 @@ impl Basis<'_> {
                     }
                     let free = relevant.is_empty();
                     let take = member.moves().then(|| {
-                        readable && free && matches!(here,State::Full(k) if child.is_some_and(|c| !c.needed(k,cut)))
+                        readable && free && members::boundary(b, index).is_none() && matches!(here,State::Full(k) if child.is_some_and(|c| !c.needed(k,cut)))
                     });
                     let installed = if child.is_none() || member.path.len() == 1 {
                         matches!(state, State::Full(_) | State::Partial(_))

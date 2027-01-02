@@ -260,12 +260,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 .then_some(kept)
                         })
                         .ok_or(bad(step, "missing partial value"))?;
+                    let root = if path.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            var.members
+                                .index_of(&path)
+                                .ok_or(bad(step, "unknown component"))?,
+                        )
+                    };
                     if count != 1
-                        || remaining.iter().any(|p| {
-                            var.members.leaf(p.index)
-                                && var.members[p.index].drops()
-                                && var.members[p.index].path.starts_with(&path)
-                        })
+                        || root.is_none() && var.kind.destructor()
+                        || remaining.iter().any(|p| var.members.unit(root, p.index))
                         || !remaining
                             .iter()
                             .any(|p| Some(p.index) == loan.field && p.receipt == loan.receipt)

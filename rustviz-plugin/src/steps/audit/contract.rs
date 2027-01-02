@@ -266,7 +266,10 @@ pub(super) fn takes(ty: &Kind) -> bool {
 }
 
 pub(super) fn drops(ty: &Kind) -> bool {
-    behaviour(ty) == Behaviour::MoveWithDrop
+    matches!(
+        behaviour(ty),
+        Behaviour::MoveWithDrop | Behaviour::Destructor
+    )
 }
 
 pub(super) fn reference(ty: &Kind) -> bool {

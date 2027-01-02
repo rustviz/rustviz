@@ -130,7 +130,6 @@ impl<'tcx> Graph<'tcx> {
                         || !args.is_empty()
                         || tcx.generics_of(id).count() != 0
                         || !d.predicates(tcx).predicates.is_empty()
-                        || d.destructor(tcx).is_some()
                         || d.async_destructor(tcx).is_some()
                     {
                         return Err(bad);
@@ -326,6 +325,7 @@ fn transfer<'tcx>(
     Ok(match (props.is_copy(), props.needs_drop()) {
         (true, false) => Transfer::Copy,
         (false, false) => Transfer::Move,
+        (false, true) if props.local_destructor() => Transfer::Destructor,
         (false, true) => Transfer::MoveWithDrop,
         (true, true) => return Err((Reason::Type, at)),
     })
