@@ -97,6 +97,7 @@ struct Frame<'a> {
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
     visits: Option<visits::Stops>,
+    departing: Option<Departure>,
 }
 
 impl Frame<'_> {
@@ -433,6 +434,23 @@ impl Frame<'_> {
     // a temporary at a variant test. No operand inherits that date.
     fn expression(&mut self, e: &Expr, due: Option<usize>) -> Check<Pending> {
         match &e.form {
+            Form::Break => {
+                let target = self.f.iteration.as_ref().ok_or(Error::Choices)?.keyword;
+                if self.departing.is_some() {
+                    return Err(Error::Choices);
+                }
+                self.departing = Some(Departure {
+                    site: e.site,
+                    target,
+                    first: self.events.len(),
+                    end: self.events.len(),
+                });
+                Ok(Pending {
+                    input: Input::Constant,
+                    row: None,
+                    arm_value: None,
+                })
+            }
             Form::Choose { .. } | Form::Mention { .. } | Form::Block(_) => self
                 .arm(e, Delivery::direct(Destination::Operand))?
                 .ok_or(Error::MissingResult),
@@ -670,7 +688,15 @@ impl Frame<'_> {
     /// place with no current receipt is a valid subject.
     fn arm(&mut self, e: &Expr, dest: Delivery) -> Check<Option<Pending>> {
         match &e.form {
-            Form::Block(_) if e.ty == Kind::NEVER => self.branch(e, e.site, dest),
+            Form::Block(_)
+                if self
+                    .f
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|s| s.expression == e.site) =>
+            {
+                self.branch(e, e.site, dest)
+            }
             Form::Block(b) => self.scope(b, &e.ty, dest, false),
             Form::Choose { .. } => self.branch(e, e.site, dest),
             Form::Mention {
@@ -886,7 +912,12 @@ impl Frame<'_> {
                 self.active.push(slot);
             }
             Statement::Evaluate(e)
-                if e.ty == Kind::NEVER || matches!(e.form, Form::Choose { .. }) =>
+                if self
+                    .f
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|s| s.expression == e.site)
+                    || matches!(e.form, Form::Choose { .. }) =>
             {
                 self.branch(e, completed, Delivery::direct(Destination::Operand))?
                     .ok_or(Error::MissingResult)?;
@@ -932,18 +963,23 @@ impl Frame<'_> {
         for s in &body.statements {
             self.gap(last, s.site.first, s.site.start);
             self.statement(&s.action, s.complete)?;
+            if self.departing.is_some() {
+                break;
+            }
             last = s.complete.last;
         }
         let end = body.block.last;
         let after = *ty == Kind::UNIT && body.return_end().is_none();
-        if let Some(extent) = body.tail_extent() {
+        if let Some(extent) = body.tail_extent().filter(|_| self.departing.is_none()) {
             self.gap(last, extent.first, extent.start);
             last = extent.last;
         }
         // An adjusted block fills a private place. Only the
         // reborrow reaches its destination.
         let (inner, after_close) = dest.deferred(body.outgoing);
-        let mut pending = if let Some(
+        let mut pending = if self.departing.is_some() {
+            None
+        } else if let Some(
             e @ Expr {
                 form: Form::Choose { .. } | Form::Mention { .. } | Form::Block(_),
                 ..
@@ -951,7 +987,7 @@ impl Frame<'_> {
         ) = &body.tail
         {
             let pending = self.arm(e, inner)?;
-            if after {
+            if after && self.departing.is_none() {
                 self.gap(last, end, body.block.end - 1);
             }
             pending
@@ -967,7 +1003,7 @@ impl Frame<'_> {
             };
             // For a direct unit tail the edit includes a semicolon. It
             // evaluates the tail but intercepts its outward delivery.
-            if after {
+            if after && self.departing.is_none() {
                 self.gap(last, end, body.block.end - 1);
             }
             if unit_end.is_some() && result.input == Input::Constant {
@@ -975,6 +1011,7 @@ impl Frame<'_> {
             }
             self.deliver(result, inner, ty, body.tail.as_ref())?
         };
+        let end = self.departing.map_or(end, |d| d.site.first);
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {
             self.destroy(slot, end, Cause::Exit(slot));
@@ -999,11 +1036,20 @@ impl Frame<'_> {
                 .iter()
                 .map(|s| s.site)
                 .chain(body.tail_extent())
+                .take_while(|s| self.departing.is_none_or(|d| s.start <= d.site.start))
                 .collect(),
             slots,
             cut: self.events.len(),
             outer,
         });
+        if let Some(d) = &mut self.departing {
+            d.end = self.events.len();
+            return Ok(Some(Pending {
+                input: Input::Constant,
+                row: None,
+                arm_value: None,
+            }));
+        }
         // The supplying occurrence keeps its own date. Its consumer
         // cannot run until after the block's last effect.
         if let Some(p) = &mut pending {
@@ -1023,6 +1069,7 @@ fn start<'a>(f: &'a Function, prefix: &'a [usize]) -> Frame<'a> {
         events: vec![],
         cuts: vec![],
         visits: None,
+        departing: None,
         forwarded: Default::default(),
         closes: vec![],
     };

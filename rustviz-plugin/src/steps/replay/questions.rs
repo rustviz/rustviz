@@ -284,7 +284,12 @@ pub(super) fn finish(
     for (slot, var) in outline.vars.iter().enumerate() {
         if !var.entered {
             if revisions[slot].last().is_some_and(|(k, _)| *k >= prefix)
-                || by_end.contains_key(&var.scope.end)
+                || (by_end.contains_key(&var.scope.end)
+                    && !outline.jump.is_some_and(|(_, jump)| {
+                        var.scope.start < jump.start
+                            && jump.end <= var.token.start
+                            && var.token.end <= var.scope.end
+                    }))
             {
                 return Err(Error::Scope);
             }

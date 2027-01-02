@@ -62,6 +62,9 @@ impl<'h> Sequence<'_, 'h> {
         self.table.history(self.row)
     }
 
+    pub(in crate::steps::page::branch) fn departure(&self) -> Result<Date> {
+        self.table.date(self.row, Local::Break)
+    }
     pub(in crate::steps::page::branch) fn split(&self, i: usize) -> Result<Date> {
         self.table.date(self.row, Local::Split(i))
     }

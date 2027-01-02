@@ -19,6 +19,18 @@ pub(super) struct Syntax {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test: Option<Site>,
     pub body: Site,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub breaks: Vec<Site>,
+}
+
+impl Syntax {
+    pub fn diverges(&self) -> bool {
+        self.test.is_none() && self.breaks.is_empty()
+    }
+
+    pub fn in_body(&self, start: usize) -> bool {
+        (self.body.start..self.body.end).contains(&start)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]

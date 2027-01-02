@@ -24,6 +24,7 @@ pub(in crate::steps::audit) struct Fork {
     pub syntax: history::Fork,
     pub ways: Ways,
     pub choices: Vec<Ways>,
+    pub reaches: Ways,
     pub columns: BTreeSet<Slot>,
     /// If present this column begins separately on each arm.
     pub fresh: Option<Slot>,
@@ -93,6 +94,27 @@ pub(super) fn initial(visits: &[Visit<'_>]) -> Ways {
         .enumerate()
         .filter(|(_, v)| roots.contains(&v.history.entry))
         .fold(0, |m, (v, _)| m | 1 << v)
+}
+
+// A compiler witness for zero iterations has the failed test
+// itself as the first turn on the outgoing word of an initial
+// arrival. A break in the first iteration cannot be this turn.
+pub(super) fn skipped(visits: &[Visit<'_>], f: &Function) -> Ways {
+    let Some(test) = f.iteration.as_ref().and_then(|s| s.test) else {
+        return 0;
+    };
+    let roots = initial(visits);
+    visits
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| {
+            v.history
+                .turns
+                .first()
+                .is_some_and(|t| t.fork.test == test && t.arm == 1)
+        })
+        .fold(0, |mask, (v, _)| mask | 1 << v)
+        & roots
 }
 
 impl Dot {
@@ -209,7 +231,7 @@ impl Dot {
             let why = if owed != 0 {
                 if owed == self.ways {
                     Exit::Dropped
-                } else if b.ty == Kind::STRING && owed == self.ways & initial(visits) {
+                } else if b.ty == Kind::STRING && owed == self.ways & skipped(visits, f) {
                     Exit::NoIterations
                 } else {
                     Exit::MaybeDropped {
@@ -247,24 +269,23 @@ impl Dot {
                 );
                 word.claim = Claim::Move(format!("◇{number}"), To::Named(b.label.clone()));
             }
+            let inside = f.iteration.as_ref().is_some_and(|loop_| {
+                self.changes.iter().all(|&(v, i)| {
+                    let visit = &visits[v];
+                    loop_.in_body(visit.history.positions[visit.c.columns[s].changes[i].order])
+                })
+            });
             if self.destroyed != self.ways
                 && b.ty == Kind::STRING
+                && self.destroyed == self.ways & skipped(visits, f)
+            {
+                old.claim = Claim::ReplacementAfterSkip;
+            } else if self.destroyed != self.ways
+                && b.ty == Kind::STRING
+                && inside
                 && self.destroyed == self.ways & initial(visits)
             {
-                let loop_ = f
-                    .iteration
-                    .as_ref()
-                    .context("missing loop on first arrival")?;
-                let inside = self.changes.iter().all(|&(v, i)| {
-                    let visit = &visits[v];
-                    let position = visit.history.positions[visit.c.columns[s].changes[i].order];
-                    (loop_.body.start..loop_.body.end).contains(&position)
-                });
-                old.claim = if inside {
-                    Claim::FirstReplacement
-                } else {
-                    Claim::ReplacementAfterSkip
-                };
+                old.claim = Claim::FirstReplacement;
             } else if self.destroyed != self.ways {
                 let still = self.changes.iter().all(|&(v, i)| {
                     let visit = &visits[v];
@@ -359,6 +380,7 @@ pub(in crate::steps::audit) fn forks(
                 syntax: t.fork.clone(),
                 ways: 0,
                 choices: vec![0; t.fork.arms.len()],
+                reaches: 0,
                 columns: BTreeSet::new(),
                 fresh: None,
                 spent: tests
@@ -370,6 +392,12 @@ pub(in crate::steps::audit) fn forks(
                 fork.syntax == t.fork && fork.ways & bit == 0,
                 "repeated or inconsistent fork"
             );
+            let leaves = h.departure.is_some_and(|d| {
+                t.fork.extent.start < d.site.start && d.site.end <= t.fork.extent.end
+            });
+            if !leaves {
+                fork.reaches |= bit;
+            }
             let mut fresh = None;
             for (s, col) in c.columns.iter().enumerate() {
                 // A previously written name with a change in an
@@ -445,7 +473,14 @@ pub(in crate::steps::audit) fn forks(
                         );
                         fork.columns.insert(s);
                     }
-                } else if f.bindings[s].token.start < t.fork.extent.start && (touched || expires) {
+                } else if f.bindings[s].token.start < t.fork.extent.start
+                    && (touched
+                        || expires
+                        || (leaves
+                            && (f.bindings[s].scope == f.body.block
+                                || h.departure
+                                    .is_some_and(|d| d.site.end <= f.bindings[s].scope.end))))
+                {
                     fork.columns.insert(s);
                     let arrived=h.events[..h.first].iter().any(|e|matches!(e.action,
                         Action::Enter{slot}|Action::Empty{slot}|Action::Write{target:crate::steps::written::Place{slot,..},..} if slot==s));
@@ -554,6 +589,8 @@ impl<'a> Family<'a> {
                         .printed(h);
                     let group = if matches!(word.fact, Fact::ReleaseAt(..)) {
                         family.payment(word.fact, bit)?.0
+                    } else if word.fact == Fact::End(s) {
+                        word.sites[0].start as Ways
                     } else {
                         0
                     };

@@ -13,6 +13,7 @@ pub(super) struct Extent {
     pub ways: usize,
     lanes: usize,
     stopped: usize,
+    breaks: usize,
 }
 
 impl Extent {
@@ -20,6 +21,7 @@ impl Extent {
         ways: 1,
         lanes: 1,
         stopped: 0,
+        breaks: 0,
     };
     pub(super) fn of(tcx: TyCtxt<'_>, r: &Record) -> Self {
         let mut total = Self::ONE;
@@ -45,6 +47,7 @@ impl Extent {
         if let Some(e) = arm {
             here.visit_expr(e)
         }
+        self.breaks = self.breaks.saturating_add(here.breaks);
         self.ways = self.ways.saturating_add(here.ways);
         self.lanes = self.lanes.saturating_add(here.lanes);
     }
@@ -58,6 +61,11 @@ impl<'tcx> Visitor<'tcx> for Extent {
         }
         let mut split = Self::default();
         match e.kind {
+            E::Break(_, None) => {
+                self.breaks = self.breaks.saturating_add(self.ways);
+                self.ways = 0;
+                return;
+            }
             E::Loop(block, _, hir::LoopSource::Loop, _) => {
                 let mut round = Self::ONE;
                 round.visit_block(block);
@@ -65,7 +73,7 @@ impl<'tcx> Visitor<'tcx> for Extent {
                     .stopped
                     .saturating_add(self.ways)
                     .saturating_add(round.ways);
-                self.ways = 0;
+                self.ways = round.breaks;
                 self.lanes = self.lanes.max(round.lanes);
                 return;
             }
@@ -82,7 +90,7 @@ impl<'tcx> Visitor<'tcx> for Extent {
                         .stopped
                         .saturating_add(self.ways)
                         .saturating_add(round.ways);
-                    self.ways = 1;
+                    self.ways = round.breaks.saturating_add(1);
                     self.lanes = self.lanes.max(round.lanes);
                 }
                 return;
@@ -100,6 +108,9 @@ impl<'tcx> Visitor<'tcx> for Extent {
             }
             _ => return intravisit::walk_expr(self, e),
         }
+        self.breaks = self
+            .breaks
+            .saturating_add(self.ways.saturating_mul(split.breaks));
         self.ways = self.ways.saturating_mul(split.ways);
         self.lanes = self.lanes.max(split.lanes);
     }
@@ -111,7 +122,10 @@ pub(super) fn arrivals(b: &mir::Body<'_>) -> Result<usize> {
     let mut counts = vec![0usize; b.basic_blocks.len()];
     let mut done = BTreeSet::new();
     counts[mir::START_BLOCK.index()] = 1;
-    let mut total = 0usize;
+    let mut total = usize::from(matches!(
+        b[mir::START_BLOCK].terminator().kind,
+        T::FalseUnwind { .. }
+    ));
     for &id in b.basic_blocks.reverse_postorder() {
         if b[id].is_cleanup {
             continue;

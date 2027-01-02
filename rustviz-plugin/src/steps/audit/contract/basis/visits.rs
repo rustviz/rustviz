@@ -121,6 +121,9 @@ pub(super) fn parts(f: &Function, proofs: &Paths<Proof>) -> Result<Vec<Part>> {
             } else {
                 true
             };
+            // The independent syntax walk below must recover any
+            // early exit in the selected arm, including empty ones.
+            let repeat = repeat && p.departure.is_none();
             ensure!(
                 p.from == parent.map(|_| s.keyword)
                     && p.first == first
@@ -239,14 +242,15 @@ fn required(
                             ensure!(t.fork.test == test, "missing loop decision");
                             if k < t.start {
                                 UseTime::NextTest
-                            } else if h.to.is_some() {
+                            } else if h.to.is_some() || h.departure.is_some_and(|d| k < d.first) {
                                 UseTime::NextBody
                             } else {
                                 UseTime::AfterLoop
                             }
-                        } else {
-                            ensure!(h.to.is_some(), "unexpected way out");
+                        } else if h.to.is_some() || h.departure.is_some_and(|d| k < d.first) {
                             UseTime::NextBody
+                        } else {
+                            UseTime::AfterLoop
                         }
                     };
                     needed.push(Use::Read {
@@ -364,6 +368,7 @@ pub(super) fn uses(f: &Function, facts: &mut [Facts<'_>], parts: &[Part]) -> Res
 
 pub(super) fn compare(h: &Facts<'_>, p: &history::Piece) -> Result<()> {
     use crate::steps::loops::{Demand, Leg};
+    ensure!(h.departure == p.departure, "wrong departure or payment");
     ensure!(h.boundaries.len() == p.cuts.len(), "missing structural cut");
     for (b, claimed) in h.boundaries.iter().zip(&p.cuts) {
         ensure!(

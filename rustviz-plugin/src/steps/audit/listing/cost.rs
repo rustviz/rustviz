@@ -42,6 +42,7 @@ impl Rows {
 
     fn term(&mut self, e: &Expr, arithmetic: bool) {
         match &e.form {
+            Form::Break => self.add(e.ungrouped.first, 1),
             Form::Mention { source, body, .. } => {
                 self.add(source.token.first, 1);
                 if let Some(b) = body {
@@ -460,7 +461,14 @@ pub(super) fn inspect(
             );
             exact
         }
-        (Ok(_), Err(_)) => Decision::Unchecked,
+        (Ok(f), Err(e)) => {
+            ensure!(
+                !(e.reason == Reason::MissingFacts
+                    && f.iteration.as_ref().is_some_and(|s| !s.breaks.is_empty())),
+                "missing evidence for reachable jumps"
+            );
+            Decision::Unchecked
+        }
         (Ok(f), Ok(chain)) if chain.iteration.is_some() => {
             let p = chain.iteration.as_ref().unwrap();
             let s = f.iteration.as_ref().context("missing loop production")?;

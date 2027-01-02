@@ -1412,6 +1412,7 @@ impl Book<'_> {
         if let End::Entry { turn, departed } = &end.point {
             let t = &self.h.turns[*turn];
             let token = branch::entrance(self.file, &t.fork, t.arm).1;
+            let row = end.row(self.h, self.f.iteration.as_ref().and_then(|s| s.test));
             // One arrow for the issue, even when several names
             // carry it at the split. Start at the first in source order.
             let keeper = &departed[0];
@@ -1442,7 +1443,7 @@ impl Book<'_> {
             } else {
                 Claim::Away {
                     next,
-                    here: self.qualifier(t, end.row(self.h), departed.iter().map(|r| r.slot)),
+                    here: self.qualifier(t, row, departed.iter().map(|r| r.slot)),
                     access,
                     names,
                     owner: label,
@@ -1458,9 +1459,7 @@ impl Book<'_> {
             }
             if detached {
                 let dot = self.named(owner, word, after);
-                self.body
-                    .moments
-                    .push(Moment::dots(end.row(self.h), vec![dot]));
+                self.body.moments.push(Moment::dots(row, vec![dot]));
                 return;
             }
             if let Some(token) = write {
@@ -1478,7 +1477,7 @@ impl Book<'_> {
                 self.named(keeper.slot, word.clone(), sender),
             ];
             self.transfer(
-                end.row(self.h),
+                row,
                 Port::Column(keeper.slot),
                 Port::Column(owner),
                 false,
@@ -1930,6 +1929,16 @@ impl Book<'_> {
                 {
                     self.contribute(build, field);
                 }
+                let token = h
+                    .piece
+                    .as_ref()
+                    .and_then(|p| p.departure)
+                    .filter(|d| {
+                        d.target.start < end.block.start
+                            && end.block.start < d.site.start
+                            && d.site.end <= end.block.end
+                    })
+                    .map_or_else(|| last_byte(end.block), |d| d.site);
                 let mut dots = vec![];
                 for &slot in &end.slots {
                     let reason = match h.exit[slot] {
@@ -1946,18 +1955,14 @@ impl Book<'_> {
                         slot,
                         install: None,
                         through: false,
-                        words: std::iter::once(Word::new(
-                            Fact::End(slot),
-                            claim,
-                            last_byte(end.block),
-                        ))
-                        .chain(self.survives(slot))
-                        .collect(),
+                        words: std::iter::once(Word::new(Fact::End(slot), claim, token))
+                            .chain(self.survives(slot))
+                            .collect(),
                         drop: dropped[slot],
                         after: None,
                     });
                 }
-                self.body.moments.push(Moment::dots(end.block.last, dots));
+                self.body.moments.push(Moment::dots(token.first, dots));
             }
             while let Some((_, _, build, field)) = constants.next_if(|&(cut, _, _, _)| cut == id) {
                 self.contribute(build, field);

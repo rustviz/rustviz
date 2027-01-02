@@ -1705,7 +1705,16 @@ impl Contract {
         }
         let mut survivors = c.loans(file, member, h, grid)?;
         for end in &h.closes {
-            let brace = end_token(file, end.block, "}")?;
+            let brace = match h.departure {
+                Some(d)
+                    if !end.outer
+                        && end.block.start < d.site.start
+                        && d.site.end <= end.block.end =>
+                {
+                    d.site
+                }
+                _ => end_token(file, end.block, "}")?,
+            };
             for &s in &end.slots {
                 let b = &f.bindings[s];
                 let destruction = h.destruction[s];
@@ -1720,7 +1729,7 @@ impl Contract {
                     brace,
                 );
                 let words = std::iter::once(word).chain(survivors.remove(&s)).collect();
-                c.columns[s].close(end.cut, b.scope.last, words, destruction);
+                c.columns[s].close(end.cut, brace.first, words, destruction);
             }
         }
         ensure!(survivors.is_empty(), "storage end without brace");

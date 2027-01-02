@@ -113,6 +113,7 @@ fn each_borrow_needs_the_end_of_its_own_storage() {
                             from: Some(cycle.syntax.keyword),
                             back: visits > 1,
                             to: Some(cycle.syntax.keyword),
+                            departure: None,
                             cuts: vec![],
                         }))
                         .unwrap();

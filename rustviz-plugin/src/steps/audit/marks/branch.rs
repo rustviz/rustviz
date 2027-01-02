@@ -88,7 +88,7 @@ impl Mark<'_> {
         let (upper, lower) = if fork.fresh == Some(s) {
             let [join] = children(self.el)?;
             (None, Some(join))
-        } else if fork.spent == Some(s) {
+        } else if fork.spent == Some(s) || fork.reaches == 0 {
             let [open] = children(self.el)?;
             (Some(open), None)
         } else {
@@ -130,6 +130,8 @@ impl Mark<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Use {
     Loop(usize),
+    Break(usize),
+    Approach(usize),
     Entry,
     End(usize),
     Step(Fact),
@@ -152,6 +154,8 @@ struct Ink<'a> {
     pending: BTreeMap<Px, BTreeSet<Px>>,
     joint: Option<(Px, Px)>,
     sides: BTreeMap<(Slot, bool), (Ways, Mark<'a>)>,
+    breaks: BTreeMap<(Slot, Ways), Mark<'a>>,
+    heads: BTreeMap<Slot, (Ways, Mark<'a>)>,
 }
 
 impl<'a> Ink<'a> {
@@ -202,6 +206,22 @@ impl<'a> Ink<'a> {
             .fact;
         let (group, crossing) = if matches!(fact, Fact::ReleaseAt(..)) {
             family.payment(fact, 1 << ways.trailing_zeros())?
+        } else if fact == Fact::End(s) {
+            let h = &family
+                .visits
+                .get(ways.trailing_zeros() as usize)
+                .context("missing departure")?
+                .history;
+            let c = h
+                .closes
+                .iter()
+                .find(|c| c.slots.contains(&s))
+                .context("no scope to close")?;
+            let site = h
+                .departure
+                .filter(|d| !c.outer && c.block.start < d.site.start && d.site.end <= c.block.end)
+                .map_or(c.block.end - 1, |d| d.site.start);
+            (site as Ways, ways)
         } else {
             (0, ways)
         };
@@ -378,6 +398,14 @@ impl<'a> Ink<'a> {
         let s = mark.lane(grid, m.owner, &family.visits[0].c)?;
         match mark.kind {
             "dot" => self.change(mark, grid, family, m.f, s, ways)?,
+            "break" => ensure!(
+                m.f.iteration.is_some() && self.breaks.insert((s, ways), mark).is_none(),
+                "unexpected break"
+            ),
+            "head" => ensure!(
+                m.f.iteration.is_some() && self.heads.insert(s, (ways, mark)).is_none(),
+                "unexpected loop start"
+            ),
             "back" | "leave" => {
                 ensure!(
                     m.f.iteration.is_some()
@@ -425,11 +453,15 @@ impl<'a> Ink<'a> {
         Ok(())
     }
 
-    fn dates(&self, fork: &family::Fork) -> Result<(Option<Px>, Px)> {
+    fn dates(&self, fork: &family::Fork) -> Result<(Option<Px>, Option<Px>)> {
         let k = fork.syntax.test.start;
         let rings = || fork.columns.iter().filter_map(|&s| self.rings.get(&(s, k)));
         let top = rings().find_map(|r| r.a);
-        let bottom = rings().find_map(|r| r.b).context("missing join")?;
+        let bottom = rings().find_map(|r| r.b);
+        ensure!(
+            bottom.is_some() == (fork.reaches != 0),
+            "missing or abandoned join"
+        );
         Ok((top, bottom))
     }
 
@@ -442,12 +474,15 @@ impl<'a> Ink<'a> {
     fn arm_order(&self, grid: &Grid, family: &Family<'_>) -> Result<()> {
         for fork in family.forks.values() {
             let (_, bottom) = self.dates(fork)?;
-            let arms = self.marks.range(..bottom).filter_map(|(&y, &(_, ways))| {
-                fork.choices
-                    .iter()
-                    .position(|&arm| ways & arm == ways)
-                    .map(|arm| (grid.row(y), arm))
-            });
+            let arms = self
+                .marks
+                .range(..bottom.unwrap_or_else(|| grid.last(fork.syntax.join)))
+                .filter_map(|(&y, &(_, ways))| {
+                    fork.choices
+                        .iter()
+                        .position(|&arm| ways & arm == ways)
+                        .map(|arm| (grid.row(y), arm))
+                });
             ensure!(arms.is_sorted(), "arms out of source order");
         }
         Ok(())
@@ -470,8 +505,13 @@ impl<'a> Ink<'a> {
             let (_, side) = self
                 .sides
                 .get(&(neutral, true))
+                .or_else(|| self.heads.get(&neutral))
                 .context("missing control lane")?;
-            let [_, _, _, start, _] = children(side.el)?;
+            let start = if side.kind == "head" {
+                children::<1>(side.el)?[0]
+            } else {
+                children::<5>(side.el)?[3]
+            };
             centers.push(number(
                 start.attribute("cx").context("missing control ring")?,
             )?);
@@ -487,7 +527,7 @@ impl<'a> Ink<'a> {
             for &s in &fork.columns {
                 let ring = self.rings.get(&(s, k)).context("missing rings")?;
                 ensure!(
-                    ring.b == (fork.spent != Some(s)).then_some(b)
+                    ring.b == b.filter(|_| fork.spent != Some(s))
                         && ring.a == a.filter(|_| fork.fresh != Some(s)),
                     "unaligned rings"
                 );
@@ -496,10 +536,21 @@ impl<'a> Ink<'a> {
                 for &ways in &fork.choices {
                     let &(x, _) = self.legs.get(&(s, ways)).context("missing leg")?;
                     let (mut lo, mut hi) = (x, x);
-                    for (&(_, inner), &(z, _)) in self.legs.range((s, 0)..=(s, Ways::MAX)) {
-                        if inner & ways == inner {
-                            lo = lo.min(z);
-                            hi = hi.max(z);
+                    // After one arm has left, a *later* choice can
+                    // have a subset of the other's visits. Require
+                    // actual lexical containment as well.
+                    for child in family.forks.values().filter(|child| {
+                        child.columns.contains(&s)
+                            && fork.syntax.extent.start <= child.syntax.extent.start
+                            && child.syntax.extent.end <= fork.syntax.extent.end
+                    }) {
+                        for &inner in &child.choices {
+                            if inner & ways == inner {
+                                let &(z, _) =
+                                    self.legs.get(&(s, inner)).context("missing nested leg")?;
+                                lo = lo.min(z);
+                                hi = hi.max(z);
+                            }
                         }
                     }
                     ensure!(
@@ -527,14 +578,16 @@ impl<'a> Ink<'a> {
             let bottom = fork.syntax.join;
             let top = fork.syntax.test.last;
             ensure!(
-                b - 36 * extra >= a.map_or(grid.first(top), |y| y + 36 * extra) + 36,
+                b.is_none_or(
+                    |b| b - 36 * extra >= a.map_or(grid.first(top), |y| y + 36 * extra) + 36
+                ),
                 "compressed slopes"
             );
             for i in 1..=extra {
                 for (row, y) in a
                     .map(|y| (top, y + 36 * i))
                     .into_iter()
-                    .chain([(bottom, b - 36 * i)])
+                    .chain(b.map(|b| (bottom, b - 36 * i)))
                 {
                     grid.use_track(row, y, 6, 6)?;
                     ensure!(
@@ -573,7 +626,8 @@ impl<'a> Ink<'a> {
             };
             // Include the outer edge of the 11px hover target.
             let room = if through.contains(&s) {
-                room.max(82)
+                let count = self.breaks.range((s, 0)..=(s, Ways::MAX)).count() as Px;
+                room.max(82 + 18 * count)
             } else {
                 room
             };
@@ -626,7 +680,13 @@ impl<'a> Ink<'a> {
             let fork = forks.get(&k).context("missing fork")?;
             let ways = fork.choices[t.arm];
             let (a, b) = self.dates(fork)?;
-            v.geo.boundaries(i, t, a, b)?;
+            let rejoins = fork.reaches & bit != 0;
+            if rejoins {
+                v.geo
+                    .boundaries(i, t, a, b.context("missing joined arm")?)?;
+            } else {
+                v.geo.interrupted(t, a)?;
+            }
             for &s in &fork.columns {
                 let ring = &self.rings[&(s, k)];
                 let (x, _) = self.legs[&(s, ways)];
@@ -635,13 +695,15 @@ impl<'a> Ink<'a> {
                     Some(y) => Stop::Open(y, ring.x, x, ways, ring.shoulder),
                     None => Stop::Begin(ring.x, x, ways),
                 });
-                v.stops[s].push(Stop::Close(
-                    b,
-                    ring.x,
-                    x,
-                    ways,
-                    ring.b.map(|_| ring.shoulder),
-                ));
+                if rejoins {
+                    v.stops[s].push(Stop::Close(
+                        b.context("no ring")?,
+                        ring.x,
+                        x,
+                        ways,
+                        ring.b.map(|_| ring.shoulder),
+                    ));
+                }
             }
         }
         Ok(())
@@ -692,7 +754,7 @@ pub(super) fn read(
         let mark = Mark::read(el, m.owner, &mut serial)?;
         let z = match mark.kind {
             "connector" | "rail" | "line" | "scope" | "state" => 0,
-            "leg" | "fork" | "back" | "leave" => 1,
+            "leg" | "fork" | "back" | "leave" | "break" | "head" => 1,
             "arrow" | "stem" => 2,
             "dot" => 3,
             "fn" | "build" => 4,

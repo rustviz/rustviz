@@ -125,27 +125,52 @@ function followWays(timeline, events, dismiss) {
         }
         // Selecting an arm in the body says nothing about the way
         // into the loop or about a later visit leaving the test.
-        // Keep those visits lit. The sides carry the complete sets
-        // of ways through a body and through the exit respectively.
+        // Keep those visits lit. A break belongs both to the body
+        // and to the code reached after leaving. Its final ring
+        // separates the two stretches, even on a single line.
         const ways = kind => {
             const side = group.querySelector('[data-rv-kind="' + kind + '"]');
             return side ? BigInt('0x' + side.dataset.rvWays) : 0n;
         };
-        const back = ways('back'), leave = ways('leave');
-        const pieces = [back, leave, all & ~(back | leave)];
-        const part = mask => pieces.find(w => (w & mask) === mask) ?? all;
-        const keep = leg => leg | (all & ~part(leg));
+        const back = ways('back'), skip = ways('leave');
+        let breaks = 0n, resume;
+        for (const {node, mask} of marks) {
+            if (node.dataset.rvKind !== 'break') continue;
+            breaks |= mask;
+            resume = Number(node.lastElementChild.getAttribute('cy'));
+        }
+        const body = back | breaks, exits = skip | breaks;
+        const pieces = [body, exits, all & ~(body | exits)];
+        const parts = new Map();
+        for (const item of marks) {
+            const {node, mask} = item;
+            item.part = pieces.find(w => (w & mask) === mask) ?? all;
+            if (breaks && !(mask & ~exits)) {
+                const box = node.getBBox();
+                item.after = box.y + box.height / 2 > resume;
+                if (item.after) item.part = exits;
+            }
+            if (choices.get(mask) === node) parts.set(mask, item);
+        }
+        const keep = leg => leg | (all & ~parts.get(leg).part);
         let fixed = [], hover;
         function withLeg(leg) {
             return leg ? [...fixed.filter(w => w & keep(leg)), leg] : fixed;
         }
         function paint(printing = false) {
-            const live = printing ? all : withLeg(hover).reduce((a, w) => a & keep(w), all);
-            for (const {node, mask, triangle, drops, halo} of marks) {
-                node.style.opacity = (mask & live) ? '' : '.18';
+            const pins = printing ? [] : withLeg(hover);
+            const live = pins.reduce((a, w) => a & keep(w), all);
+            // A selection allowing another iteration cannot rule out
+            // an exit on a later visit. Preserve any independent choice
+            // in the code after the loop.
+            const later = live & back ? pins.filter(w => parts.get(w).after)
+                .reduce((a, w) => a & keep(w), all) : live;
+            for (const {node, mask, triangle, drops, halo, part, after} of marks) {
+                const shown = after ? later : live;
+                node.style.opacity = (mask & shown) ? '' : '.18';
                 if (triangle) {
-                    triangle.style.opacity = (drops & live) ? '' : '.14';
-                    const selected = live & part(mask);
+                    triangle.style.opacity = (drops & shown) ? '' : '.14';
+                    const selected = shown & part;
                     halo.style.display = selected && (drops & selected) === selected ? '' : 'none';
                 }
             }

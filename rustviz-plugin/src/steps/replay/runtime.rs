@@ -109,8 +109,27 @@ impl<'tcx> Runtime<'tcx> {
         via: &[Choice],
         mut arrivals: usize,
     ) -> Check<VecDeque<BasicBlock>> {
-        if program.iteration.is_some() != self.header.is_some() {
+        if program.iteration.as_ref().is_some_and(|p| p.repeats()) != self.header.is_some() {
             return Err(Error::RuntimePath);
+        }
+        // No back edge remains when all body alternatives break.
+        // Elaboration can even erase the header. The first labelled
+        // decision or potential drop of the second piece must not
+        // consume a choice or pay a drop in the incoming piece.
+        let mut stop_at = None;
+        if program.iteration.is_some() && self.header.is_none() {
+            if arrivals == 0 {
+                let (next, _) = program.normal.entries().nth(1).ok_or(Error::RuntimePath)?;
+                stop_at = Some(
+                    next.iter()
+                        .flat_map(|p| p.value.iter().copied())
+                        .collect::<BTreeSet<_>>(),
+                );
+            } else if arrivals == 1 {
+                arrivals = 0;
+            } else {
+                return Err(Error::RuntimePath);
+            }
         }
         let mut choices = via.iter();
         let mut flags = BTreeMap::new();
@@ -148,6 +167,15 @@ impl<'tcx> Runtime<'tcx> {
             }
             let term = block.terminator();
             let label = || self.labels.get(&term.source_info.scope.index()).copied();
+            if stop_at
+                .as_ref()
+                .is_some_and(|next| label().is_some_and(|k| next.contains(&k.index())))
+            {
+                if choices.next().is_some() {
+                    return Err(Error::RuntimePath);
+                }
+                return Ok(kept);
+            }
             bb = match &term.kind {
                 T::Goto { target }
                 | T::Assert { target, .. }

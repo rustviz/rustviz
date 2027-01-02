@@ -81,7 +81,8 @@ pub(super) fn find(
                 match e.kind {
                     E::Loop(_, _, hir::LoopSource::While, _) => (),
                     E::Loop(_, _, hir::LoopSource::Loop, _)
-                        if index.types.expr_ty(e).is_never() => {}
+                        if index.types.expr_ty(e).is_never()
+                            || index.types.expr_ty(e).is_unit() => {}
                     E::Loop(..) => index.add(Loop, e.span),
                     E::Ret(..) if !terminal(e, index.body.value) => index.add(EarlyReturn, e.span),
                     E::Binary(op, ..) => match op.node {

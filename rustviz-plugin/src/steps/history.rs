@@ -39,7 +39,19 @@ pub(super) struct Piece {
     pub first: usize,
     pub back: bool,
     pub to: Option<Site>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub departure: Option<Departure>,
     pub cuts: Vec<Boundary>,
+}
+
+/// Close the intervening scopes on this visit between two cuts.
+/// An empty interval is still a transfer at the written token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Departure {
+    pub site: Site,
+    pub target: Site,
+    pub first: Id,
+    pub end: Id,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -707,12 +719,12 @@ impl LoanEnd {
         }
     }
 
-    pub fn row(&self, h: &History) -> usize {
+    pub fn row(&self, h: &History, test: Option<Site>) -> usize {
         match self.point {
             End::Use(u) => h.events[u.after].row,
             End::Entry { turn, .. } => {
                 let t = &h.turns[turn];
-                if turn == 0 && t.arm == 1 && h.piece.as_ref().is_some_and(|p| p.from.is_some()) {
+                if test == Some(t.fork.test) && t.arm == 1 {
                     return t.fork.join;
                 }
                 t.fork.arms[t.arm]

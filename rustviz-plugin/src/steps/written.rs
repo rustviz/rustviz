@@ -197,6 +197,7 @@ pub(super) struct Alternative {
 
 #[derive(Serialize)]
 pub(super) enum Form {
+    Break,
     Mention {
         source: Place,
         pattern: Site,
@@ -607,6 +608,7 @@ pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> b
 struct Reader<'a, 'tcx> {
     positions: &'a super::roles::Positions,
     iteration: Option<super::loops::Syntax>,
+    breaks: Vec<Site>,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -1249,14 +1251,24 @@ impl<'tcx> Reader<'_, 'tcx> {
         if let E::Loop(inner, _, hir::LoopSource::Loop, _) = e.kind {
             return self.plain_loop(e, inner);
         }
+        if let E::Break(d, None) = e.kind {
+            return self.leaving(e, d);
+        }
         let base = self.pending.len();
-        let ty = kind(
-            self.cx,
-            self.file,
-            self.types.hir_owner.def_id,
-            self.types.expr_ty(e),
-            e.span,
-        )?;
+        let never = self.types.expr_ty(e).is_never()
+            && matches!(e.kind, E::Block(..) | E::If(..) | E::Match(..));
+        let ty = if never {
+            self.exiting(e)?;
+            Kind::UNIT
+        } else {
+            kind(
+                self.cx,
+                self.file,
+                self.types.hir_owner.def_id,
+                self.types.expr_ty(e),
+                e.span,
+            )?
+        };
         let enclosing =
             ty.is_reference() && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(_, None));
         if ty.is_mutable_reference() && !enclosing
@@ -1269,7 +1281,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             None
         };
-        let site = if outgoing.is_some() {
+        let site = if outgoing.is_some() || never {
             self.file.written(e.span)?
         } else {
             self.plain(e)?
@@ -1406,6 +1418,7 @@ pub(super) fn at_positions(
     let mut r = Reader {
         positions,
         iteration: None,
+        breaks: Vec::new(),
         bangs,
         branching: false,
         cx: tcx,
@@ -1441,7 +1454,7 @@ pub(super) fn at_positions(
         return Err((Expansion, block.span));
     }
     use ty::adjustment::{Adjust, Adjustment as Coercion};
-    let diverges = iteration.as_ref().is_some_and(|s| s.test.is_none());
+    let diverges = iteration.as_ref().is_some_and(|s| s.diverges());
     // The pin erases NeverToAny from ! to ! in THIR. It can still
     // occur on the outer block, even when the tail itself has type !.
     match r.types.expr_adjustments(e) {
@@ -1459,7 +1472,7 @@ pub(super) fn at_positions(
         }] if (scope.return_end().is_some()
             || iteration
                 .as_ref()
-                .is_some_and(|s| s.test.is_none() && scope.tail.is_none()))
+                .is_some_and(|s| s.diverges() && scope.tail.is_none()))
             && r.types.expr_ty(e).is_never()
             && kind(tcx, file, def, *target, e.span)? == result => {}
         _ => return Err((Adjustment, e.span)),

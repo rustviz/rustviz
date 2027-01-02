@@ -86,6 +86,7 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
+        let mut abandoned = None;
         let paid = if let Some(p) = &h.piece {
             let header = syntax
                 .0
@@ -93,6 +94,7 @@ pub(super) fn inspect(
                 .find(|e| matches!(e.kind, E::Loop(..)))
                 .and_then(|e| locate(e.span))
                 .context("missing loop")?;
+            abandoned = p.departure.map(|d| d.site.end..header.end);
             match (p.from, p.to) {
                 (None, Some(_)) => 0..header.start,
                 (Some(_), Some(_)) => header.start..header.end,
@@ -106,7 +108,7 @@ pub(super) fn inspect(
             file,
             types,
             &syntax,
-            paid,
+            |start| paid.contains(&start) && abandoned.as_ref().is_none_or(|r| !r.contains(&start)),
             &h.events[h.first()..],
             h.first(),
             &h.turns,
@@ -211,7 +213,7 @@ fn visit<'tcx>(
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
-    paid: std::ops::Range<usize>,
+    paid: impl Fn(usize) -> bool,
     events: &[history::Event],
     first: usize,
     turns: &[history::Turn],
@@ -296,7 +298,7 @@ fn visit<'tcx>(
         let Some(at) = locate(e.span.source_callsite()) else {
             continue;
         };
-        if !paid.contains(&at.start) {
+        if !paid(at.start) {
             continue;
         }
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {

@@ -107,6 +107,9 @@ pub(super) struct Instruction {
 }
 
 impl Instruction {
+    pub(super) fn is_header(&self) -> bool {
+        self.shape == Shape::Header
+    }
     pub(super) fn silent(&self) -> bool {
         self.shape == Shape::Goto
     }

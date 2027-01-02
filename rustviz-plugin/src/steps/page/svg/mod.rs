@@ -1,6 +1,7 @@
 //! One constructor for text, source references and their SVG marks.
 //! The caller supplies every word before this module assigns any ink.
 use super::{layout::*, model::*, *};
+use crate::steps::words::Claim;
 use std::fmt::Write;
 
 mod code;
@@ -269,6 +270,14 @@ impl Artist<'_> {
         for s in &fig.lines {
             self.stroke(s);
         }
+        for (s, y, ways, word) in &fig.heads {
+            let x = fig.x[*s];
+            let who = self.lane(*s);
+            let first = word.pieces[0].first;
+            let attrs =
+                self.attributes("head", first, first, std::slice::from_ref(word)) + &masks(*ways);
+            write!(self.out,r#"<g {attrs} {who}><circle cx="{x}" cy="{y}" r="5" stroke="var(--ink)" stroke-width="2" fill="var(--rv-bg)"/></g>"#).unwrap();
+        }
         for side in &fig.sides {
             self.side(side);
         }
@@ -296,7 +305,7 @@ impl Artist<'_> {
         let (kind, side, tip, base, first, last) = if from > to {
             (
                 "back",
-                x - 76,
+                x - s.reach,
                 x - 6,
                 x - 15,
                 s.link.pieces[1].first,
@@ -304,8 +313,12 @@ impl Artist<'_> {
             )
         } else {
             (
-                "leave",
-                x + 76,
+                if matches!(s.link.claim, Claim::BreakLoop) {
+                    "break"
+                } else {
+                    "leave"
+                },
+                x + s.reach,
                 x + 6,
                 x + 15,
                 s.link.pieces[0].first,
@@ -314,9 +327,13 @@ impl Artist<'_> {
         };
         let attrs =
             self.attributes(kind, first, last, std::slice::from_ref(&s.link)) + &masks(s.ways);
-        let path = format!("{x},{from} {side},{from} {side},{to} {tip},{to}");
+        let path = format!(
+            "{},{from} {side},{from} {side},{} {tip},{to}",
+            s.start_x,
+            to - s.rise
+        );
         write!(self.out,r#"<g {attrs} {who} data-rv-next="{:x}"><polyline class="hit" stroke-width="11" points="{path}"/><polyline points="{path}" fill="none" stroke="var(--ink)" stroke-width="2"/><polyline points="{base},{} {tip},{to} {base},{}" fill="none" stroke="var(--ink)" stroke-width="2"/>"#,s.next,to-6,to+6).unwrap();
-        for cy in [from, to] {
+        for (x, cy) in [(s.start_x, from), (x, to)] {
             write!(self.out,r#"<circle cx="{x}" cy="{cy}" r="5" stroke="var(--ink)" stroke-width="2" fill="var(--rv-bg)"/>"#).unwrap();
         }
         self.out.push_str("</g>");
@@ -524,11 +541,17 @@ impl Artist<'_> {
         let mut possible = false;
         let drop = if let Some(b) = &self.fig.body.branches {
             let key = d.item.payment();
-            b.drops.get(&(d.item.slot, key)).map(|&mask| {
-                possible = mask != d.ways;
-                let certainty = if possible { "may" } else { "true" };
-                format!(r#" data-rv-drop="{certainty}" data-rv-drop-ways="{mask:x}""#)
-            })
+            b.drops
+                .get(&(d.item.slot, key))
+                .and_then(|&paid| {
+                    let mask = paid & d.ways;
+                    (mask != 0).then_some(mask)
+                })
+                .map(|mask| {
+                    possible = mask != d.ways;
+                    let certainty = if possible { "may" } else { "true" };
+                    format!(r#" data-rv-drop="{certainty}" data-rv-drop-ways="{mask:x}""#)
+                })
         } else {
             d.item
                 .drop

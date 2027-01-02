@@ -50,11 +50,6 @@ impl Family<'_> {
         let mut index = BTreeMap::<Fact, Vec<Ends>>::new();
         let mut original = BTreeMap::new();
         let mut expected_words = BTreeMap::new();
-        let all = self
-            .visits
-            .iter()
-            .enumerate()
-            .fold(0, |w, (i, _)| w | (1 << i));
         for (i, v) in self.visits.iter().enumerate() {
             let bit = 1 << i;
             let h = &v.history;
@@ -81,6 +76,10 @@ impl Family<'_> {
                         | Claim::Ends { still, .. } => still.take(),
                         _ => bail!("wrong payment"),
                     };
+                    // A split can lose a subset of a leg before the
+                    // next operation. Test incidence at the use itself.
+                    // The positions on each current piece are the
+                    // independently checked end bytes of its operations.
                     let inner = match end.point {
                         history::End::Entry { turn, .. } => Some(&h.turns[turn]),
                         history::End::Use(last) => h
@@ -89,38 +88,40 @@ impl Family<'_> {
                             .rev()
                             .find(|t| (t.start..t.end).contains(&last.after)),
                     };
-                    let crossing = if let Some(fork) = inner.and_then(|t| {
-                        self.forks
-                            .get(&t.fork.test.start)
-                            .map(|fork| fork.choices[t.arm])
-                    }) {
-                        fork
-                    } else if self.visits.iter().any(|v| v.history.entry != 0) {
-                        // Only a loop decision divides the arrivals
-                        // into the body and continuation. For a plain
-                        // loop every arrival crosses this position.
-                        let divided = h
-                            .turns
-                            .iter()
-                            .find(|t| Some(t.fork.test) == test)
-                            .is_some_and(|t| end.at(&h.turns) >= (t.start, t.fork.test.end));
-                        let mask = |other: &Facts<'_>| {
-                            if h.entry == 0 {
-                                return other.entry == 0;
-                            }
-                            if other.entry == 0 {
+                    let reaches = |other: &Facts<'_>| {
+                        if (other.entry == 0) != (h.entry == 0) {
+                            return false;
+                        }
+                        // The failed test pays its entrance on the
+                        // resumed column. All exits cross that mark,
+                        // even if a different arm owes no such end.
+                        if matches!(end.point,history::End::Entry{turn,..} if Some(h.turns[turn].fork.test)==test && h.turns[turn].arm==1)
+                        {
+                            return other.to.is_none();
+                        }
+                        if let Some(t) = inner {
+                            if !other
+                                .turns
+                                .iter()
+                                .any(|u| u.fork.test == t.fork.test && u.arm == t.arm)
+                            {
                                 return false;
                             }
-                            !divided || h.to.is_some() == other.to.is_some()
-                        };
-                        self.visits
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, v)| mask(&v.history))
-                            .fold(0, |w, (i, _)| w | (1 << i))
-                    } else {
-                        all
+                        }
+                        match end.point {
+                            history::End::Entry { .. } => true,
+                            history::End::Use(last) => other.positions[other.first..]
+                                .binary_search(&h.positions[last.after])
+                                .is_ok(),
+                        }
                     };
+                    let crossing = self
+                        .visits
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| reaches(&v.history))
+                        .fold(0, |w, (i, _)| w | (1 << i));
+                    ensure!(crossing & bit != 0, "end without a current use");
                     let sender = match v.c.transfers.get(&(h.events.len() + k)).map(|t| t.from) {
                         Some(Subject::Slot(x)) => Some(x),
                         None | Some(Subject::Call(_)) => None,

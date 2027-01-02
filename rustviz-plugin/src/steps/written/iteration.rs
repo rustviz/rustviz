@@ -16,7 +16,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         use ty::adjustment::{Adjust, Adjustment};
         let bad = (Branch, e.span);
         source(self.cx, e.hir_id, e.span)?;
-        if !self.types.expr_ty(e).is_never() || self.iteration.is_some() {
+        let ty = self.types.expr_ty(e);
+        if !(ty.is_never() || ty.is_unit()) || self.iteration.is_some() {
             return Err(bad);
         }
         match (self.positions.entry(e)?, self.types.expr_adjustments(e)) {
@@ -34,7 +35,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         let site = self.file.written(e.span)?;
         let ungrouped = self.file.ungrouped(e)?;
         let b = self.block(inner, false, Use::Finish)?;
-        if self.iteration.is_some() {
+        if self.iteration.is_some()
+            || ty.is_never() != self.breaks.is_empty()
+            || ty.is_unit() && !self.types.expr_adjustments(e).is_empty()
+        {
             return Err(bad);
         }
         let keyword = self
@@ -48,12 +52,17 @@ impl<'tcx> Reader<'_, 'tcx> {
             keyword,
             test: None,
             body: b.block,
+            breaks: std::mem::take(&mut self.breaks),
         });
         self.branching = true;
         Ok(Expr {
             site,
             ungrouped,
-            ty: Kind::NEVER,
+            ty: if ty.is_unit() {
+                Kind::UNIT
+            } else {
+                Kind::NEVER
+            },
             form: Form::Block(Box::new(b)),
         })
     }
@@ -112,13 +121,14 @@ impl<'tcx> Reader<'_, 'tcx> {
             keyword,
             test: Some(test),
             body,
+            breaks: std::mem::take(&mut self.breaks),
         });
         Ok(form)
     }
 }
 
 pub(super) fn locate(scope: &Scope, s: &mut Syntax, at: Span) -> Check<()> {
-    if s.test.is_none() {
+    if s.diverges() {
         let last = scope.tail.as_ref().map(|e| e.site).or_else(|| {
             scope.statements.last().and_then(|stmt| match &stmt.action {
                 Action::Evaluate(e) => Some(e.site),
@@ -146,4 +156,56 @@ pub(super) fn locate(scope: &Scope, s: &mut Syntax, at: Span) -> Check<()> {
         })
         .ok_or((Branch, at))?;
     Ok(())
+}
+impl<'tcx> Reader<'_, 'tcx> {
+    // A jumping expression never produces an operand. The enclosing
+    // statement or unit arm is still typed, even with no falling path.
+    pub(super) fn exiting(&self, e: &hir::Expr<'tcx>) -> Check<()> {
+        use ty::adjustment::{Adjust, Adjustment};
+        source(self.cx, e.hir_id, e.span)?;
+        let valid = match self.types.expr_adjustments(e) {
+            [] => true,
+            [Adjustment {
+                kind: Adjust::NeverToAny,
+                target,
+            }] => target.is_unit() || target.is_never(),
+            _ => false,
+        };
+        if !valid
+            || !self.types.expr_ty(e).is_never()
+            || !matches!(
+                self.positions.entry(e)?,
+                Entry::Value(Input::Tail | Input::Finish)
+            )
+        {
+            return Err((Adjustment, e.span));
+        }
+        Ok(())
+    }
+
+    pub(super) fn leaving(&mut self, e: &hir::Expr<'tcx>, d: hir::Destination) -> Check<Expr> {
+        self.exiting(e)?;
+        let target = self
+            .cx
+            .hir_parent_iter(e.hir_id)
+            .find_map(|(_, p)| match p {
+                hir::Node::Expr(loop_expr) if matches!(loop_expr.kind, E::Loop(..)) => {
+                    Some(loop_expr.hir_id)
+                }
+                _ => None,
+            });
+        if target.is_none() || d.target_id.ok() != target {
+            return Err((Branch, e.span));
+        }
+        let site = self.file.written(e.span)?;
+        let ungrouped = self.file.ungrouped(e)?;
+        self.charge(ungrouped);
+        self.breaks.push(site);
+        Ok(Expr {
+            site,
+            ungrouped,
+            ty: Kind::UNIT,
+            form: Form::Break,
+        })
+    }
 }

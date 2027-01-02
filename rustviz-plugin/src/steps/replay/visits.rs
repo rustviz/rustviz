@@ -151,6 +151,7 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
             from: (!witness.is_empty()).then_some(cycle.syntax.keyword),
             back: witness.len() > 1,
             to: next.map(|_| cycle.syntax.keyword),
+            departure: m.departure,
             cuts: vec![],
         };
         let mut h = m.finish(Some(piece))?;

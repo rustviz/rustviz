@@ -79,8 +79,13 @@ impl Structure {
                 ensure!(here & covered == 0, "two arms on one visit");
                 covered |= here;
                 for &d in &s.arms[&(k, i)] {
+                    let expected = if let Join(inner) = t.columns[d].position.role {
+                        t.crossing(s.forks[&inner].split)
+                    } else {
+                        t.continuing(here, start, d)
+                    };
                     ensure!(
-                        start <= d && d < fork.joined && t.crossing(d) == here,
+                        start <= d && d < fork.joined && t.crossing(d) == expected,
                         "a position on only part of an arm: {:?}",
                         t.columns[d].position
                     );

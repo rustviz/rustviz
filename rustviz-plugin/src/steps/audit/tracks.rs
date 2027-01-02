@@ -13,6 +13,8 @@ enum Phase {
     Literal,
     Split,
     Leave,
+    Jump,
+    Resumed,
     Entrance(usize),
     Join(std::cmp::Reverse<usize>),
     Event,
@@ -341,6 +343,33 @@ impl Geometry {
                     .insert((t.start, t.fork.test.end, phase), y)
                     .is_none(),
                 "repeated while exit"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn jump(&mut self, d: history::Departure, end: usize, from: Px, to: Px) -> Result<()> {
+        // A break follows all closes at the body boundary. The next
+        // ordinary operation, even on that row, is beyond the exit.
+        ensure!(
+            from < to
+                && self.order.insert((d.end, end, Phase::Jump), from).is_none()
+                && self
+                    .order
+                    .insert((d.end, end, Phase::Resumed), to)
+                    .is_none(),
+            "wrong jump boundaries"
+        );
+        Ok(())
+    }
+
+    pub fn interrupted(&mut self, t: &history::Turn, top: Option<Px>) -> Result<()> {
+        if let Some(y) = top {
+            ensure!(
+                self.order
+                    .insert((t.start, t.fork.test.end, Phase::Split), y)
+                    .is_none(),
+                "repeated split"
             );
         }
         Ok(())

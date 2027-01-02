@@ -271,16 +271,26 @@ const MAX_LANES: usize = 8;
 
 #[derive(Clone, Copy, Default)]
 struct Cost {
+    /// Only fallthrough multiplies the next statement.
     ways: usize,
+    leaving: usize,
     lanes: usize,
 }
 impl Cost {
-    const ONE: Self = Self { ways: 1, lanes: 1 };
+    const ONE: Self = Self {
+        ways: 1,
+        leaving: 0,
+        lanes: 1,
+    };
     fn arm(&mut self, b: Self) {
         self.ways = self.ways.saturating_add(b.ways);
+        self.leaving = self.leaving.saturating_add(b.leaving);
         self.lanes = self.lanes.saturating_add(b.lanes);
     }
     fn then(&mut self, b: Self) {
+        self.leaving = self
+            .leaving
+            .saturating_add(self.ways.saturating_mul(b.leaving));
         self.ways = self.ways.saturating_mul(b.ways);
         self.lanes = self.lanes.max(b.lanes);
     }
@@ -309,6 +319,12 @@ impl Position {
 
 fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     match &e.form {
+        Form::Break if position == Position::Unit => Ok(Cost {
+            ways: 0,
+            leaving: 1,
+            lanes: 1,
+        }),
+        Form::Break => Err((Branch, e.site)),
         Form::Mention { body, .. } => {
             if position != Position::Unit
                 || e.ty != Kind::UNIT
@@ -432,7 +448,7 @@ fn scope(
         if let Some(s) = header.filter(|s| Some(s.expression) == at) {
             let skip = usize::from(s.test.is_some());
             stopped = cost.ways.saturating_add(n.ways - skip);
-            cost.ways = skip;
+            cost.ways = skip.saturating_add(n.leaving);
             cost.lanes = cost.lanes.max(n.lanes - skip);
         } else {
             cost.then(n);
@@ -476,7 +492,11 @@ pub(super) fn check(
         } else {
             Position::Unit
         };
-    let Cost { ways, lanes } = scope(body, position, header).map_err(|(why, site)| {
+    let Cost {
+        ways,
+        lanes,
+        leaving: _,
+    } = scope(body, position, header).map_err(|(why, site)| {
         // Keep the exact expression for the independent HIR
         // witness of a construct-specific notice.
         let pos = |p| at.lo() + BytePos((p - body.block.start) as u32);

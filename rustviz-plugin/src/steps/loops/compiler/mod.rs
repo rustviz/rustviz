@@ -10,6 +10,7 @@ use rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts;
 
 pub(in crate::steps) mod construction;
 mod forever;
+mod leaving;
 mod outline;
 pub(in crate::steps) use outline::candidate;
 #[cfg(test)]
@@ -20,6 +21,12 @@ pub(in crate::steps) struct Program {
     pub syntax: Syntax,
     #[serde(skip)]
     head: BasicBlock,
+    #[serde(skip)]
+    cut: BasicBlock,
+    #[serde(skip)]
+    crossings: construction::Crossings,
+    #[serde(skip)]
+    pub(in crate::steps) jumps: std::collections::BTreeMap<mir::Location, Site>,
     #[serde(skip)]
     back: BTreeSet<BasicBlock>,
     #[serde(skip)]
@@ -33,12 +40,18 @@ impl Program {
         at.ctxt() == self.context && at.from_expansion()
     }
 
-    pub(in crate::steps) fn header(&self) -> BasicBlock {
+    pub(in crate::steps) fn control(&self) -> BasicBlock {
         self.head
+    }
+    pub(in crate::steps) fn header(&self) -> BasicBlock {
+        self.cut
+    }
+    pub(in crate::steps) fn repeats(&self) -> bool {
+        !self.back.is_empty()
     }
 
     pub(in crate::steps) fn edge(&self, from: BasicBlock, to: BasicBlock) -> Option<Leg> {
-        (to == self.head).then_some(if self.back.contains(&from) {
+        (to == self.cut).then_some(if self.back.contains(&from) {
             Leg::Back
         } else {
             Leg::Entry
@@ -74,7 +87,6 @@ fn graph(
     };
     ensure!(
         headers.next().is_none()
-            && b[head].statements.is_empty()
             && !b[head].is_cleanup
             && at_loop(b[head].terminator().source_info.span),
         "header"
@@ -86,24 +98,45 @@ fn graph(
         reached |= id == head;
         let t = b[id].terminator();
         if t.successors().any(|next| next == head) {
-            ensure!(
-                !b[id].is_cleanup
-                    && matches!(t.kind, T::Goto {target} if target == head)
-                    && at_loop(t.source_info.span),
-                "incoming edge"
-            );
+            ensure!(!b[id].is_cleanup, "incoming edge");
             if reached {
+                ensure!(
+                    matches!(t.kind,T::Goto{target} if target==head)
+                        && (at_loop(t.source_info.span) || !syntax.breaks.is_empty()),
+                    "return to header"
+                );
                 back.insert(id);
             } else {
                 forward.push(id);
             }
         }
     }
-    ensure!(
-        forward.len() == 1 && !back.is_empty(),
-        "missing entry or return edge"
-    );
-    let storage = if syntax.test.is_none() {
+    // A sole visit permits SimplifyCfg to fold the header into
+    // the prefix. In that case the edge *out* of FalseUnwind is
+    // the first cut, even at START_BLOCK.
+    let cut = if back.is_empty() {
+        ensure!(!syntax.breaks.is_empty(), "missing return edge");
+        let T::FalseUnwind { real_target, .. } = b[head].terminator().kind else {
+            bail!("header")
+        };
+        ensure!(
+            b.basic_blocks.predecessors()[real_target].as_slice() == [head],
+            "second entry"
+        );
+        real_target
+    } else {
+        ensure!(
+            forward.len() == 1 && b[head].statements.is_empty(),
+            "missing entry"
+        );
+        let enter = b[forward[0]].terminator();
+        ensure!(
+            matches!(enter.kind,T::Goto{target} if target==head) && at_loop(enter.source_info.span),
+            "entering edge"
+        );
+        head
+    };
+    let storage = if syntax.diverges() {
         forever::storage(file, b, &syntax, forward[0])?
     } else {
         None
@@ -113,6 +146,9 @@ fn graph(
         storage,
         context,
         head,
+        cut,
+        crossings: Default::default(),
+        jumps: Default::default(),
         back,
     };
     // Only the trailing unit result and storage for compiler
@@ -149,15 +185,24 @@ fn graph(
 
 pub(in crate::steps) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Program> {
     let b = &get_body_with_borrowck_facts(tcx, id).body;
-    let read = || -> Result<Program> {
+    let mut reason = Reason::Branch;
+    let mut read = || -> Result<Program> {
         let (syntax, context) = outline::read(tcx, file, id)?;
-        graph(file, b, syntax, context)
+        let mut p = graph(file, b, syntax, context)?;
+        if !p.syntax.breaks.is_empty() {
+            // Missing evidence after establishing the graph and
+            // the typed jump must prevent publication.
+            reason = Reason::MissingFacts;
+            leaving::conversions(tcx, id, b)?;
+            p.validate_jumps(file, id, b)?;
+        }
+        Ok(p)
     };
     read().map_err(|error| {
         if std::env::var_os("RUSTVIZ_DEBUG").is_some() {
             eprintln!("while in {}: {error:#}", tcx.def_path_str(id));
         }
-        (Reason::Branch, b.span)
+        (reason, b.span)
     })
 }
 
@@ -215,6 +260,17 @@ pub(in crate::steps) fn inspect(
         .context("missing replay")?;
     let fresh = crate::steps::replay::check(tcx, file, r.def, f, h, &program)
         .map_err(|why| anyhow::anyhow!("inconsistent with rustc {why:?}"))?;
+    let origins: BTreeSet<_> = fresh
+        .iter()
+        .filter_map(|path| path.value.observed.piece.as_ref()?.departure)
+        .map(|d| (d.site.start, d.site.end))
+        .collect();
+    let expected: BTreeSet<_> = saved
+        .jumps
+        .values()
+        .map(|site| (site.start, site.end))
+        .collect();
+    ensure!(origins == expected, "missing visit at a reachable transfer");
     for (actual, recorded) in fresh.pair(proof).context("changed loop successors")? {
         ensure!(
             actual.same_piece(recorded),

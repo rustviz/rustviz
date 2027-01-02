@@ -406,7 +406,12 @@ impl Basis<'_> {
 // suffix of a close. Read that suffix backwards, in declaration
 // order. The same brace can end several loans and kill their bases.
 impl Basis<'_> {
-    pub(super) fn departures(&self, closes: &[Close], exit: &[State]) -> Result<Vec<Option<Id>>> {
+    pub(super) fn departures(
+        &self,
+        closes: &[Close],
+        exit: &[State],
+        jump: Option<history::Departure>,
+    ) -> Result<Vec<Option<Id>>> {
         let mut destruction = vec![None; exit.len()];
         let mut charged = 0;
         for c in closes {
@@ -442,7 +447,10 @@ impl Basis<'_> {
                 let e = &self.events[next];
                 ensure!(
                     e.action == action
-                        && e.row == c.block.last
+                        && e.row
+                            == jump
+                                .filter(|d| (d.first..d.end).contains(&next))
+                                .map_or(c.block.last, |d| d.site.first)
                         && self.positions[next] == c.block.end - 1,
                     "wrong operation or order at close"
                 );

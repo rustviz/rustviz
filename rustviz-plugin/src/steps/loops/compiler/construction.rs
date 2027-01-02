@@ -98,6 +98,18 @@ fn align(raw: &Graph, analysis: &Graph) -> Result<Crossings> {
     while let Some((edge, old, new)) = pending.pop() {
         let (a, labels) = raw.next(old)?;
         let (b, _) = analysis.next(new)?;
+        // A surviving arm may lend its own closing span to the
+        // simplified goto. Its *last* construction edge must still
+        // have the actual loop's span, on every way into this node.
+        let node = &raw.nodes[&a].0;
+        if node.is_header() {
+            ensure!(
+                labels
+                    .last()
+                    .is_some_and(|last| last.span == node.info.span),
+                "missing original edge to header"
+            );
+        }
         match edge {
             None => result.first = labels,
             Some(key) => {

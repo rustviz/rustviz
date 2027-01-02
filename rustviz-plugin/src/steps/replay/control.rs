@@ -91,8 +91,9 @@ pub(super) struct Visit {
     /// Instruction on the real edge into the arm, beyond any
     /// empty pre-binding block with an imaginary successor.
     pub(super) entry: usize,
-    after: usize,
+    pub(super) after: usize,
     join: BasicBlock,
+    pub(super) interrupted: bool,
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
@@ -164,6 +165,12 @@ impl<'tcx> Machine<'_, 'tcx> {
             first: self.path.len(),
             entry: self.path.len() + usize::from(candidate),
             after: 0,
+            interrupted: switch.join == bb
+                && self
+                    .program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.test != Some(edge.test)),
             join: if edge.arm == 1
                 && self
                     .program
@@ -235,9 +242,17 @@ impl<'tcx> Machine<'_, 'tcx> {
     }
 
     pub(super) fn arrive(&mut self, bb: BasicBlock) -> Check<()> {
+        self.finish_turns(Some(bb))
+    }
+
+    pub(super) fn finish_turns(&mut self, bb: Option<BasicBlock>) -> Check<()> {
         while let Some(&i) = self.open.last() {
             let visit = &mut self.visits[i];
-            if visit.join != bb {
+            if let Some(bb) = bb {
+                if visit.interrupted || visit.join != bb {
+                    break;
+                }
+            } else if !visit.interrupted {
                 break;
             }
             visit.after = self.path.len();
@@ -322,6 +337,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return Err(Error::Choices);
             }
             self.open.pop();
+            if bb.is_none() {
+                break;
+            }
         }
         Ok(())
     }

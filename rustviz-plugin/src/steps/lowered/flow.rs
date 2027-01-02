@@ -82,7 +82,7 @@ pub(super) fn ordered(
             } if !cold && !b[*imaginary_target].is_cleanup => real_target,
             T::Unreachable if !cold => continue,
             T::FalseUnwind { real_target, .. }
-                if !cold && cycle.is_some_and(|p| p.header() == bb) =>
+                if !cold && cycle.is_some_and(|p| p.control() == bb) =>
             {
                 real_target
             }
@@ -263,7 +263,7 @@ pub(super) fn walks<'tcx>(
             let term = row.terminator();
             if cycle.generated(term.source_info.span) {
                 match term.kind {
-                    T::FalseUnwind { .. } if block == cycle.header() => (),
+                    T::FalseUnwind { .. } if block == cycle.control() => (),
                     T::Goto { target } if target == cycle.header() => (),
                     _ => return Err((Branch, term.source_info.span)),
                 }
@@ -274,7 +274,7 @@ pub(super) fn walks<'tcx>(
                     block,
                     statement_index,
                 };
-                if cycle.generated(s.source_info.span) {
+                if cycle.generated(s.source_info.span) || cycle.jumps.contains_key(&loc) {
                     controls.insert(loc);
                 }
             }
@@ -319,6 +319,16 @@ pub(super) fn walks<'tcx>(
         rank[n] = i;
     }
     let mut post = next.clone();
+    // A shared suffix of two breaks is outside the abandoned
+    // choice. Intersect only paths which have not left that choice.
+    let mut departures = BTreeSet::new();
+    if let Some(p) = cycle.filter(|p| !p.jumps.is_empty()) {
+        departures.extend(p.jumps.keys().map(|l| l.block));
+        departures.insert(p.control());
+        for at in &departures {
+            post[at.index()] = None;
+        }
+    }
     for &n in normal.iter().rev() {
         let bb = BasicBlock::from_usize(n);
         let Some(switch) = switches.get_mut(&bb) else {
@@ -338,7 +348,7 @@ pub(super) fn walks<'tcx>(
         let bad = (Branch, term.source_info.span);
         let mut arms = switch.edges().map(|c| switch.target(targets, c).ok_or(bad));
         let mut join = arms.next().ok_or(bad)??;
-        for edge in arms {
+        'arms: for edge in arms {
             let mut other = edge?;
             while join != other {
                 let first = if rank[join.index()] < rank[other.index()] {
@@ -346,11 +356,21 @@ pub(super) fn walks<'tcx>(
                 } else {
                     &mut other
                 };
-                *first = post[first.index()].ok_or(bad)?;
+                let Some(succ) = post[first.index()] else {
+                    if departures.is_empty() {
+                        return Err(bad);
+                    }
+                    // No common continuing block. The path reader
+                    // must witness either the construction join
+                    // or a transfer, even within a merged block.
+                    join = bb;
+                    break 'arms;
+                };
+                *first = succ;
             }
         }
         switch.join = join;
-        post[n] = Some(join);
+        post[n] = (join != bb && !departures.contains(&bb)).then_some(join);
     }
 
     let mut paths = Vec::with_capacity(ways);

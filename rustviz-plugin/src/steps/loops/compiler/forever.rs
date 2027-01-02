@@ -6,12 +6,12 @@ use rustc_hir::{self as hir, ExprKind as E, StmtKind};
 use rustc_middle::ty::adjustment::{Adjust, Adjustment};
 use rustc_span::Span;
 
-pub(super) fn read(
-    tcx: TyCtxt<'_>,
+pub(super) fn read<'t>(
+    tcx: TyCtxt<'t>,
     file: &File,
     id: LocalDefId,
     outer: &hir::Block<'_>,
-    e: &hir::Expr<'_>,
+    e: &hir::Expr<'t>,
     statement: Span,
 ) -> Result<(Syntax, rustc_span::SyntaxContext)> {
     let E::Loop(b, _, hir::LoopSource::Loop, _) = e.kind else {
@@ -36,9 +36,14 @@ pub(super) fn read(
                 _ => false,
             }
     };
-    ensure!(types.expr_ty(e).is_never(), "targeting break");
+    let breaks = outline::departures(tcx, file, id, e, b)?;
     let tail = outer.expr.is_some_and(|x| x.hir_id == e.hir_id);
-    if tail {
+    if !breaks.is_empty() {
+        ensure!(
+            types.expr_ty(e).is_unit() && types.expr_adjustments(e).is_empty(),
+            "break destination"
+        );
+    } else if tail {
         ensure!(
             adjusted(e)
                 && types.expr_ty(root) == destination
@@ -78,6 +83,7 @@ pub(super) fn read(
             keyword,
             test: None,
             body,
+            breaks,
         },
         e.span.ctxt(),
     ))

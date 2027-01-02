@@ -234,6 +234,8 @@ struct Walk<'a, 'tcx> {
     formats: &'a crate::steps::formatting::instructions::Program,
     packed: Vec<format::Held>,
     path: &'a [Location],
+    // Exact next block for a proper prefix of the normal walk.
+    continuation: Option<mir::BasicBlock>,
     points: &'a [usize],
     carriers: definitions::Definitions,
     /// Compiler loans subject to a whole-body input lifetime.
@@ -376,6 +378,11 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         formats: &m.program.formats,
         packed: vec![],
         path: &m.path,
+        continuation: h
+            .piece
+            .as_ref()
+            .and_then(|p| p.to)
+            .and_then(|_| m.program.iteration.as_ref().map(|p| p.header())),
         points: &m.points,
         carriers: definitions::Definitions::default(),
         universal: BTreeMap::new(),

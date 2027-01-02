@@ -53,8 +53,18 @@ impl<'h> Table<'h> {
                 if p.to.is_none() {
                     leaving |= r.bit();
                 }
+                if let Some(d) = p.departure {
+                    ensure!(
+                        p.to.is_none() && d.target == s.keyword && s.breaks.contains(&d.site),
+                        "unresolved break"
+                    );
+                    self.date(r, Local::Break)?;
+                }
                 let Some(test) = s.test else {
-                    ensure!(p.to.is_some(), "plain loop without a return");
+                    ensure!(
+                        p.to.is_some() != p.departure.is_some(),
+                        "plain loop without a continuation"
+                    );
                     continue;
                 };
                 let turn = h
@@ -75,7 +85,8 @@ impl<'h> Table<'h> {
         for &d in &self.structure.main {
             let domain = self.crossing(d);
             ensure!(
-                [initial, heads, leaving].contains(&domain),
+                [initial, heads, leaving, self.continuing(heads, 0, d)].contains(&domain)
+                    || matches!(self.columns[d].position.role, Operation::Join(_)),
                 "partial visit at {:?}",
                 self.columns[d].position
             );
@@ -92,6 +103,9 @@ impl<'h> Table<'h> {
         for (_, a) in self.rows() {
             if a.entry != 0 {
                 states.control(a.history, StrokeStart::Head, a.first);
+                if let Some(d) = a.history.piece.as_ref().and_then(|p| p.departure) {
+                    states.control(a.history, StrokeStart::Leave, d.end);
+                }
             }
         }
         for c in &self.columns {
@@ -111,12 +125,17 @@ impl<'h> Table<'h> {
                     .as_ref()
                     .is_some_and(|s| s.test == Some(turn.fork.test))
                 {
-                    let arm = if p.to.is_some() {
+                    let arm = if turn.arm == 0 {
                         StrokeStart::Enter
                     } else {
                         StrokeStart::Leave
                     };
                     (arm, turn.start)
+                } else if p
+                    .departure
+                    .is_some_and(|d| site.0 < d.site.start && d.site.end <= site.1)
+                {
+                    return None;
                 } else {
                     (StrokeStart::Join(site.0), turn.end)
                 };

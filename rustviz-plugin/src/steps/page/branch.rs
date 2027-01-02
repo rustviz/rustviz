@@ -52,6 +52,7 @@ pub(super) struct Trail {
 
 pub(super) enum Stage {
     Repeat(Box<Repeat>),
+    Jump(Site),
     Point(Moment, Ways),
     Return {
         stem: Word,
@@ -65,6 +66,16 @@ pub(super) enum Stage {
 }
 
 impl Trail {
+    pub(super) fn departures(&self) -> usize {
+        self.stages
+            .iter()
+            .map(|stage| match stage {
+                Stage::Jump(_) => 1,
+                Stage::Split { arms, .. } => arms.iter().map(Self::departures).sum(),
+                _ => 0,
+            })
+            .sum()
+    }
     /// A column with a join already presents all the alternatives.
     /// A test with no such column needs a bare fork. Keep it connected
     /// through any intermediate choice on the way to another bare fork.
@@ -107,6 +118,7 @@ impl Trail {
 }
 
 enum Next {
+    Jump(Site),
     Mark(Moment),
     Open(Fork, usize),
     Join,
@@ -116,6 +128,7 @@ struct Visit<'a> {
     bit: Ways,
     h: &'a History,
     steps: VecDeque<Next>,
+    departed: bool,
     strokes: Vec<Option<Brush>>,
     losses: BTreeMap<Fact, BTreeSet<Slot>>,
 }
@@ -143,6 +156,9 @@ fn steps(
             Next::Open(turn.fork.clone(), turn.arm),
         ));
         sequence.push(((order.join(i)?, false), Next::Join));
+    }
+    if let Some(d) = h.piece.as_ref().and_then(|p| p.departure) {
+        sequence.push(((order.departure()?, false), Next::Jump(d.site)));
     }
     let mut closes = h
         .closes
@@ -733,6 +749,18 @@ impl Fold {
                     .is_some_and(|p| p.from.is_some() && !p.back)
             })
             .fold(0, |seen, (bit, _, _)| seen | bit);
+        // Arriving for the first time is a different event from
+        // leaving without entering the body. Only an initial
+        // failed test can witness the latter.
+        let skipped = points
+            .iter()
+            .filter(|(_, h, _)| {
+                h.piece
+                    .as_ref()
+                    .is_some_and(|p| p.to.is_none() && p.departure.is_none())
+            })
+            .fold(0, |mask, (bit, _, _)| mask | bit)
+            & initial;
         let (bit, history, mut first) = points.remove(0);
         qualifications::call(&mut first, &points);
         for (i, d) in first.dots.iter_mut().enumerate() {
@@ -759,7 +787,7 @@ impl Fold {
                 }
             }
             if destroyed != 0 {
-                self.drops.insert((slot, key), destroyed);
+                *self.drops.entry((slot, key)).or_default() |= destroyed;
             }
             if let Some(mut old) = older {
                 let Claim::Replaced(name, ty) = old.claim else {
@@ -780,12 +808,16 @@ impl Fold {
                         crate::steps::words::To::Named(name.clone()),
                     );
                 }
-                old.claim = if destroyed != ways && destroyed == initial && ty == Kind::STRING {
-                    if history.piece.as_ref().is_some_and(|p| p.to.is_some()) {
-                        Claim::FirstReplacement
-                    } else {
-                        Claim::ReplacementAfterSkip
-                    }
+                let inside = history.piece.as_ref().is_some_and(|p| {
+                    p.to.is_some()
+                        || p.departure
+                            .is_some_and(|cut| d.install.is_some_and(|k| k < cut.first))
+                });
+                old.claim = if destroyed != ways && ty == Kind::STRING && destroyed == skipped {
+                    Claim::ReplacementAfterSkip
+                } else if destroyed != ways && ty == Kind::STRING && inside && destroyed == initial
+                {
+                    Claim::FirstReplacement
                 } else if destroyed != ways {
                     Claim::MaybeReplaced {
                         name,
@@ -814,7 +846,7 @@ impl Fold {
                 };
                 *why = if destroyed == ways {
                     Exit::Dropped
-                } else if destroyed != 0 && destroyed == initial && *ty == Kind::STRING {
+                } else if destroyed != 0 && destroyed == skipped && *ty == Kind::STRING {
                     Exit::NoIterations
                 } else if destroyed != 0 {
                     Exit::MaybeDropped {
@@ -855,6 +887,20 @@ impl Fold {
             releases::pay(visits, &mut out);
             match visits[0].steps.front() {
                 None => break,
+                Some(Next::Jump(site)) => {
+                    let token = *site;
+                    for v in &mut *visits {
+                        assert!(matches!(v.steps.pop_front(),Some(Next::Jump(s)) if s==token));
+                        v.departed = true;
+                    }
+                    for (s, b) in f.bindings.iter().enumerate() {
+                        if b.scope == f.body.block && b.token.start < token.start {
+                            out.widths.entry(s).or_insert(1);
+                        }
+                    }
+                    out.stages.push(Stage::Jump(token));
+                    break;
+                }
                 Some(Next::Join) => {
                     for v in &mut *visits {
                         let Some(Next::Join) = v.steps.pop_front() else {
@@ -900,7 +946,11 @@ impl Fold {
                                 paid = false;
                                 continue;
                             }
-                            if self.drops.contains_key(&(d.slot, Fact::End(d.slot))) {
+                            if self
+                                .drops
+                                .get(&(d.slot, Fact::End(d.slot)))
+                                .is_some_and(|mask| mask & ways != 0)
+                            {
                                 if paid {
                                     out.stages.push(Stage::Point(
                                         Moment::dots(m.row, std::mem::take(&mut track)),
@@ -975,6 +1025,22 @@ impl Fold {
                         slots: split.into_iter().collect(),
                         arms,
                     });
+                    if visits.iter().any(|v| v.departed) {
+                        let mut rest: Vec<_> = visits
+                            .iter_mut()
+                            .filter(|v| !v.departed)
+                            .map(|v| &mut **v)
+                            .collect();
+                        if !rest.is_empty() {
+                            let after = self.trail(&mut rest, f, file);
+                            for (s, width) in after.widths {
+                                let n = out.widths.entry(s).or_default();
+                                *n = (*n).max(width);
+                            }
+                            out.stages.extend(after.stages);
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -1068,6 +1134,7 @@ pub(super) fn describe(
             bit,
             h,
             steps: sequence,
+            departed: false,
             strokes: vec![None; b.columns.len()],
             losses,
         });

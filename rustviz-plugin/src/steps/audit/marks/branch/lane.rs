@@ -10,6 +10,7 @@ pub(super) enum Stop {
     // The failed test has already run. Carry its final state
     // through the arc without painting a vertical in the body.
     Leave(Px, Px),
+    Jump(Px, Px, Option<Px>),
     Dot(Px, Px, Option<Access>),
     Return(Px),
     Pass(Px),
@@ -25,6 +26,7 @@ impl Stop {
             Stop::Start(y, ..)
             | Stop::Suspend(y)
             | Stop::Leave(y, _)
+            | Stop::Jump(y, _, _)
             | Stop::Dot(y, ..)
             | Stop::Lost(y)
             | Stop::Return(y)
@@ -342,6 +344,22 @@ impl Lines {
                         );
                         active = Some((at, state));
                     }
+                    Stop::Jump(_, lane, resume) => {
+                        ensure!(x == lane, "jump off another lane");
+                        if let Some(next) = resume {
+                            ensure!(at < next, "reversed break");
+                            active = if plain {
+                                None
+                            } else {
+                                Some((next, active.context("break outside lane")?.1))
+                            };
+                        } else {
+                            ensure!(plain || active.is_none(), "unclosed local at break");
+                            active = None;
+                        }
+                        route.clear();
+                        x = origin;
+                    }
                     Stop::Leave(start, finish) => {
                         let (_, state) = active.context("skip from a missing column")?;
                         ensure!(start < finish && route.is_empty(), "bad leaving edge");
@@ -433,14 +451,19 @@ impl Lines {
             let upper = strokes.next().context("missing upper slope")?;
             pieces.push((upper, true, (ring.x, a), (x, a + ring.shoulder)));
         }
-        if let Some(b) = ring.b {
+        let (test, _) = family.arms.get(&ways).context("unknown leg")?;
+        let reaches = family.forks[test].reaches & ways;
+        if let Some(b) = ring.b.filter(|_| reaches != 0) {
             let lower = strokes.next().context("missing lower slope")?;
             pieces.push((lower, false, (x, b - ring.shoulder), (ring.x, b)));
         }
         ensure!(strokes.next().is_none(), "extra slope");
         for (node, top, u, v) in pieces {
             let p = self.slopes.remove(&(s, ways, top)).context("extra slope")?;
-            ensure!(p.ways == ways, "missing selected path");
+            ensure!(
+                p.ways == if top { ways } else { reaches },
+                "missing selected path"
+            );
             segment(
                 node,
                 Tag::open(node, "g")?,

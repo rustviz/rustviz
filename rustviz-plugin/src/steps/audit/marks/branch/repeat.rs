@@ -1,24 +1,163 @@
-//! Recover both directed edges and their incidences from the compiler
-//! visits. A branch has one common lower ring. Here there are two
-//! destinations, and only one edge may point up.
+//! Count each terminal independently from the compiler visits.
+//! Returning to the header, failing a test and reaching a written
+//! break have separate supports, even at a common destination.
 use super::*;
 use crate::steps::{history::State, loops::Syntax};
 
+#[derive(Clone, Copy)]
+struct Rail {
+    source: Px,
+    center: Px,
+    reach: Px,
+    rise: Px,
+    jump: Option<Site>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Heights {
+    head: Px,
+    back: Option<Px>,
+    dispatch: Option<(Px, Px)>,
+    land: Option<Px>,
+    starts: BTreeMap<usize, Px>,
+}
+
+#[derive(Default)]
+struct Routes {
+    again: Ways,
+    arrivals: Ways,
+    skip: Ways,
+    breaks: BTreeMap<usize, (Site, Ways)>,
+    leaving: Ways,
+}
+
+impl Routes {
+    fn read(s: &Syntax, family: &Family<'_>) -> Result<Self> {
+        let mut r = Self::default();
+        let mut next = BTreeSet::new();
+        for (i, v) in family.visits.iter().enumerate() {
+            let h = &v.history;
+            if h.entry == 0 {
+                continue;
+            }
+            let arm = if let Some(test) = s.test {
+                let t = h.turns.first().context("no test")?;
+                ensure!(t.fork.test == test && t.arm < 2, "different while arms");
+                t.arm
+            } else {
+                0
+            };
+            let bit = 1 << i;
+            match (arm, h.to, h.departure) {
+                (0, Some(to), None) => {
+                    r.again |= bit;
+                    next.insert(to);
+                }
+                (1, None, None) => r.skip |= bit,
+                (0, None, Some(d)) => {
+                    let b = r.breaks.entry(d.site.start).or_insert((d.site, 0));
+                    ensure!(b.0 == d.site, "different departure tokens");
+                    b.1 |= bit;
+                    r.leaving |= bit;
+                }
+                _ => bail!("wrong continuation"),
+            }
+        }
+        r.arrivals = family
+            .visits
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| next.contains(&v.history.entry))
+            .fold(0, |mask, (i, _)| mask | (1 << i));
+        ensure!(
+            r.all() != 0
+                && (r.skip != 0) == s.test.is_some()
+                && (r.arrivals != 0) == (r.again != 0),
+            "missing continuation"
+        );
+        Ok(r)
+    }
+    fn all(&self) -> Ways {
+        self.again | self.skip | self.leaving
+    }
+}
+
 impl Ink<'_> {
+    fn header(&mut self, grid: &mut Grid, s: &Syntax, slot: Slot, x: Px, all: Ways) -> Result<Px> {
+        let (ways, mut mark) = self.heads.remove(&slot).context("missing start ring")?;
+        ensure!(ways == all, "wrong visits at start");
+        mark.caption()?.verify(
+            grid,
+            &[Sentence::at(
+                Fact::At(s.keyword.start),
+                Claim::StartLoop,
+                s.keyword,
+            )],
+        )?;
+        mark.dates(s.keyword.first, s.keyword.first)?;
+        mark.tag.finish()?;
+        let [node] = children(mark.el)?;
+        let y = number(node.attribute("cy").context("missing header height")?)?;
+        leaf(
+            node,
+            "circle",
+            &[
+                ("cx", &x.to_string()),
+                ("cy", &y.to_string()),
+                ("r", "5"),
+                ("stroke", "var(--ink)"),
+                ("stroke-width", "2"),
+                ("fill", "var(--rv-bg)"),
+            ],
+        )?;
+        grid.use_track(s.keyword.first, y, 6, 6)?;
+        Ok(y)
+    }
+
+    // Only forks still enclosing this token can change the
+    // departure lane. An earlier choice can have rejoined.
+    fn departing_lane(&self, h: &Facts<'_>, slot: Slot, site: Site) -> Option<Px> {
+        h.turns.iter().rev().find_map(|t| {
+            let extent = t.fork.extent;
+            if extent.start <= site.start && site.end <= extent.end {
+                self.rings
+                    .get(&(slot, t.fork.test.start))
+                    .map(|ring| ring.axes[t.arm])
+            } else {
+                None
+            }
+        })
+    }
+
     fn side(
         &mut self,
         grid: &mut Grid,
         s: &Syntax,
         slot: Slot,
-        x: Px,
+        rail: Rail,
         back: bool,
         (ways, next): (Ways, Ways),
         evidence: Option<(Claim, Vec<Site>)>,
     ) -> Result<(Px, Px)> {
-        let (shown, mut mark) = self
-            .sides
-            .remove(&(slot, back))
-            .context("missing loop edge")?;
+        let Rail {
+            source,
+            center: x,
+            reach,
+            rise,
+            jump,
+        } = rail;
+        let (shown, mut mark) = if jump.is_some() {
+            (
+                ways,
+                self.breaks
+                    .remove(&(slot, ways))
+                    .context("missing break arrow")?,
+            )
+        } else {
+            self.sides
+                .remove(&(slot, back))
+                .context("missing loop edge")?
+        };
         ensure!(shown == ways, "wrong paying leaves");
         mark.tag.expect("data-rv-next", format!("{next:x}"))?;
         let brace = Site {
@@ -37,6 +176,8 @@ impl Ink<'_> {
                     Claim::BackToBody
                 },
             )
+        } else if let Some(site) = jump {
+            (site, brace, 1, Claim::BreakLoop)
         } else {
             (s.keyword, brace, 1, Claim::LeaveWhile)
         };
@@ -47,7 +188,7 @@ impl Ink<'_> {
             word = word.to(Some(t));
         }
         mark.caption()?.verify(grid, &[word])?;
-        mark.dates(s.keyword.first, s.body.last)?;
+        mark.dates(jump.map_or(s.keyword.first, |at| at.first), s.body.last)?;
         mark.tag.finish()?;
         let [hit, rail, head, start, finish] = children(mark.el)?;
         let from = number(start.attribute("cy").context("missing start ring")?)?;
@@ -56,6 +197,8 @@ impl Ink<'_> {
         grid.use_track(
             if back {
                 s.body.last
+            } else if let Some(site) = jump {
+                site.first
             } else {
                 s.test.context("exit without a test")?.last
             },
@@ -65,9 +208,11 @@ impl Ink<'_> {
         )?;
         grid.use_track(if back { s.keyword.first } else { s.body.last }, to, 6, 6)?;
 
-        let outer = x + sign * 76;
+        let outer = x + sign * reach;
         let tip = x + sign * 6;
-        let path = format!("{x},{from} {outer},{from} {outer},{to} {tip},{to}");
+        let corner = to - rise;
+        ensure!(back || corner > from, "no room for break arrow");
+        let path = format!("{source},{from} {outer},{from} {outer},{corner} {tip},{to}");
         leaf(
             hit,
             "polyline",
@@ -97,7 +242,7 @@ impl Ink<'_> {
                 ),
             ],
         )?;
-        for (ring, y) in [(start, from), (finish, to)] {
+        for (ring, x, y) in [(start, source, from), (finish, x, to)] {
             leaf(
                 ring,
                 "circle",
@@ -123,62 +268,115 @@ impl Ink<'_> {
         axes: &[Px],
         through: &BTreeSet<Slot>,
     ) -> Result<()> {
-        let mut legs = [0u64; 2];
-        let mut next = BTreeSet::new();
-        for (i, v) in family.visits.iter().enumerate() {
-            let h = &v.history;
-            if h.entry == 0 {
-                continue;
-            }
-            let arm = if let Some(test) = s.test {
-                let t = h.turns.first().context("no test")?;
-                ensure!(t.fork.test == test && t.arm < 2, "different while arms");
-                t.arm
-            } else {
-                0
-            };
-            ensure!((arm == 0) == h.to.is_some(), "wrong continuation");
-            legs[arm] |= 1 << i;
-            next.extend(h.to);
-        }
-        let targets = family
-            .visits
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| next.contains(&v.history.entry))
-            .fold(0, |mask, (i, _)| mask | (1 << i));
-        let [yes, no] = legs;
-        ensure!(
-            yes != 0 && (no != 0) == s.test.is_some() && targets != 0,
-            "missing continuation"
-        );
+        let r = Routes::read(s, family)?;
+        let n = r.breaks.len();
         let mut measured = None;
         for &slot in through {
             let x = axes[slot];
-            let why = continuation(f, s, family, slot, yes)?;
-            let (back, head) = self.side(grid, s, slot, x, true, (yes, targets), why)?;
-            let dispatch = s
-                .test
-                .map(|_| self.side(grid, s, slot, x, false, (no, no), None))
-                .transpose()?;
-            let levels = (head, back, dispatch);
+            let width = if n == 0 {
+                0
+            } else {
+                self.rings
+                    .iter()
+                    .filter(|((k, t), _)| *k == slot && s.in_body(*t))
+                    .flat_map(|(_, ring)| ring.axes.iter())
+                    .map(|&y| (y - x).abs())
+                    .max()
+                    .unwrap_or(0)
+            };
+            let rail = Rail {
+                source: x,
+                center: x,
+                reach: 76 + width,
+                rise: 0,
+                jump: None,
+            };
+            let (head, back) = if r.again != 0 {
+                let why = continuation(f, s, family, slot, r.again)?;
+                let (back, head) =
+                    self.side(grid, s, slot, rail, true, (r.again, r.arrivals), why)?;
+                (head, Some(back))
+            } else {
+                (self.header(grid, s, slot, x, r.all())?, None)
+            };
+            let dispatch = if r.skip != 0 {
+                let outer = Rail {
+                    reach: rail.reach + 18 * n as Px,
+                    ..rail
+                };
+                Some(self.side(grid, s, slot, outer, false, (r.skip, r.skip), None)?)
+            } else {
+                None
+            };
+            let mut land = dispatch.map(|(_, to)| to);
+            let mut starts = BTreeMap::new();
+            for (i, (&key, &(site, ways))) in r.breaks.iter().enumerate() {
+                let h = &family.visits[ways.trailing_zeros() as usize].history;
+                let source = self.departing_lane(h, slot, site).unwrap_or(x);
+                let arrow = Rail {
+                    source,
+                    reach: rail.reach + 18 * (n - i - 1) as Px,
+                    rise: 16 * (i + usize::from(dispatch.is_some())) as Px,
+                    jump: Some(site),
+                    ..rail
+                };
+                let (from, to) = self.side(grid, s, slot, arrow, false, (ways, ways), None)?;
+                ensure!(*land.get_or_insert(to) == to, "different destinations");
+                starts.insert(key, from);
+            }
+            let levels = Heights {
+                head,
+                back,
+                dispatch,
+                land,
+                starts,
+            };
             ensure!(
-                measured.replace(levels).is_none_or(|old| old == levels),
+                measured.as_ref().is_none_or(|old| old == &levels),
                 "disconnected control"
             );
+            measured = Some(levels);
         }
-        ensure!(self.sides.is_empty(), "extra loop routes");
-        let (head, back, dispatch) = measured.context("no loop ports")?;
-        ensure!(head < back, "reversed return");
-        self.reserve(head, Use::Loop(0), yes | no)?;
-        self.reserve(back, Use::Loop(2), yes)?;
-        if let Some((branch, exit)) = dispatch {
-            ensure!(
-                head < branch && branch < back && back < exit,
-                "wrong control order"
-            );
-            self.reserve(branch, Use::Loop(1), yes | no)?;
-            self.reserve(exit, Use::Loop(3), no)?;
+        ensure!(
+            self.sides.is_empty() && self.heads.is_empty() && self.breaks.is_empty(),
+            "extra loop routes"
+        );
+        let Heights {
+            head,
+            back,
+            dispatch,
+            land,
+            starts,
+        } = measured.context("no loop ports")?;
+        self.reserve(head, Use::Loop(0), r.all())?;
+        let mut prior = head;
+        if let Some((branch, _)) = dispatch {
+            ensure!(head < branch, "reversed test");
+            self.reserve(branch, Use::Loop(1), r.all())?;
+            prior = branch;
+        }
+        for (&key, &from) in &starts {
+            ensure!(prior < from, "reversed departures");
+            self.reserve(from, Use::Break(key), r.breaks[&key].1)?;
+            prior = from;
+        }
+        if let Some(y) = back {
+            ensure!(prior < y, "reversed return");
+            self.reserve(y, Use::Loop(2), r.again)?;
+            prior = y;
+        }
+        if let Some(y) = land {
+            ensure!(prior < y, "reversed arrival");
+            self.reserve(y, Use::Loop(3), r.skip | r.leaving)?;
+            // The first incoming edge is horizontal. Read enough
+            // room for the other ends, in order at the same ring.
+            let inner = if r.skip == 0 { n.saturating_sub(1) } else { n };
+            for i in 1..=(inner * 16).div_ceil(36) {
+                let space = y - 36 * i as Px;
+                ensure!(prior < space, "insufficient space for arrows");
+                grid.use_track(s.body.last, space, 6, 6)?;
+                self.reserve(space, Use::Approach(i), r.leaving)?;
+            }
         }
         for (i, v) in family.visits.iter_mut().enumerate() {
             let h = &v.history;
@@ -192,11 +390,14 @@ impl Ink<'_> {
                 }
                 continue;
             }
-            let take = yes & bit != 0;
+            let take = r.skip & bit == 0;
             if let Some((branch, exit)) = dispatch {
                 let t = &h.turns[0];
-                if take {
-                    v.geo.boundaries(0, t, Some(branch), back)?;
+                if h.departure.is_some() {
+                    v.geo.interrupted(t, Some(branch))?;
+                } else if take {
+                    v.geo
+                        .boundaries(0, t, Some(branch), back.context("missing back")?)?;
                 } else {
                     v.geo.leaving(t, branch, exit)?;
                 }
@@ -210,6 +411,19 @@ impl Ink<'_> {
                     }
                 }
                 v.geo.test(t, head, branch)?;
+            }
+            if let Some(d) = h.departure {
+                let from = starts[&d.site.start];
+                let exit = land.context("missing destination")?;
+                v.geo.jump(d, s.body.end, from, exit)?;
+                for (slot, stops) in v.stops.iter_mut().enumerate() {
+                    let lane = self.departing_lane(h, slot, d.site);
+                    if through.contains(&slot) {
+                        stops.push(Stop::Jump(from, lane.unwrap_or(axes[slot]), Some(exit)));
+                    } else if let Some(x) = lane {
+                        stops.push(Stop::Jump(from, x, None));
+                    }
+                }
             }
             for &slot in through {
                 if slot == v.c.columns.len() {
@@ -271,7 +485,9 @@ impl Ink<'_> {
                     if let Some((branch, _)) = dispatch {
                         stops.push(Stop::Pass(branch));
                     }
-                    stops.push(Stop::Suspend(back));
+                    if h.departure.is_none() {
+                        stops.push(Stop::Suspend(back.context("missing return")?));
+                    }
                 } else {
                     let (branch, exit) = dispatch.context("leave outside while")?;
                     stops.push(Stop::Leave(branch, exit));
@@ -314,7 +530,10 @@ pub(super) fn question(
             .ok()
             .context("absent binding")?];
         if let State::Moved(id) = a.state {
-            let inside = h.entry != 0 && h.to.is_some();
+            let inside = h.entry != 0
+                && (h.to.is_some()
+                    || h.departure
+                        .is_some_and(|d| g.cut <= d.first && g.last <= d.site.first));
             let from_body = matches!(h.events[id].action,Action::Read{source,..}
                 if source.token.start>=s.body.start && source.token.end<=s.body.end);
             age = Some(age.unwrap_or(true) && id < h.first && inside && from_body);
@@ -678,7 +897,7 @@ fn on_every_arrival(
             }
             let part = if k < split {
                 UseTime::NextTest
-            } else if h.to.is_none() {
+            } else if h.to.is_none() && h.departure.is_none_or(|d| k >= d.first) {
                 UseTime::AfterLoop
             } else {
                 UseTime::NextBody

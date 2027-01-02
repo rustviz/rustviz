@@ -120,6 +120,21 @@ impl<'h> Table<'h> {
         self.columns[at].visits.ways
     }
 
+    // Rows that still have a continuation at a later position on
+    // this same arm. A transfer inside a nested choice is ordered
+    // before that choice's join, including when nothing was dropped.
+    fn continuing(&self, mut ways: Ways, from: usize, until: usize) -> Ways {
+        for (r, dates) in self.dates.iter().enumerate() {
+            if dates
+                .get(&Local::Break)
+                .is_some_and(|d| (from..until).contains(d))
+            {
+                ways &= !Row(r).bit();
+            }
+        }
+        ways
+    }
+
     fn history(&self, row: Row) -> &'h History {
         self.arrivals[row.0].history
     }

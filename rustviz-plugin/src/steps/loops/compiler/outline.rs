@@ -113,7 +113,9 @@ pub(super) fn read(
         types.expr_ty(test).is_bool()
             && types.expr_ty(e).is_unit()
             && types.expr_ty(branch).is_unit()
-            && types.expr_ty(yes).is_unit()
+            && (types.expr_ty(yes).is_unit()
+                || (types.expr_ty(yes).is_never()
+                    && matches!(types.expr_adjustments(yes), [rustc_middle::ty::adjustment::Adjustment{kind:rustc_middle::ty::adjustment::Adjust::NeverToAny,target}] if target.is_unit())))
             && types.expr_ty(jump).is_never(),
         "while type"
     );
@@ -137,7 +139,52 @@ pub(super) fn read(
             keyword,
             test: Some(test),
             body,
+            breaks: departures(tcx, file, id, e, inner)?,
         },
         context,
     ))
+}
+pub(super) fn departures<'t>(
+    tcx: TyCtxt<'t>,
+    file: &File,
+    def: LocalDefId,
+    e: &hir::Expr<'t>,
+    block: &'t hir::Block<'t>,
+) -> Result<Vec<Site>> {
+    use hir::intravisit::{self, Visitor};
+    use rustc_middle::ty::adjustment::{Adjust, Adjustment};
+    #[derive(Default)]
+    struct Jumps<'t>(Vec<&'t hir::Expr<'t>>);
+    impl<'t> Visitor<'t> for Jumps<'t> {
+        fn visit_expr(&mut self, e: &'t hir::Expr<'t>) {
+            if matches!(e.kind, E::Break(..)) && !e.span.from_expansion() {
+                self.0.push(e);
+            }
+            intravisit::walk_expr(self, e);
+        }
+    }
+    let mut all = Jumps::default();
+    all.visit_block(block);
+    let types = tcx.typeck(def);
+    all.0
+        .into_iter()
+        .map(|x| {
+            let E::Break(to, None) = x.kind else {
+                bail!("value at a break")
+            };
+            ensure!(
+                to.target_id == Ok(e.hir_id) && types.expr_ty(x).is_never(),
+                "break target"
+            );
+            match types.expr_adjustments(x) {
+                [] => (),
+                [Adjustment {
+                    kind: Adjust::NeverToAny,
+                    target,
+                }] if target.is_unit() || target.is_never() => (),
+                _ => bail!("jump conversion"),
+            }
+            file.original_site(x.span).context("no jump origin")
+        })
+        .collect()
 }

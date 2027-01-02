@@ -42,6 +42,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub first: usize,
     pub entry: usize,
     pub to: Option<usize>,
+    pub departure: Option<history::Departure>,
     pub boundaries: Vec<visits::Boundary>,
     pub events: &'a [Event],
     pub positions: &'a [usize],
@@ -248,6 +249,7 @@ impl<'a> Basis<'a> {
         parent: Option<&Facts<'_>>,
     ) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
+            departure,
             turns,
             closes,
             breaks,
@@ -264,7 +266,7 @@ impl<'a> Basis<'a> {
             }
         }
         let mut sources = self.sources()?;
-        let destruction = self.departures(&closes, &sources.exit)?;
+        let destruction = self.departures(&closes, &sources.exit, departure)?;
         let contents::Objects {
             contents,
             writable,
@@ -329,6 +331,7 @@ impl<'a> Basis<'a> {
                 first: self.part.first,
                 entry: self.part.entry,
                 to: self.part.to,
+                departure,
                 boundaries,
                 events: self.events,
                 positions: self.positions,

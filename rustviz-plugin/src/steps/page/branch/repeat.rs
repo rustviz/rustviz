@@ -1,6 +1,6 @@
 //! The same factorization as a choice, with different continuations.
 //! The test includes arrivals from both the prologue and the body.
-//! Only the skip continues below the loop.
+//! Every failed test and every break reaches the common exit.
 use super::*;
 use crate::steps::{loops::Syntax, words::BorrowKind};
 
@@ -8,6 +8,8 @@ pub(in crate::steps::page) struct Repeat {
     pub keyword: Site,
     pub brace: Site,
     pub dispatch: Option<Dispatch>,
+    pub leave: Option<Trail>,
+    pub back: Ways,
     pub returning: Ways,
     pub start: BTreeMap<Slot, Brush>,
     pub reasons: BTreeMap<Slot, Word>,
@@ -17,26 +19,27 @@ pub(in crate::steps::page) struct Repeat {
 pub(in crate::steps::page) struct Dispatch {
     pub row: usize,
     pub test: Trail,
-    pub leave: Trail,
+    pub skip: Ways,
 }
 
 impl Repeat {
     pub(in crate::steps::page) fn parts(&self) -> impl Iterator<Item = &Trail> {
-        let (before, after) = self
-            .dispatch
-            .as_ref()
-            .map(|d| (Some(&d.test), Some(&d.leave)))
-            .unwrap_or_default();
-        [before, Some(&self.body), after].into_iter().flatten()
+        [
+            self.dispatch.as_ref().map(|d| &d.test),
+            Some(&self.body),
+            self.leave.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
     }
-
     pub(in crate::steps::page) fn parts_mut(&mut self) -> impl Iterator<Item = &mut Trail> {
-        let (before, after) = self
-            .dispatch
-            .as_mut()
-            .map(|d| (Some(&mut d.test), Some(&mut d.leave)))
-            .unwrap_or_default();
-        [before, Some(&mut self.body), after].into_iter().flatten()
+        [
+            self.dispatch.as_mut().map(|d| &mut d.test),
+            Some(&mut self.body),
+            self.leave.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
     }
 }
 
@@ -120,7 +123,7 @@ impl Fold {
                         Next::Open(..) => depth += 1,
                         Next::Join if depth == 0 => return Some(i),
                         Next::Join => depth -= 1,
-                        Next::Mark(_) => (),
+                        Next::Mark(_) | Next::Jump(_) => (),
                     }
                     None
                 })
@@ -132,24 +135,43 @@ impl Fold {
             .filter(|v| v.h.piece.as_ref().unwrap().back)
             .fold(0, |bits, v| bits | v.bit);
         let reasons = reasons(f, s, &heads);
-        let (body, dispatch) = if let Some(at) = s.test {
-            let test = self.trail(&mut heads, f, file);
-            let (mut enter, mut skip): (Vec<_>, Vec<_>) = heads
-                .into_iter()
-                .partition(|v| v.h.piece.as_ref().unwrap().to.is_some());
-            let body = self.trail(&mut enter, f, file);
-            let leave = self.trail(&mut skip, f, file);
-            (
-                body,
-                Some(Dispatch {
-                    row: at.last,
-                    test,
-                    leave,
-                }),
-            )
-        } else {
-            (self.trail(&mut heads, f, file), None)
-        };
+        let dispatch = s.test.map(|at| Dispatch {
+            row: at.last,
+            test: self.trail(&mut heads, f, file),
+            skip: heads
+                .iter()
+                .filter(|v| v.h.turns[0].arm == 1)
+                .fold(0, |a, v| a | v.bit),
+        });
+        // At a break the rest of the enclosing arms is abandoned.
+        // Keep their balanced control delimiters in the table but
+        // pay the common continuation once with the failed tests.
+        let back = heads
+            .iter()
+            .filter(|v| v.h.piece.as_ref().unwrap().to.is_some())
+            .fold(0, |a, v| a | v.bit);
+        let skip = dispatch.as_ref().map_or(0, |d| d.skip);
+        let mut enter: Vec<_> = heads
+            .iter_mut()
+            .filter(|v| v.bit & skip == 0)
+            .map(|v| &mut **v)
+            .collect();
+        let body = self.trail(&mut enter, f, file);
+        let mut leaving: Vec<_> = heads.into_iter().filter(|v| v.bit & back == 0).collect();
+        for v in &mut leaving {
+            if v.departed {
+                v.departed = false;
+                let site = v.h.piece.as_ref().unwrap().departure.unwrap().site;
+                for _ in v.h.turns.iter().filter(|t| {
+                    Some(t.fork.test) != s.test
+                        && t.fork.extent.start < site.start
+                        && site.end <= t.fork.extent.end
+                }) {
+                    assert!(matches!(v.steps.pop_front(), Some(Next::Join)));
+                }
+            }
+        }
+        let leave = (!leaving.is_empty()).then(|| self.trail(&mut leaving, f, file));
         let brace = Site {
             first: s.body.last,
             start: s.body.end - 1,
@@ -161,6 +183,8 @@ impl Fold {
             start,
             reasons,
             dispatch,
+            leave,
+            back,
             body,
             returning,
         };
@@ -205,7 +229,7 @@ pub(super) fn qualify(
         let incoming = witnesses
             .iter()
             .filter(|w| matches!(w.lost, Demand::Written(_)) && w.needed == Demand::Edit);
-        *earlier = p.to.is_some()
+        *earlier = (p.to.is_some() || (p.departure.is_some() && s.in_body(b.before)))
             && p.from.is_some()
             && incoming.clone().next().is_some()
             && incoming
@@ -241,6 +265,9 @@ pub(super) fn qualify(
     let later = w.route.contains(&Leg::Back);
     let when = if later {
         match w.route.last() {
+            _ if matches!(w.needed,Demand::Written(byte) if byte>=s.expression.end) => {
+                UseTime::AfterLoop
+            }
             Some(Leg::Enter) => UseTime::NextBody,
             Some(Leg::Leave) => UseTime::AfterLoop,
             _ if s.test.is_none() => UseTime::NextBody,

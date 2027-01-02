@@ -98,6 +98,7 @@ pub(super) struct Mention {
 }
 
 pub(super) struct Outline {
+    pub jump: Option<(rustc_middle::mir::Location, Site)>,
     pub tests: VecDeque<(Choice, Fork)>,
     pub mentions: VecDeque<Mention>,
     pub block: Site,
@@ -258,6 +259,7 @@ struct Route<'tcx> {
     mentions: Vec<(hir::HirId, Site, Site)>,
     selected: HashMap<hir::HirId, Option<&'tcx hir::Expr<'tcx>>>,
     skipped: Vec<Span>,
+    jump: Option<(rustc_middle::mir::Location, Site)>,
 }
 
 impl<'tcx> Route<'tcx> {
@@ -323,7 +325,10 @@ impl<'tcx> Route<'tcx> {
         program: &lowered::Program,
         at_head: bool,
     ) -> Check<Self> {
-        let mut route = Self::default();
+        let mut route = Self {
+            jump: transfer(program, via, at_head)?,
+            ..Self::default()
+        };
         // An entry pays only the part between two cuts. Keep the
         // enclosing block and all declarations even when their
         // initializers belong to a different tree.
@@ -339,7 +344,13 @@ impl<'tcx> Route<'tcx> {
                 None => route.skipped.push(outer.with_lo(at.lo())),
                 Some(arm) => {
                     route.skipped.push(outer.with_hi(at.lo()));
-                    if arm == 0 {
+                    if let Some((_, jump)) = route.jump {
+                        if arm != 0 || !p.syntax.in_body(jump.start) {
+                            return Err(Error::Choices);
+                        }
+                        let from = at.lo() + BytePos((jump.end - p.syntax.expression.start) as u32);
+                        route.skipped.push(at.with_lo(from));
+                    } else if arm == 0 {
                         route.skipped.push(outer.with_lo(at.hi()));
                     }
                 }
@@ -677,6 +688,33 @@ fn declaration(text: &str) -> bool {
 
 // The compiler walk reaches an entry even when the body contains
 // no choices. Only a while owes a key for its initial decision.
+// Select the static MIR word first. Its actual unit installation,
+// not the source arm or a final destination, records the departure.
+fn transfer(
+    program: &lowered::Program,
+    via: &[Choice],
+    at_head: bool,
+) -> Check<Option<(rustc_middle::mir::Location, Site)>> {
+    let Some(p) = program
+        .iteration
+        .as_ref()
+        .filter(|p| at_head && !p.jumps.is_empty())
+    else {
+        return Ok(None);
+    };
+    let (rows, _) = program.normal.entries().nth(1).ok_or(Error::Choices)?;
+    let row = rows.iter().find(|r| r.via == via).ok_or(Error::Choices)?;
+    let mut issued = p
+        .jumps
+        .iter()
+        .filter(|(l, _)| row.value.contains(&l.block.index()));
+    let jump = issued.next().map(|(&l, &s)| (l, s));
+    if issued.next().is_some() {
+        return Err(Error::Choices);
+    }
+    Ok(jump)
+}
+
 fn selected(
     s: &crate::steps::loops::Syntax,
     at_head: bool,
@@ -890,6 +928,24 @@ impl Outline {
                 None => {
                     blocks.retain(|(b, _)| b.end <= s.expression.start);
                     intervals.retain(|g| g.next.start <= s.statement.start);
+                }
+                Some(0) if route.jump.is_some() => {
+                    let (_, jump) = route.jump.unwrap();
+                    // A jump still enters and closes the surrounding
+                    // frames. Only the reached statements are paid.
+                    blocks.retain_mut(|(b, stmts)| {
+                        if s.in_body(b.start) {
+                            stmts.retain(|item| item.start <= jump.start);
+                            return b.start < jump.start;
+                        }
+                        in_test(b.start, b.end) || *b == outer || b.start >= s.expression.end
+                    });
+                    intervals.retain(|g| {
+                        in_test(g.start, g.next.end)
+                            || (s.in_body(g.start) && g.next.start <= jump.start)
+                            || g.start >= s.expression.end
+                    });
+                    discards.retain(|d| !s.in_body(d.start) || d.start < jump.start);
                 }
                 Some(0) => {
                     blocks.retain(|(b, _)| {
@@ -1304,6 +1360,7 @@ impl Outline {
             })
             .collect::<Check<_>>()?;
         Ok(Self {
+            jump: route.jump,
             tests: route.tests,
             mentions,
             builds: builds.into(),

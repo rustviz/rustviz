@@ -745,6 +745,8 @@ pub enum Claim {
         uses: Vec<FutureUse>,
     },
     LeaveWhile,
+    BreakLoop,
+    StartLoop,
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
@@ -1236,6 +1238,8 @@ impl Claim {
             BackToBody => "The end of the body leads back to the start of the loop.".into(),
             AcrossTest{owner,through,possible,uses}=>iteration::borrow(owner,*through,*possible,uses),
             LeaveWhile => "This way leaves the loop, also after zero iterations.".into(),
+            StartLoop => "The loop starts here.".into(),
+            BreakLoop => "This break leaves the loop without another iteration.".into(),
             Occupant(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
             PossiblyEmpty { name, moves } => {
                 let mut sentence = format!("{name} may have no value yet.");

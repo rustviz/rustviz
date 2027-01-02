@@ -895,6 +895,8 @@ impl Reader<'_> {
                 self.take(" borrowed here")?;
             }
             LeaveWhile => self.take("This way leaves the loop, also after zero iterations")?,
+            StartLoop => self.take("The loop starts here")?,
+            BreakLoop => self.take("This break leaves the loop without another iteration")?,
             PossiblyEmpty { name, moves } => {
                 self.take(name)?;
                 self.take(" may have no value yet")?;

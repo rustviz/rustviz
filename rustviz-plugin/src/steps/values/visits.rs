@@ -15,6 +15,7 @@ pub(super) struct Stops {
     turn: usize,
     to: Option<Site>,
     prior: Vec<Close>,
+    departure: Option<Departure>,
     pub(super) cuts: Vec<(usize, Cut)>,
 }
 
@@ -56,6 +57,22 @@ impl Frame<'_> {
                 if self.turns[test].arm != 0 {
                     return Ok(result);
                 }
+            }
+            if let Some(d) = self.departing.take() {
+                if d.target != keyword {
+                    return Err(Error::Choices);
+                }
+                self.visits.as_mut().ok_or(Error::Choices)?.departure = Some(d);
+                return self.deliver(
+                    Pending {
+                        input: Input::Constant,
+                        row: None,
+                        arm_value: None,
+                    },
+                    dest,
+                    &Kind::UNIT,
+                    None,
+                );
             }
             back = true;
         }
@@ -146,6 +163,7 @@ fn walk(
         back: false,
         turn: 0,
         prior: vec![],
+        departure: None,
         to: None,
         cuts: vec![],
     });
@@ -198,6 +216,7 @@ fn walk(
             from: stop.from,
             back: stop.back,
             to: stop.to,
+            departure: stop.departure,
             cuts,
         }),
         turns,

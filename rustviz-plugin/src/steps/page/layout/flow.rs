@@ -63,6 +63,7 @@ struct Edge {
 #[derive(Default)]
 pub(super) struct Links {
     edges: Vec<Edge>,
+    heads: Vec<(Slot, Tick, Ways, Word)>,
     sides: Vec<(Tick, Tick, Side)>,
     splits: Vec<(Option<Tick>, Tick, Junction)>,
     stems: Vec<(Tick, usize, Ways, Stem)>,
@@ -86,6 +87,9 @@ impl Links {
             }
         };
         let branches = fig.body.branches.as_ref().unwrap();
+        for (s, head, ways, word) in self.heads {
+            fig.heads.push((s, head.y(rows), ways, word));
+        }
         for (from, to, mut side) in self.sides {
             side.from = from.y(rows);
             side.to = to.y(rows);
@@ -244,7 +248,16 @@ impl Links {
     }
 }
 
+struct Departure {
+    token: Site,
+    from: Tick,
+    ways: Ways,
+    columns: BTreeMap<Slot, (usize, Brush)>,
+}
+
 struct Drawing<'a> {
+    through: Vec<Slot>,
+    jumps: Vec<Departure>,
     rows: &'a mut [Row],
     bands: BTreeMap<usize, Vec<Track>>,
     x: Vec<usize>,
@@ -425,15 +438,43 @@ impl Drawing<'_> {
         }
     }
 
-    fn trail(&mut self, trail: Trail) {
+    fn trail(&mut self, trail: Trail) -> Ways {
+        let mut live = trail.ways;
         for step in trail.stages {
             match step {
                 Stage::Repeat(r) => self.repeated(*r),
-                Stage::Point(m, support) => self.point(m, trail.ways, support),
-                Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
-                Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
+                Stage::Point(m, support) => self.point(m, live, support),
+                Stage::Return { stem, tips } => self.either(stem, *tips, live),
+                Stage::Split { fork, slots, arms } => live = self.split(fork, slots, arms, live),
+                Stage::Jump(token) => {
+                    self.jump(token, live);
+                    live = 0;
+                }
             }
         }
+        live
+    }
+
+    fn jump(&mut self, token: Site, ways: Ways) {
+        let from = self.allocate(token.first, Track::default());
+        let mut columns = BTreeMap::new();
+        for i in 0..self.through.len() {
+            let s = self.through[i];
+            let brush = if let Some(pen) = self.pen[s].take() {
+                self.edge(s, pen, from, 0);
+                pen.brush
+            } else {
+                assert_eq!(s, self.no_variable);
+                Brush::Control
+            };
+            columns.insert(s, (self.x[s], brush));
+        }
+        self.jumps.push(Departure {
+            token,
+            from,
+            ways,
+            columns,
+        });
     }
 
     fn repeated(&mut self, r: branch::Repeat) {
@@ -458,8 +499,8 @@ impl Drawing<'_> {
                 brush,
             });
         }
-        // A missing test has no switch, no state carried past a
-        // switch and no departure. The body starts at the head.
+        // Without a switch the body starts at the head. Only
+        // explicit departures can then resume after the loop.
         let mut exits = r.start;
         let dispatch = r.dispatch.map(|d| {
             self.trail(d.test);
@@ -476,65 +517,142 @@ impl Drawing<'_> {
                     brush: *brush,
                 });
             }
-            (switch, d.leave)
+            (switch, d.skip)
         });
-        self.trail(r.body);
-        let back = self.allocate(last, Track::default());
-        let departure = dispatch
-            .as_ref()
-            .map(|(from, trail)| (*from, self.allocate(last, Track::default()), trail.ways));
         if exits.is_empty() {
             exits.insert(self.no_variable, Brush::Control);
         }
+        self.through = exits.keys().copied().collect();
+        let before = self.links.splits.len();
+        let live = self.trail(r.body);
+        debug_assert_eq!(live, r.back);
+        let jumps = std::mem::take(&mut self.jumps);
+        self.through.clear();
+        let back = (live != 0).then(|| self.allocate(last, Track::default()));
+        // Nest the rails in order of departure. The earliest one
+        // takes the outside. All point at the same resumption.
+        let branches = jumps.len() + usize::from(dispatch.is_some());
+        for _ in 0..(branches.saturating_sub(1) * 16).div_ceil(PITCH) {
+            self.allocate(last, Track::default());
+        }
+        let exit = r
+            .leave
+            .as_ref()
+            .map(|leave| (self.allocate(last, Track::default()), leave.ways));
         for (s, brush) in exits {
-            if s != self.no_variable {
-                let pen = self.pen[s].take().unwrap();
-                self.edge(s, pen, back, 0);
-                self.pen[s] = departure.map(|(_, after, no)| Pen {
-                    at: StrokeStart::Leave,
-                    when: after,
-                    shoulder: 0,
-                    ways: no,
-                    brush,
-                });
-            }
-            let back_claim = if dispatch.is_some() {
-                Claim::BackToTest
-            } else {
-                Claim::BackToBody
-            };
-            let sides =
-                std::iter::once((back, head, yes, r.returning, back_claim, r.brace, r.keyword))
-                    .chain(departure.map(|(switch, after, no)| {
-                        (switch, after, no, no, Claim::LeaveWhile, r.keyword, r.brace)
-                    }));
-            for (from, to, ways, next, claim, token, other) in sides {
-                let link = if from == back {
-                    r.reasons.get(&s).cloned()
+            let center = self.x[s];
+            let reach = 76
+                + if jumps.is_empty() {
+                    0
                 } else {
-                    None
+                    self.links.splits[before..]
+                        .iter()
+                        .filter(|(_, _, j)| j.slot == s)
+                        .flat_map(|(_, _, j)| &j.legs)
+                        .map(|l| l.x.abs_diff(center))
+                        .max()
+                        .unwrap_or(0)
+                };
+            if let Some(back) = back {
+                if s != self.no_variable {
+                    let pen = self.pen[s].take().unwrap();
+                    self.edge(s, pen, back, 0);
                 }
-                .unwrap_or_else(|| Word::new(Fact::At(token.start), claim, token).also(other));
+                let claim = if dispatch.is_some() {
+                    Claim::BackToTest
+                } else {
+                    Claim::BackToBody
+                };
+                let link = r.reasons.get(&s).cloned().unwrap_or_else(|| {
+                    Word::new(Fact::At(r.brace.start), claim, r.brace).also(r.keyword)
+                });
                 self.links.sides.push((
-                    from,
-                    to,
+                    back,
+                    head,
                     Side {
                         slot: s,
+                        start_x: center,
+                        reach,
+                        rise: 0,
                         from: 0,
                         to: 0,
-                        ways,
-                        next,
+                        ways: live,
+                        next: r.returning,
                         link,
                     },
                 ));
             }
+            if back.is_none() {
+                self.links.heads.push((
+                    s,
+                    head,
+                    tests,
+                    Word::new(Fact::At(r.keyword.start), Claim::StartLoop, r.keyword),
+                ));
+            }
+            let Some((after, next)) = exit else { continue };
+            let mut resumed = None;
+            if let Some((from, no)) = dispatch {
+                resumed = Some(brush);
+                self.links.sides.push((
+                    from,
+                    after,
+                    Side {
+                        slot: s,
+                        start_x: center,
+                        reach: reach + 18 * jumps.len(),
+                        rise: 0,
+                        from: 0,
+                        to: 0,
+                        ways: no,
+                        next: no,
+                        link: Word::new(Fact::At(r.keyword.start), Claim::LeaveWhile, r.keyword)
+                            .also(r.brace),
+                    },
+                ));
+            }
+            for (i, jump) in jumps.iter().enumerate() {
+                let (x, carried) = jump.columns[&s];
+                resumed = Some(resumed.map_or(carried, |b| b.meet(carried)));
+                self.links.sides.push((
+                    jump.from,
+                    after,
+                    Side {
+                        slot: s,
+                        start_x: x,
+                        reach: reach + 18 * (jumps.len() - i - 1),
+                        rise: 16 * (i + usize::from(dispatch.is_some())),
+                        from: 0,
+                        to: 0,
+                        ways: jump.ways,
+                        next: jump.ways,
+                        link: Word::new(Fact::At(jump.token.start), Claim::BreakLoop, jump.token)
+                            .also(r.brace),
+                    },
+                ));
+            }
+            if s != self.no_variable {
+                self.pen[s] = Some(Pen {
+                    at: StrokeStart::Leave,
+                    when: after,
+                    shoulder: 0,
+                    ways: next,
+                    brush: resumed.expect("exit arrival"),
+                });
+            }
         }
-        if let Some((_, leave)) = dispatch {
+        if let Some(leave) = r.leave {
             self.trail(leave);
         }
     }
 
-    fn split(&mut self, fork: history::Fork, slots: Vec<Slot>, arms: Vec<Trail>, ways: Ways) {
+    fn split(
+        &mut self,
+        fork: history::Fork,
+        slots: Vec<Slot>,
+        arms: Vec<Trail>,
+        ways: Ways,
+    ) -> Ways {
         let row = fork.test.last;
         self.rows[row].fork = true;
         self.rows[fork.join].fork = true;
@@ -609,6 +727,7 @@ impl Drawing<'_> {
                 self.allocate(row, Track::default());
             }
         }
+        let mut live = 0;
         for arm in arms {
             for (_, j, left, _) in &mut columns {
                 let s = j.slot;
@@ -624,7 +743,7 @@ impl Drawing<'_> {
                 });
             }
             let selected = arm.ways;
-            self.trail(arm);
+            live |= self.trail(arm);
             for (_, j, _, ends) in &mut columns {
                 let s = j.slot;
                 let pen = self.pen[s].take();
@@ -633,28 +752,31 @@ impl Drawing<'_> {
                     ways: selected,
                     after: pen.map(|p| p.brush),
                 });
-                ends.extend(pen);
+                ends.extend(pen.map(|p| (self.x[s], p)));
             }
         }
-        for _ in 0..extra {
-            self.allocate(fork.join, Track::default());
-        }
-        let bottom = self.allocate(fork.join, Track::default());
+        let bottom = if live == 0 {
+            top.expect("split before departure")
+        } else {
+            for _ in 0..extra {
+                self.allocate(fork.join, Track::default());
+            }
+            self.allocate(fork.join, Track::default())
+        };
         for (original, mut j, _, ends) in columns {
             j.shoulder = shoulder;
             let s = j.slot;
             let Some(first) = ends.first() else {
                 // No value survives to join. A companion column
                 // still carries all the ways to the lower ring.
-                debug_assert_eq!(j.before, Some(Brush::Waiting));
+                debug_assert!(live == 0 || j.before == Some(Brush::Waiting));
                 self.x[s] = j.x;
                 self.links.splits.push((top, bottom, j));
                 continue;
             };
-            debug_assert_eq!(j.legs.len(), ends.len());
-            let mut after = first.brush;
-            for (leg, pen) in j.legs.iter().zip(ends) {
-                self.x[s] = leg.x;
+            let mut after = first.1.brush;
+            for (x, pen) in ends {
+                self.x[s] = x;
                 self.edge(s, pen, bottom, shoulder);
                 after = after.meet(pen.brush);
             }
@@ -663,11 +785,16 @@ impl Drawing<'_> {
                 at: StrokeStart::Join(fork.extent.start),
                 when: bottom,
                 brush: after,
-                ways: original.map_or(ways, |p| p.ways),
+                ways: if live == ways {
+                    original.map_or(ways, |p| p.ways)
+                } else {
+                    live
+                },
                 shoulder: 0,
             });
             self.links.splits.push((top, bottom, j));
         }
+        live
     }
 }
 
@@ -678,17 +805,18 @@ fn space(trail: &Trail, pad: &mut [Room]) {
                 for child in r.parts() {
                     space(child, pad);
                 }
+                let room = 92 + 18 * r.body.departures();
                 if r.start.is_empty() {
                     let p = pad.last_mut().unwrap();
-                    p.side = p.side.max(92);
+                    p.side = p.side.max(room);
                 }
                 for &s in r.start.keys() {
                     let p = &mut pad[s];
-                    p.side = p.side.max(92);
+                    p.side = p.side.max(room);
                 }
             }
             Stage::Point(m, _) => Room::include(pad, m),
-            Stage::Return { .. } => {}
+            Stage::Return { .. } | Stage::Jump(_) => {}
             Stage::Split { arms, .. } => {
                 for arm in arms {
                     space(arm, pad);
@@ -724,6 +852,8 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
         right += 2 * half + room.extra;
     }
     let mut d = Drawing {
+        through: vec![],
+        jumps: vec![],
         rows,
         bands: BTreeMap::new(),
         x: x.clone(),

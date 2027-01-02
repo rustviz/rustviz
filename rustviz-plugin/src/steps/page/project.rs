@@ -272,7 +272,7 @@ impl Request {
                         self.controls(trail);
                     }
                 }
-                branch::Stage::Point(..) => {}
+                branch::Stage::Point(..) | branch::Stage::Jump(_) => {}
             }
         }
     }
@@ -341,6 +341,6 @@ fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> boo
             }
             true
         }
-        branch::Stage::Return { .. } => true,
+        branch::Stage::Return { .. } | branch::Stage::Jump(_) => true,
     });
 }

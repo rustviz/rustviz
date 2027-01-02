@@ -236,6 +236,9 @@ pub(super) struct Stem {
 
 pub(super) struct Side {
     pub slot: Slot,
+    pub start_x: usize,
+    pub reach: usize,
+    pub rise: usize,
     pub from: usize,
     pub to: usize,
     pub ways: Ways,
@@ -244,6 +247,7 @@ pub(super) struct Side {
 }
 
 pub(super) struct Figure {
+    pub heads: Vec<(Slot, usize, Ways, Word)>,
     pub sides: Vec<Side>,
     pub body: Body,
     pub x: Vec<usize>,
@@ -586,6 +590,7 @@ impl Plan {
             signs: vec![],
             lines: vec![],
             junctions: vec![],
+            heads: vec![],
             sides: vec![],
             stems: vec![],
         };

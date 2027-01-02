@@ -17,6 +17,7 @@ pub(super) struct Break {
 
 #[derive(Default)]
 pub(super) struct Syntax {
+    pub departure: Option<history::Departure>,
     pub turns: Vec<history::Turn>,
     pub closes: Vec<Close>,
     pub discards: Vec<(Site, Kind)>,
@@ -133,6 +134,12 @@ impl Scan<'_> {
         Ok(())
     }
 
+    fn abandoned(&self, block: Site) -> bool {
+        self.result.departure.is_some_and(|d| {
+            block.start > d.target.start && block.start < d.site.start && d.site.end <= block.end
+        })
+    }
+
     fn scope(&mut self, scope: &Scope, outer: bool, delay: Option<Site>) -> Result<Option<Id>> {
         let block = scope.block;
         let f = self.basis.f;
@@ -146,6 +153,9 @@ impl Scan<'_> {
         let crossing = f.iteration.as_ref().filter(|_| outer);
         let part = self.basis.part;
         for s in &scope.statements {
+            if self.abandoned(block) {
+                break;
+            }
             statements.push(s.site);
             if let Some(header) = crossing {
                 if s.site.start < header.statement.start && part.entry != 0 {
@@ -213,7 +223,7 @@ impl Scan<'_> {
         }
         let mut terminal = false;
         let mut result = None;
-        if let Some(e) = &scope.tail {
+        if let Some(e) = scope.tail.as_ref().filter(|_| !self.abandoned(block)) {
             let site = match scope.enclosure.context("unlocated tail")? {
                 Enclosure::Terminal { statement, .. } => {
                     terminal = true;
@@ -238,7 +248,10 @@ impl Scan<'_> {
         }
         // The final edit can terminate a unit tail with a semicolon.
         // There is no reachable edit after an explicit return.
-        if !terminal && scope.tail.as_ref().is_none_or(|e| e.ty == Kind::UNIT) {
+        if !terminal
+            && !self.abandoned(block)
+            && scope.tail.as_ref().is_none_or(|e| e.ty == Kind::UNIT)
+        {
             self.margins.push((from, block.end - 1));
         }
         ensure!(
@@ -271,6 +284,29 @@ impl Scan<'_> {
     // still have their own destinations.
     fn delivered(&mut self, e: &Expr, delay: Option<Site>) -> Result<Option<Id>> {
         let value = match &e.form {
+            Form::Break => {
+                let s = self
+                    .basis
+                    .f
+                    .iteration
+                    .as_ref()
+                    .context("no enclosing loop")?;
+                ensure!(
+                    s.breaks.contains(&e.site)
+                        && s.in_body(e.site.start)
+                        && self.result.departure.is_none(),
+                    "bad jump"
+                );
+                let first = self.basis.cut(|&at| at <= e.site.start);
+                self.boundary(first, None)?;
+                self.result.departure = Some(history::Departure {
+                    site: e.site,
+                    target: s.keyword,
+                    first,
+                    end: self.basis.cut(|&at| at < s.body.end),
+                });
+                return Ok(None);
+            }
             Form::Block(b) => return self.scope(b, false, delay),
             Form::Choose {
                 test,

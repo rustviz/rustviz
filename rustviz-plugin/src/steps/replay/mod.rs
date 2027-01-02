@@ -3,6 +3,7 @@
 //! enter only in compare(). No calls into the source interpreter.
 mod construction;
 mod control;
+mod leaving;
 mod loans;
 mod outline;
 mod places;
@@ -165,6 +166,7 @@ struct Machine<'a, 'tcx> {
     turns: Vec<Turn>,
     visits: Vec<control::Visit>,
     open: Vec<usize>,
+    departure: Option<Departure>,
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
     outline: Outline,
@@ -194,6 +196,15 @@ struct Machine<'a, 'tcx> {
 impl<'tcx> Machine<'_, 'tcx> {
     fn record(&mut self, part: usize, row: usize, action: Action) -> Id {
         let id = self.events.len();
+        let row = self
+            .departure
+            .filter(|_| {
+                self.program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.in_body(part))
+            })
+            .map_or(row, |d| d.site.first);
         self.events.push(Event {
             row,
             action,
@@ -1100,6 +1111,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     block: bb,
                     statement_index,
                 };
+                self.resume_after_arm()?;
                 self.path.push(loc);
                 if let S::StorageDead(l) = s.kind {
                     if self.dead.insert(l, self.path.len()).is_some() {
@@ -1107,6 +1119,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                 }
                 if self.program.controls.contains(&loc) {
+                    if let Some((at, site)) = self.outline.jump {
+                        if at == loc {
+                            self.departure_at(site)?;
+                        }
+                    }
                     if self
                         .program
                         .iteration
@@ -1127,6 +1144,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     self.statement(s)?;
                 }
             }
+            self.resume_after_arm()?;
             self.path.push(body.terminator_loc(bb));
             let t = block.terminator();
             let loc = body.terminator_loc(bb);
@@ -1169,7 +1187,15 @@ impl<'tcx> Machine<'_, 'tcx> {
                 continue;
             }
             bb = match &t.kind {
-                T::FalseUnwind { real_target, .. } if header == Some(bb) => *real_target,
+                T::FalseUnwind { real_target, .. }
+                    if self
+                        .program
+                        .iteration
+                        .as_ref()
+                        .is_some_and(|p| p.control() == bb) =>
+                {
+                    *real_target
+                }
                 T::Goto { target }
                 | T::FalseEdge {
                     real_target: target,
@@ -1287,6 +1313,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 _ => return Err(Error::Order),
             };
         }
+        self.complete_departure()?;
         if self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
         }
@@ -1515,6 +1542,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             turns: vec![],
             visits: vec![],
             open: vec![],
+            departure: None,
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             outline,
