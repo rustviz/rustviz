@@ -375,3 +375,31 @@ marks and their supports restores **both** payments.
 The parser checks the numbered groups and the words about
 the bounds independently of column placement. No new
 reading of a join or of “may” is needed.
+
+### Pinning every choice
+
+The operation of a button in [39](39-paper.md) is
+intersection with its leg's support. With just key tests
+a complete selection singles out a word. For the extended
+decision it gives the entire class of words with this list
+of written choices. Indeed any word differing in its first
+written choice disagrees on that leg. Otherwise it reaches
+the same body and the same subsequent written decision.
+Induct over this body and the remaining continuation.
+Equality of the complete lists therefore characterizes
+the intersection, in either order of clicking.
+
+Every support used for light or dark ink, for a possible
+drop and for the certainty ring is a union of such classes.
+Within one class only the private probes can differ. By A
+the same written operations see the same definitions and
+the same initialized parts. By C the endpoints of any
+loss inside the decision project to the same use or
+entrance, since the demands at the continuations, the
+tested place and the chosen arm are unchanged. With
+identical public incidences and completions, grouping by
+source and column includes all these trials or none,
+including in the accounting for conditional payments.
+This proves the previous screen and print rule with the
+class selected. One need never click a comparison result
+to recover a missing occurrence.
