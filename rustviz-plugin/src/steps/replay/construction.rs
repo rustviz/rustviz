@@ -376,7 +376,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                     if value.site.start < raw.site.start || value.site.end > raw.site.end {
                         return Err(Error::Operand);
                     }
-                    let cut = self.parts.partition_point(|&point| point <= raw.site.end);
+                    // Byte positions are ordered between arrivals. The
+                    // prefix may have traversed this very operand.
+                    let boundary = self.beginning();
+                    let first = self.points.partition_point(|&at| at <= boundary);
+                    let cut =
+                        first + self.parts[first..].partition_point(|&point| point <= raw.site.end);
                     Element::Constant {
                         value,
                         cut,

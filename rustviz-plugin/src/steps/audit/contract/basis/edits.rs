@@ -27,7 +27,7 @@ pub(super) struct Extra {
     pub spans: Spans,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Further {
     intervals: BTreeSet<(When, Id)>,
     // The edited access occurs only on a visiting word.
@@ -35,6 +35,27 @@ struct Further {
 }
 
 impl Extra {
+    // Earlier uses just before a dispatch, including those on other
+    // arms, are still part of a continuous path to a later conflict.
+    pub(super) fn resume(&mut self, old: &Self, f: &Function, h: &Facts<'_>) {
+        for (&issue, spans) in &old.spans {
+            let current = self.spans.entry(issue).or_default();
+            current.extend(
+                spans
+                    .iter()
+                    .map(|&(end, start)| (end.min((h.first, 0)), start)),
+            );
+            current.sort_unstable_by(|a, b| b.cmp(a));
+            current.dedup();
+        }
+        // Pay each conflict on its own piece. The close of a local
+        // cannot be replaced by the close on its next visit.
+        self.barriers.retain(|&i, (at, _)| {
+            at.0 >= h.first
+                && (i >= h.first || f.bindings[h.shared.loans[&i].owner].scope == f.body.block)
+        });
+    }
+
     fn reaches(&self, i: Id, more: &Further, at: When) -> bool {
         // Starting at the conflict, work backwards in descending
         // order of end. The union of old and additional intervals
@@ -126,21 +147,116 @@ impl Extra {
     }
 }
 
-// Pair this word with every word reaching the gap, including
-// itself. A different word can give liveness to a *different*
-// definition on this one, even if this one also visits the gap.
-fn additional(
+// Can the definition leaving this word feed a proposed use?
+// Search forward. Read the events between the header and the
+// insertion independently of the point's claimed supplying receipt.
+fn reaches_gap(visits: &[Facts<'_>], entry: usize, line: history::Position, slot: Slot) -> bool {
+    let mut stack = vec![entry];
+    let mut done = BTreeSet::new();
+    while let Some(next) = stack.pop() {
+        if !done.insert(next) {
+            continue;
+        }
+        for h in visits.iter().filter(|h| h.entry == next) {
+            let gap = h.gaps.iter().find(|g| g.key() == line);
+            let end = gap.map_or(h.events.len(), |g| g.cut);
+            if h.events[h.first..end].iter().any(|e| match e.action {
+                Action::Enter { slot: s } | Action::Empty { slot: s } => s == slot,
+                Action::Write { target, .. } => target.slot == slot,
+                _ => false,
+            }) {
+                continue;
+            }
+            if gap.is_some() {
+                return true;
+            }
+            stack.extend(h.to);
+        }
+    }
+    false
+}
+
+struct Demand {
+    peer: usize,
+    end: When,
+    slot: Slot,
+    birth: Id,
+    local: bool,
+}
+
+fn demands(
     file: &File,
-    visit: usize,
-    h: &Facts<'_>,
+    line: history::Position,
+    visits: &[Facts<'_>],
     slots: &BTreeSet<Slot>,
-    peers: &[(usize, &Facts<'_>, &Gap)],
-) -> Result<BTreeMap<Slot, Further>> {
-    let mut all = BTreeMap::<Slot, Further>::new();
-    for &(peer, other, gap) in peers {
-        let here = (gap.cut, gap.byte(&file.lines));
+) -> Result<Vec<Demand>> {
+    let mut result = Vec::new();
+    let mut reachable = BTreeMap::new();
+    for (peer, h) in visits.iter().enumerate() {
+        if let Some(gap) = h.gaps.iter().find(|g| g.key() == line) {
+            for (&slot, a) in gap.active.iter().zip(&gap.slots) {
+                if !slots.contains(&slot) {
+                    continue;
+                }
+                let State::Full(birth) = a.state else {
+                    bail!("proposed use without a value")
+                };
+                let end = (gap.cut, gap.byte(&file.lines));
+                result.push(Demand {
+                    peer,
+                    end,
+                    slot,
+                    birth,
+                    local: true,
+                });
+            }
+        }
+        let Some(entry) = h.to else { continue };
+        for &slot in slots {
+            if !*reachable
+                .entry((entry, slot))
+                .or_insert_with(|| reaches_gap(visits, entry, line, slot))
+            {
+                continue;
+            }
+            let State::Full(birth) = h.exit[slot] else {
+                bail!("missing value for a later insertion")
+            };
+            result.push(Demand {
+                peer,
+                end: (h.events.len(), usize::MAX - 1),
+                slot,
+                birth,
+                local: false,
+            });
+        }
+    }
+    Ok(result)
+}
+
+// A use reached from another arm can give liveness to a different
+// definition from the one used on this word, even when both visit it.
+fn additional(
+    all: &mut BTreeMap<Slot, Further>,
+    visits: &[Facts<'_>],
+    visit: usize,
+    asks: &[Demand],
+) -> Result<()> {
+    let h = &visits[visit];
+    for &Demand {
+        peer,
+        end,
+        slot,
+        birth,
+        local,
+    } in asks
+    {
+        let other = &visits[peer];
+        if other.entry != h.entry {
+            continue;
+        }
         let until = if peer == visit {
-            here
+            end
         } else {
             let (t, _) = h
                 .turns
@@ -149,37 +265,32 @@ fn additional(
                 .find(|(a, b)| a.arm != b.arm)
                 .context("indistinguishable words")?;
             let fork = (t.start, t.fork.test.end);
-            if fork >= here {
+            if fork >= end {
                 continue;
             }
             fork
         };
-        for (&s, a) in gap.active.iter().zip(&gap.slots) {
-            if !slots.contains(&s) {
-                continue;
-            }
-            let State::Full(id) = a.state else {
-                bail!("proposed use without a value");
-            };
-            if operation(id) >= until {
-                ensure!(peer != visit, "unreachable definition at insertion");
-                continue;
-            }
+        if operation(birth) >= until {
+            ensure!(peer != visit, "unreachable definition at insertion");
+            continue;
+        }
+        ensure!(
+            h.shared
+                .references
+                .get(&birth)
+                .is_some_and(|r| r.slot == slot),
+            "wrong definition on prefix"
+        );
+        let x = all.entry(slot).or_default();
+        x.intervals.insert((until, birth));
+        if visit == peer && local {
             ensure!(
-                h.shared.references.get(&id).is_some_and(|r| r.slot == s),
-                "wrong definition on prefix"
+                x.direct.replace((until, birth)).is_none(),
+                "duplicate insertion"
             );
-            let x = all.entry(s).or_default();
-            x.intervals.insert((until, id));
-            if visit == peer {
-                ensure!(
-                    x.direct.replace((until, id)).is_none(),
-                    "duplicate insertion"
-                );
-            }
         }
     }
-    Ok(all)
+    Ok(())
 }
 
 // Read back the two ends of an objection from the independently
@@ -244,7 +355,12 @@ fn barrier(h: &Facts<'_>, x: &Interference) -> Result<Option<Barrier>> {
     }))
 }
 
-pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> Result<()> {
+pub(super) fn verify(
+    file: &File,
+    visits: &mut [Facts<'_>],
+    parts: &[visits::Part],
+    extra: &[Extra],
+) -> Result<()> {
     ensure!(visits.len() == extra.len(), "missing requirements");
     let mut arrivals = BTreeMap::<_, Vec<_>>::new();
     for (i, h) in visits.iter().enumerate() {
@@ -264,21 +380,37 @@ pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> 
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
+        if slots.is_empty() {
+            continue;
+        }
+        let asks = demands(file, line, visits, &slots)?;
+        let mut prior = Vec::<BTreeMap<Slot, Further>>::new();
         for (visit, (h, x)) in visits.iter().zip(extra).enumerate() {
             if slots.is_empty() {
                 break;
             }
-            for (slot, more) in additional(file, visit, h, &slots, &peers)? {
+            let mut all = parts[visit]
+                .parent
+                .map(|i| prior[i].clone())
+                .unwrap_or_default();
+            for v in all.values_mut() {
+                v.direct = None;
+            }
+            additional(&mut all, visits, visit, &asks)?;
+            for (&slot, more) in &all {
                 let selected = refused
                     .get(&(line, slot))
                     .map(|x| issue(&visits[x.visit], x))
                     .transpose()?;
-                if let Some(proof) = x.refusal(h, visit, slot, &more, selected)? {
+                if let Some(proof) = x.refusal(h, visit, slot, more, selected)? {
                     let first = refused.entry((line, slot)).or_insert(proof);
                     if barrier(&visits[first.visit], first)? == barrier(h, &proof)? {
                         first.witnesses |= 1 << visit;
                     }
                 }
+            }
+            if parts.len() > 1 {
+                prior.push(all);
             }
         }
     }

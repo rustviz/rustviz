@@ -143,13 +143,8 @@ impl Ends {
 }
 
 impl Family<'_> {
-    pub(super) fn collect_ends(&mut self) -> Result<()> {
+    pub(super) fn collect_ends(&mut self, test: Option<Site>) -> Result<()> {
         let mut index = BTreeMap::<(usize, usize, usize), Vec<Ends>>::new();
-        let all = self
-            .visits
-            .iter()
-            .enumerate()
-            .fold(0, |w, (i, _)| w | (1 << i));
         for (i, v) in self.visits.iter().enumerate() {
             let bit = 1 << i;
             let h = &v.history;
@@ -179,6 +174,10 @@ impl Family<'_> {
                         }
                         _ => bail!("wrong payment"),
                     };
+                    // A split can lose a subset of a leg before the
+                    // next operation. Test incidence at the use itself.
+                    // The positions on each current piece are the
+                    // independently checked end bytes of its operations.
                     let inner = match end.point {
                         history::End::Entry { turn, .. } => Some(&h.turns[turn]),
                         history::End::Use(last) => h
@@ -187,8 +186,40 @@ impl Family<'_> {
                             .rev()
                             .find(|t| (t.start..t.end).contains(&last.after)),
                     };
-                    let crossing =
-                        inner.map_or(all, |t| self.forks[&t.fork.test.start].choices[t.arm]);
+                    let reaches = |other: &Facts<'_>| {
+                        if (other.entry == 0) != (h.entry == 0) {
+                            return false;
+                        }
+                        // The failed test pays its entrance on the
+                        // resumed column. All exits cross that mark,
+                        // even if a different arm owes no such end.
+                        if matches!(end.point,history::End::Entry{turn,..} if Some(h.turns[turn].fork.test)==test && h.turns[turn].arm==1)
+                        {
+                            return other.to.is_none();
+                        }
+                        if let Some(t) = inner {
+                            if !other
+                                .turns
+                                .iter()
+                                .any(|u| u.fork.test == t.fork.test && u.arm == t.arm)
+                            {
+                                return false;
+                            }
+                        }
+                        match end.point {
+                            history::End::Entry { .. } => true,
+                            history::End::Use(last) => other.positions[other.first..]
+                                .binary_search(&h.positions[last.after])
+                                .is_ok(),
+                        }
+                    };
+                    let crossing = self
+                        .visits
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| reaches(&v.history))
+                        .fold(0, |w, (i, _)| w | (1 << i));
+                    ensure!(crossing & bit != 0, "end without a current use");
                     let group = index.entry(v.c.release_class[k]).or_default();
                     let n = group
                         .iter()

@@ -2984,12 +2984,11 @@ fn a_specific_reason_needs_a_source_obstruction() {
             .filter(|e| e["drawn"] == true)
             .map(|e| e["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["before", "choose", "another", "after"]
+        ["before", "choose", "another", "repeat", "after"]
     );
     assert_eq!(
         page["notes"],
         json!([
-            "Not drawn, because RustViz doesn't cover everything used here yet: `repeat`.",
             "Not drawn, because a `let` statement uses a destructuring pattern: `pattern`.",
             "Not drawn, because this version doesn’t show patterns that bind a name: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."

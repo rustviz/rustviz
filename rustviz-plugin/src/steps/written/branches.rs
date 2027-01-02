@@ -124,7 +124,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Ok(Form::Mention {
                 source,
                 pattern,
-                body: Box::new(self.expr(a.body)?),
+                body: Some(Box::new(self.expr(a.body)?)),
             });
         }
         if alternatives.is_empty() {
@@ -273,16 +273,32 @@ const MAX_LANES: usize = 8;
 
 #[derive(Clone, Copy, Default)]
 struct Cost {
+    /// Only fallthrough multiplies the next statement.
     ways: usize,
+    leaving: usize,
+    continuing: usize,
     lanes: usize,
 }
 impl Cost {
-    const ONE: Self = Self { ways: 1, lanes: 1 };
+    const ONE: Self = Self {
+        ways: 1,
+        leaving: 0,
+        continuing: 0,
+        lanes: 1,
+    };
     fn arm(&mut self, b: Self) {
         self.ways = self.ways.saturating_add(b.ways);
+        self.leaving = self.leaving.saturating_add(b.leaving);
+        self.continuing = self.continuing.saturating_add(b.continuing);
         self.lanes = self.lanes.saturating_add(b.lanes);
     }
     fn then(&mut self, b: Self) {
+        self.leaving = self
+            .leaving
+            .saturating_add(self.ways.saturating_mul(b.leaving));
+        self.continuing = self
+            .continuing
+            .saturating_add(self.ways.saturating_mul(b.continuing));
         self.ways = self.ways.saturating_mul(b.ways);
         self.lanes = self.lanes.max(b.lanes);
     }
@@ -310,11 +326,22 @@ impl Position {
 
 fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     match &e.form {
+        Form::Break | Form::Continue if position == Position::Unit => Ok(Cost {
+            ways: 0,
+            leaving: usize::from(matches!(e.form, Form::Break)),
+            continuing: usize::from(matches!(e.form, Form::Continue)),
+            lanes: 1,
+        }),
+        Form::Break | Form::Continue => Err((Branch, e.site)),
         Form::Mention { body, .. } => {
-            if position != Position::Unit || e.ty != Kind::UNIT || body.ty != e.ty {
+            if position != Position::Unit
+                || e.ty != Kind::UNIT
+                || body.as_ref().is_some_and(|b| b.ty != e.ty)
+            {
                 return Err((Match, e.site));
             }
-            expression(body, position)
+            body.as_ref()
+                .map_or(Ok(Cost::ONE), |b| expression(b, position))
         }
         Form::Choose { test, arms, .. } => {
             let reason = match (&arms[0].label, position) {
@@ -350,7 +377,8 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // The adjustments, modes and supplier of a pointer are
         // checked on the straight piece that creates it. A block
         // passes its position to its tail.
-        Form::Block(block) => scope(block, position),
+        Form::Block(block) if e.ty == Kind::NEVER => scope(block, Position::Unit, None),
+        Form::Block(block) => scope(block, position, None),
         Form::Read(_) | Form::Literal(_) | Form::Borrow { .. } | Form::Load(_) | Form::Share(_) => {
             Ok(Cost::ONE)
         }
@@ -427,8 +455,28 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
     }
 }
 
-fn scope(b: &Scope, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
+fn scope(
+    b: &Scope,
+    position: Position,
+    header: Option<&crate::steps::loops::Syntax>,
+) -> Result<Cost, (crate::steps::Reason, Site)> {
+    // Count leaves up to a suspension separately from the product
+    // of alternatives which continue to the following statement.
+    let mut stopped = 0usize;
     let mut cost = Cost::ONE;
+    let mut append = |n: Cost, at: Option<Site>| {
+        if let Some(s) = header.filter(|s| Some(s.expression) == at) {
+            let skip = usize::from(s.test.is_some());
+            stopped = cost
+                .ways
+                .saturating_add(n.ways - skip)
+                .saturating_add(n.continuing);
+            cost.ways = skip.saturating_add(n.leaving);
+            cost.lanes = cost.lanes.max(n.lanes - skip);
+        } else {
+            cost.then(n);
+        }
+    };
     let within = |p| {
         if matches!(position, Position::Operand | Position::Argument) {
             position
@@ -442,15 +490,24 @@ fn scope(b: &Scope, position: Position) -> Result<Cost, (crate::steps::Reason, S
             Action::Let { value: None, .. } => Cost::ONE,
             Action::Evaluate(e) => expression(e, within(Position::Unit))?,
         };
-        cost.then(n);
+        let at = match &s.action {
+            Action::Evaluate(e) => Some(e.site),
+            _ => None,
+        };
+        append(n, at);
     }
     if let Some(e) = &b.tail {
-        cost.then(expression(e, position)?);
+        append(expression(e, position)?, Some(e.site));
     }
+    cost.ways = cost.ways.saturating_add(stopped);
     Ok(cost)
 }
 
-pub(super) fn check(body: &Scope, outer: &hir::Block<'_>) -> Check<usize> {
+pub(super) fn check(
+    body: &Scope,
+    outer: &hir::Block<'_>,
+    header: Option<&crate::steps::loops::Syntax>,
+) -> Check<usize> {
     let at = outer.span;
     let position =
         if body.return_end().is_some() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {
@@ -458,7 +515,7 @@ pub(super) fn check(body: &Scope, outer: &hir::Block<'_>) -> Check<usize> {
         } else {
             Position::Unit
         };
-    let Cost { ways, lanes } = scope(body, position).map_err(|(why, site)| {
+    let Cost { ways, lanes, .. } = scope(body, position, header).map_err(|(why, site)| {
         // Keep the exact expression for the independent HIR
         // witness of a construct-specific notice.
         let pos = |p| at.lo() + BytePos((p - body.block.start) as u32);

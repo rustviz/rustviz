@@ -17,6 +17,7 @@ thread_local! {
 }
 
 pub(crate) fn override_queries(_: &Session, providers: &mut Providers) {
+    super::loops::compiler::construction::observe(providers);
     providers.queries.mir_borrowck = collect;
     providers.queries.check_expectations = finish_lints;
 }

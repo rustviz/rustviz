@@ -3,11 +3,13 @@
 //! enter only in compare(). No calls into the source interpreter.
 mod construction;
 mod control;
+mod leaving;
 mod loans;
 mod outline;
 mod places;
 mod questions;
 mod runtime;
+mod visits;
 
 use super::{
     arithmetic::Step,
@@ -43,6 +45,7 @@ pub(super) enum Error {
         reason: &'static str,
     },
     Choices,
+    Visits,
     Joined {
         gap: usize,
         slot: Slot,
@@ -77,6 +80,8 @@ pub(super) struct Proof {
     /// Real instruction or incoming edge at each written break.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cuts: Vec<control::Cut>,
+    #[serde(skip)]
+    boundaries: Vec<control::Cut>,
     #[serde(skip_serializing_if = "loans::Evidence::empty")]
     pub(super) loans: loans::Evidence,
     #[serde(skip)]
@@ -96,6 +101,26 @@ pub(super) struct Proof {
     /// Span of the actual constant installed in the return place.
     #[serde(skip)]
     pub(super) literal: Option<Site>,
+}
+
+impl Proof {
+    // Compare the actual witnesses, including
+    // those intentionally absent from a checked trace.
+    pub(super) fn same_piece(&self, other: &Self) -> bool {
+        self.events == other.events
+            && self.gaps == other.gaps
+            && self.answers == other.answers
+            && self.drops == other.drops
+            && self.cuts == other.cuts
+            && self.boundaries == other.boundaries
+            && self.loans == other.loans
+            && self.index == other.index
+            && self.string_view == other.string_view
+            && self.str_trim == other.str_trim
+            && self.positions == other.positions
+            && self.literal == other.literal
+            && self.observed == other.observed
+    }
 }
 
 // A non-Copy pointer moved to private storage needs a consumer
@@ -157,6 +182,7 @@ struct Machine<'a, 'tcx> {
     visits: Vec<control::Visit>,
     open: Vec<usize>,
     slices: std::collections::BTreeMap<usize, Id>,
+    departure: Option<Departure>,
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
     outline: Outline,
@@ -190,6 +216,15 @@ struct Machine<'a, 'tcx> {
 impl<'tcx> Machine<'_, 'tcx> {
     fn record(&mut self, part: usize, row: usize, action: Action) -> Id {
         let id = self.events.len();
+        let row = self
+            .departure
+            .filter(|_| {
+                self.program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.in_body(part))
+            })
+            .map_or(row, |d| d.site.first);
         self.events.push(Event {
             row,
             action,
@@ -936,6 +971,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             S::StorageLive(local) => {
                 if let Some(slot) = self.outline.named(*local) {
+                    self.named[slot] = None;
                     let var = &self.outline.vars[slot];
                     if var.uninitialized {
                         self.record(var.declared.end, var.token.first, Empty { slot });
@@ -1215,17 +1251,48 @@ impl<'tcx> Machine<'_, 'tcx> {
     }
 
     fn trace(&mut self) -> Check<History> {
+        self.begin();
+        if self.walk(mir::START_BLOCK)?.is_some() {
+            return Err(Error::Choices);
+        }
+        self.finish(None)
+    }
+
+    fn begin(&mut self) {
         for slot in 0..self.body.arg_count {
             let row = self.outline.vars[slot].token.first;
             let receipt = self.record(0, row, Enter { slot });
             self.named[slot] = Some(receipt);
         }
+    }
 
+    /// An ordinary word ends either at Return or just before a test.
+    /// The machine keeps its actual locals and operands across the cut.
+    fn walk(&mut self, mut bb: BasicBlock) -> Check<Option<BasicBlock>> {
         let body = self.body;
-        let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();
+        let header = self.program.iteration.as_ref().map(|p| p.header());
+        let mut to = None;
+        let start = self.path.len();
         loop {
+            if self.path.len() > start {
+                self.resume_after_arm()?;
+            }
             self.arrive(bb)?;
+            if Some(bb) == header && !seen.is_empty() {
+                // The generated if writes the discarded () of the
+                // true arm once per iteration without StorageDead.
+                for (i, local) in body.local_decls.iter().enumerate() {
+                    if local.ty.is_unit()
+                        && local.source_info.span == body.span
+                        && !local.is_user_variable()
+                    {
+                        self.scratch[i] = None;
+                    }
+                }
+                to = Some(bb);
+                break;
+            }
             let block = &body[bb];
             if block.is_cleanup || !seen.insert(bb) {
                 return Err(Error::Order);
@@ -1235,6 +1302,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     block: bb,
                     statement_index,
                 };
+                if statement_index != 0 {
+                    self.resume_after_arm()?;
+                }
                 self.path.push(loc);
                 if let S::StorageDead(l) = s.kind {
                     if self.dead.insert(l, self.path.len()).is_some() {
@@ -1242,7 +1312,34 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                 }
                 if self.program.controls.contains(&loc) {
-                    self.control(s)?;
+                    // Loop bookkeeping and the test's real access both
+                    // precede dispatch. Only the latter supplies an operand.
+                    if matches!(&s.kind, S::PlaceMention(_))
+                        || matches!(&s.kind,S::Assign(pair) if matches!(pair.1, Rvalue::Discriminant(_)))
+                    {
+                        self.control(s)?;
+                    }
+                    if let Some((at, site)) = self.outline.jump {
+                        if at == loc
+                            && self
+                                .program
+                                .iteration
+                                .as_ref()
+                                .is_some_and(|p| p.jumps.contains_key(&at))
+                        {
+                            self.departure_at(site)?;
+                        }
+                    }
+                    if self
+                        .program
+                        .iteration
+                        .as_ref()
+                        .is_some_and(|p| p.generated(s.source_info.span))
+                    {
+                        if let S::StorageDead(l) = s.kind {
+                            self.scratch[l.index()] = None;
+                        }
+                    }
                     continue;
                 }
                 if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
@@ -1252,6 +1349,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                 } else {
                     self.statement(s)?;
                 }
+            }
+            if !block.statements.is_empty() {
+                self.resume_after_arm()?;
             }
             self.path.push(body.terminator_loc(bb));
             let t = block.terminator();
@@ -1295,6 +1395,15 @@ impl<'tcx> Machine<'_, 'tcx> {
                 continue;
             }
             bb = match &t.kind {
+                T::FalseUnwind { real_target, .. }
+                    if self
+                        .program
+                        .iteration
+                        .as_ref()
+                        .is_some_and(|p| p.control() == bb) =>
+                {
+                    *real_target
+                }
                 T::Goto { target }
                 | T::FalseEdge {
                     real_target: target,
@@ -1520,7 +1629,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return Err(Error::Operand);
             }
         }
-        if !self.retained.is_empty() || self.replacement.is_some() || !self.tested.is_empty() {
+        self.complete_departure()?;
+        if let Some(d) = self.departure {
+            let p = self.program.iteration.as_ref().ok_or(Error::Choices)?;
+            if p.syntax.continues.contains(&d.site) != to.is_some() {
+                return Err(Error::Choices);
+            }
+        }
+        if self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
         }
         if !self.outline.tests.is_empty()
@@ -1543,11 +1659,12 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Destination);
         }
-        if self
-            .named
-            .iter()
-            .zip(&self.outline.vars)
-            .any(|(value, var)| value.is_some() && var.kind.needs_drop())
+        if to.is_none()
+            && self
+                .named
+                .iter()
+                .zip(&self.outline.vars)
+                .any(|(value, var)| value.is_some() && var.kind.needs_drop())
             || self
                 .scratch
                 .iter()
@@ -1556,12 +1673,20 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Ownership);
         }
+        Ok(to)
+    }
+
+    fn finish(&mut self, piece: Option<Piece>) -> Check<History> {
+        if !self.retained.is_empty() {
+            return Err(Error::RuntimeDrop);
+        }
         questions::finish(
             self.file,
             &self.outline,
             std::mem::take(&mut self.events),
             &self.parts,
             std::mem::take(&mut self.turns),
+            piece,
         )
     }
 }
@@ -1587,6 +1712,11 @@ fn compare<T: PartialEq + std::fmt::Debug>(
 }
 
 fn agree(proposed: &History, observed: &History) -> Check<()> {
+    compare(
+        "piece",
+        std::slice::from_ref(&proposed.piece),
+        std::slice::from_ref(&observed.piece),
+    )?;
     compare("turns", &proposed.turns, &observed.turns)?;
     compare("events", &proposed.events, &observed.events)?;
     compare("closes", &proposed.closes, &observed.closes)?;
@@ -1599,6 +1729,21 @@ fn agree(proposed: &History, observed: &History) -> Check<()> {
     compare("exit", &proposed.exit, &observed.exit)
 }
 
+pub(super) fn exceeds_visits(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    def: LocalDefId,
+    f: &Function,
+    program: &lowered::Program,
+) -> bool {
+    program.iteration.as_ref().is_some_and(|cycle| {
+        matches!(
+            visits::check(tcx, file, def, f, program, cycle),
+            Err(Error::Visits)
+        )
+    })
+}
+
 pub(super) fn check(
     tcx: TyCtxt<'_>,
     file: &File,
@@ -1607,6 +1752,13 @@ pub(super) fn check(
     proposed: &Paths<History>,
     program: &lowered::Program,
 ) -> Check<Paths<Proof>> {
+    if let Some(cycle) = &program.iteration {
+        let proofs = visits::check(tcx, file, def, f, program, cycle)?;
+        for (history, proof) in proposed.pair(&proofs).ok_or(Error::Choices)? {
+            agree(history, &proof.observed)?;
+        }
+        return Ok(proofs);
+    }
     // Neither the source paths nor their contents guide the walk.
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
     let elaboration = runtime::Runtime::new(tcx, &facts.body)?;
@@ -1700,8 +1852,8 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
     ) -> Check<Self> {
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &facts.body;
-        let outline = Outline::read(tcx, file, def, body, program, via)?;
-        let retained = elaboration.drops(body, program, via)?;
+        let outline = Outline::read(tcx, file, def, body, program, via, false)?;
+        let retained = elaboration.drops(body, program, via, 0)?;
         Ok(Self {
             tcx,
             file,
@@ -1714,6 +1866,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             visits: vec![],
             open: vec![],
             slices: Default::default(),
+            departure: None,
             named: vec![None; outline.vars.len()],
             discarded: 0,
             range: None,
@@ -1759,6 +1912,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         let literal = self.literal;
         Ok(Proof {
             cuts: self.cuts(&observed, &loans)?,
+            boundaries: vec![],
             events: observed.events.len(),
             gaps: observed.gaps.len(),
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),

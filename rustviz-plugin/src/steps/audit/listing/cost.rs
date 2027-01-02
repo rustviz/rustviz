@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     history::BorrowKind,
-    lowered::{self, Program},
+    lowered,
     written::{Action, Expr, Form, Scope},
 };
 use rustc_hir::{intravisit, intravisit::Visitor as HirVisitor};
@@ -50,9 +50,12 @@ impl Rows {
 
     fn term(&mut self, e: &Expr, arithmetic: bool) {
         match &e.form {
+            Form::Break | Form::Continue => self.add(e.ungrouped.first, 1),
             Form::Mention { source, body, .. } => {
                 self.add(source.token.first, 1);
-                self.term(body, false);
+                if let Some(b) = body {
+                    self.term(b, false)
+                }
             }
             Form::Choose {
                 test,
@@ -156,7 +159,7 @@ impl<'tcx> Visitor<'tcx> for Uses {
 fn machine(
     tcx: TyCtxt<'_>,
     record: &Record,
-    program: Option<&Program>,
+    size: Option<&lowered::Size>,
     ways: usize,
     inline: usize,
 ) -> Result<Decision> {
@@ -294,9 +297,9 @@ fn machine(
     }
     let ancestry_width = carriers.saturating_mul(width);
     let height = rows.saturating_add(inline).max(locations);
-    if let Some(chain) = program {
+    if let Some(actual) = size {
         ensure!(
-            chain.size
+            *actual
                 == lowered::Size {
                     ways,
                     locals,
@@ -561,7 +564,67 @@ pub(super) fn inspect(
             );
             exact
         }
-        (Ok(_), Err(_)) => Decision::Unchecked,
+        (Ok(f), Err(e)) => {
+            ensure!(
+                !(e.reason == Reason::MissingFacts
+                    && f.iteration.as_ref().is_some_and(|s| s.has_jumps())),
+                "missing evidence for reachable jumps"
+            );
+            Decision::Unchecked
+        }
+        (Ok(f), Ok(chain)) if chain.iteration.is_some() => {
+            let p = chain.iteration.as_ref().unwrap();
+            let s = f.iteration.as_ref().context("missing loop production")?;
+            let cost = Rows::measure(f);
+            ensure!(cost.inline == f.inline, "different number of inline edits");
+            let row = cost.busiest();
+            let extent = routes::Extent::of(tcx, r);
+            ensure!(
+                row == f.busiest
+                    && extent.excess().is_none()
+                    && f.ways == extent.ways
+                    && chain.normal.len() == f.ways,
+                "loop source cost"
+            );
+            if !p.agrees(f, s) {
+                Decision::Unchecked
+            } else if let Some((line, transfers)) = row.filter(|(_, n)| *n > 16) {
+                Decision::Crowded {
+                    line,
+                    transfers,
+                    limit: 16,
+                }
+            } else {
+                let charge = machine(tcx, r, Some(&chain.size), f.ways, cost.inline)?;
+                if charge == Decision::Inside
+                    && matches!(
+                        r.decision,
+                        Decision::TooLarge {
+                            dimension: "loop",
+                            ..
+                        }
+                    )
+                {
+                    use crate::steps::{paths::MAX_WAYS, replay};
+                    let current = lowered::read(tcx, file, r.def)
+                        .ok()
+                        .context("missing loop graph")?;
+                    ensure!(
+                        r.values.is_none()
+                            && r.proof.is_none()
+                            && replay::exceeds_visits(tcx, file, r.def, f, &current),
+                        "unwitnessed loop bound"
+                    );
+                    Decision::TooLarge {
+                        dimension: "loop",
+                        measured: MAX_WAYS + 1,
+                        limit: MAX_WAYS,
+                    }
+                } else {
+                    charge
+                }
+            }
+        }
         (Ok(f), Ok(chain)) => {
             let cost = Rows::measure(f);
             ensure!(cost.inline == f.inline, "different number of inline edits");
@@ -602,7 +665,7 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, Some(chain), extent.ways, cost.inline)?
+                machine(tcx, r, Some(&chain.size), extent.ways, cost.inline)?
             }
         }
     };

@@ -47,6 +47,8 @@ pub(super) enum Operation {
     Entrance(Leg),
     Join(Span),
     Close(Span),
+    LeaveScope(Span, Span),
+    Break(Span),
     Question(usize),
     Element(Span, usize),
     Literal(Span),
@@ -61,6 +63,7 @@ pub(super) enum Local {
     Entrance(usize),
     Join(usize),
     Close(usize),
+    Break,
     Question(usize),
     Element(Id, usize),
     Literal(Id),
@@ -116,6 +119,12 @@ impl Arrival<'_> {
     pub(super) fn positions(self, file: &File) -> Result<Vec<(Position, Local)>> {
         use Operation as O;
         let h = self.history;
+        let jump = h.piece.as_ref().and_then(|p| p.departure);
+        let abandoned = |b: Site| {
+            jump.filter(|d| {
+                d.target.start < b.start && b.start <= d.site.start && d.site.end <= b.end
+            })
+        };
         let mut sequence = vec![];
         // At a cut the syntax orders empty interiors and nested
         // exits. Close the inner choice first even in an else-if
@@ -136,17 +145,29 @@ impl Arrival<'_> {
         for (i, t) in h.turns.iter().enumerate().rev() {
             if t.start >= self.first {
                 let site = t.fork.extent;
-                sequence.push(((t.end, site.end, 3), O::Join(site.into()), Local::Join(i)));
+                // A structural join closes the chosen arm in this word.
+                // Every scope left by the jump is paid *inside* it.
+                let last = jump
+                    .filter(|d| site.start < d.site.start && d.site.end <= site.end)
+                    .map_or(t.end, |d| d.end);
+                sequence.push(((last, site.end, 3), O::Join(site.into()), Local::Join(i)));
             }
         }
         for (i, c) in h.closes.iter().enumerate() {
             if c.cut >= self.first {
-                sequence.push((
-                    (c.cut, c.block.end, 0),
-                    O::Close(c.block.into()),
-                    Local::Close(i),
-                ));
+                let (at, role) = match abandoned(c.block) {
+                    Some(d) => (d.site.end, O::LeaveScope(c.block.into(), d.site.into())),
+                    None => (c.block.end, O::Close(c.block.into())),
+                };
+                sequence.push(((c.cut, at, 0), role, Local::Close(i)));
             }
+        }
+        if let Some(d) = jump {
+            sequence.push((
+                (d.end, d.site.end, 2),
+                O::Break(d.site.into()),
+                Local::Break,
+            ));
         }
         for (i, g) in h.gaps.iter().enumerate() {
             if g.cut >= self.first {

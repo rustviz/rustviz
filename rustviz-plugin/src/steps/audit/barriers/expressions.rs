@@ -46,7 +46,13 @@ impl Index<'_, '_> {
             };
             match parent.kind {
                 E::Unary(hir::UnOp::Not, _) => value = id,
-                E::If(test, ..) => return !parent.span.from_expansion() && test.hir_id == value,
+                E::If(test, ..) => {
+                    return test.hir_id == value
+                        && (!parent.span.from_expansion()
+                            || parent
+                                .span
+                                .is_desugaring(rustc_span::DesugaringKind::WhileLoop))
+                }
                 _ => return false,
             }
         }

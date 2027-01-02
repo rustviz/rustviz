@@ -16,6 +16,8 @@ pub(super) use super::answer::{
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece: Option<Piece>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<Turn>,
     pub events: Vec<Event>,
@@ -27,6 +29,45 @@ pub(super) struct History {
     /// Each departing slot just before destruction in its own frame.
     /// Slots without a close on this path are inactive, padded by Empty.
     pub exit: Vec<State>,
+}
+
+/// An entry is a cut before evaluating a test. The earlier events
+/// witness the inputs, retaining their real IDs. Only the suffix
+/// starting at first is paid by this word. Each structural cut also
+/// exists on a single line, with no place to insert a statement.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Piece {
+    pub from: Option<Site>,
+    pub first: usize,
+    pub back: bool,
+    pub to: Option<Site>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub departure: Option<Departure>,
+    pub cuts: Vec<Boundary>,
+}
+
+/// Close the intervening scopes on this visit between two cuts.
+/// An empty interval is still a transfer at the written token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Departure {
+    pub site: Site,
+    pub target: Site,
+    pub first: Id,
+    pub end: Id,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Boundary {
+    /// First byte of the next statement or its closing brace.
+    pub before: usize,
+    pub gap: Gap,
+    pub failures: std::collections::BTreeMap<Slot, Vec<super::loops::Failure>>,
+}
+
+impl History {
+    pub fn first(&self) -> Id {
+        self.piece.as_ref().map_or(0, |p| p.first)
+    }
 }
 
 /// The subject is the actual tested operand. The extent includes the
@@ -634,6 +675,10 @@ pub(super) struct Shared {
     /// The index is the identity used on the page.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<LoanEnd>,
+    /// Restrictions still present on a suspension, with the
+    /// definitions and uses which require them across the edge.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub suspended: std::collections::BTreeMap<Id, Vec<Departed>>,
     /// For a named receipt holding a local loan, the last dispatch
     /// with a possible later use of that receipt. Used independently
     /// of the lifetime of any one base in its path.
@@ -792,6 +837,7 @@ impl Shared {
             && self.contributing.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()
+            && self.suspended.is_empty()
             && self.carried.is_empty()
             && self.arguments.is_empty()
             && self.at_reservation.is_empty()
@@ -900,7 +946,7 @@ fn loan_parents<S: serde::Serializer>(ids: &[Id], serializer: S) -> Result<S::Ok
     map.end()
 }
 
-/// Exactly one end per issue *on this word*. A use on an unchosen
+/// The first loss on this continuation. A use on an unchosen
 /// continuation can keep a loan alive through dispatch. On that word
 /// there need not be any operation at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -971,7 +1017,7 @@ impl LoanEnd {
     /// the point where a restriction on a pointer to it ceases.
     pub fn demand(&self, turns: &[Turn]) -> (Id, usize) {
         match self.requirement() {
-            Requirement::Use(id) => (id, usize::MAX),
+            Requirement::Use(id) | Requirement::Across { cut: id } => (id, usize::MAX),
             Requirement::Entrance { turn } => (turns[turn].start, turns[turn].fork.test.end),
         }
     }
@@ -987,11 +1033,14 @@ impl LoanEnd {
         }
     }
 
-    pub fn row(&self, h: &History) -> usize {
+    pub fn row(&self, h: &History, test: Option<Site>) -> usize {
         match self.point {
             End::Use(u) => h.events[u.after].row,
             End::Entry { turn, .. } => {
                 let t = &h.turns[turn];
+                if test == Some(t.fork.test) && t.arm == 1 {
+                    return t.fork.join;
+                }
                 t.fork.entrance_row(t.arm)
             }
         }

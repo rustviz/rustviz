@@ -19,7 +19,7 @@ pub(super) struct Held {
     pub index: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(in crate::steps) struct Proof {
     pub(in crate::steps) call: Id,
     pub(in crate::steps) sink: [usize; 2],
@@ -29,7 +29,7 @@ pub(in crate::steps) struct Proof {
     transfers: Vec<Transfer>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 struct Transfer {
     at: [usize; 2],
     into: usize,
@@ -99,7 +99,10 @@ impl Storage {
                 _ => continue,
             };
             if slots.contains_key(&dest) {
-                if definitions.insert(dest, loc).is_some() {
+                if definitions
+                    .insert(dest, loc)
+                    .is_some_and(|prior| prior != loc || w.paid == 0)
+                {
                     return Err(bad(i, "repeated format producer"));
                 }
                 at.insert(table.mid_index(loc).as_usize(), loc);
@@ -315,129 +318,149 @@ impl<'tcx> Walk<'_, 'tcx> {
             if !slots.reached.contains(&id) {
                 continue;
             }
-            let &until = slots.steps.get(&op.sink).ok_or(bad(0, "missing sink"))?;
-            if program.steps.get(&op.sink) != Some(&(id, Role::Consume)) {
-                return Err(bad(until, "wrong format consumer"));
+            let calls = self
+                .path
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &p)| (p == op.sink).then_some(i))
+                .collect::<Vec<_>>();
+            if calls.is_empty() {
+                return Err(bad(0, "missing sink"));
             }
-            let call = self
+            let mut first = 0;
+            let locations = self.path;
+            for until in calls {
+                let occurrence = |at| {
+                    locations[first..until]
+                        .iter()
+                        .rposition(|&p| p == at)
+                        .map(|i| i + first)
+                        .ok_or(bad(until, "missing format producer on this visit"))
+                };
+                if program.steps.get(&op.sink) != Some(&(id, Role::Consume)) {
+                    return Err(bad(until, "wrong format consumer"));
+                }
+                let call = self
                 .events(until)
                 .find(
                     |&k| matches!(h.events[k].action,Call{path,format:Some(_),..} if path==op.path),
                 )
                 .ok_or(bad(until, "format sink"))?;
-            let Call { args, .. } = &h.events[call].action else {
-                unreachable!()
-            };
-            if args.len() != op.addresses.len()
-                || args.is_empty() != op.pack.is_none()
-                || !args.is_empty()
-                    && !self
-                        .events(until)
-                        .any(|k| matches!(h.events[k].action,Complete{call:c} if c==call))
-            {
-                return Err(bad(until, "format operands"));
-            }
-            let inputs = args
-                .iter()
-                .map(|a| match *a {
-                    Input::From(k) => Ok(k),
-                    _ => Err(bad(until, "format input")),
-                })
-                .collect::<Check<Vec<_>>>()?;
-            let &(point, formal) = edges
-                .get(&slots.one(op.arguments)?)
-                .ok_or(bad(until, "format formal"))?;
-            if point != table.mid_index(op.sink).as_usize() {
-                return Err(bad(until, "format sink edge"));
-            }
-            let mut proof = Proof {
-                call,
-                sink: position(op.sink),
-                formal,
-                array: None,
-                transfers: vec![],
-            };
-            let life = slots.package(b, &mut proof, op.arguments, op.pack.is_none())?;
-            if let Some(p) = &op.pack {
-                for (j, (input, k)) in op.addresses.iter().zip(inputs).enumerate() {
-                    let at = slots.definitions[&input.local];
-                    let start = slots.steps[&at];
-                    if program.steps.get(&at) != Some(&(id, Role::Address(j)))
-                        || start >= until
-                        || !self.events(start).contains(&k)
-                    {
-                        return Err(bad(start, "format address"));
+                let Call { args, .. } = &h.events[call].action else {
+                    unreachable!()
+                };
+                if args.len() != op.addresses.len()
+                    || args.is_empty() != op.pack.is_none()
+                    || !args.is_empty()
+                        && !self
+                            .events(until)
+                            .any(|k| matches!(h.events[k].action,Complete{call:c} if c==call))
+                {
+                    return Err(bad(until, "format operands"));
+                }
+                let inputs = args
+                    .iter()
+                    .map(|a| match *a {
+                        Input::From(k) => Ok(k),
+                        _ => Err(bad(until, "format input")),
+                    })
+                    .collect::<Check<Vec<_>>>()?;
+                let &(point, formal) = edges
+                    .get(&slots.one(op.arguments)?)
+                    .ok_or(bad(until, "format formal"))?;
+                if point != table.mid_index(op.sink).as_usize() {
+                    return Err(bad(until, "format sink edge"));
+                }
+                let mut proof = Proof {
+                    call,
+                    sink: position(op.sink),
+                    formal,
+                    array: None,
+                    transfers: vec![],
+                };
+                let life = slots.package(b, &mut proof, op.arguments, op.pack.is_none())?;
+                if let Some(p) = &op.pack {
+                    for (j, (input, k)) in op.addresses.iter().zip(inputs).enumerate() {
+                        let at = slots.definitions[&input.local];
+                        let start = occurrence(at)?;
+                        if program.steps.get(&at) != Some(&(id, Role::Address(j)))
+                            || start >= until
+                            || !self.events(start).contains(&k)
+                        {
+                            return Err(bad(start, "format address"));
+                        }
+                        let (index, outer, event) = self.reserve(h, start, issues)?;
+                        if event != Some(k) {
+                            return Err(bad(start, "format issue"));
+                        }
+                        self.packed.push(Held {
+                            start,
+                            until,
+                            index,
+                        });
+                        self.last_operand.record(call, k, &[index]);
+                        let mut from = vec![outer];
+                        let mut needed = vec![k];
+                        if b.local_decls[input.source].ty.is_ref() {
+                            let c = self
+                                .carriers
+                                .at(input.source, start)
+                                .ok_or(bad(start, "format source"))?;
+                            if c.receipt != Some(h.shared.loans[&k].receipt) || c.first > start {
+                                return Err(bad(start, "format receipt"));
+                            }
+                            from.push(c.region);
+                            if let Some(all) = self.origins.get(&input.source) {
+                                self.packed.extend(all.iter().map(|&index| Held {
+                                    start,
+                                    until,
+                                    index,
+                                }));
+                                self.last_operand.record(call, k, all);
+                            }
+                            needed.extend(c.origin.issues(&h.shared.results));
+                        }
+                        slots.copy(&mut proof, input.local, &from)?;
+                        if h.shared
+                            .arguments
+                            .insert(
+                                k,
+                                Waiting {
+                                    call,
+                                    issues: needed,
+                                },
+                            )
+                            .is_some()
+                        {
+                            return Err(bad(start, "duplicate format input"));
+                        }
+                        self.evidence.arguments.insert(k, input.local.index());
                     }
-                    let (index, outer, event) = self.reserve(h, start, issues)?;
-                    if event != Some(k) {
-                        return Err(bad(start, "format issue"));
+                    slots.records(&mut proof, op, p)?;
+                    let start = occurrence(p.borrow)?;
+                    let (index, array_issue, event) = self.reserve(h, start, issues)?;
+                    if event.is_some()
+                        || slots.definitions[&p.references[0]] != p.borrow
+                        || start >= until
+                        || !hidden.insert((index, start))
+                    {
+                        return Err(bad(start, "format array issue"));
                     }
                     self.packed.push(Held {
                         start,
                         until,
                         index,
                     });
-                    self.last_operand.record(call, k, &[index]);
-                    let mut from = vec![outer];
-                    let mut needed = vec![k];
-                    if b.local_decls[input.source].ty.is_ref() {
-                        let c = self
-                            .carriers
-                            .at(input.source, start)
-                            .ok_or(bad(start, "format source"))?;
-                        if c.receipt != Some(h.shared.loans[&k].receipt) || c.first > start {
-                            return Err(bad(start, "format receipt"));
-                        }
-                        from.push(c.region);
-                        needed.extend(c.origin.issues(&h.shared.results));
-                        if let Some(all) = self.origins.get(&input.source) {
-                            self.packed.extend(all.iter().map(|&index| Held {
-                                start,
-                                until,
-                                index,
-                            }));
-                            self.last_operand.record(call, k, all);
-                        }
-                    }
-                    slots.copy(&mut proof, input.local, &from)?;
-                    if h.shared
-                        .arguments
-                        .insert(
-                            k,
-                            Waiting {
-                                call,
-                                issues: needed,
-                            },
-                        )
-                        .is_some()
-                    {
-                        return Err(bad(start, "duplicate format input"));
-                    }
-                    self.evidence.arguments.insert(k, input.local.index());
+                    proof.array = Some(Witness {
+                        index,
+                        reserve: position(p.borrow),
+                        owner: None,
+                    });
+                    slots.combine(b, &mut proof, p, op.arguments, life, array_issue)?;
                 }
-                slots.records(&mut proof, op, p)?;
-                let start = slots.steps[&p.borrow];
-                let (index, array_issue, event) = self.reserve(h, start, issues)?;
-                if event.is_some()
-                    || slots.definitions[&p.references[0]] != p.borrow
-                    || start >= until
-                    || !hidden.insert(index)
-                {
-                    return Err(bad(start, "format array issue"));
-                }
-                self.packed.push(Held {
-                    start,
-                    until,
-                    index,
-                });
-                proof.array = Some(Witness {
-                    index,
-                    reserve: position(p.borrow),
-                    owner: None,
-                });
-                slots.combine(b, &mut proof, p, op.arguments, life, array_issue)?;
+                self.evidence.formatting.push(proof);
+                first = until + 1;
             }
-            self.evidence.formatting.push(proof);
         }
         Ok(hidden.len())
     }

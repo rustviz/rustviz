@@ -106,6 +106,7 @@ pub(super) struct Mention {
 }
 
 pub(super) struct Outline {
+    pub jump: Option<(rustc_middle::mir::Location, Site)>,
     pub tests: VecDeque<(Choice, Fork)>,
     pub mentions: VecDeque<Mention>,
     pub block: Site,
@@ -214,6 +215,19 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
         }
         match e.kind {
             E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
+            E::Loop(_, _, hir::LoopSource::Loop, _) => self.branches.push(e),
+            E::Loop(generated, _, hir::LoopSource::While, _) => {
+                self.branches.push(e);
+                if let Some(hir::Expr {
+                    kind: E::If(test, body, _),
+                    ..
+                }) = generated.expr
+                {
+                    self.visit_expr(test);
+                    self.visit_expr(body);
+                }
+                return;
+            }
             E::Unary(hir::UnOp::Deref, _) => {
                 self.stars.push(e);
             }
@@ -260,6 +274,7 @@ struct Route<'tcx> {
     mentions: Vec<(hir::HirId, Site, Site)>,
     selected: HashMap<hir::HirId, Option<&'tcx hir::Expr<'tcx>>>,
     skipped: Vec<Span>,
+    jump: Option<(rustc_middle::mir::Location, Site)>,
 }
 
 impl<'tcx> Route<'tcx> {
@@ -323,11 +338,48 @@ impl<'tcx> Route<'tcx> {
         syntax: &mut Syntax<'tcx>,
         via: &[Choice],
         program: &lowered::Program,
+        b: &Body<'tcx>,
+        at_head: bool,
     ) -> Check<Self> {
-        let mut route = Self::default();
+        let mut route = Self {
+            jump: transfer(program, b, via, at_head)?,
+            ..Self::default()
+        };
+        // An entry pays only the part between two cuts. Keep the
+        // enclosing block and all declarations even when their
+        // initializers belong to a different tree.
+        if let Some(p) = &program.iteration {
+            let outer = syntax.blocks.first().ok_or(Error::Scope)?.span;
+            let at = syntax
+                .branches
+                .iter()
+                .find(|e| matches!(e.kind, E::Loop(..)))
+                .ok_or(Error::Scope)?
+                .span;
+            match selected(&p.syntax, at_head, via)? {
+                None => route.skipped.push(outer.with_lo(at.lo())),
+                Some(arm) => {
+                    route.skipped.push(outer.with_hi(at.lo()));
+                    if let Some((_, jump)) = route.jump {
+                        if arm != 0 || !p.syntax.in_body(jump.start) {
+                            return Err(Error::Choices);
+                        }
+                        let from = at.lo() + BytePos((jump.end - p.syntax.expression.start) as u32);
+                        let until = if p.syntax.continues.contains(&jump) {
+                            outer
+                        } else {
+                            at
+                        };
+                        route.skipped.push(until.with_lo(from));
+                    } else if arm == 0 {
+                        route.skipped.push(outer.with_lo(at.hi()));
+                    }
+                }
+            }
+        }
         let mut choices = via.iter();
         for e in &syntax.branches {
-            if !route.entered(e.span) {
+            if !route.entered(e.span) || matches!(e.kind, E::Loop(_, _, hir::LoopSource::Loop, _)) {
                 continue;
             }
             // One candidate with no test has no switch. Recover the
@@ -356,6 +408,19 @@ impl<'tcx> Route<'tcx> {
                 route.selected.insert(e.hir_id, Some(arm.body));
                 continue;
             }
+            // A tree can end at the header without testing anything.
+            let control = if let E::Loop(generated, _, hir::LoopSource::While, _) = e.kind {
+                let E::If(test, body, Some(_)) = generated.expr.ok_or(Error::Choices)?.kind else {
+                    return Err(Error::Choices);
+                };
+                if choices.len() == 0 {
+                    route.skipped.push(e.span);
+                    continue;
+                }
+                E::If(test, body, None)
+            } else {
+                e.kind
+            };
             let &c = choices.next().ok_or(Error::Choices)?;
             let mut matching = program.switches.values().filter(|s| s.test == c.test);
             let switch = matching.next().ok_or(Error::Choices)?;
@@ -363,7 +428,7 @@ impl<'tcx> Route<'tcx> {
                 return Err(Error::Choices);
             }
             let mut alternatives = vec![];
-            let subject = match (e.kind, &switch.matching) {
+            let subject = match (control, &switch.matching) {
                 (E::If(cond, yes, no), table) => {
                     let (label, input) = match (cond.kind, table) {
                         (E::Let(l), Some(table)) => {
@@ -666,6 +731,83 @@ fn declaration(text: &str) -> bool {
     false
 }
 
+// Select the construction edge from the actual compiler word.
+// At a switch two entries can have the same target in G. Choose
+// the original ordinal even if the entire ladder is shared.
+fn transfer(
+    program: &lowered::Program,
+    b: &Body<'_>,
+    via: &[Choice],
+    at_head: bool,
+) -> Check<Option<(rustc_middle::mir::Location, Site)>> {
+    use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
+    let Some(p) = program
+        .iteration
+        .as_ref()
+        .filter(|p| at_head && p.syntax.has_jumps())
+    else {
+        return Ok(None);
+    };
+    let (rows, _) = program.normal.entries().nth(1).ok_or(Error::Choices)?;
+    let row = rows.iter().find(|r| r.via == via).ok_or(Error::Choices)?;
+    let mut jump = None;
+    let mut direct = false;
+    for &index in &row.value {
+        let block = BasicBlock::from_usize(index);
+        let term = b.terminator_loc(block);
+        for statement_index in 0..=term.statement_index {
+            let loc = Location {
+                block,
+                statement_index,
+            };
+            let mut ordinal = 0;
+            if loc == term {
+                if let TerminatorKind::SwitchInt { targets, .. } = &b[block].terminator().kind {
+                    let switch = program.switches.get(&block).ok_or(Error::Choices)?;
+                    let choice = via
+                        .iter()
+                        .find(|c| c.test == switch.test)
+                        .ok_or(Error::Choices)?;
+                    ordinal = switch.ordinal(targets, *choice).ok_or(Error::Choices)?;
+                }
+            }
+            let edge = (loc, ordinal);
+            for site in p.jumps.get(&loc).into_iter().chain(p.continues.get(&edge)) {
+                if jump.replace((loc, *site)).is_some() {
+                    return Err(Error::Choices);
+                }
+            }
+            if p.direct(edge) {
+                if direct || !jump.is_some_and(|(_, site)| p.syntax.continues.contains(&site)) {
+                    return Err(Error::Choices);
+                }
+                direct = true;
+            }
+        }
+    }
+    if direct != jump.is_some_and(|(_, site)| p.syntax.continues.contains(&site)) {
+        return Err(Error::Choices);
+    }
+    Ok(jump)
+}
+
+fn selected(
+    s: &crate::steps::loops::Syntax,
+    at_head: bool,
+    via: &[Choice],
+) -> Check<Option<usize>> {
+    if !at_head {
+        return Ok(None);
+    }
+    let Some(test) = s.test else {
+        return Ok(Some(0));
+    };
+    via.iter()
+        .find(|c| c.test == test)
+        .map(|c| Some(c.arm))
+        .ok_or(Error::Choices)
+}
+
 impl Outline {
     pub fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
@@ -674,6 +816,7 @@ impl Outline {
         b: &Body<'tcx>,
         program: &lowered::Program,
         via: &[Choice],
+        at_head: bool,
     ) -> Check<Self> {
         let body = tcx.hir_body_owned_by(def);
         let E::Block(block, _) = body.value.kind else {
@@ -684,7 +827,7 @@ impl Outline {
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
         let formats = &program.formats;
-        let route = Route::read(file, types, &mut syntax, via, program)?;
+        let mut route = Route::read(file, types, &mut syntax, via, program, b, at_head)?;
         let last = block.expr.or_else(|| match block.stmts.last()?.kind {
             S::Semi(e) => Some(e),
             _ => None,
@@ -772,7 +915,10 @@ impl Outline {
                     S::Semi(e)
                         if !e.span.from_expansion()
                             && types.expr_ty(e).is_unit()
-                            && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(..))
+                            && matches!(
+                                e.kind,
+                                E::If(..) | E::Match(..) | E::Block(..) | E::Loop(..)
+                            )
                             && !file
                                 .original_text(next)
                                 .ok_or(Error::Source)?
@@ -802,6 +948,28 @@ impl Outline {
                 }
                 (start, row) = (completed.end, completed.last);
                 match s.kind {
+                    S::Let(l) if matches!(l.pat.kind, hir::PatKind::Wild) => {
+                        if entered && route.entered(l.span) {
+                            let operand = l.init.ok_or(Error::Source)?;
+                            let E::Path(ref q) = operand.kind else {
+                                return Err(Error::Choices);
+                            };
+                            let Res::Local(id) = types.qpath_res(q, operand.hir_id) else {
+                                return Err(Error::Binding);
+                            };
+                            if !types.expr_adjustments(operand).is_empty()
+                                || l.els.is_some()
+                                || l.ty.is_some()
+                            {
+                                return Err(Error::Choices);
+                            }
+                            route.mentions.push((
+                                id,
+                                site(file, operand.span)?,
+                                token(file, l.pat.span, false)?,
+                            ));
+                        }
+                    }
                     S::Let(l) => {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
@@ -824,7 +992,9 @@ impl Outline {
                         }
                     }
                     S::Semi(e) | S::Expr(e)
-                        if entered && super::tracked_result(types.expr_ty(e)) =>
+                        if entered
+                            && route.entered(e.span)
+                            && super::tracked_result(types.expr_ty(e)) =>
                     {
                         discards.push(next)
                     }
@@ -866,6 +1036,61 @@ impl Outline {
                         left: None,
                     });
                 }
+            }
+        }
+        if let Some(p) = &program.iteration {
+            let s = &p.syntax;
+            // The test can contain a block with declarations and
+            // real statement breaks. Both arms execute it.
+            let in_test = |start, end| {
+                s.test
+                    .is_some_and(|test| test.start <= start && end <= test.end)
+            };
+            // The outer close belongs to the leaf reaching Return.
+            // Its leading interval belongs to the incoming tree.
+            match selected(s, at_head, via)? {
+                None => {
+                    blocks.retain(|(b, _)| b.end <= s.expression.start);
+                    intervals.retain(|g| g.next.start <= s.statement.start);
+                }
+                Some(0) if route.jump.is_some() => {
+                    let (_, jump) = route.jump.unwrap();
+                    let resumes = s.breaks.contains(&jump);
+                    // A jump still enters and closes the surrounding
+                    // frames. Only the reached statements are paid.
+                    blocks.retain_mut(|(b, stmts)| {
+                        if s.in_body(b.start) {
+                            stmts.retain(|item| item.start <= jump.start);
+                            return b.start < jump.start;
+                        }
+                        in_test(b.start, b.end)
+                            || resumes && (*b == outer || b.start >= s.expression.end)
+                    });
+                    intervals.retain(|g| {
+                        in_test(g.start, g.next.end)
+                            || (s.in_body(g.start) && g.next.start <= jump.start)
+                            || resumes && g.start >= s.expression.end
+                    });
+                    discards
+                        .retain(|d| d.start < jump.start || resumes && d.start >= s.expression.end);
+                }
+                Some(0) => {
+                    blocks.retain(|(b, _)| {
+                        in_test(b.start, b.end) || (s.body.start <= b.start && b.end <= s.body.end)
+                    });
+                    intervals.retain(|g| {
+                        in_test(g.start, g.next.end)
+                            || (g.start > s.body.start && g.next.start < s.body.end)
+                    });
+                }
+                Some(1) => {
+                    blocks.retain(|(b, _)| {
+                        in_test(b.start, b.end) || *b == outer || b.start >= s.expression.end
+                    });
+                    intervals
+                        .retain(|g| in_test(g.start, g.next.end) || g.start >= s.expression.end)
+                }
+                _ => return Err(Error::Choices),
             }
         }
         intervals.sort_by_key(|g| g.start);
@@ -929,7 +1154,12 @@ impl Outline {
                 mutable: d.mutability.is_mut(),
                 declared,
                 scope,
-                entered,
+                entered: entered
+                    || (scope == outer
+                        && program
+                            .iteration
+                            .as_ref()
+                            .is_some_and(|p| token.start < p.syntax.expression.start && at_head)),
                 uninitialized,
                 local,
             });
@@ -1314,6 +1544,7 @@ impl Outline {
             return Err(Error::Destination);
         }
         builds.sort_by_key(|b| (b.site.end, Reverse(b.site.start)));
+        route.mentions.sort_by_key(|(_, site, _)| site.start);
         let mentions = route
             .mentions
             .into_iter()
@@ -1330,6 +1561,7 @@ impl Outline {
             })
             .collect::<Check<_>>()?;
         Ok(Self {
+            jump: route.jump,
             tests: route.tests,
             mentions,
             builds: builds.into(),

@@ -9,8 +9,16 @@ use std::collections::BTreeMap;
 /// the join itself as its return target, with no intermediate block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 pub(super) enum Cut {
-    Before { block: usize, statement: usize },
-    Edge { from: usize, to: usize },
+    Before {
+        block: usize,
+        statement: usize,
+    },
+    Edge {
+        from: usize,
+        to: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        case: Option<usize>,
+    },
 }
 
 impl Cut {
@@ -21,17 +29,22 @@ impl Cut {
         }
     }
 
-    pub(super) fn incoming(
-        body: &Body<'_>,
-        prev: mir::Location,
-        here: mir::Location,
-    ) -> Check<Self> {
-        if here.statement_index != 0 || prev != body.terminator_loc(prev.block) {
+    pub(super) fn incoming(m: &Machine<'_, '_>, at: usize, here: mir::Location) -> Check<Self> {
+        let prev = *m
+            .path
+            .get(at.checked_sub(1).ok_or(Error::Order)?)
+            .ok_or(Error::Order)?;
+        if here.statement_index != 0 || prev != m.body.terminator_loc(prev.block) {
             return Err(Error::Order);
         }
         Ok(Cut::Edge {
             from: prev.block.index(),
             to: here.block.index(),
+            case: m
+                .visits
+                .iter()
+                .find(|v| v.first == at && v.shared)
+                .map(|v| v.ordinal),
         })
     }
 
@@ -47,7 +60,7 @@ impl Cut {
                 block: BasicBlock::from_usize(block),
                 statement_index: statement,
             }),
-            Cut::Edge { from, to } => {
+            Cut::Edge { from, to, case } => {
                 let bb = BasicBlock::from_usize(from);
                 let target = BasicBlock::from_usize(to);
                 cursor.seek_after_primary_effect(body.terminator_loc(bb));
@@ -66,8 +79,22 @@ impl Cut {
                         });
                     }
                     // Neither analysis refines whole roots on a switch.
-                    T::SwitchInt { targets, .. } if targets.all_targets().contains(&target) => {}
+                    T::SwitchInt { targets, .. }
+                        if match case {
+                            Some(i) => targets.all_targets().get(i) == Some(&target),
+                            None => {
+                                targets
+                                    .all_targets()
+                                    .iter()
+                                    .filter(|&&t| t == target)
+                                    .count()
+                                    == 1
+                            }
+                        } => {}
                     T::FalseEdge {
+                        real_target: next, ..
+                    }
+                    | T::FalseUnwind {
                         real_target: next, ..
                     }
                     | T::Goto { target: next }
@@ -88,8 +115,14 @@ pub(super) struct Visit {
     /// Instruction on the real edge into the arm, beyond any
     /// empty pre-binding block with an imaginary successor.
     pub(super) entry: usize,
-    after: usize,
+    pub(super) after: usize,
     join: BasicBlock,
+    pub(super) interrupted: bool,
+    // The construction graph identifies the arm by ordinal.
+    // A published cut needs this extra coordinate only where
+    // distinct scalar cases share both endpoint blocks.
+    pub(super) ordinal: usize,
+    shared: bool,
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
@@ -164,7 +197,8 @@ impl<'tcx> Machine<'_, 'tcx> {
     ) -> Check<BasicBlock> {
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
-        let next = switch.target(targets, edge).ok_or(Error::Choices)?;
+        let ordinal = switch.ordinal(targets, edge).ok_or(Error::Choices)?;
+        let next = targets.all_targets()[ordinal];
         let span = switch.matching.as_ref().map_or_else(
             || self.body[bb].terminator().source_info.span,
             |test| test.span,
@@ -175,9 +209,27 @@ impl<'tcx> Machine<'_, 'tcx> {
             && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });
         self.visits.push(Visit {
             first: self.path.len(),
+            ordinal,
+            shared: targets.all_targets().iter().filter(|&&t| t == next).count() > 1,
             entry: self.path.len() + usize::from(candidate),
             after: 0,
-            join: switch.join,
+            interrupted: switch.join == bb
+                && self
+                    .program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.test != Some(edge.test)),
+            join: if edge.arm == 1
+                && self
+                    .program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.test == Some(edge.test))
+            {
+                next
+            } else {
+                switch.join
+            },
         });
         self.turns.push(Turn {
             fork,
@@ -238,14 +290,33 @@ impl<'tcx> Machine<'_, 'tcx> {
     }
 
     pub(super) fn arrive(&mut self, bb: BasicBlock) -> Check<()> {
+        self.finish_turns(Some(bb))
+    }
+
+    pub(super) fn finish_turns(&mut self, bb: Option<BasicBlock>) -> Check<()> {
         while let Some(&i) = self.open.last() {
             let visit = &mut self.visits[i];
-            if visit.join != bb {
+            if let Some(bb) = bb {
+                if visit.interrupted || visit.join != bb {
+                    break;
+                }
+            } else if !visit.interrupted {
                 break;
             }
             visit.after = self.path.len();
             let turn = &mut self.turns[i];
             turn.end = self.events.len();
+            if self
+                .program
+                .iteration
+                .as_ref()
+                .is_some_and(|p| p.syntax.test == Some(turn.fork.test))
+            {
+                // The control skeleton already certified the two
+                // edges and their generated unit assignments.
+                self.open.pop();
+                continue;
+            }
             // An empty block still writes unit, inside its own span.
             // The implicit skip writes it at the zero-width right end.
             // A condition can have storage deaths on either edge.
@@ -320,6 +391,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return Err(Error::Choices);
             }
             self.open.pop();
+            if bb.is_none() {
+                break;
+            }
         }
         Ok(())
     }
@@ -414,18 +488,36 @@ impl<'tcx> Machine<'_, 'tcx> {
         turns: &[Turn],
         loans: &loans::Evidence,
     ) -> Check<Bracket> {
+        self.bound(g, events, turns, loans, 0, None)
+    }
+
+    // Byte positions also distinguish two statement breaks sharing
+    // one line. A backward jump in the witness precedes this piece.
+    pub(super) fn bound(
+        &self,
+        g: &Gap,
+        events: &[Event],
+        turns: &[Turn],
+        loans: &loans::Evidence,
+        start: usize,
+        before: Option<usize>,
+    ) -> Check<Bracket> {
         if turns.len() != self.visits.len() || g.cut > self.points.len() {
             return Err(Error::Choices);
         }
-        let start = g.byte(&self.file.lines);
-        let end_of_gap = g.inline.unwrap_or(self.file.lines[g.last - 1]);
-        let mut first = g.cut.checked_sub(1).map_or(0, |k| self.points[k]);
-        let mut last = self.path.len().checked_sub(1).ok_or(Error::Order)?;
+        let mut first = start.max(g.cut.checked_sub(1).map_or(0, |k| self.points[k]));
+        let mut last = self.path.len();
+        let start = before.unwrap_or_else(|| g.byte(&self.file.lines));
+        let end_of_gap = before
+            .or(g.inline)
+            .unwrap_or_else(|| self.file.lines[g.last - 1]);
         let mut join = None;
         for (turn, visit) in turns.iter().zip(&self.visits) {
             if start >= turn.fork.extent.end {
                 first = first.max(visit.after);
-            } else if end_of_gap < turn.fork.test.end {
+            } else if before.map_or(end_of_gap < turn.fork.test.end, |b| {
+                b <= turn.fork.test.start
+            }) {
                 last = last.min(visit.first.checked_sub(1).ok_or(Error::Order)?);
             } else if turn.fork.arms[turn.arm]
                 .body
@@ -435,6 +527,20 @@ impl<'tcx> Machine<'_, 'tcx> {
                 last = last.min(visit.after);
                 join = Some(join.map_or(visit.after, |j: usize| j.min(visit.after)));
             }
+        }
+        // Only a gap inside an arm landing directly on the header
+        // can have its first point beyond the last instruction.
+        // Never let the wait for a preceding gap spill onto this edge.
+        if first != self.path.len()
+            || join != Some(first)
+            || !self.departure.is_some_and(|d| {
+                self.program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.continues.contains(&d.site))
+            })
+        {
+            last = last.min(self.path.len().checked_sub(1).ok_or(Error::Order)?);
         }
         // Even a Copy local has a storage end, with no public
         // destruction to date it. Stay on the same side of every
@@ -521,7 +627,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 // The first admissible point has already counted the last
                 // public write, move or completed join. Ground private work
                 // through the rest of the bracket cannot change those facts.
-                bracket.point(&self.path, self.body, bracket.first)
+                bracket.point(self, bracket.first)
             })
             .collect()
     }
@@ -536,18 +642,23 @@ pub(super) struct Bracket {
 }
 
 impl Bracket {
-    fn point(&self, path: &[mir::Location], body: &Body<'_>, at: usize) -> Check<Cut> {
+    pub(super) fn point(&self, m: &Machine<'_, '_>, at: usize) -> Check<Cut> {
         if !(self.first..=self.last).contains(&at) {
             return Err(Error::Order);
         }
-        let loc = path.get(at).ok_or(Error::Order)?;
-        if self.join == Some(at) {
-            let prev = path
-                .get(at.checked_sub(1).ok_or(Error::Order)?)
-                .ok_or(Error::Order)?;
-            Cut::incoming(body, *prev, *loc)
+        let Some(&loc) = m.path.get(at) else {
+            if self.join != Some(at) || at != m.path.len() {
+                return Err(Error::Order);
+            }
+            let head = m.program.iteration.as_ref().ok_or(Error::Order)?.header();
+            return Cut::incoming(m, at, head.start_location());
+        };
+        // The original goto can also disappear *within* a
+        // block. Its successor then has a unique predecessor.
+        if self.join == Some(at) && loc.statement_index == 0 {
+            Cut::incoming(m, at, loc)
         } else {
-            Ok(Cut::before(*loc))
+            Ok(Cut::before(loc))
         }
     }
 }
@@ -727,29 +838,57 @@ pub(super) fn join(
     proofs: &mut Paths<Proof>,
 ) -> Check<()> {
     let mut visits = BTreeMap::new();
-    for (i, path) in proofs.iter().enumerate() {
+    let entries = proofs
+        .entries()
+        .enumerate()
+        .flat_map(|(entry, (tree, _))| std::iter::repeat_n(entry, tree.len()));
+    for (i, (entry, path)) in entries.zip(proofs.iter()).enumerate() {
         let way = 1u64.checked_shl(i as u32).ok_or(Error::Choices)?;
         let h = &path.value.observed;
         if path.value.cuts.len() != h.gaps.len() {
             return Err(Error::Scope);
         }
-        for (g, &cut) in h.gaps.iter().zip(&path.value.cuts) {
-            let prefix = h
-                .turns
-                .iter()
-                .take_while(|t| {
-                    (t.fork.test.last, t.fork.test.end) < (g.first, g.inline.unwrap_or(0))
-                })
-                .map(|t| t.arm)
+        let bounds = h.piece.as_ref().map_or(&[][..], |p| p.cuts.as_slice());
+        if bounds.len() != path.value.boundaries.len() {
+            return Err(Error::Scope);
+        }
+        let structural = bounds
+            .iter()
+            .zip(&path.value.boundaries)
+            .map(|(b, &cut)| Some((Some(b.before), &b.gap, cut)));
+        let physical = h
+            .gaps
+            .iter()
+            .zip(&path.value.cuts)
+            .map(|(g, &cut)| Some((None, g, cut)));
+        for item in physical.chain(structural) {
+            let (before, g, cut) = item.ok_or(Error::Order)?;
+            // Only continuations of one entry share their prefix.
+            // Other arrivals can carry entirely different addresses.
+            let prefix = std::iter::once(entry)
+                .chain(
+                    h.turns
+                        .iter()
+                        .take_while(|t| {
+                            before.map_or(
+                                (t.fork.test.last, t.fork.test.end)
+                                    < (g.first, g.inline.unwrap_or(0)),
+                                |b| t.fork.test.end <= b,
+                            )
+                        })
+                        .map(|t| t.arm),
+                )
                 .collect::<Vec<_>>();
-            let frontier = visits.entry(g.key()).or_insert_with(|| Frontier {
-                points: BTreeMap::new(),
-                slots: g
-                    .active
-                    .iter()
-                    .map(|&s| (s, Witnesses::default()))
-                    .collect(),
-            });
+            let frontier = visits
+                .entry((g.first, g.inline, before))
+                .or_insert_with(|| Frontier {
+                    points: BTreeMap::new(),
+                    slots: g
+                        .active
+                        .iter()
+                        .map(|&s| (s, Witnesses::default()))
+                        .collect(),
+                });
             if g.active.len() != g.slots.len() || !g.active.iter().eq(frontier.slots.keys()) {
                 return Err(Error::Scope);
             }
@@ -781,7 +920,7 @@ pub(super) fn join(
     }
     // Every point has passed the instruction-by-instruction check.
     // Match the gap answers there before taking the union for one edit.
-    for (&(first, _), frontier) in &mut visits {
+    for (&(first, _, _), frontier) in &mut visits {
         for (&cut, at) in &frontier.points {
             // Every ordinary word reaching this position must have
             // selected it, even if another word pays for the same bits.
@@ -803,8 +942,14 @@ pub(super) fn join(
         }
     }
     for proof in proofs.values_mut() {
-        for g in &mut proof.observed.gaps {
-            let slots = &visits[&g.key()].slots;
+        let h = &mut proof.observed;
+        let structural = h
+            .piece
+            .iter_mut()
+            .flat_map(|p| p.cuts.iter_mut())
+            .map(|b| (Some(b.before), &mut b.gap));
+        for (before, g) in h.gaps.iter_mut().map(|g| (None, g)).chain(structural) {
+            let slots = &visits[&(g.first, g.inline, before)].slots;
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let w = &slots[&slot];
                 let binding = &program.roots[slot];
@@ -882,7 +1027,7 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
                             caught.insert(g.first);
                         }
                         let points = (r.first..=r.last)
-                            .map(|n| r.point(&m.path, b, n).unwrap())
+                            .map(|n| r.point(&m, n).unwrap())
                             .collect::<Vec<_>>();
                         spans.push((g.first, g.active.clone(), points));
                     }

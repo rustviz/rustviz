@@ -86,7 +86,7 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
         "connector" | "rail" if !mark.has_attribute("opacity") => {
             mark.attribute("data-rv-state").unwrap()
         }
-        "scope" | "connector" | "rail" => {
+        "scope" | "connector" | "rail" | "state" => {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
             assert!(!mark.has_attribute("data-rv-state"));
             "faded"
@@ -112,7 +112,7 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
             assert!(label.starts_with("the temporary "));
             "header"
         }
-        k @ ("header" | "fn" | "build") => k,
+        k @ ("header" | "fn" | "build" | "back" | "leave") => k,
         other => panic!("unrecognized mark {other}"),
     }
 }
@@ -189,6 +189,29 @@ fn check_crop(sample: Node<'_, '_>, mark: Node<'_, '_>) {
                     _ => false,
                 });
             }
+        }
+        "back" | "leave" => {
+            let mut shapes = mark
+                .children()
+                .filter(|n| n.attribute("class") != Some("hit"));
+            let rail = shapes.next().unwrap();
+            let path = numbers(rail.attribute("points").unwrap());
+            let [x, a, bend, _, _, b, _, _] = path[..] else {
+                panic!("wrong loop arrow")
+            };
+            assert_eq!(name == "back", a > b && bend < x);
+            assert_eq!(name == "leave", a < b && bend > x);
+            for line in [rail, shapes.next().unwrap()] {
+                let p = numbers(line.attribute("points").unwrap());
+                assert!(p.chunks_exact(2).all(|xy| point(xy[0], xy[1])));
+            }
+            for y in [a, b] {
+                let c = shapes.next().unwrap();
+                let r = coord(c, "r");
+                assert_eq!((coord(c, "cx"), coord(c, "cy")), (x, y));
+                assert!(point(x - r, y - r) && point(x + r, y + r));
+            }
+            assert!(shapes.next().is_none());
         }
         "fn" | "build" => {
             let bounds = mark.first_element_child().unwrap();
@@ -514,6 +537,8 @@ fn each_kind_has_its_own_visible_explanation() {
             "Faded short dashes",
             "Fork with two legs",
             "Ring on a column",
+            "Arrow back to the test",
+            "Arrow out of the loop",
             "Grey fork with no name",
             "Thin grey line from a dot",
             "Dot",
@@ -551,6 +576,8 @@ fn each_kind_has_its_own_visible_explanation() {
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
         ("split", "One line for each way through an if or match, left to right in code order. In an if without else, the right leg skips the block."),
         ("ring", "The ways part or meet here."),
+        ("back", "The left arrow starts at a continue or at the end of the body. It returns to the test in while or to the start of the body in loop. Rust checks the code again with the values left by the body."),
+        ("leave", "The right arrow leaves the loop at a break or at the test of a while. A while can end even before the first iteration."),
         ("control", "A grey fork with no name shows the ways through the code. It carries no value."),
         ("result", "A thin grey line from a dot carries the result of an expression."),
         ("dot", "Something happens here."),

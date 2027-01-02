@@ -4,7 +4,7 @@
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod arms;
 mod basis;
-pub(super) use basis::{Facts, Program};
+pub(super) use basis::{Facts, NextUse, Program};
 mod conclusion;
 pub(super) use conclusion::{check_conclusion, conclusion, JointEvidence};
 mod construction;
@@ -220,6 +220,9 @@ pub(super) struct Contract {
     pub explained: BTreeSet<Id>,
     pub calls: BTreeMap<Id, (String, Site)>,
     subscripts: BTreeSet<Id>,
+    // Witnesses indexed by the actual receipt on this row.
+    // A repeated issue can have the same site as its conflict.
+    pub obstacles: BTreeMap<Id, [Site; 3]>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub loans_inside: BTreeMap<Id, Sentence>,
@@ -294,7 +297,7 @@ fn supply<'a>(f: &'a Function, events: &'a [history::Event], id: Id) -> Result<&
     })
 }
 
-fn spelling(raw: &str, f: &Function) -> String {
+pub(super) fn spelling(raw: &str, f: &Function) -> String {
     // Retain whole non-trivia tokens. Adjacent identifiers around
     // the qualification keyword "as" need separators.
     let mut name = String::new();
@@ -401,7 +404,7 @@ fn scalar(ty: &Kind) -> bool {
             I8 | I16 | I32 | I64 | I128 | Isize | U8 | U16 | U32 | U64 | U128 | Usize | F32 | F64
             | Char | Bool | Unit,
         ) => true,
-        Kind::Value(String | Str | Whole(_)) | Kind::Shared(_) | Kind::Mutable(_) => false,
+        Kind::Value(String | Str | Whole(_) | Never) | Kind::Shared(_) | Kind::Mutable(_) => false,
     }
 }
 
@@ -449,7 +452,7 @@ impl Contract {
     }
 
     pub fn project(&mut self, h: &Facts<'_>) -> Result<()> {
-        for (&id, (_, s)) in &self.calls {
+        for (&id, (_, s)) in self.calls.range(h.first..) {
             ensure!(
                 self.printed.insert(Fact::Function(s.start), id).is_none(),
                 "ambiguous call"
@@ -1052,6 +1055,17 @@ impl Contract {
             Action::Write { target, .. } | Action::Store { target, .. } => (target.slot, false),
             _ => bail!("loss outside an assignment"),
         };
+        if k < h.first {
+            let target = h.events[k..h.first]
+                .iter()
+                .find_map(|e| match e.action {
+                    Action::Write { target, .. } | Action::Store { target, .. } => Some(target),
+                    _ => None,
+                })
+                .context("earlier replacement without a store")?;
+            ensure!(target.slot == slot, "wrong earlier installation");
+            return Ok((target.token.first, target));
+        }
         let dot = self
             .columns
             .get(slot)
@@ -1097,23 +1111,40 @@ impl Contract {
             h.closes
                 .iter()
                 .flat_map(|c| &c.statements)
+                .chain(f.body.statements.iter().map(|s| &s.site))
                 .filter(|s| (s.start..s.end).contains(&token.start))
                 .max_by_key(|s| s.start)
                 .map(|s| s.last)
                 .context("assignment outside a statement")
         };
         // The borrow checker skips a statement after a return.
-        let body = h.closes.iter().find(|c| c.outer).context("no body")?;
-        let end = match body.statements.last() {
+        let body = h.closes.iter().find(|c| c.outer);
+        let end = match body.and_then(|b| b.statements.last()) {
+            None if h.to.is_some() => f.body.return_end(),
             Some(&s) => Self::return_end(file, s)?,
             None => None,
         };
         ensure!(end == f.body.return_end(), "wrong end of return");
-        let dead = end.map(|row| (row, body.block.last));
+        let dead = end.map(|row| (row, f.body.block.last));
         for (slot, b) in f.bindings.iter().enumerate() {
             let mut rows = Vec::from_iter(dead);
             let mut before = Access::None;
-            let mut seen = 0;
+            for event in &h.events[..h.first] {
+                match event.action {
+                    Action::Enter { slot: s }
+                    | Action::Write {
+                        target: written::Place { slot: s, .. },
+                        ..
+                    } if s == slot => before = self.columns[slot].full,
+                    Action::Read {
+                        source,
+                        mode: Mode::Move,
+                        ..
+                    } if source.slot == slot => before = Access::None,
+                    _ => (),
+                }
+            }
+            let mut seen = h.first;
             for change in &self.columns[slot].changes {
                 // In s = s one dot stands for the move and the store.
                 if h.events[seen..change.order].iter().any(|e| {
@@ -1152,7 +1183,7 @@ impl Contract {
                 }
                 before = after;
             }
-            for e in h.events {
+            for e in &h.events[h.first..] {
                 if let Action::Borrow { source, .. } = e.action {
                     if source.slot == slot && b.mutable {
                         rows.push((source.token.first, e.row));
@@ -1161,7 +1192,7 @@ impl Contract {
             }
             for r in h.shared.references.values().filter(|r| r.slot == slot) {
                 match r.lost {
-                    Some(Loss::SharedBorrow(k)) => {
+                    Some(Loss::SharedBorrow(k)) if k >= h.first => {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             bail!("missing shared address")
                         };
@@ -1172,7 +1203,7 @@ impl Contract {
                             .context("missing immutable borrow dot")?;
                         rows.push((source.token.first, dot.row));
                     }
-                    Some(Loss::Replace(k) | Loss::Update(k)) => {
+                    Some(Loss::Replace(k) | Loss::Update(k)) if k >= h.first => {
                         let (row, target) = self.assignment(h, k)?;
                         rows.push((row, finish(target.token)?));
                     }
@@ -1254,7 +1285,7 @@ impl Contract {
         let mut seen = BTreeSet::new();
         let mut borrowed = None;
         let mut replacement: Option<(Slot, Id)> = None;
-        for (i, e) in h.events.iter().enumerate() {
+        for (i, e) in h.events.iter().enumerate().skip(h.first) {
             let mut row = e.row;
             if let Some(leaf) = e.arm_value {
                 // Through a choice the supplier can precede both
@@ -1783,7 +1814,8 @@ impl Contract {
                 } => {
                     ensure!(
                         source.token.first == row
-                            && source.token.end <= pattern.start
+                            && (source.token.end <= pattern.start
+                                || pattern.end <= source.token.start)
                             && file.snippet(*pattern) == "_",
                         "missing wildcard"
                     );
@@ -1892,6 +1924,7 @@ impl Contract {
             .events
             .iter()
             .enumerate()
+            .skip(h.first)
             .filter(|(i, _)| !seen.contains(i))
         {
             match &e.action {
@@ -1933,7 +1966,16 @@ impl Contract {
         let mut survivors = c.loans(file, member, h, grid)?;
         c.unused_signs(h)?;
         for end in &h.closes {
-            let brace = end_token(file, end.block, "}")?;
+            let brace = match h.departure {
+                Some(d)
+                    if !end.outer
+                        && end.block.start < d.site.start
+                        && d.site.end <= end.block.end =>
+                {
+                    d.site
+                }
+                _ => end_token(file, end.block, "}")?,
+            };
             for &s in &end.slots {
                 let b = &f.bindings[s];
                 let destruction = h.destruction[s];
@@ -1948,7 +1990,7 @@ impl Contract {
                     brace,
                 );
                 let words = std::iter::once(word).chain(survivors.remove(&s)).collect();
-                c.columns[s].close(end.cut, b.scope.last, words, destruction);
+                c.columns[s].close(end.cut, brace.first, words, destruction);
             }
         }
         ensure!(survivors.is_empty(), "storage end without brace");

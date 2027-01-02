@@ -5,6 +5,13 @@
 use super::*;
 
 pub(super) enum Stop {
+    Start(Px, Access),
+    Suspend(Px),
+    // The failed test has already run. Carry its final state
+    // through the arc without painting a vertical in the body.
+    Leave(Px, Px),
+    Jump(Px, Px, Option<Px>),
+    Continue(Px, Px),
     Dot(Px, Px, Option<Access>),
     Return(Px, Access),
     Pass(Px),
@@ -17,7 +24,12 @@ pub(super) enum Stop {
 impl Stop {
     fn y(&self) -> Option<Px> {
         match *self {
-            Stop::Dot(y, ..)
+            Stop::Start(y, ..)
+            | Stop::Suspend(y)
+            | Stop::Leave(y, _)
+            | Stop::Jump(y, _, _)
+            | Stop::Continue(y, _)
+            | Stop::Dot(y, ..)
             | Stop::Lost(y)
             | Stop::Return(y, _)
             | Stop::Pass(y)
@@ -379,6 +391,49 @@ impl Lines {
                 }
                 match *stop {
                     Stop::Begin(..) => unreachable!(),
+                    Stop::Start(_, state) => {
+                        ensure!(
+                            active.is_none() && route.is_empty(),
+                            "arrival in a continuing lane"
+                        );
+                        active = Some((at, state));
+                    }
+                    Stop::Continue(_, lane) => {
+                        ensure!(
+                            x == lane && (plain || active.is_some()),
+                            "no continuing lane"
+                        );
+                        active = None;
+                        route.clear();
+                        x = origin;
+                    }
+                    Stop::Jump(_, lane, resume) => {
+                        ensure!(x == lane, "jump off another lane");
+                        if let Some(next) = resume {
+                            ensure!(at < next, "reversed break");
+                            active = if plain {
+                                None
+                            } else {
+                                Some((next, active.context("break outside lane")?.1))
+                            };
+                        } else {
+                            ensure!(plain || active.is_none(), "unclosed local at break");
+                            active = None;
+                        }
+                        route.clear();
+                        x = origin;
+                    }
+                    Stop::Leave(start, finish) => {
+                        let (_, state) = active.context("skip from a missing column")?;
+                        ensure!(start < finish && route.is_empty(), "bad leaving edge");
+                        active = Some((finish, state));
+                    }
+                    Stop::Suspend(_) => {
+                        ensure!(
+                            active.take().is_some() && route.is_empty(),
+                            "missing incoming state"
+                        );
+                    }
                     Stop::Dot(_, axis, after) => {
                         ensure!(!plain && x == axis, "dot off its leg");
                         active = after.map(|state| (at, state));
@@ -459,14 +514,19 @@ impl Lines {
             let upper = strokes.next().context("missing upper slope")?;
             pieces.push((upper, true, (ring.x, a), (x, a + ring.shoulder)));
         }
-        if let Some(b) = ring.b {
+        let (test, _) = family.arms.get(&ways).context("unknown leg")?;
+        let reaches = family.forks[test].reaches & ways;
+        if let Some(b) = ring.b.filter(|_| reaches != 0) {
             let lower = strokes.next().context("missing lower slope")?;
             pieces.push((lower, false, (x, b - ring.shoulder), (ring.x, b)));
         }
         ensure!(strokes.next().is_none(), "extra slope");
         for (node, top, u, v) in pieces {
             let p = self.slopes.remove(&(s, ways, top)).context("extra slope")?;
-            ensure!(p.ways == ways, "missing selected path");
+            ensure!(
+                p.ways == if top { ways } else { reaches },
+                "missing selected path"
+            );
             segment(
                 node,
                 Tag::open(node, "g")?,

@@ -6,6 +6,7 @@
 use super::*;
 use crate::steps::history::{Label, Selector};
 
+#[derive(PartialEq, Eq)]
 pub(in crate::steps) struct Match {
     pub span: Span,
     boolean: bool,
@@ -285,8 +286,15 @@ impl Markers {
         let mut labels = vec![];
         loop {
             let (key, label) = table.remove(&current).ok_or(bad)?;
+            // A direct jump on the final candidate can land on
+            // the actual loop header, also reached from the entry
+            // and other returns. Its predecessor in the pattern
+            // chain was checked by following the imaginary edge.
+            let header = table.is_empty()
+                && !cases.is_empty()
+                && matches!(b[current].terminator().kind, T::FalseUnwind { .. });
             if !predecessors[current].contains(&bb)
-                || predecessors[current].len() != 1 + usize::from(!cases.is_empty())
+                || !header && predecessors[current].len() != 1 + usize::from(!cases.is_empty())
             {
                 return Err(bad);
             }
@@ -343,10 +351,10 @@ mod tests {
                     tcx,
                     &file,
                     b,
-                    &normal,
+                    (&normal, &counts(b).1),
                     &mut Size::default(),
-                    &counts(b).1,
                     Default::default(),
+                    None,
                 )?;
                 Ok(routes.paths.len())
             };

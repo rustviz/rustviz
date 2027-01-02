@@ -28,6 +28,7 @@ mod structure;
 #[cfg(test)]
 mod tests;
 mod view;
+mod visits;
 use consequences::Consequences;
 use delivery::Deliveries;
 use incidence::{align, conjoin, On, Row};
@@ -61,6 +62,7 @@ struct Cell {
 
 pub(in crate::steps::page) struct Table<'h> {
     arrivals: Vec<Arrival<'h>>,
+    destinations: Vec<Option<usize>>,
     columns: Vec<Cell>,
     // A named destruction belongs to the following write or close.
     // It shares that date even if another row has no such destruction.
@@ -131,6 +133,7 @@ impl<'h> Table<'h> {
         }
         let mut table = Self {
             arrivals,
+            destinations: vec![],
             columns,
             dates,
             payments: Payments::default(),
@@ -179,6 +182,18 @@ impl<'h> Table<'h> {
         self.columns[at].visits.ways
     }
 
+    fn continuing(&self, mut ways: Ways, from: usize, until: usize) -> Ways {
+        for (r, dates) in self.dates.iter().enumerate() {
+            if dates
+                .get(&Local::Break)
+                .is_some_and(|d| (from..until).contains(d))
+            {
+                ways &= !Row(r).bit();
+            }
+        }
+        ways
+    }
+
     fn history(&self, row: Row) -> &'h History {
         self.arrivals[row.0].history
     }
@@ -221,7 +236,11 @@ impl States {
                 };
                 self.losses.insert(source.token.bounds(), source.token);
                 self.vacant |= r.bit();
-                self.occurred |= t.crossing(t.date(r, Local::Event(k))?);
+                self.occurred |= if k < t.arrivals[r.0].first {
+                    r.bit()
+                } else {
+                    t.crossing(t.date(r, Local::Event(k))?)
+                };
             }
         }
         Ok(())

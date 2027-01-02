@@ -9,7 +9,7 @@ pub(in crate::steps::page) struct Walk {
 }
 
 impl Walk {
-    pub(super) fn read(body: &mut Body) -> Self {
+    pub(super) fn read(body: &mut Body, first: usize) -> Self {
         let columns = body
             .columns
             .iter_mut()
@@ -35,7 +35,8 @@ impl Walk {
             .collect();
         Self {
             columns,
-            dates: BTreeMap::new(),
+            // The receipt is older than all measured heights on this walk.
+            dates: (0..first).map(|id| (Fact::Event(id), 0)).collect(),
         }
     }
 

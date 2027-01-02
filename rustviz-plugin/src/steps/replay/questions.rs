@@ -7,7 +7,9 @@ use super::{
 };
 use crate::steps::{
     file::File,
-    history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State, Turn},
+    history::{
+        Action, Answer, Boundary, Close, Event, Gap, History, Id, Input, Mode, Piece, State, Turn,
+    },
     words::{Ground, Kind},
 };
 
@@ -150,8 +152,10 @@ pub(super) fn finish(
     events: Vec<Event>,
     parts: &[usize],
     turns: Vec<Turn>,
+    mut piece: Option<Piece>,
 ) -> Check<History> {
-    if parts.len() != events.len() || !parts.is_sorted() {
+    let prefix = piece.as_ref().map_or(0, |p| p.first);
+    if parts.len() != events.len() || prefix > parts.len() || !parts[prefix..].is_sorted() {
         return Err(Error::Order);
     }
     // The revisions in a slot are ordered by instruction, including
@@ -198,16 +202,19 @@ pub(super) fn finish(
 
     let mut gaps = Vec::new();
     for range in &outline.intervals {
-        let starts = insertions(file, range)?
+        let physical = insertions(file, range)?
             .into_iter()
-            .map(|(first, last)| (first, last, None));
+            .map(|(first, last)| (first, last, None, false));
         let inline = range
             .left
             .filter(|s| s.last == range.next.first)
-            .map(|s| (s.last, s.last, Some(s.end)));
-        for (first, last, inline) in starts.chain(inline) {
+            .map(|s| (s.last, s.last, Some(s.end), false));
+        let structural = piece
+            .as_ref()
+            .map(|_| (range.row + 1, range.next.first, None, true));
+        for (first, last, inline, structural) in physical.chain(inline).chain(structural) {
             let point = inline.unwrap_or(range.start);
-            let cut = parts.partition_point(|&part| part <= point);
+            let cut = prefix + parts[prefix..].partition_point(|&part| part <= point);
             let mut active = Vec::new();
             let mut current = std::collections::HashMap::new();
             for (slot, var) in outline.vars.iter().enumerate() {
@@ -245,14 +252,23 @@ pub(super) fn finish(
                     assign: hidden_by.is_none() && (var.mutable || !installed[slot]),
                 });
             }
-            gaps.push(Gap {
+            let gap = Gap {
                 inline,
                 first,
                 last,
                 cut,
                 active,
                 slots,
-            });
+            };
+            if structural {
+                piece.as_mut().ok_or(Error::Choices)?.cuts.push(Boundary {
+                    before: range.next.start,
+                    gap,
+                    failures: Default::default(),
+                });
+            } else {
+                gaps.push(gap);
+            }
         }
     }
     let mut by_end = std::collections::BTreeMap::new();
@@ -264,7 +280,7 @@ pub(super) fn finish(
             slots: vec![],
             // Closing effects use the byte of '}'. An enclosing
             // calculation such as a + { b } ends one byte later.
-            cut: parts.partition_point(|&point| point < block.end),
+            cut: prefix + parts[prefix..].partition_point(|&point| point < block.end),
             outer: block == outline.block,
         };
         if by_end.insert(block.end, close).is_some() {
@@ -273,9 +289,19 @@ pub(super) fn finish(
     }
     for (slot, var) in outline.vars.iter().enumerate() {
         if !var.entered {
-            if !revisions[slot].is_empty() || by_end.contains_key(&var.scope.end) {
+            if revisions[slot].last().is_some_and(|(k, _)| *k >= prefix)
+                || (by_end.contains_key(&var.scope.end)
+                    && !outline.jump.is_some_and(|(_, jump)| {
+                        var.scope.start < jump.start
+                            && jump.end <= var.token.start
+                            && var.token.end <= var.scope.end
+                    }))
+            {
                 return Err(Error::Scope);
             }
+            continue;
+        }
+        if piece.as_ref().is_some_and(|p| p.to.is_some()) && var.scope == outline.block {
             continue;
         }
         let frame = by_end.get_mut(&var.scope.end).ok_or(Error::Scope)?;
@@ -296,6 +322,7 @@ pub(super) fn finish(
         })
         .collect::<Check<Vec<_>>>()?;
     Ok(History {
+        piece,
         turns,
         shared: Default::default(),
         events,

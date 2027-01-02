@@ -1421,6 +1421,7 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
                             vacant,
                         },
                         empty: false,
+                        earlier: false,
                     },
                     winner,
                 ),

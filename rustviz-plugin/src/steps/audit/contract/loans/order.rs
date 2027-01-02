@@ -319,10 +319,13 @@ impl Contract {
             let due: BTreeMap<_, _> = ends.iter().enumerate().map(|(k, e)| (e.issue, k)).collect();
             ensure!(
                 due.len() == ends.len()
-                    && h.shared
-                        .loans
-                        .keys()
-                        .all(|&k| due.contains_key(&k) == (Some(k) != h.shared.returned)),
+                    && h.shared.loans.keys().all(|&k| if due.contains_key(&k) {
+                        Some(k) != h.shared.returned && !h.shared.suspended.contains_key(&k)
+                    } else {
+                        k < h.first
+                            || Some(k) == h.shared.returned
+                            || h.shared.suspended.contains_key(&k)
+                    }),
                 "incomplete repayment"
             );
             for (k, e) in ends.iter().enumerate() {

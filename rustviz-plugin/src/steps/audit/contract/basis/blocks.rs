@@ -16,17 +16,20 @@ pub(super) struct Break {
     pub last: usize,
     pub cut: Id,
     pub inline: Option<usize>,
+    pub byte: usize,
 }
 
 #[derive(Default)]
 pub(super) struct Syntax {
     pub method_arity: BTreeMap<Id, usize>,
+    pub departure: Option<history::Departure>,
     pub turns: Vec<history::Turn>,
     pub closes: Vec<Close>,
     pub discards: Vec<(Site, Kind)>,
     pub slices: BTreeSet<Id>,
     pub recipients: BTreeMap<Id, Option<Id>>,
     pub breaks: Vec<Break>,
+    pub boundaries: Vec<(usize, Break)>,
     pub forwarded: BTreeMap<Id, Vec<Forward>>,
 }
 
@@ -43,9 +46,15 @@ struct Scan<'a> {
 }
 
 impl Basis<'_> {
+    fn cut(&self, test: impl Fn(&usize) -> bool) -> Id {
+        self.part.first + self.positions[self.part.first..].partition_point(test)
+    }
+
     pub(super) fn syntax(&self, file: &File, program: &declarations::Program) -> Result<Syntax> {
         ensure!(
-            self.positions.len() == self.events.len() && self.positions.is_sorted(),
+            self.positions.len() == self.events.len()
+                && self.part.first <= self.events.len()
+                && self.positions[self.part.first..].is_sorted(),
             "missing or unordered positions"
         );
         let mut scan = Scan {
@@ -59,11 +68,18 @@ impl Basis<'_> {
             next_temporary: self.f.bindings.len(),
             result: Syntax::default(),
         };
-        for slot in 0..self.f.parameters {
-            scan.need(At::Enter(slot))?;
+        if self.part.entry == 0 {
+            for slot in 0..self.f.parameters {
+                scan.need(At::Enter(slot))?;
+            }
+        } else {
+            if self.part.first > 0 {
+                scan.operations.nth(self.part.first - 1);
+            }
+            scan.front = self.part.first;
         }
         let result = scan.scope(&self.f.body, true, None)?;
-        if self.f.result != Kind::UNIT || result.is_some() {
+        if self.part.to.is_none() && (self.f.result != Kind::UNIT || result.is_some()) {
             let k = scan.need(At::Return)?;
             if reference(&self.f.result) {
                 scan.deliver(result, k)?;
@@ -86,7 +102,8 @@ impl Basis<'_> {
                         first: row,
                         last: row,
                         inline: Some(p),
-                        cut: self.positions.partition_point(|&at| at <= p),
+                        byte: p,
+                        cut: self.cut(|&at| at <= p),
                     });
                 }
             }
@@ -103,6 +120,21 @@ impl Scan<'_> {
         let body = self.basis.f.body.block;
         let text = fragment(file, body).context("missing body")?;
         self.margins.sort_unstable();
+        if self.basis.f.iteration.is_some() {
+            let row = |byte| file.lines.partition_point(|&p| p <= byte);
+            for &(from, before) in &self.margins {
+                self.result.boundaries.push((
+                    before,
+                    Break {
+                        byte: from,
+                        inline: None,
+                        first: row(from) + 1,
+                        last: row(before),
+                        cut: self.basis.cut(|&p| p <= from),
+                    },
+                ));
+            }
+        }
         let mut margins = self.margins.iter().copied().peekable();
         let mut end = body.start;
         let mut row = body.first;
@@ -121,7 +153,7 @@ impl Scan<'_> {
                 if p <= from {
                     continue;
                 }
-                let cut = self.basis.positions.partition_point(|&point| point < p);
+                let cut = self.basis.cut(|&point| point < p);
                 if let Some(prev) = self.result.breaks.last_mut() {
                     if prev.last + 1 == row && prev.cut == cut && file.lines[prev.last - 1] > from {
                         prev.last = row;
@@ -129,6 +161,7 @@ impl Scan<'_> {
                     }
                 }
                 self.result.breaks.push(Break {
+                    byte: p,
                     first: row,
                     last: row,
                     inline: None,
@@ -137,6 +170,12 @@ impl Scan<'_> {
             }
         }
         Ok(())
+    }
+
+    fn abandoned(&self, block: Site) -> bool {
+        self.result.departure.is_some_and(|d| {
+            block.start > d.target.start && block.start < d.site.start && d.site.end <= block.end
+        })
     }
 
     fn scope(&mut self, scope: &Scope, outer: bool, delay: Option<Site>) -> Result<Option<Id>> {
@@ -149,9 +188,41 @@ impl Scan<'_> {
         };
         let mut statements = Vec::new();
         let mut from = block.start + 1;
+        let crossing = f.iteration.as_ref().filter(|_| outer);
+        let part = self.basis.part;
         for s in &scope.statements {
-            self.margins.push((from, s.site.start));
+            if self.abandoned(block) {
+                break;
+            }
             statements.push(s.site);
+            if let Some(header) = crossing {
+                if s.site.start < header.statement.start && part.entry != 0 {
+                    // The close after a skip includes the whole
+                    // outer frame, even its earlier declarations.
+                    if let written::Action::Let { slot, .. } = s.action {
+                        slots.push(slot);
+                    }
+                    from = s.complete.end;
+                    continue;
+                }
+                if s.site == header.statement {
+                    if part.entry == 0 {
+                        self.margins.push((from, s.site.start));
+                        return Ok(None);
+                    }
+                    let written::Action::Evaluate(e) = &s.action else {
+                        bail!("no while at recorded header")
+                    };
+                    ensure!(e.site == header.expression, "wrong while expression");
+                    self.expression(e)?;
+                    if part.to.is_some() {
+                        return Ok(None);
+                    }
+                    from = s.complete.end;
+                    continue;
+                }
+            }
+            self.margins.push((from, s.site.start));
             from = s.complete.end;
             match &s.action {
                 written::Action::Let { slot, value } => {
@@ -230,7 +301,7 @@ impl Scan<'_> {
         }
         let mut terminal = false;
         let mut result = None;
-        if let Some(e) = &scope.tail {
+        if let Some(e) = scope.tail.as_ref().filter(|_| !self.abandoned(block)) {
             let site = match scope.enclosure.context("unlocated tail")? {
                 Enclosure::Terminal { statement, .. } => {
                     terminal = true;
@@ -238,22 +309,34 @@ impl Scan<'_> {
                 }
                 Enclosure::TailStatement(s) => s,
             };
-            self.margins.push((from, site.start));
+            let header = crossing.is_some_and(|s| s.statement == site);
+            if !header || part.entry == 0 {
+                self.margins.push((from, site.start));
+            }
+            if header && part.entry == 0 {
+                return Ok(None);
+            }
             statements.push(site);
             from = site.end;
             let delivery = delay.or_else(|| scope.outgoing.map(|_| block));
             result = self.delivered(e, delivery)?;
+            if header && part.to.is_some() {
+                return Ok(None);
+            }
         }
         // The final edit can terminate a unit tail with a semicolon.
         // There is no reachable edit after an explicit return.
-        if !terminal && scope.tail.as_ref().is_none_or(|e| e.ty == Kind::UNIT) {
+        if !terminal
+            && !self.abandoned(block)
+            && scope.tail.as_ref().is_none_or(|e| e.ty == Kind::UNIT)
+        {
             self.margins.push((from, block.end - 1));
         }
         ensure!(
             slots.iter().all(|&s| f.bindings[s].scope == block),
             "different declaration block"
         );
-        let cut = self.basis.positions.partition_point(|&p| p < block.end);
+        let cut = self.basis.cut(|&p| p < block.end);
         self.result.closes.push(Close {
             block,
             statements,
@@ -282,6 +365,32 @@ impl Scan<'_> {
     // still have their own destinations.
     fn delivered(&mut self, e: &Expr, delay: Option<Site>) -> Result<Option<Id>> {
         let value = match &e.form {
+            Form::Break | Form::Continue => {
+                let s = self
+                    .basis
+                    .f
+                    .iteration
+                    .as_ref()
+                    .context("no enclosing loop")?;
+                ensure!(
+                    (if matches!(e.form, Form::Break) {
+                        s.breaks.contains(&e.site)
+                    } else {
+                        s.continues.contains(&e.site)
+                    }) && s.in_body(e.site.start)
+                        && self.result.departure.is_none(),
+                    "bad jump"
+                );
+                let first = self.basis.cut(|&at| at <= e.site.start);
+                self.boundary(first, None)?;
+                self.result.departure = Some(history::Departure {
+                    site: e.site,
+                    target: s.keyword,
+                    first,
+                    end: self.basis.cut(|&at| at < s.body.end),
+                });
+                return Ok(None);
+            }
             Form::Block(b) => return self.scope(b, false, delay),
             Form::Choose {
                 test,
@@ -304,7 +413,7 @@ impl Scan<'_> {
                 body,
             } => {
                 self.need(At::Mention(*source, *pattern))?;
-                return self.expression(body);
+                return body.as_ref().map_or(Ok(None), |b| self.expression(b));
             }
             Form::Borrow {
                 source,

@@ -146,7 +146,14 @@ impl<'a> Member<'a> {
             .as_ref()
             .and_then(|v| v.as_ref().ok())
             .context("missing replay")?;
-        ensure!(histories.len() == f.ways, "wrong number of visits");
+        ensure!(
+            if f.iteration.is_some() {
+                (f.ways..=super::paths::MAX_WAYS).contains(&histories.len())
+            } else {
+                histories.len() == f.ways
+            },
+            "wrong number of visits"
+        );
         // Compare the witnesses with the recorded walk first, so
         // that a missing edge or conversion gets its own diagnosis.
         let future = witnesses::Continuations::collect(histories.iter().map(|p| &p.value))?;
@@ -305,6 +312,9 @@ fn members<'a>(
             Decision::TooLarge {
                 dimension: "ways", ..
             } => (false, Some(Notice::TooManyBranches)),
+            Decision::TooLarge {
+                dimension: "loop", ..
+            } => (false, Some(Notice::LoopLimit)),
             Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),

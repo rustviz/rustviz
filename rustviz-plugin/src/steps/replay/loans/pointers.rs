@@ -5,7 +5,7 @@ use crate::steps::written::Slot;
 use rustc_middle::mir::{self, Local, Operand, Rvalue, StatementKind as S, TerminatorKind as T};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Default)]
+#[derive(Debug, PartialEq, Eq, Default)]
 pub(in crate::steps) struct Instructions {
     /// Ordinary path and number of instructions through each event.
     pub path: Vec<[usize; 2]>,
@@ -32,7 +32,7 @@ pub(in crate::steps) struct Instructions {
     pub elements: BTreeMap<usize, (usize, Slot, rustc_span::Span)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(in crate::steps) struct Pointer {
     pub local: usize,
     pub slot: Option<Slot>,
@@ -41,7 +41,7 @@ pub(in crate::steps) struct Pointer {
     pub used: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(in crate::steps) enum Source {
     Parameter,
     Literal,

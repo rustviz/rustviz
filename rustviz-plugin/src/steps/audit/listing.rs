@@ -150,6 +150,13 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         );
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
         roles::inspect(tcx, r)?;
+        if let (Decision::Inside, Some(p)) = (
+            &r.decision,
+            r.lowered.as_ref().ok().and_then(|p| p.iteration.as_deref()),
+        ) {
+            crate::steps::loops::compiler::inspect(tcx, file, r, p)
+                .with_context(|| format!("checking the loop in {}", r.name))?;
+        }
         choices::inspect(tcx, file, r, &locate)?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {

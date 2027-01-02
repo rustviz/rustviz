@@ -3,7 +3,7 @@
 //! live in the original program. Use the history only to name the
 //! first applicable point. An unexplained point stops the check.
 use super::{bad, Check, Kind, PoloniusInput, Walk};
-use crate::steps::history::{Action, Cause, History, Id, Input, Loan, Loss, Mode};
+use crate::steps::history::{Action, Cause, History, Id, Input, Loss, Mode};
 use rustc_borrowck::consumers::TwoPhaseActivation;
 use rustc_middle::mir::{self, StatementKind, TerminatorKind};
 use std::collections::BTreeMap;
@@ -40,112 +40,119 @@ impl<'tcx> Walk<'_, 'tcx> {
             .location_table
             .as_ref()
             .ok_or(bad(0, "locations"))?;
-        let steps: BTreeMap<_, _> = self
-            .path
-            .iter()
-            .enumerate()
-            .map(|(i, &loc)| (table.start_index(loc), i))
-            .collect();
-        if steps.len() != self.path.len() {
-            return Err(bad(0, "repeated location"));
+        let mut steps = BTreeMap::<_, Vec<_>>::new();
+        for (i, &loc) in self.path.iter().enumerate() {
+            steps.entry(table.start_index(loc)).or_default().push(i);
         }
         for &(point, loan) in &input.loan_invalidated_at {
-            if let (Some(&step), Some(conflicts)) =
+            if let (Some(times), Some(conflicts)) =
                 (steps.get(&point), watched.get_mut(&loan.as_usize()))
             {
                 // The input on this pin has one entry per access.
                 // An unchecked update can read and write at one point.
-                *conflicts.entry(step).or_default() += 1;
+                for &step in times {
+                    *conflicts.entry(step).or_default() += 1;
+                }
             }
         }
         let set = self.facts.borrow_set.location_map();
         for (index, points) in watched {
             let (reserve, data) = set.get_index(index).ok_or(bad(0, "missing supplier"))?;
             let place = data.borrowed_place();
-            let start = *steps
+            for &start in steps
                 .get(&table.start_index(*reserve))
-                .ok_or(bad(0, "issue off path"))?;
-            // Polonius lists conflicts independently of the
-            // definition through which the address was taken.
-            // A later definition kills this restriction. Uses of
-            // the pointer after its replacement are unrelated.
-            let mut after = points
-                .range(start + 1..)
-                .take_while(|&(&step, _)| self.alive(index, step));
-            let Some(&issue) = self.issued.get(&index) else {
-                // A private base used in a coercion is never accessed
-                // again. Its shallow storage end cannot reach *temp.
-                if self.outline.named(place.local).is_some()
-                    || !matches!(place.projection.as_ref(), [mir::ProjectionElem::Deref])
-                    || after.next().is_some()
-                {
-                    return Err(bad(start, "conflict on private base"));
-                }
-                continue;
-            };
-            let loan = &h.shared.loans[&issue];
-            let base = &self.outline.vars[loan.owner];
-            if self
-                .evidence
-                .issues
-                .get(&issue)
-                .is_none_or(|w| w.index != index)
-                || self.points[issue] != start + 1
-                || place.local != base.local
-                || !matches!(place.projection.as_ref(), [] | [mir::ProjectionElem::Deref])
-                || place.projection.is_empty() == base.kind.is_reference()
+                .ok_or(bad(0, "issue off path"))?
             {
-                return Err(bad(issue, "wrong conflict supplier"));
-            }
-            let exclusive = match data.kind() {
-                mir::BorrowKind::Shared => false,
-                mir::BorrowKind::Mut {
-                    kind: mir::MutBorrowKind::Default,
-                } => true,
-                _ => return Err(bad(issue, "reservation in a named reference")),
-            };
-            // Active mutable loans conflict even at reservations.
-            // The default checker permits only shared loans past
-            // them, and the table must also see the later activation.
-            let at = loop {
-                let Some((&step, &count)) = after.next() else {
-                    break None;
+                // Polonius lists conflicts independently of the
+                // definition through which the address was taken.
+                // A later definition kills this restriction. Uses of
+                // the pointer after its replacement are unrelated.
+                let mut after = points.range(start + 1..).take_while(|&(&step, _)| {
+                    self.killed
+                        .get(&(index, start))
+                        .is_none_or(|&stop| step < stop)
+                });
+                let Some(issue) = self.occurrence(index, start) else {
+                    // A private base used in a coercion is never accessed
+                    // again. Its shallow storage end cannot reach *temp.
+                    if self.outline.named(place.local).is_some()
+                        || !matches!(place.projection.as_ref(), [mir::ProjectionElem::Deref])
+                        || after.next().is_some()
+                    {
+                        return Err(bad(start, "conflict on private base"));
+                    }
+                    continue;
                 };
-                if exclusive {
-                    break Some((step, count));
-                }
-                let Some(later) = set.get(&self.path[step]) else {
-                    break Some((step, count));
-                };
-                let TwoPhaseActivation::ActivatedAt(call) = later.activation_location() else {
-                    break Some((step, count));
-                };
-                let activation = *steps
-                    .get(&table.start_index(call))
-                    .ok_or(bad(step, "activation off path"))?;
-                if count != 1
-                    || later.borrowed_place() != place
-                    || later
-                        .assigned_place()
-                        .as_local()
-                        .is_none_or(|l| self.outline.named(l).is_some())
-                    || activation <= step
-                    || !points.contains_key(&activation)
+                let loan = &h.shared.loans[&issue];
+                let base = &self.outline.vars[loan.owner];
+                if self
+                    .evidence
+                    .issues
+                    .get(&issue)
+                    .is_none_or(|w| w.index != index)
+                    || self.points[issue] != start + 1
+                    || place.local != base.local
+                    || !matches!(place.projection.as_ref(), [] | [mir::ProjectionElem::Deref])
+                    || place.projection.is_empty() == base.kind.is_reference()
                 {
-                    return Err(bad(step, "unpaired reservation conflict"));
+                    return Err(bad(issue, "wrong conflict supplier"));
                 }
-            };
-            let Some((at, count)) = at else {
-                // Return invalidates every loan of a whole local.
-                // A loan through a pointer can have no later conflict.
-                if place.projection.is_empty() {
-                    return Err(bad(issue, "no invalidation through return"));
+                let exclusive = match data.kind() {
+                    mir::BorrowKind::Shared => false,
+                    mir::BorrowKind::Mut {
+                        kind: mir::MutBorrowKind::Default,
+                    } => true,
+                    _ => return Err(bad(issue, "reservation in a named reference")),
+                };
+                // Active mutable loans conflict even at reservations.
+                // The default checker permits only shared loans past
+                // them, and the table must also see the later activation.
+                let at = loop {
+                    let Some((&step, &count)) = after.next() else {
+                        break None;
+                    };
+                    if exclusive {
+                        break Some((step, count));
+                    }
+                    let Some(later) = set.get(&self.path[step]) else {
+                        break Some((step, count));
+                    };
+                    let TwoPhaseActivation::ActivatedAt(call) = later.activation_location() else {
+                        break Some((step, count));
+                    };
+                    let activation = *steps
+                        .get(&table.start_index(call))
+                        .and_then(|times| times.iter().find(|&&i| i > step))
+                        .ok_or(bad(step, "activation off path"))?;
+                    if count != 1
+                        || later.borrowed_place() != place
+                        || later
+                            .assigned_place()
+                            .as_local()
+                            .is_none_or(|l| self.outline.named(l).is_some())
+                        || activation <= step
+                        || !points.contains_key(&activation)
+                    {
+                        return Err(bad(step, "unpaired reservation conflict"));
+                    }
+                };
+                let Some((at, count)) = at else {
+                    // Return invalidates every loan of a whole local.
+                    // A loan through a pointer can have no later conflict.
+                    if place.projection.is_empty() {
+                        if self.death(place.local, start).is_some() {
+                            return Err(bad(issue, "no invalidation through storage end"));
+                        }
+                        if h.piece.as_ref().is_none_or(|p| p.to.is_none()) {
+                            return Err(bad(issue, "no invalidation through return"));
+                        }
+                    }
+                    continue;
+                };
+                let conflict = self.describe_conflict(h, issue, place, exclusive, at, count)?;
+                if first.insert(issue, conflict).is_some() {
+                    return Err(bad(issue, "two indices for one issue"));
                 }
-                continue;
-            };
-            let conflict = self.describe_conflict(h, loan, place, exclusive, at, count)?;
-            if first.insert(issue, conflict).is_some() {
-                return Err(bad(issue, "two indices for one issue"));
             }
         }
         Ok(first)
@@ -154,7 +161,7 @@ impl<'tcx> Walk<'_, 'tcx> {
     fn describe_conflict(
         &self,
         h: &History,
-        loan: &Loan,
+        issue: Id,
         place: mir::Place<'tcx>,
         exclusive: bool,
         step: usize,
@@ -166,9 +173,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         let loc = self.path[step];
         let block = &self.facts.body[loc.block];
+        let loan = &h.shared.loans[&issue];
         let owner = loan.owner;
         let var = &self.outline.vars[owner];
-        if self.dead.get(&var.local).is_some_and(|&end| step >= end) {
+        let end = self.death(var.local, self.points[issue]);
+        if end.is_some_and(|end| step >= end) {
             return Err(bad(step, "invalidation after storage end"));
         }
         let direct = place.projection.is_empty();
@@ -179,7 +188,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     || !direct
                     || local != var.local
                     || var.kind.needs_drop()
-                    || self.dead.get(&local) != Some(&(step + 1))
+                    || end != Some(step + 1)
                 {
                     return Err(bad(step, "wrong end of borrowed local"));
                 }

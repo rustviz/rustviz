@@ -12,17 +12,19 @@ use serde::Serialize;
 
 mod carriers;
 mod choices;
+mod visits;
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
     Choices,
+    Visits,
+    Header,
     MissingReceipt(Slot),
     MissingResult,
     Carrier,
 }
 
 type Check<T> = Result<T, Error>;
-
 // A pending operand belongs to one parent. It is deliberately neither
 // Copy nor Clone. Its ID survives later arguments changing the slot.
 struct Pending {
@@ -46,6 +48,7 @@ enum Destination {
 // A fresh binding, a temporary or the caller's result slot can
 // be supplied in an arm. Each starts a separate destination,
 // even in an arm supplying some other, outer slot.
+#[derive(Clone, Copy)]
 struct Delivery {
     destination: Destination,
     through_choice: bool,
@@ -99,6 +102,8 @@ struct Frame<'a> {
     next_temporary: Slot,
     borrowed: Option<Id>,
     slices: std::collections::BTreeSet<Id>,
+    visits: Option<visits::Stops>,
+    departing: Option<Departure>,
 }
 
 impl Frame<'_> {
@@ -121,18 +126,27 @@ impl Frame<'_> {
         id
     }
 
-    fn observe(&mut self, first: usize, last: usize, inline: Option<usize>) {
-        self.cuts.push(Cut {
+    fn snapshot(&self, first: usize, last: usize, inline: Option<usize>) -> Cut {
+        Cut {
             inline,
             first,
             last,
             at: self.events.len(),
             active: self.active.clone(),
             states: self.active.iter().map(|&slot| self.slots[slot]).collect(),
-        });
+        }
     }
 
-    fn gap(&mut self, previous: usize, next: usize, left: Option<Site>) {
+    fn observe(&mut self, first: usize, last: usize, inline: Option<usize>) {
+        self.cuts.push(self.snapshot(first, last, inline));
+    }
+    fn gap(&mut self, previous: usize, next: usize, left: Option<Site>, before: usize) {
+        if let Some(mut visits) = self.visits.take() {
+            visits
+                .cuts
+                .push((before, self.snapshot(previous + 1, next, None)));
+            self.visits = Some(visits);
+        }
         if previous < next {
             let f = self.f;
             let mut first = previous + 1;
@@ -447,6 +461,23 @@ impl Frame<'_> {
     // a temporary at a variant test. No operand inherits that date.
     fn expression(&mut self, e: &Expr, due: Option<usize>) -> Check<Pending> {
         match &e.form {
+            Form::Break | Form::Continue => {
+                let target = self.f.iteration.as_ref().ok_or(Error::Choices)?.keyword;
+                if self.departing.is_some() {
+                    return Err(Error::Choices);
+                }
+                self.departing = Some(Departure {
+                    site: e.site,
+                    target,
+                    first: self.events.len(),
+                    end: self.events.len(),
+                });
+                Ok(Pending {
+                    input: Input::Constant,
+                    row: None,
+                    arm_value: None,
+                })
+            }
             Form::Choose { .. } | Form::Mention { .. } | Form::Block(_) => self
                 .arm(e, Delivery::direct(Destination::Operand))?
                 .ok_or(Error::MissingResult),
@@ -750,6 +781,15 @@ impl Frame<'_> {
     /// place with no current receipt is a valid subject.
     fn arm(&mut self, e: &Expr, dest: Delivery) -> Check<Option<Pending>> {
         match &e.form {
+            Form::Block(_)
+                if self
+                    .f
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|s| s.expression == e.site) =>
+            {
+                self.branch(e, e.site, dest)
+            }
             Form::Block(b) => self.scope(b, &e.ty, dest, false),
             Form::Choose { .. } => self.branch(e, e.site, dest),
             Form::Mention {
@@ -782,7 +822,15 @@ impl Frame<'_> {
                         former,
                     },
                 );
-                self.arm(body, dest)
+                if let Some(b) = body {
+                    self.arm(b, dest)
+                } else {
+                    Ok(Some(Pending {
+                        arm_value: None,
+                        input: Input::Constant,
+                        row: None,
+                    }))
+                }
             }
             _ => {
                 let value = self.eval(e)?;
@@ -791,7 +839,16 @@ impl Frame<'_> {
         }
     }
 
-    fn branch(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
+    fn branch(&mut self, e: &Expr, completed: Site, dest: Delivery) -> Check<Option<Pending>> {
+        if let Some(l) = &self.f.iteration {
+            if l.expression == e.site {
+                return self.repeating(l.keyword, e, completed, dest);
+            }
+        }
+        self.choose(e, completed, dest)
+    }
+
+    fn choose(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
         let Form::Choose {
             test,
             negated,
@@ -899,6 +956,8 @@ impl Frame<'_> {
         match statement {
             Statement::Let { slot, value } => {
                 let slot = *slot;
+                // A declaration reached a second time starts fresh storage.
+                self.slots[slot] = State::Empty;
                 let token = self.f.bindings[slot].token;
                 let target = Place { slot, token };
                 match value {
@@ -945,7 +1004,14 @@ impl Frame<'_> {
                 }
                 self.active.push(slot);
             }
-            Statement::Evaluate(e) if matches!(e.form, Form::Choose { .. }) => {
+            Statement::Evaluate(e)
+                if self
+                    .f
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|s| s.expression == e.site)
+                    || matches!(e.form, Form::Choose { .. }) =>
+            {
                 self.branch(e, completed, Delivery::direct(Destination::Operand))?
                     .ok_or(Error::MissingResult)?;
             }
@@ -1000,21 +1066,26 @@ impl Frame<'_> {
         let mut last = body.block.first;
         let mut previous = None;
         for s in &body.statements {
-            self.gap(last, s.site.first, previous);
+            self.gap(last, s.site.first, previous, s.site.start);
             previous = Some(s.site);
             self.statement(&s.action, s.complete)?;
+            if self.departing.is_some() {
+                break;
+            }
             last = s.complete.last;
         }
         let end = body.block.last;
         let after = *ty == Kind::UNIT && body.return_end().is_none();
-        if let Some(extent) = body.tail_extent() {
-            self.gap(last, extent.first, previous);
+        if let Some(extent) = body.tail_extent().filter(|_| self.departing.is_none()) {
+            self.gap(last, extent.first, previous, extent.start);
             last = extent.last;
         }
         // An adjusted block fills a private place. Only the
         // reborrow reaches its destination.
         let (inner, mut after_close) = dest.deferred(body.outgoing);
-        let mut pending = if let Some(
+        let mut pending = if self.departing.is_some() {
+            None
+        } else if let Some(
             e @ Expr {
                 form: Form::Choose { .. } | Form::Mention { .. } | Form::Block(_),
                 ..
@@ -1022,8 +1093,8 @@ impl Frame<'_> {
         ) = &body.tail
         {
             let pending = self.arm(e, inner)?;
-            if after {
-                self.gap(last, end, None);
+            if after && self.departing.is_none() {
+                self.gap(last, end, None, body.block.end - 1);
             }
             pending
         } else {
@@ -1038,8 +1109,8 @@ impl Frame<'_> {
             };
             // For a direct unit tail the edit includes a semicolon. It
             // evaluates the tail but intercepts its outward delivery.
-            if after {
-                self.gap(last, end, None);
+            if after && self.departing.is_none() {
+                self.gap(last, end, None, body.block.end - 1);
             }
             if unit_end.is_some() && result.input == Input::Constant {
                 result.row = unit_end;
@@ -1052,6 +1123,7 @@ impl Frame<'_> {
         if outer {
             pending = self.resume(after_close.take(), pending, ty)?;
         }
+        let end = self.departing.map_or(end, |d| d.site.first);
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {
             self.destroy(slot, end, Cause::Exit(slot));
@@ -1077,11 +1149,20 @@ impl Frame<'_> {
                 .iter()
                 .map(|s| s.site)
                 .chain(body.tail_extent())
+                .take_while(|s| self.departing.is_none_or(|d| s.start <= d.site.start))
                 .collect(),
             slots,
             cut: self.events.len(),
             outer,
         });
+        if let Some(d) = &mut self.departing {
+            d.end = self.events.len();
+            return Ok(Some(Pending {
+                input: Input::Constant,
+                row: None,
+                arm_value: None,
+            }));
+        }
         // The supplying occurrence keeps its own date. Its consumer
         // cannot run until after the block's last effect.
         if let Some(p) = &mut pending {
@@ -1091,7 +1172,7 @@ impl Frame<'_> {
     }
 }
 
-fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
+fn start<'a>(f: &'a Function, prefix: &'a [usize]) -> Frame<'a> {
     let mut frame = Frame {
         f,
         prefix,
@@ -1102,6 +1183,8 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         cuts: vec![],
         next_temporary: f.bindings.len(),
         borrowed: None,
+        visits: None,
+        departing: None,
         forwarded: Default::default(),
         slices: Default::default(),
         closes: vec![],
@@ -1110,6 +1193,11 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         let id = frame.emit(f.bindings[slot].token.first, Enter { slot });
         frame.slots[slot] = State::Full(id);
     }
+    frame
+}
+
+fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
+    let mut frame = start(f, prefix);
     frame.scope(
         &f.body,
         &f.result,
@@ -1122,6 +1210,7 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
     carriers::contents(f, &frame.events, &mut shared)?;
     Ok((
         History {
+            piece: None,
             turns: frame.turns,
             gaps: answer(f, &frame.events, frame.cuts, &shared),
             shared,
@@ -1136,6 +1225,9 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
 // Advance the last choice with an unvisited alternative. No effects
 // of the departed sibling become inputs of the new interpretation.
 pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
+    if f.iteration.is_some() {
+        return visits::evaluate(f);
+    }
     let mut prefix = Vec::new();
     let mut paths = Vec::new();
     let mut obstructions = Vec::new();
@@ -1184,9 +1276,14 @@ fn meet(paths: &mut Paths<History>) {
     }
     let mut all = std::collections::BTreeMap::new();
     for path in paths.iter() {
-        for gap in &path.value.gaps {
+        let h = &path.value;
+        let cuts = h
+            .piece
+            .iter()
+            .flat_map(|p| p.cuts.iter().map(|b| (Some(b.before), &b.gap)));
+        for (bound, gap) in h.gaps.iter().map(|g| (None, g)).chain(cuts) {
             for (&s, a) in gap.active.iter().zip(&gap.slots) {
-                let p = all.entry((gap.key(), s)).or_insert(Permissions {
+                let p = all.entry((bound, gap.key(), s)).or_insert(Permissions {
                     read: true,
                     exclusive: true,
                     take: true,
@@ -1206,10 +1303,14 @@ fn meet(paths: &mut Paths<History>) {
         }
     }
     for h in paths.values_mut() {
-        for gap in &mut h.gaps {
+        let cuts = h
+            .piece
+            .iter_mut()
+            .flat_map(|p| p.cuts.iter_mut().map(|b| (Some(b.before), &mut b.gap)));
+        for (bound, gap) in h.gaps.iter_mut().map(|g| (None, g)).chain(cuts) {
             let key = gap.key();
             for (&s, a) in gap.active.iter().zip(&mut gap.slots) {
-                let p = &all[&(key, s)];
+                let p = &all[&(bound, key, s)];
                 a.read = p.read;
                 a.exclusive = p.exclusive;
                 a.take = a.take.map(|_| p.take);

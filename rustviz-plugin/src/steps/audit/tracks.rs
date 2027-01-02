@@ -16,6 +16,9 @@ enum Phase {
     Close(usize),
     Literal,
     Split,
+    Leave,
+    Jump,
+    Resumed,
     Entrance(usize),
     Join(std::cmp::Reverse<usize>),
     Event,
@@ -208,9 +211,11 @@ impl Geometry {
                 .closes
                 .iter()
                 .flat_map(|c| {
-                    c.slots.iter().rev().enumerate().map(|(rank, &s)| {
-                        (s, (c.block.end, if h.turns.is_empty() { 0 } else { rank }))
-                    })
+                    c.slots
+                        .iter()
+                        .rev()
+                        .enumerate()
+                        .map(|(rank, &s)| (s, (c.block.end, if h.joined() { rank } else { 0 })))
                 })
                 .collect(),
             events: BTreeMap::new(),
@@ -260,7 +265,14 @@ impl Geometry {
             if omitted.contains(&s) {
                 continue;
             }
-            let y = self.event_height(id)?;
+            if id < h.first && r.lost.is_none_or(|l| l.before(h.first)) {
+                continue;
+            }
+            let y = if id < h.first {
+                Px::MIN
+            } else {
+                self.event_height(id)?
+            };
             let next = following.insert(s, (id, y));
             let end = next.map_or(Px::MAX, |(_, n)| n);
             ensure!(y < end, "coincident receipts");
@@ -344,6 +356,59 @@ impl Geometry {
         Ok(())
     }
 
+    // A false test enters the continuation at the far port. An
+    // entrance release is below this port, not above a common join.
+    pub fn leaving(&mut self, t: &history::Turn, split: Px, port: Px) -> Result<()> {
+        ensure!(t.start == t.end && split < port, "nonempty skip");
+        for (phase, y) in [(Phase::Split, split), (Phase::Leave, port)] {
+            ensure!(
+                self.order
+                    .insert((t.start, t.fork.test.end, phase), y)
+                    .is_none(),
+                "repeated while exit"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn jump(
+        &mut self,
+        d: history::Departure,
+        end: usize,
+        from: Px,
+        resumed: Option<Px>,
+    ) -> Result<()> {
+        // The jump follows the closes, including the empty ones.
+        // A continue has no later operation in this visit.
+        ensure!(
+            self.order.insert((d.end, end, Phase::Jump), from).is_none(),
+            "repeated jump"
+        );
+        if let Some(to) = resumed {
+            ensure!(
+                from < to
+                    && self
+                        .order
+                        .insert((d.end, end, Phase::Resumed), to)
+                        .is_none(),
+                "wrong resumption"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn interrupted(&mut self, t: &history::Turn, top: Option<Px>) -> Result<()> {
+        if let Some(y) = top {
+            ensure!(
+                self.order
+                    .insert((t.start, t.fork.test.end, Phase::Split), y)
+                    .is_none(),
+                "repeated split"
+            );
+        }
+        Ok(())
+    }
+
     pub fn boundaries(
         &mut self,
         index: usize,
@@ -361,6 +426,20 @@ impl Geometry {
             ensure!(self.order.insert(split, y).is_none(), "repeated split");
         }
         ensure!(self.order.insert(join, bottom).is_none(), "repeated join");
+        Ok(())
+    }
+
+    // A call or comparison can supply a test without a named
+    // result. Check every paid mark up to dispatch. Each required
+    // input still owes its own mark in the ordinary inventory.
+    pub fn test(&self, t: &history::Turn, top: Px, bottom: Px) -> Result<()> {
+        let split = (t.start, t.fork.test.end, Phase::Split);
+        ensure!(
+            self.order
+                .range(..split)
+                .all(|(_, y)| top < *y && *y < bottom),
+            "test outside the loop"
+        );
         Ok(())
     }
 

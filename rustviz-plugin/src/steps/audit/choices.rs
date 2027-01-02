@@ -284,6 +284,17 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
                 self.found = self.braces(e)
                     && matches!(self.types.expr_ty(e).kind(), rustc_middle::ty::Ref(_,_,m) if m.is_mut());
             }
+            E::Loop(wrap, _, hir::LoopSource::While, _) => {
+                if let Some(hir::Expr {
+                    kind: E::If(test, body, _),
+                    ..
+                }) = wrap.expr
+                {
+                    self.visit_expr(test);
+                    self.visit_expr(body);
+                }
+                return;
+            }
             E::If(..) => self.choice(e, "if"),
             E::Match(_, arms, hir::MatchSource::Normal | hir::MatchSource::Postfix) => {
                 self.choice(e, "match");

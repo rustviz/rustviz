@@ -127,9 +127,9 @@ function helpers(classname) {
     return release;
 }
 
-// A bit denotes one whole way through this body. Equal support means
-// the same leg in every column. A pin can refine an earlier pin or
-// replace a conflicting one. It never changes an insertion answer.
+// A bit denotes one way between control boundaries. Equal support
+// means the same leg in every column. A pin can refine an earlier
+// pin or replace a conflicting one. It never changes an edit answer.
 function followWays(timeline, events, dismiss) {
     const panels = [];
     for (const group of timeline.querySelectorAll('g[data-rv-owner]')) {
@@ -158,17 +158,56 @@ function followWays(timeline, events, dismiss) {
             }
             marks.push(item);
         }
+        // Selecting an arm in the body says nothing about the way
+        // into the loop or about a later visit leaving the test.
+        // Keep those visits lit. A break belongs both to the body
+        // and to the code reached after leaving. Its final ring
+        // separates the two stretches, even on a single line.
+        const ways = kind => {
+            const side = group.querySelector('[data-rv-kind="' + kind + '"]');
+            return side ? BigInt('0x' + side.dataset.rvWays) : 0n;
+        };
+        const skip = ways('leave');
+        let back = ways('back'), breaks = 0n, resume;
+        for (const {node, mask} of marks) {
+            if (node.dataset.rvKind === 'continue') back |= mask;
+            if (node.dataset.rvKind !== 'break') continue;
+            breaks |= mask;
+            resume = Number(node.lastElementChild.getAttribute('cy'));
+        }
+        const body = back | breaks, exits = skip | breaks;
+        const pieces = [body, exits, all & ~(body | exits)];
+        const parts = new Map();
+        for (const item of marks) {
+            const {node, mask} = item;
+            item.part = pieces.find(w => (w & mask) === mask) ?? all;
+            if (breaks && !(mask & ~exits)) {
+                const box = node.getBBox();
+                item.after = box.y + box.height / 2 > resume;
+                if (item.after) item.part = exits;
+            }
+            if (choices.get(mask) === node) parts.set(mask, item);
+        }
+        const keep = leg => leg | (all & ~parts.get(leg).part);
         let fixed = [], hover;
         function withLeg(leg) {
-            return leg ? [...fixed.filter(w => w & leg), leg] : fixed;
+            return leg ? [...fixed.filter(w => w & keep(leg)), leg] : fixed;
         }
         function paint(printing = false) {
-            const live = printing ? all : withLeg(hover).reduce((a, w) => a & w, all);
-            for (const {node, mask, triangle, drops, halo} of marks) {
-                node.style.opacity = (mask & live) ? '' : '.18';
+            const pins = printing ? [] : withLeg(hover);
+            const live = pins.reduce((a, w) => a & keep(w), all);
+            // A selection allowing another iteration cannot rule out
+            // an exit on a later visit. Preserve any independent choice
+            // in the code after the loop.
+            const later = live & back ? pins.filter(w => parts.get(w).after)
+                .reduce((a, w) => a & keep(w), all) : live;
+            for (const {node, mask, triangle, drops, halo, part, after} of marks) {
+                const shown = after ? later : live;
+                node.style.opacity = (mask & shown) ? '' : '.18';
                 if (triangle) {
-                    triangle.style.opacity = (drops & live) ? '' : '.14';
-                    halo.style.display = (drops & live) === live ? '' : 'none';
+                    triangle.style.opacity = (drops & shown) ? '' : '.14';
+                    const selected = shown & part;
+                    halo.style.display = selected && (drops & selected) === selected ? '' : 'none';
                 }
             }
             for (const [mask, leg] of choices) {
@@ -230,9 +269,10 @@ function followWays(timeline, events, dismiss) {
 }
 
 function numberedPieces({pieces, items}) {
-    // Each item lists distinct links. If they all cover every
-    // underline, numbers would just repeat the same list.
-    return items.some(item => item.pieces.length < pieces.length);
+    // Number underlines only to distinguish the links of different
+    // claims. An issue and a conflicting use in different iterations
+    // can cite the same range twice. They share one underline.
+    return items.some(item => new Set(item.pieces).size !== pieces.length);
 }
 
 function showClaims(tooltip, details) {
@@ -267,7 +307,7 @@ function showClaims(tooltip, details) {
         if (numbered && item.pieces.length) {
             const badge = document.createElement('sup');
             badge.style.cssText = 'font-size: 0.83em; font-weight: bold; margin-right: .35em;';
-            badge.textContent = item.pieces.join(', ');
+            badge.textContent = [...new Set(item.pieces)].join(', ');
             entry.append(badge);
         }
         entry.append(item.text);

@@ -18,16 +18,18 @@ impl<'a> View<'a> {
         &self.table.questions.0[&(date, slot)]
     }
 
-    pub fn needs(self, f: &Function, gap: usize, slot: Slot) -> (Vec<Restriction>, bool, Id) {
+    pub fn needs(
+        self,
+        f: &Function,
+        gap: usize,
+        slot: Slot,
+    ) -> (Vec<Restriction>, bool, Option<Id>) {
         let q = self.question(gap, slot);
         let bit = self.row.bit();
         let rules = self.table.restrictions(f, q, q.on(bit), None);
-        let last = q
-            .last
-            .values()
-            .find_map(|o| o.get(self.row))
-            .expect("last demand");
-        (rules, q.several & bit != 0, *last)
+        let last = q.last.values().find_map(|o| o.get(self.row)).copied();
+        assert_eq!(last.is_none(), q.beyond & bit != 0);
+        (rules, q.several & bit != 0, last)
     }
 
     pub fn rights(self, gap: usize, slot: Slot) -> Permissions {
@@ -506,7 +508,11 @@ impl Table<'_> {
                 };
             }
             joint.restrictions = self.restrictions(f, q, q.clauses(), Some(ways));
-            joint.until = until.into_iter().collect();
+            joint.until = if q.beyond != 0 {
+                vec![]
+            } else {
+                until.into_iter().collect()
+            };
             joint.several = q.several != 0;
             let mut sites = BTreeMap::new();
             for reason in q.holders.values() {
@@ -542,10 +548,15 @@ impl Table<'_> {
                     && matches!(r.holders.as_slice(),[k] if k.need<Need::Lifetime));
             word.claim = joined(Join::Across(Box::new(joint)));
         } else if let Claim::AtBreak(Line::Borrowed { until: dates, .. }, _) = &mut word.claim {
-            *dates = until.into_iter().collect();
+            *dates = if q.beyond != 0 {
+                vec![]
+            } else {
+                until.into_iter().collect()
+            };
         } else if !available {
             let claim = if let Some(moves) = moves {
                 joined(Join::Unavailable {
+                    earlier: false,
                     name: name.clone(),
                     moves,
                     empty: states.empty,
@@ -562,6 +573,22 @@ impl Table<'_> {
         }
         for &s in states.losses.values() {
             word = word.also(s);
+        }
+        if let Some(syntax) = &f.iteration {
+            let (row, &Local::Question(k)) = self.columns[at].visits.iter().next().unwrap() else {
+                bail!("missing edit location")
+            };
+            let histories: Vec<_> = self.rows().map(|(_, a)| a.history).collect();
+            word = super::super::repeat::qualify(
+                file,
+                f,
+                syntax,
+                &histories,
+                (row.0, k),
+                s,
+                &b.label,
+                word,
+            );
         }
         Ok(Interval {
             inline: first.inline,

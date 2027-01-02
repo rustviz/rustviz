@@ -54,8 +54,10 @@ impl Book<'_> {
                 Write {
                     target, ref input, ..
                 } => {
-                    if let Input::From(k) = input {
-                        self.waiting(target, *k);
+                    if id >= h.first() {
+                        if let Input::From(k) = input {
+                            self.waiting(target, *k);
+                        }
                     }
                     let ty = &f.bindings[target.slot].ty;
                     let last = statement_end(h, target.token);
@@ -89,6 +91,9 @@ impl Book<'_> {
                     )
                 }
                 Build { ref shape, .. } => {
+                    if id < h.first() {
+                        continue;
+                    }
                     if let construction::Mount::Fresh(_, p) = self.builds[&id] {
                         let name = f.bindings[p.slot].label.clone();
                         self.body.columns[p.slot].inside.initial = Some(
@@ -133,6 +138,10 @@ impl Book<'_> {
             let s = source.slot;
             let name = self.body.columns[s].label.clone();
             let (last, until, finish) = match end.requirement() {
+                history::Requirement::Across { .. } => {
+                    let head = f.iteration.as_ref().unwrap().keyword;
+                    (head, head.first, None)
+                }
                 history::Requirement::Use(id) => {
                     let last = demand(f, h, id);
                     (last.site, last.end, last.finish(self.file))
@@ -154,7 +163,11 @@ impl Book<'_> {
             } else {
                 Stretch::Borrow {
                     access,
-                    until: vec![until],
+                    until: if matches!(end.requirement(), history::Requirement::Across { .. }) {
+                        vec![]
+                    } else {
+                        vec![until]
+                    },
                 }
             };
             let word = Word::new(

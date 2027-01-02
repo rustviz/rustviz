@@ -140,6 +140,18 @@ impl Gap {
             ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
             check_conclusion(&f.bindings[slot], &word.claim, &group.premises, &evidence)
                 .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
+            if let Some(syntax) = &f.iteration {
+                word = super::super::repeat::question(
+                    file,
+                    f,
+                    syntax,
+                    visits,
+                    slot,
+                    &f.bindings[slot].label,
+                    &group.reasons,
+                    word,
+                )?;
+            }
             if visits.len() == 1 {
                 word.fact = group.reasons[0].1.fact;
             } else if let Some(p) = inline {
@@ -198,6 +210,7 @@ impl Arrivals<'_> {
         let mut origins = BTreeMap::new();
         let mut issues = BTreeMap::new();
         let mut last = BTreeSet::new();
+        let mut crosses = false;
         let mut witness = None;
         let mut all_loans = true;
         let mut obstacles = Conflicts::default();
@@ -299,8 +312,9 @@ impl Arrivals<'_> {
                     ..
                 } => {
                     related.extend_from_slice(&w.sites);
-                    ensure!(until.len() == 1, "missing last demand");
-                    last.insert(until[0]);
+                    ensure!(until.len() <= 1, "several dates for one visit");
+                    crosses |= until.is_empty();
+                    last.extend(until.iter().copied());
                     several |= many;
                     for d in &a.demands {
                         let Action::Borrow { source, .. } = h.events[d.issue].action else {
@@ -404,7 +418,7 @@ impl Arrivals<'_> {
                 self.state == Access::None && reference(&b.ty),
                 "access despite extension"
             );
-            actual = if b.mutable && last.is_empty() {
+            actual = if b.mutable && last.is_empty() && !crosses {
                 Access::ReadWrite
             } else {
                 Access::Read
@@ -471,7 +485,10 @@ impl Arrivals<'_> {
         }
         let mut general =
             proof.extension.is_some() || !proof.targets.is_empty() || !obstacles.is_empty();
-        if !general && !last.is_empty() {
+        if crosses {
+            last.clear()
+        }
+        if !general && (crosses || !last.is_empty()) {
             if all_loans {
                 let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut output.claim else {
                     bail!("missing premise")
@@ -550,6 +567,7 @@ impl Arrivals<'_> {
                     name: name.clone(),
                     moves: moves.context("no move at vacancy")?,
                     empty: e != 0,
+                    earlier: false,
                 }),
             };
             output = Sentence::at(output.fact, claim, b.token)

@@ -12,13 +12,21 @@ use rustc_middle::mir::{self, TerminatorKind as T};
 pub(super) struct Extent {
     pub ways: usize,
     lanes: usize,
+    stopped: usize,
+    breaks: usize,
 }
 
 impl Extent {
-    const ONE: Self = Self { ways: 1, lanes: 1 };
+    const ONE: Self = Self {
+        ways: 1,
+        lanes: 1,
+        stopped: 0,
+        breaks: 0,
+    };
     pub(super) fn of(tcx: TyCtxt<'_>, r: &Record) -> Self {
         let mut total = Self::ONE;
         total.visit_body(tcx.hir_body_owned_by(r.def));
+        total.ways = total.ways.saturating_add(total.stopped);
         total
     }
 
@@ -39,6 +47,8 @@ impl Extent {
         if let Some(e) = arm {
             here.visit_expr(e)
         }
+        self.stopped = self.stopped.saturating_add(here.stopped);
+        self.breaks = self.breaks.saturating_add(here.breaks);
         self.ways = self.ways.saturating_add(here.ways);
         self.lanes = self.lanes.saturating_add(here.lanes);
     }
@@ -52,6 +62,47 @@ impl<'tcx> Visitor<'tcx> for Extent {
         }
         let mut split = Self::default();
         match e.kind {
+            E::Continue(_) => {
+                self.stopped = self.stopped.saturating_add(self.ways);
+                self.ways = 0;
+                return;
+            }
+            E::Break(_, None) => {
+                self.breaks = self.breaks.saturating_add(self.ways);
+                self.ways = 0;
+                return;
+            }
+            E::Loop(block, _, hir::LoopSource::Loop, _) => {
+                let mut round = Self::ONE;
+                round.visit_block(block);
+                self.stopped = self
+                    .stopped
+                    .saturating_add(self.ways)
+                    .saturating_add(round.ways)
+                    .saturating_add(round.stopped);
+                self.ways = round.breaks;
+                self.lanes = self.lanes.max(round.lanes);
+                return;
+            }
+            E::Loop(block, _, hir::LoopSource::While, _) => {
+                if let Some(hir::Expr {
+                    kind: E::If(test, yes, _),
+                    ..
+                }) = block.expr
+                {
+                    let mut round = Self::ONE;
+                    round.visit_expr(test);
+                    round.visit_expr(yes);
+                    self.stopped = self
+                        .stopped
+                        .saturating_add(self.ways)
+                        .saturating_add(round.ways)
+                        .saturating_add(round.stopped);
+                    self.ways = round.breaks.saturating_add(1);
+                    self.lanes = self.lanes.max(round.lanes);
+                }
+                return;
+            }
             E::If(test, yes, no) => {
                 self.visit_expr(test);
                 split.branch(Some(yes));
@@ -65,6 +116,12 @@ impl<'tcx> Visitor<'tcx> for Extent {
             }
             _ => return intravisit::walk_expr(self, e),
         }
+        self.breaks = self
+            .breaks
+            .saturating_add(self.ways.saturating_mul(split.breaks));
+        self.stopped = self
+            .stopped
+            .saturating_add(self.ways.saturating_mul(split.stopped));
         self.ways = self.ways.saturating_mul(split.ways);
         self.lanes = self.lanes.max(split.lanes);
     }
@@ -76,13 +133,20 @@ pub(super) fn arrivals(b: &mir::Body<'_>) -> Result<usize> {
     let mut counts = vec![0usize; b.basic_blocks.len()];
     let mut done = BTreeSet::new();
     counts[mir::START_BLOCK.index()] = 1;
-    let mut total = 0usize;
+    let mut total = usize::from(matches!(
+        b[mir::START_BLOCK].terminator().kind,
+        T::FalseUnwind { .. }
+    ));
     for &id in b.basic_blocks.reverse_postorder() {
         if b[id].is_cleanup {
             continue;
         }
         ensure!(done.insert(id), "repeated block");
-        let count = counts[id.index()];
+        let count = if matches!(b[id].terminator().kind, T::FalseUnwind { .. }) {
+            1
+        } else {
+            counts[id.index()]
+        };
         let term = b[id].terminator();
         if let T::Return = term.kind {
             total = total.saturating_add(count);
@@ -96,6 +160,10 @@ pub(super) fn arrivals(b: &mir::Body<'_>) -> Result<usize> {
             })
         {
             if b[next].is_cleanup {
+                continue;
+            }
+            if matches!(b[next].terminator().kind, T::FalseUnwind { .. }) {
+                total = total.saturating_add(count);
                 continue;
             }
             ensure!(!done.contains(&next), "cycle while counting routes");

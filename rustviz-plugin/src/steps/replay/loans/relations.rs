@@ -145,11 +145,34 @@ pub(super) fn locations(
             {
                 return Err(bad(i, "not a normal edge"));
             }
-        } else if w.facts.body.terminator_loc(loc.block) != loc
-            || !matches!(
-                w.facts.body[loc.block].terminator().kind,
-                mir::TerminatorKind::Return
-            )
+        } else if body.terminator_loc(loc.block) != loc
+            || !match body[loc.block].terminator().kind {
+                mir::TerminatorKind::Return => w.continuation.is_none(),
+                mir::TerminatorKind::Goto { target }
+                | mir::TerminatorKind::FalseEdge {
+                    real_target: target,
+                    ..
+                } => {
+                    Some(target) == w.continuation
+                        && matches!(
+                            body[target].terminator().kind,
+                            mir::TerminatorKind::FalseUnwind { .. }
+                        )
+                }
+                mir::TerminatorKind::SwitchInt { ref targets, .. } => {
+                    w.continuation.is_some_and(|to| {
+                        targets.all_targets().contains(&to)
+                            && matches!(
+                                body[to].terminator().kind,
+                                mir::TerminatorKind::FalseUnwind { .. }
+                            )
+                    })
+                }
+                mir::TerminatorKind::FalseUnwind { real_target, .. } => {
+                    Some(real_target) == w.continuation
+                }
+                _ => false,
+            }
         {
             return Err(bad(i, "path exit"));
         }
@@ -556,7 +579,7 @@ pub(super) fn origins(
                 .intersection(&w.reserved)
                 .copied();
             if !supplied
-                || selected.len() != c.trail.len()
+                || (selected.len() != c.trail.len() && w.paid == 0)
                 || selected.iter().copied().ne(generated)
                 || !path.starts_with(&c.trail)
                 || component(c.region)? != group
@@ -567,7 +590,7 @@ pub(super) fn origins(
             continue;
         }
         if !supplied
-            || selected.len() != c.trail.len()
+            || (selected.len() != c.trail.len() && w.paid == 0)
             || !selected.is_subset(actual)
             || actual != all.get(&l).unwrap_or(&none)
         {

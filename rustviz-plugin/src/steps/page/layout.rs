@@ -260,7 +260,22 @@ pub(super) struct Stem {
     pub word: Word,
 }
 
+pub(super) struct Side {
+    pub slot: Slot,
+    pub jump: bool,
+    pub start_x: usize,
+    pub reach: usize,
+    pub rise: usize,
+    pub from: usize,
+    pub to: usize,
+    pub ways: Ways,
+    pub next: Ways,
+    pub link: Word,
+}
+
 pub(super) struct Figure {
+    pub heads: Vec<(Slot, usize, Ways, Word)>,
+    pub sides: Vec<Side>,
     pub body: Body,
     pub x: Vec<usize>,
     pub header: usize,
@@ -656,6 +671,8 @@ impl Plan {
             signs: vec![],
             lines: vec![],
             junctions: vec![],
+            heads: vec![],
+            sides: vec![],
             stems: vec![],
         };
         let mut edits = BTreeMap::new();

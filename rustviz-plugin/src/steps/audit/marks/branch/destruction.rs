@@ -118,16 +118,20 @@ pub(super) fn check(
                 matches!(h.events[j].action, Action::Write { target, .. } if target.slot == s),
                 "replacement without a write"
             );
-            let last = h.events[..j].iter().rev().find_map(|e| match e.action {
-                Action::Enter { slot } if slot == s => Some(true),
-                Action::Write { target, .. } if target.slot == s => Some(true),
-                Action::Read {
-                    source,
-                    mode: Mode::Move,
-                    ..
-                } if source.slot == s => Some(false),
-                _ => None,
-            });
+            let opened = if b.scope == f.body.block { 0 } else { h.first };
+            let last = h.events[opened..j]
+                .iter()
+                .rev()
+                .find_map(|e| match e.action {
+                    Action::Enter { slot } if slot == s => Some(true),
+                    Action::Write { target, .. } if target.slot == s => Some(true),
+                    Action::Read {
+                        source,
+                        mode: Mode::Move,
+                        ..
+                    } if source.slot == s => Some(false),
+                    _ => None,
+                });
             empty |= last.is_none();
             last == Some(true)
         };
@@ -275,7 +279,33 @@ pub(super) fn check(
     if destroyed == 0 {
         return moved(text, all_lost, moves);
     }
-    if destroyed != dot.ways {
+    let before_exit = !end
+        && dot.changes.iter().all(|&(v, i)| {
+            let h = &visits[v].history;
+            h.to.is_some()
+                || h.departure
+                    .is_some_and(|d| visits[v].c.columns[s].changes[i].order < d.first)
+        });
+    if destroyed != dot.ways
+        && b.ty == Kind::STRING
+        && destroyed == dot.ways & family::skipped(visits, f)
+    {
+        let expected = if end {
+            "Its String is dropped here only after zero iterations."
+        } else {
+            "The old String is dropped here only after zero iterations."
+        };
+        ensure!(text == expected, "wrong age for old String");
+    } else if destroyed != dot.ways
+        && b.ty == Kind::STRING
+        && before_exit
+        && destroyed == dot.ways & family::initial(visits)
+    {
+        ensure!(
+            text == "The old String is dropped here only in the first iteration.",
+            "wrong age for old String"
+        );
+    } else if destroyed != dot.ways {
         let owner = if end { "it" } else { &b.label };
         // Strip the label before interpreting 'still'. It can itself
         // be the name of the variable.

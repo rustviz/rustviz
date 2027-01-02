@@ -89,7 +89,7 @@ impl Obligations {
                 Name(s),
             );
         }
-        for (id, e) in h.events.iter().enumerate() {
+        for (id, e) in h.operations() {
             if e.arm_value.is_some() {
                 self.root(Event(id));
             }

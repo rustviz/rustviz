@@ -12,6 +12,7 @@ fn discarded() -> History {
     };
     let source = Place { slot: 0, token };
     History {
+        piece: None,
         turns: vec![],
         shared: Shared::default(),
         events: vec![
@@ -1185,8 +1186,8 @@ fn the_compiler_reader_checks_the_move_and_the_position_of_each_argument() {
                 let mut m =
                     Machine::for_path(tcx, &file, def, &program, &path.via, &runtime).unwrap();
                 m.body = &body;
-                let observed =
-                    Outline::read(tcx, &file, def, &body, &program, &path.via).and_then(|o| {
+                let observed = Outline::read(tcx, &file, def, &body, &program, &path.via, false)
+                    .and_then(|o| {
                         m.outline = o;
                         m.trace()
                     });

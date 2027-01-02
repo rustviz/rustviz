@@ -20,7 +20,7 @@ pub(super) struct Sources {
     pub last: BTreeMap<Id, Id>,
     pub changes: Vec<Vec<(Id, State)>>,
     pub exit: Vec<State>,
-    pub retired: BTreeMap<Slot, Id>,
+    pub retired: BTreeMap<Slot, Vec<Id>>,
 }
 
 // Immediate issues are indexed by the producing call. Only a
@@ -79,7 +79,7 @@ impl Basis<'_> {
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
         let mut last = BTreeMap::new();
         let mut value_last = BTreeMap::new();
-        let mut retired = BTreeMap::new();
+        let mut retired = BTreeMap::<Slot, Vec<Id>>::new();
         // Every named receipt with drop glue must leave exactly
         // once, by a move or by one of the two named destructions.
         let mut due = BTreeSet::new();
@@ -256,7 +256,15 @@ impl Basis<'_> {
                     continue;
                 }
                 Retire { slot } => {
-                    ensure!(retired.insert(slot, id).is_none(), "repeated retirement");
+                    let stops = retired.entry(slot).or_default();
+                    let &(installed, _) = changes[slot]
+                        .last()
+                        .context("retiring undeclared pointer")?;
+                    ensure!(
+                        stops.last().is_none_or(|&k| k < installed),
+                        "repeated retirement of one binding"
+                    );
+                    stops.push(id);
                     continue;
                 }
                 Drop {
@@ -397,8 +405,14 @@ impl Basis<'_> {
             };
             if state == State::Full(id) && reference(&f.bindings[slot].ty) {
                 ensure!(
-                    f.bindings[slot].mutable
-                        || changes[slot].iter().all(|&(_, s)| s == State::Empty),
+                    id < self.part.first
+                        || f.bindings[slot].mutable
+                        || changes[slot]
+                            .iter()
+                            .rev()
+                            .take_while(|&&(k, _)| k >= self.part.first
+                                || f.bindings[slot].scope == f.body.block)
+                            .all(|&(_, s)| s == State::Empty),
                     "replacing a fixed pointer"
                 );
                 let origin = match *action {
@@ -442,6 +456,22 @@ impl Basis<'_> {
                 due.insert(id);
             }
             changes[slot].push((id, state));
+        }
+        if self.part.to.is_some() {
+            // The open frame still owes every occupied droppable
+            // receipt. Already charging it at the edge is an error.
+            for (slot, revisions) in changes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| f.bindings[*i].scope == f.body.block)
+            {
+                if let Some(&(_, State::Full(k))) = revisions.last() {
+                    ensure!(
+                        drops(&f.bindings[slot].ty) == due.remove(&k),
+                        "wrong outstanding destruction"
+                    );
+                }
+            }
         }
         ensure!(due.is_empty(), "missing named destruction");
         ensure!(
@@ -557,7 +587,12 @@ impl Basis<'_> {
 // suffix of a close. Read that suffix backwards, in declaration
 // order. The same brace can end several loans and kill their bases.
 impl Basis<'_> {
-    pub(super) fn departures(&self, closes: &[Close], exit: &[State]) -> Result<Vec<Option<Id>>> {
+    pub(super) fn departures(
+        &self,
+        closes: &[Close],
+        exit: &[State],
+        jump: Option<history::Departure>,
+    ) -> Result<Vec<Option<Id>>> {
         let mut destruction = vec![None; exit.len()];
         let mut charged = 0;
         for c in closes {
@@ -596,7 +631,10 @@ impl Basis<'_> {
                 let e = &self.events[next];
                 ensure!(
                     e.action == action
-                        && e.row == c.block.last
+                        && e.row
+                            == jump
+                                .filter(|d| (d.first..d.end).contains(&next))
+                                .map_or(c.block.last, |d| d.site.first)
                         && self.positions[next] == c.block.end - 1,
                     "wrong operation or order at close"
                 );
@@ -609,6 +647,7 @@ impl Basis<'_> {
         let observed = self
             .events
             .iter()
+            .skip(self.part.first)
             .filter(|e| {
                 matches!(
                     e.action,

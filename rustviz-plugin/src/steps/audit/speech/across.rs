@@ -520,7 +520,7 @@ impl Reader<'_> {
             );
             self.take(format!(", so you can’t use {x} here"))?;
         }
-        if !a.restrictions.is_empty() {
+        if !a.until.is_empty() {
             self.take(if a.several {
                 ". The last of these borrows"
             } else if a.restrictions.len() > 1 {

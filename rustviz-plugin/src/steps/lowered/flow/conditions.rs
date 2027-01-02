@@ -1,4 +1,4 @@
-//! In an if condition rustc lowers each leading Boolean ! by
+//! In an if or while condition rustc lowers each leading Boolean ! by
 //! interchanging the successors. The switch still has the span
 //! of its actual operand. Recover the omitted prefix from that
 //! span and the tokens, independently of the written tree.
@@ -36,7 +36,7 @@ pub(in crate::steps::lowered) fn prefixes(
     let mut iter = tokens(text, span.lo()).peekable();
     while let Some((kind, at, end)) = iter.next() {
         let word = &text[(at - span.lo()).0 as usize..(end - span.lo()).0 as usize];
-        if kind != K::Ident || word != "if" {
+        if kind != K::Ident || !matches!(word, "if" | "while") {
             continue;
         }
         let Some(&(_, first, _)) = iter.peek() else {

@@ -62,6 +62,15 @@ impl Search<'_, '_> {
             return;
         }
         match e.kind {
+            E::Loop(control, _, hir::LoopSource::While, _) => {
+                if let Some(hir::Expr {
+                    kind: E::If(test, ..),
+                    ..
+                }) = control.expr
+                {
+                    self.nesting.test(test, true);
+                }
+            }
             E::If(t, ..) | E::Match(t, _, hir::MatchSource::Normal | hir::MatchSource::Postfix) => {
                 if let Some(reason) = self.nesting.inside {
                     self.record(e.span, reason)

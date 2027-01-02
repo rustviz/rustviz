@@ -104,6 +104,8 @@
 .rv-key svg[data-sample="build"],
 .rv-key svg[data-sample="result"] { height: 32px; }
 .rv-key svg[data-sample="split"] { width: 60px; height: 62px; }
+.rv-key svg[data-sample="back"] { width: 54px; height: 72px; }
+.rv-key svg[data-sample="leave"] { width: 54px; height: 52px; }
 .rv-key svg[data-sample="control"] { --ink: var(--rv-arrow); width: 60px; height: 42px; }
 .rv-key dt:not(.rv-key-back) svg + svg { --ink: var(--rv-c12); }
 .rv-key ul { margin: 6px 0 0; padding-left: 1.3em; }

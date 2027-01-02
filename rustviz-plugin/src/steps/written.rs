@@ -11,6 +11,7 @@ mod result_places;
 use result_places::ResultPlaces;
 mod interface;
 use interface::signature;
+mod iteration;
 mod vector;
 
 use super::expansion::Invocation;
@@ -46,6 +47,8 @@ pub(super) struct Function {
     pub dot_calls: BTreeSet<usize>,
     #[serde(skip)]
     pub result_places: ResultPlaces,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iteration: Option<super::loops::Syntax>,
     #[serde(flatten)]
     pub body: Scope,
     /// All tracked statement results, in order of their semicolons.
@@ -287,10 +290,12 @@ pub(super) struct Alternative {
 
 #[derive(Serialize)]
 pub(super) enum Form {
+    Break,
+    Continue,
     Mention {
         source: Place,
         pattern: Site,
-        body: Box<Expr>,
+        body: Option<Box<Expr>>,
     },
     Choose {
         /// The switch can test the inner operand of one or more
@@ -726,6 +731,9 @@ struct Reader<'a, 'tcx> {
     interfaces: Interfaces,
     dot_calls: BTreeSet<usize>,
     result_places: ResultPlaces,
+    iteration: Option<super::loops::Syntax>,
+    breaks: Vec<Site>,
+    continues: Vec<Site>,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -1142,6 +1150,39 @@ impl<'tcx> Reader<'_, 'tcx> {
             let statement = ranges.next(stmt)?;
             let action = match stmt.kind {
                 S::Let(l)
+                    if matches!(l.pat.kind, hir::PatKind::Wild)
+                        && l.els.is_none()
+                        && l.ty.is_none()
+                        && matches!(l.source, hir::LocalSource::Normal)
+                        && l.super_.is_none()
+                        && self.cx.hir_parent_iter(stmt.hir_id).any(
+                            |(_, n)| matches!(n,hir::Node::Expr(e) if matches!(e.kind,E::Loop(..))),
+                        ) =>
+                {
+                    // A PlaceMention with no branch, no binding and
+                    // no new storage. Require a bare, unadjusted name.
+                    let expr = l.init.ok_or((Pattern, l.span))?;
+                    self.positions.require(
+                        expr,
+                        super::roles::Entry::Value(super::roles::Input::Finish),
+                    )?;
+                    let place = self.place(expr)?;
+                    source(self.cx, l.pat.hir_id, l.pat.span)?;
+                    let pattern = self.file.token(l.pat.span, false)?;
+                    self.charge(place.token);
+                    self.branching = true;
+                    Action::Evaluate(Expr {
+                        site: statement,
+                        ungrouped: statement,
+                        ty: Kind::UNIT,
+                        form: Form::Mention {
+                            source: place,
+                            pattern,
+                            body: None,
+                        },
+                    })
+                }
+                S::Let(l)
                     if l.els.is_none()
                         && l.super_.is_none()
                         && matches!(l.source, hir::LocalSource::Normal) =>
@@ -1477,14 +1518,27 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Invocation::Vector(inv) => self.vector(e, inv),
             };
         }
+        if let E::Loop(inner, _, hir::LoopSource::Loop, _) = e.kind {
+            return self.plain_loop(e, inner);
+        }
+        if let E::Break(d, None) | E::Continue(d) = e.kind {
+            return self.leaving(e, d);
+        }
         let base = self.pending.len();
-        let ty = kind(
-            self.cx,
-            self.file,
-            self.types.hir_owner.def_id,
-            self.types.expr_ty(e),
-            e.span,
-        )?;
+        let never = self.types.expr_ty(e).is_never()
+            && matches!(e.kind, E::Block(..) | E::If(..) | E::Match(..));
+        let ty = if never {
+            self.exiting(e)?;
+            Kind::UNIT
+        } else {
+            kind(
+                self.cx,
+                self.file,
+                self.types.hir_owner.def_id,
+                self.types.expr_ty(e),
+                e.span,
+            )?
+        };
         let enclosing =
             ty.is_reference() && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(_, None));
         let slice = self.string_slice(e);
@@ -1512,7 +1566,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             None
         };
-        let site = if slice || outgoing.is_some() {
+        let site = if slice || never || outgoing.is_some() {
             source(self.cx, e.hir_id, e.span)?;
             self.file.written(e.span)?
         } else {
@@ -1624,6 +1678,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.matching(e.span, ungrouped, test, arms)?
             }
             E::Match(_, _, hir::MatchSource::Postfix) => return Err((Match, e.span)),
+            E::Loop(generated, _, hir::LoopSource::While, _) => {
+                self.iteration(e, site, ungrouped, generated)?
+            }
             E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
                 return Err((Branch, e.span))
             }
@@ -1779,6 +1836,9 @@ pub(super) fn at_positions(
         interfaces: Interfaces::from([(def.local_def_index.as_u32(), interface)]),
         dot_calls: BTreeSet::new(),
         result_places: ResultPlaces::default(),
+        iteration: None,
+        breaks: Vec::new(),
+        continues: Vec::new(),
         bangs,
         branching: false,
         cx: tcx,
@@ -1797,6 +1857,7 @@ pub(super) fn at_positions(
         pending: vec![],
     };
     let e = body.value;
+    positions.require(e, super::roles::Entry::Body)?;
     source(tcx, e.hir_id, e.span)?;
     positions.require(e, Entry::Body)?;
     let E::Block(block, None) = e.kind else {
@@ -1812,6 +1873,10 @@ pub(super) fn at_positions(
         r.charge(r.bindings[slot].token);
     }
     let mut scope = r.block(block, true, Use::Return)?;
+    let mut iteration = r.iteration.take();
+    if let Some(s) = &mut iteration {
+        iteration::locate(&scope, s, block.span)?;
+    }
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
     }
@@ -1836,6 +1901,7 @@ pub(super) fn at_positions(
         }));
     }
     use ty::adjustment::{Adjust, Adjustment as Coercion};
+    let diverges = iteration.as_ref().is_some_and(|s| s.diverges());
     // A final return can make the block diverge or can itself be
     // the coerced expression. Neither adjustment supplies a value.
     let boundary = |node: &hir::Expr<'_>| match r.types.expr_adjustments(node) {
@@ -1843,9 +1909,13 @@ pub(super) fn at_positions(
         [Coercion {
             kind: Adjust::NeverToAny,
             target,
-        }] if scope.return_end().is_some()
+        }] if (scope.return_end().is_some() || diverges)
             && r.types.expr_ty(node).is_never()
-            && kind(tcx, file, def, *target, node.span)? == result =>
+            && (if target.is_never() {
+                result == Kind::NEVER
+            } else {
+                kind(tcx, file, def, *target, node.span)? == result
+            }) =>
         {
             Ok(())
         }
@@ -1862,11 +1932,31 @@ pub(super) fn at_positions(
             boundary(node)?;
         }
     }
-    if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
+    if result == Kind::NEVER && !diverges {
+        return Err((Type, block.span));
+    }
+    if diverges {
+        let last = block.expr.unwrap_or(e);
+        let valid = match r.types.expr_adjustments(last) {
+            [] => result == Kind::NEVER,
+            [Coercion {
+                kind: Adjust::NeverToAny,
+                target,
+            }] if target.is_never() => result == Kind::NEVER,
+            [Coercion {
+                kind: Adjust::NeverToAny,
+                target,
+            }] => kind(tcx, file, def, *target, last.span)? == result,
+            _ => false,
+        };
+        if !valid {
+            return Err((Adjustment, last.span));
+        }
+    } else if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
     let ways = if r.branching {
-        branches::check(&scope, block)?
+        branches::check(&scope, block, iteration.as_ref())?
     } else {
         1
     };
@@ -1904,6 +1994,7 @@ pub(super) fn at_positions(
         interfaces: r.interfaces,
         dot_calls: r.dot_calls,
         result_places: r.result_places,
+        iteration,
         body: scope,
         discards: r.discards,
         in_comment,

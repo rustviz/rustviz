@@ -2,6 +2,8 @@
 //! decides which marks exist, which belong together and which
 //! visits support each part. The trail gives the layout its widths.
 mod order;
+mod repeat;
+pub(super) use repeat::Repeat;
 mod strokes;
 mod table;
 pub(super) use strokes::Walk;
@@ -42,6 +44,8 @@ pub(super) struct Trail {
 }
 
 pub(super) enum Stage {
+    Repeat(Box<Repeat>),
+    Jump(Site),
     Edit {
         row: usize,
         byte: usize,
@@ -61,12 +65,28 @@ pub(super) enum Stage {
 }
 
 impl Trail {
+    pub(super) fn departures(&self) -> usize {
+        self.stages
+            .iter()
+            .map(|s| match s {
+                Stage::Jump(_) => 1,
+                Stage::Split { arms, .. } => arms.iter().map(Self::departures).sum(),
+                _ => 0,
+            })
+            .sum()
+    }
     /// A column with a join already presents all the alternatives.
     /// A test with no such column needs a bare fork. Keep it connected
     /// through any intermediate choice on the way to another bare fork.
     fn control(&mut self, plan: &Labels, slot: Slot, incoming: bool) -> usize {
         let mut width = 0;
         for stage in &mut self.stages {
+            if let Stage::Repeat(r) = stage {
+                for arm in r.parts_mut() {
+                    width = width.max(arm.control(plan, slot, incoming));
+                }
+                continue;
+            }
             let Stage::Split { fork, slots, arms } = stage else {
                 continue;
             };

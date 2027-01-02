@@ -52,6 +52,7 @@ pub(super) struct Question<'h> {
     pub losses: BTreeMap<(Slot, When), On<Id>>,
     pub holders: BTreeMap<Reason, On<Support>>,
     pub several: Ways,
+    pub beyond: Ways,
     pub last: BTreeMap<Date, On<Id>>,
 }
 
@@ -158,6 +159,7 @@ impl<'h> Questions<'h> {
                     losses: BTreeMap::new(),
                     holders: BTreeMap::new(),
                     several: 0,
+                    beyond: 0,
                     last: BTreeMap::new(),
                     answers,
                 };
@@ -211,14 +213,28 @@ impl<'h> Questions<'h> {
                             q.several |= row.bit();
                         }
                         // A storage end need not be the final demand.
+                        if h.shared.suspended.contains_key(&d.issue) {
+                            q.beyond |= row.bit();
+                            continue;
+                        }
                         let end = ends[row.0][&d.issue];
+                        if matches!(
+                            h.shared.ends[end].requirement(),
+                            history::Requirement::Across { .. }
+                        ) {
+                            q.beyond |= row.bit();
+                            continue;
+                        }
                         let when = h.shared.ends[end].demand(&h.turns);
                         if last.is_none_or(|(prior, _)| prior < when) {
                             last = Some((when, end));
                         }
                     }
-                    if let Some((_, id)) = last {
+                    if let Some((_, id)) = last.filter(|_| q.beyond & row.bit() == 0) {
                         let local = match h.shared.ends[id].requirement() {
+                            history::Requirement::Across { .. } => {
+                                bail!("suspended reason with a local date")
+                            }
                             history::Requirement::Use(i) => Local::Event(i),
                             history::Requirement::Entrance { turn } => Local::Entrance(turn),
                         };

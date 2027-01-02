@@ -24,9 +24,12 @@ pub(in crate::steps::audit) use declarations::Program;
 mod edits;
 mod family;
 mod permissions;
+mod visits;
+pub(in crate::steps::audit) use visits::Use as NextUse;
 
 struct Basis<'a> {
     f: &'a Function,
+    part: visits::Part,
     via: &'a [Choice],
     events: &'a [Event],
     positions: &'a [usize],
@@ -40,6 +43,11 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 pub(in crate::steps::audit) struct Facts<'a> {
     /// Number of operands written after the method name at a dot call.
     pub method_arity: BTreeMap<Id, usize>,
+    pub first: usize,
+    pub entry: usize,
+    pub to: Option<usize>,
+    pub departure: Option<history::Departure>,
+    pub boundaries: Vec<visits::Boundary>,
     pub events: &'a [Event],
     pub positions: &'a [usize],
     pub literal: Option<Site>,
@@ -71,6 +79,21 @@ pub(in crate::steps::audit) struct Facts<'a> {
 }
 
 impl<'a> Facts<'a> {
+    /// A whole straight path starts at entry, exits the
+    /// function and contains no decisions. An empty body can
+    /// have the same empty list of decisions, but returns to a head.
+    pub fn joined(&self) -> bool {
+        self.entry != 0 || self.to.is_some() || !self.turns.is_empty()
+    }
+
+    /// Operations owing marks on this visit. Keep the original indices
+    /// for looking up the actual suppliers, also before this interval.
+    pub fn operations(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (Id, &'a Event)> + ExactSizeIterator {
+        self.events.iter().enumerate().skip(self.first)
+    }
+
     pub(super) fn issues<'b>(&'b self, origin: &'b Origin) -> Result<&'b [Id]> {
         Ok(match origin {
             Origin::Issue(id) => std::slice::from_ref(id),
@@ -124,8 +147,10 @@ impl<'a> Facts<'a> {
         // subject to a complete check by projection in blocks.
         let mut claims = Vec::new();
         let mut walks = Vec::new();
-        for path in proof.iter() {
+        let parts = visits::parts(f, proof)?;
+        for (path, part) in proof.iter().zip(&parts) {
             let history::History {
+                piece,
                 events,
                 turns,
                 shared,
@@ -133,8 +158,9 @@ impl<'a> Facts<'a> {
                 closes,
                 exit,
             } = &path.value.observed;
-            claims.push((turns, shared, gaps, closes, exit));
+            claims.push((turns, shared, gaps, closes, exit, piece));
             walks.push(Basis {
+                part: *part,
                 f,
                 via: &path.via,
                 events,
@@ -142,16 +168,30 @@ impl<'a> Facts<'a> {
                 literal: path.value.literal,
             });
         }
-        let (mut visits, extra): (Vec<_>, Vec<_>) = walks
-            .iter()
-            .map(|w| w.derive(file, &walks, program))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .unzip();
+        let mut visits = Vec::new();
+        let mut extra = Vec::new();
+        for w in &walks {
+            let parent = w.part.parent.map(|index| &visits[index]);
+            let (facts, mut extensions) = w
+                .derive(file, &walks, program, parent)
+                .with_context(|| format!("entry {}, word {}", w.part.entry, visits.len()))?;
+            if let Some(prev) = w.part.parent {
+                extensions.resume(&extra[prev], f, &facts);
+            }
+            visits.push(facts);
+            extra.push(extensions);
+        }
         family::intersect(&mut visits)?;
-        edits::verify(file, &mut visits, &extra)?;
+        if f.iteration.is_some() {
+            visits::destinations(f, &visits)?;
+            visits::uses(f, &mut visits, &parts)?;
+        }
+        edits::verify(file, &mut visits, &parts, &extra)?;
         let mut discarded = BTreeMap::new();
-        for (facts, (turns, shared, gaps, closes, exit)) in visits.iter().zip(claims) {
+        for (facts, (turns, shared, gaps, closes, exit, piece)) in visits.iter().zip(claims) {
+            if let Some(p) = piece {
+                visits::compare(facts, p)?;
+            }
             if facts.turns != *turns {
                 for (t, claimed) in facts.turns.iter().zip(turns) {
                     ensure!(
@@ -193,6 +233,8 @@ impl<'a> Facts<'a> {
                     "wrong held operands"
                 } else if got.ends != shared.ends {
                     "wrong last demand"
+                } else if got.suspended != shared.suspended {
+                    "wrong debt on a loop edge"
                 } else if got.carried != shared.carried {
                     "wrong needs at dispatch"
                 } else if got.at_reservation != shared.at_reservation {
@@ -323,40 +365,88 @@ impl<'a> Basis<'a> {
         file: &File,
         peers: &[Basis<'_>],
         program: &declarations::Program,
+        parent: Option<&Facts<'_>>,
     ) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
             method_arity,
+            departure,
             turns,
             closes,
             breaks,
-            forwarded,
+            boundaries,
+            mut forwarded,
             discards,
-            recipients,
-            slices,
+            mut recipients,
+            mut slices,
         } = self.syntax(file, program)?;
+        if let Some(p) = parent {
+            for (&id, &dest) in &p.recipients {
+                ensure!(
+                    id < self.part.first && recipients.insert(id, dest).is_none(),
+                    "overlapping reference result"
+                );
+            }
+            for &id in &p.shared.slices {
+                ensure!(
+                    id < self.part.first && slices.insert(id),
+                    "overlapping conversion"
+                );
+            }
+            for (&id, steps) in &p.shared.forwarded {
+                ensure!(
+                    id < self.part.first && forwarded.insert(id, steps.clone()).is_none(),
+                    "overlapping forwarded operands"
+                );
+            }
+        }
         let mut sources = self.sources()?;
         ensure!(
             recipients.keys().eq(sources.results.keys()),
             "reference result without a written destination"
         );
-        let destruction = self.departures(&closes, &sources.exit)?;
+        let destruction = self.departures(&closes, &sources.exit, departure)?;
         let contents::Objects {
             contents,
             writable,
             targets,
         } = self.objects(&sources, &forwarded)?;
         let barriers = self.conflicts(&mut sources, &closes)?;
+        if let Some(p) = parent {
+            for (&k, r) in sources.references.range_mut(..self.part.first) {
+                if self.f.bindings[r.slot].scope != self.f.body.block {
+                    let prior = p
+                        .shared
+                        .references
+                        .get(&k)
+                        .context("missing prior receipt")?;
+                    r.lost = prior.lost;
+                    r.ancestor = prior.ancestor;
+                }
+            }
+        }
+        let future = self.future(peers)?;
         let later = self.later(&turns, peers, &sources)?;
         let (all, caller_bound) = family::ancestors(self.f, peers, &sources)?;
         let chains::Coverage {
             arguments,
             held,
-            ends,
+            mut ends,
             keepers,
             through: through_use,
             spans,
-        } = self.coverage(&sources, &turns, &later, &all, &recipients)?;
+        } = self.coverage(&sources, &turns, &later, &all, &recipients, &future, parent)?;
+        let suspended = self.crossing(&mut ends, &keepers, &turns, &future, parent)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
+        let (sites, extra): (Vec<_>, Vec<_>) = boundaries.into_iter().unzip();
+        let boundaries = sites
+            .into_iter()
+            .zip(self.gaps(file, &extra, &sources, &keepers)?)
+            .map(|(before, gap)| visits::Boundary {
+                before,
+                gap,
+                needs: BTreeMap::new(),
+            })
+            .collect();
         let at_reservation = self.reservations(&sources, &turns, &ends, &arguments, &keepers)?;
         let at_retirement = self.retirements(&sources, &turns, &ends, &keepers)?;
         let carried = later
@@ -382,6 +472,11 @@ impl<'a> Basis<'a> {
         Ok((
             Facts {
                 method_arity,
+                first: self.part.first,
+                entry: self.part.entry,
+                to: self.part.to,
+                departure,
+                boundaries,
                 events: self.events,
                 positions: self.positions,
                 turns,
@@ -411,6 +506,7 @@ impl<'a> Basis<'a> {
                     references,
                     loans,
                     forwarded,
+                    suspended,
                     ends,
                     carried,
                     arguments,

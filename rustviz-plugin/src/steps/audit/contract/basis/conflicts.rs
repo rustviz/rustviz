@@ -41,7 +41,16 @@ impl Basis<'_> {
         ensure!(
             end.iter()
                 .zip(&s.changes)
-                .all(|(at, v)| at.is_none() == v.is_empty()),
+                .enumerate()
+                .all(|(slot, (at, v))| {
+                    let outer = self.f.bindings[slot].scope == self.f.body.block;
+                    let closed = if outer {
+                        self.part.to.is_none() && !v.is_empty()
+                    } else {
+                        v.iter().any(|&(k, _)| k >= self.part.first)
+                    };
+                    at.is_some() == closed
+                }),
             "missing or extra closing brace"
         );
         let mut next = vec![Next::default(); end.len()];
@@ -156,8 +165,9 @@ impl Basis<'_> {
             let cutoff = match changes.get(changes.partition_point(|&(at, _)| at <= id)) {
                 Some((_, State::Moved(_))) => continue,
                 Some(&(at, State::Full(_))) => family::operation(at),
+                Some(&(at, State::Empty)) if id < self.part.first => family::operation(at),
                 Some((_, State::Empty)) => bail!("second declaration"),
-                None => end[r.slot].context("no close for reference")?,
+                None => end[r.slot].unwrap_or_else(|| family::operation(self.events.len())),
             };
             let needed: &[Id] = match &r.origin {
                 Origin::Issue(k) => std::slice::from_ref(k),

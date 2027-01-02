@@ -43,7 +43,11 @@ impl<'a> View<'a> {
     }
 
     pub fn movement(self, id: Id, line: usize) -> Movement {
-        let on = self.table.crossing(self.date(id));
+        let on = if id < self.history().first() {
+            self.row.bit()
+        } else {
+            self.table.crossing(self.date(id))
+        };
         Movement {
             lines: vec![line],
             occurred: Coverage { arrivals: on, on },
@@ -208,7 +212,13 @@ impl<'a> View<'a> {
 
     pub fn mounts(self) -> BTreeMap<Id, Mount> {
         let mut builds = BTreeMap::new();
-        for (id, e) in self.history().events.iter().enumerate() {
+        for (id, e) in self
+            .history()
+            .events
+            .iter()
+            .enumerate()
+            .skip(self.history().first())
+        {
             if !matches!(e.action, Action::Build { .. }) {
                 continue;
             }

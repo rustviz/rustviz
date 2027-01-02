@@ -89,13 +89,22 @@ pub fn arm_label(
     let a = fork.arms.get(i).context("no such arm")?;
     let span = fork.extent;
     let key = fork.test.start;
+    let conditional = if grid.control(file, span.start, key, "while").is_ok() {
+        "while"
+    } else {
+        "if"
+    };
     if i == 0 {
         // Follow the complete subject to its separator, including
         // any grouping after the last operand. Then find the end of
         // the choice independently, starting from its keyword.
         let (head, limit, want) = match a.label {
             Label::Case { pattern, .. } => ("match", pattern.start, Some(K::OpenBrace)),
-            _ => ("if", a.body.context("missing then block")?.start, None),
+            _ => (
+                conditional,
+                a.body.context("missing then block")?.start,
+                None,
+            ),
         };
         let word = grid.control(file, span.start, key, head)?;
         let separator = tokens(file, fork.test.end, limit)?.next().map(|t| t.0);
@@ -149,7 +158,10 @@ pub fn arm_label(
             let first = fork.arms[0].body.context("no preceding arm")?;
             (Claim::Else, grid.control(file, first.end, s.start, "else")?)
         }
-        (Label::Skip, None) => (Claim::Skip, grid.control(file, span.start, key, "if")?),
+        (Label::Skip, None) => (
+            Claim::Skip,
+            grid.control(file, span.start, key, conditional)?,
+        ),
         _ => bail!("wrong arm anchor"),
     };
 

@@ -21,6 +21,7 @@ mod file;
 mod formatting;
 mod history;
 pub(crate) mod inputs;
+mod loops;
 mod lowered;
 mod page;
 mod paths;
@@ -220,8 +221,11 @@ impl Record {
 // A spelling may refer to several locals. Both sequences must list
 // exactly the same declaration tokens in increasing source order.
 fn agree(chain: &lowered::Program, f: &written::Function) -> bool {
-    chain.normal.len() == f.ways
-        && chain.interfaces == f.interfaces
+    (match (&chain.iteration, &f.iteration) {
+        (None, None) => chain.normal.len() == f.ways,
+        (Some(p), Some(s)) => p.agrees(f, s) && chain.size.ways == f.ways,
+        _ => false,
+    }) && chain.interfaces == f.interfaces
         && chain.result == f.result
         && chain.parameters == f.parameters
         && chain.roots.len() == f.bindings.len()
@@ -394,6 +398,21 @@ fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) 
         for record in records {
             if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
                 let result = values::evaluate(f);
+                if matches!(result, Err(values::Error::Visits))
+                    && record
+                        .lowered
+                        .as_ref()
+                        .is_ok_and(|p| replay::exceeds_visits(tcx, file, record.def, f, p))
+                {
+                    // Both enumerations require a 65th row. No
+                    // truncated family may stand in for this body.
+                    record.decision = Decision::TooLarge {
+                        dimension: "loop",
+                        measured: paths::MAX_WAYS + 1,
+                        limit: paths::MAX_WAYS,
+                    };
+                    continue;
+                }
                 if let (Trace::Checked | Trace::Page, Ok(proposed), Ok(chain)) =
                     (trace, &result, &record.lowered)
                 {
@@ -550,6 +569,7 @@ mod tests {
             end: 1,
         };
         let f = Ok(written::Function {
+            iteration: None,
             ways: 1,
             interfaces: Interfaces::new(),
             dot_calls: Default::default(),
@@ -581,6 +601,7 @@ mod tests {
         let compare = |local, ty, mutable| {
             let chain = lowered::Program {
                 interfaces: Interfaces::new(),
+                iteration: None,
                 arithmetic: Default::default(),
                 formats: Default::default(),
                 vectors: Default::default(),

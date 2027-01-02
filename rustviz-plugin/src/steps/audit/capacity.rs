@@ -85,7 +85,14 @@ fn verify_work(file: &Listing, records: &[Record], limits: &Limits, budget: usiz
             bail!("work without a history")
         };
         ensure!(
-            r.written.as_ref().is_ok_and(|f| f.ways == h.len()),
+            r.written.as_ref().is_ok_and(|f| if f.iteration.is_some() {
+                r.proof
+                    .as_ref()
+                    .and_then(|p| p.as_ref().ok())
+                    .is_some_and(|p| h.pair(p).is_some())
+            } else {
+                f.ways == h.len()
+            }),
             "missing page visits"
         );
         let mut price = 0usize;

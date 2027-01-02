@@ -110,7 +110,9 @@ impl Grid {
         for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
             let end = at + t.len as usize;
             edges.push(end as u32);
-            if t.kind == K::Ident && matches!(&file.text[at..end], "if" | "match" | "else") {
+            if t.kind == K::Ident
+                && matches!(&file.text[at..end], "if" | "match" | "else" | "while")
+            {
                 controls.insert(at, file.range(at, end).expect("whole token"));
             }
             at = end;
@@ -576,6 +578,12 @@ pub(super) fn inspect(
         .flat_map(|m| &m.visits)
         .flat_map(|h| &h.turns)
         .flat_map(|t| [t.fork.test.last, t.fork.join])
+        .chain(
+            bodies
+                .iter()
+                .filter_map(|m| m.f.iteration.as_ref())
+                .flat_map(|s| s.keyword.first..=s.body.last),
+        )
         .collect();
     let mut spans = Spans::new();
     let digits = file.lines.len().to_string().len();

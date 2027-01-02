@@ -34,6 +34,7 @@ fn possession(ty: &Kind) -> &'static str {
 fn ground(ty: &Ground) -> &str {
     match ty {
         Ground::Unit => "()",
+        Ground::Never => "!",
         Ground::Str => "str",
         Ground::String => "String",
         Ground::Char => "char",
@@ -119,6 +120,7 @@ fn abbreviated(name: &str) -> String {
 }
 
 mod across;
+mod iteration;
 
 // Uniform premises have already been proved on every contributing
 // visit. For a clause assembled across visits require an exact,
@@ -163,6 +165,7 @@ impl Reader<'_> {
     fn object(&mut self, t: &Ground, cap: bool, short: bool) -> Result<()> {
         let (an, word) = match t {
             Ground::Unit => (false, "unit value".to_owned()),
+            Ground::Never => bail!("no operand of type never"),
             Ground::Str => (false, "string slice".to_owned()),
             Ground::Whole(w) => {
                 let name = if short {
@@ -967,6 +970,10 @@ impl Reader<'_> {
         self.take(" goes out of scope")?;
         match why {
             Exit::Plain => Ok(()),
+            Exit::NoIterations => {
+                ensure!(string(t), "unexpected type for String drop");
+                self.take(". Its String is dropped here only after zero iterations")
+            }
             Exit::MaybeDropped { still, moves } => {
                 self.take(". ")?;
                 if let Some(m) = moves {
@@ -1265,9 +1272,17 @@ impl Reader<'_> {
                 ))?;
                 self.offer(" until you assign it a new value", allowed)?;
             }
-            Join::Unavailable { name, moves, empty } => {
+            Join::Unavailable {
+                name,
+                moves,
+                empty,
+                earlier,
+            } => {
                 self.take(name)?;
                 self.movement(moves, *empty)?;
+                if *earlier {
+                    self.take(" in an earlier iteration")?;
+                }
                 if !hidden {
                     self.take(format!(", so you can’t use {name}"))?;
                     self.offer(" until you assign it a new value", allowed)?;
@@ -1589,13 +1604,15 @@ impl Reader<'_> {
                         self.take(format!(", so you can’t use {owner} here"))?;
                     }
                 }
-                self.take(if *several {
-                    ". The last of these borrows"
-                } else {
-                    ". This borrow"
-                })?;
-                self.take(" ends")?;
-                self.dates(until)?;
+                if !until.is_empty() {
+                    self.take(if *several {
+                        ". The last of these borrows"
+                    } else {
+                        ". This borrow"
+                    })?;
+                    self.take(" ends")?;
+                    self.dates(until)?;
+                }
                 if hidden.is_none() {
                     self.permission(owner, restrictions, allowed)?;
                 }
@@ -1716,6 +1733,49 @@ impl Reader<'_> {
     fn sentence(&mut self, claim: &Claim) -> Result<()> {
         use Claim::*;
         match claim {
+            ContinueTest => self.take("This continue goes back to the test")?,
+            ContinueBody => self.take("This continue goes back to the start of the loop")?,
+            BackToTest => self.take("The end of the body leads back to the test")?,
+            BackToBody => self.take("The end of the body leads back to the start of the loop")?,
+            AcrossTest {
+                owner,
+                through,
+                possible,
+                uses,
+            } => {
+                self.later_uses(uses)?;
+                self.take(", so ")?;
+                self.target(owner, *through)?;
+                self.take(if *possible { " may stay" } else { " stays" })?;
+                self.take(" borrowed here")?;
+            }
+            LeaveWhile => self.take("This way leaves the loop, also after zero iterations")?,
+            StartLoop => self.take("The loop starts here")?,
+            BreakLoop => self.take("This break leaves the loop without another iteration")?,
+            PossiblyEmpty { name, moves } => {
+                self.take(name)?;
+                self.take(" may have no value yet")?;
+                if !moves.is_empty() {
+                    self.take(". It may also have moved")?;
+                    self.dates(moves)?;
+                }
+            }
+            Occupant(x, t) => {
+                self.take(format!("{x} {} ", possession(t)))?;
+                self.noun(t, false, true)?;
+            }
+            PriorMove {
+                name,
+                lines,
+                possible,
+            } => {
+                self.take(name)?;
+                if *possible {
+                    self.take(" may have")?;
+                }
+                self.take(" moved")?;
+                self.dates(lines)?;
+            }
             AtBreak(line, allowed) => self.line(line, *allowed)?,
             OtherBinding(spelling) => {
                 self.take(format!("Here {spelling} means another variable"))?
@@ -1763,6 +1823,59 @@ impl Reader<'_> {
                         self.noun(ty, false, true)?;
                     }
                     _ => bail!("column changed roles"),
+                }
+            }
+            CannotMove {
+                state,
+                allowed,
+                name,
+                need,
+            } => {
+                use crate::steps::words::{NextNeed, UseTime};
+                self.line(state, *allowed)?;
+                let explained = allowed.through().is_some_and(|t| !t.write);
+                if !explained {
+                    self.take(". You can’t move it here")?;
+                }
+                let date = match need {
+                    NextNeed::SameMove => {
+                        self.take(if explained { ". The" } else { ", because the" })?;
+                        self.take(" next iteration would move it again")?;
+                        &UseTime::Direct
+                    }
+                    NextNeed::Move { line, at_test } => {
+                        self.take(if explained { ". L" } else { ", because L" })?;
+                        self.take(line.to_string())?;
+                        self.take(" would move it again")?;
+                        if *at_test {
+                            &UseTime::NextTest
+                        } else {
+                            &UseTime::NextBody
+                        }
+                    }
+                    NextNeed::Use { line, when } => {
+                        self.take(if explained { ". L" } else { ", because L" })?;
+                        self.take(line.to_string())?;
+                        self.take(" needs ")?;
+                        self.take(name)?;
+                        when
+                    }
+                    NextNeed::Call {
+                        function,
+                        line,
+                        when,
+                    } => {
+                        self.take(if explained { ". " } else { ", because " })?;
+                        self.take(function)?;
+                        self.take(format!("({name}) on L{line} needs it"))?;
+                        when
+                    }
+                };
+                match date {
+                    UseTime::NextTest => self.take(" at the next test")?,
+                    UseTime::AfterLoop => self.take(" after the loop")?,
+                    UseTime::NextBody => self.take(" in the next iteration")?,
+                    UseTime::Direct => (),
                 }
             }
             Function(f) => return self.take(f),
@@ -1973,6 +2086,12 @@ impl Reader<'_> {
                     "is assigned to "
                 })?;
                 self.take(name)?;
+            }
+            ReplacementAfterSkip => {
+                self.take("The old String is dropped here only after zero iterations")?
+            }
+            FirstReplacement => {
+                self.take("The old String is dropped here only in the first iteration")?
             }
             MaybeReplaced { name, ty, still } => {
                 self.possible_drop(name, ty, *still)?;
@@ -2423,7 +2542,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::VectorElements if several => "each uses `vec!` with elements",
         Notice::VectorElements => "it uses `vec!` with elements",
         Notice::EarlyReturn => "this version shows `return` only at the end of the function",
-        Notice::Loop => "this version doesn’t show loops",
+        Notice::Loop => "this version doesn’t show this kind of loop",
         Notice::Generic => "this version doesn’t show functions with type or const parameters",
         Notice::Destructure => "a `let` statement uses a destructuring pattern",
         Notice::And => "this version doesn’t show `&&`",
@@ -2484,6 +2603,8 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::TooLong => "it’s too long",
         Notice::TooManyBranches if several => "they have too many branches",
         Notice::TooManyBranches => "it has too many branches",
+        Notice::LoopLimit if several => "their loops have too many different cases",
+        Notice::LoopLimit => "its loop has too many different cases",
         Notice::PageLimit => "the page would be too large",
         Notice::Unchecked if several => "RustViz couldn’t check them",
         Notice::Unchecked => "RustViz couldn’t check it",

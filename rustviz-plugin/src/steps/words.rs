@@ -42,6 +42,8 @@ pub enum Ground {
     Char,
     Bool,
     Unit,
+    /// Only as the result of control which cannot finish.
+    Never,
     String,
     Str,
     Whole(Rc<Whole>),
@@ -80,6 +82,7 @@ impl Ground {
             Self::Char => "char",
             Self::Bool => "bool",
             Self::Unit => "()",
+            Self::Never => "!",
             Self::String => "String",
             Self::Str => "str",
             Self::Whole(w) => &w.name,
@@ -105,6 +108,7 @@ impl Ground {
             Self::Char => "a char",
             Self::Bool => "a bool",
             Self::Unit => "a unit value",
+            Self::Never => "no result",
             Self::String => "a String",
             Self::Str => "a string slice",
             Self::Whole(w) => return whole_noun(&w.name),
@@ -127,6 +131,7 @@ impl Kind {
     // and page check use the variants directly.
     pub const STRING: Self = Self::Value(Ground::String);
     pub const UNIT: Self = Self::Value(Ground::Unit);
+    pub const NEVER: Self = Self::Value(Ground::Never);
     pub const STR: Self = Self::Shared(Ground::Str);
 
     fn transfer(&self) -> Transfer {
@@ -288,6 +293,7 @@ impl Movement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Exit {
     Plain,
+    NoIterations,
     MaybeDropped {
         still: bool,
         moves: Option<Movement>,
@@ -971,6 +977,8 @@ pub enum Join {
         name: String,
         moves: Movement,
         empty: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        earlier: bool,
     },
 }
 
@@ -1148,11 +1156,92 @@ impl Survival {
     }
 }
 
+/// A future use of a particular incoming reference. Certainty
+/// belongs to the date the sentence names, including the part
+/// of the loop when two operands are written on the same line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum FutureUse {
+    Input(String),
+    Read {
+        holder: String,
+        line: usize,
+        when: UseTime,
+        certain: bool,
+    },
+}
+
+/// A back edge dates the test. The test's decision dates the use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum UseTime {
+    Direct,
+    NextTest,
+    NextBody,
+    AfterLoop,
+}
+
+impl UseTime {
+    fn phrase(self) -> &'static str {
+        match self {
+            Self::Direct => "",
+            Self::NextTest => " at the next test",
+            Self::NextBody => " in the next iteration",
+            Self::AfterLoop => " after the loop",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum NextNeed {
+    Use {
+        line: usize,
+        when: UseTime,
+    },
+    Call {
+        function: String,
+        line: usize,
+        when: UseTime,
+    },
+    Move {
+        line: usize,
+        at_test: bool,
+    },
+    SameMove,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     OtherBinding(String),
     Between(String, Stretch),
     Possible(String, Stretch),
+    Occupant(String, Kind),
+    PossiblyEmpty {
+        name: String,
+        moves: Vec<usize>,
+    },
+    PriorMove {
+        name: String,
+        lines: Vec<usize>,
+        possible: bool,
+    },
+    CannotMove {
+        state: Box<Line>,
+        allowed: Permissions,
+        name: String,
+        need: NextNeed,
+    },
+    BackToTest,
+    BackToBody,
+    ContinueTest,
+    ContinueBody,
+    AcrossTest {
+        owner: String,
+        through: bool,
+        possible: bool,
+        uses: Vec<FutureUse>,
+    },
+    LeaveWhile,
+    BreakLoop,
+    StartLoop,
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
@@ -1313,6 +1402,8 @@ pub enum Claim {
     Result(String, Kind, To),
     Return(Kind),
     Replaced(String, Kind),
+    FirstReplacement,
+    ReplacementAfterSkip,
     MaybeReplaced {
         name: String,
         ty: Kind,
@@ -1755,6 +1846,7 @@ fn while_borrowed(owner: &str, limits: &[Restriction]) -> String {
 
 #[path = "words/across.rs"]
 mod across;
+mod iteration;
 
 impl Join {
     fn say(&self, allowed: Permissions, hidden: bool) -> String {
@@ -1763,8 +1855,16 @@ impl Join {
             Across(facts) => facts.say(allowed, hidden),
             MaybeEmpty(x) if hidden => format!("{x} may have no value yet."),
             MaybeEmpty(x) => format!("{x} may have no value yet, {}.", unavailable(x, allowed)),
-            Unavailable { name, moves, empty } => {
-                let reason = moves.explain(name, *empty);
+            Unavailable {
+                name,
+                moves,
+                empty,
+                earlier,
+            } => {
+                let mut reason = moves.explain(name, *empty);
+                if *earlier {
+                    reason.push_str(" in an earlier iteration");
+                }
                 if hidden {
                     format!("{reason}.")
                 } else {
@@ -1866,7 +1966,11 @@ impl Line {
                 } else {
                     "This borrow"
                 };
-                text.push_str(&format!("{end} ends {}.", dates(until)));
+                if !until.is_empty() {
+                    text.push_str(&format!("{end} ends {}.", dates(until)));
+                } else {
+                    text.push('.');
+                }
                 if hidden.is_none() {
                     if restrictions[0].access.through {
                         text.push(' ');
@@ -1940,10 +2044,53 @@ impl Claim {
     pub fn say(&self) -> String {
         use Claim::*;
         match self {
+            ContinueTest => "This continue goes back to the test.".into(),
+            ContinueBody => "This continue goes back to the start of the loop.".into(),
+            BackToTest => "The end of the body leads back to the test.".into(),
+            BackToBody => "The end of the body leads back to the start of the loop.".into(),
+            AcrossTest{owner,through,possible,uses}=>iteration::borrow(owner,*through,*possible,uses),
+            LeaveWhile => "This way leaves the loop, also after zero iterations.".into(),
+            StartLoop => "The loop starts here.".into(),
+            BreakLoop => "This break leaves the loop without another iteration.".into(),
+            Occupant(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
+            PossiblyEmpty { name, moves } => {
+                let mut sentence = format!("{name} may have no value yet.");
+                if !moves.is_empty(){
+                    sentence.push_str(&format!(" It may also have moved {}.", dates(moves)));
+                }
+                sentence
+            }
+            PriorMove { name, lines, possible } => {
+                let tense = if *possible { "may have moved" } else { "moved" };
+                format!("{name} {tense} {}.", dates(lines))
+            }
             AtBreak(line, allowed) => line.say(*allowed),
             OtherBinding(x) => format!("Here {x} means another variable."),
             Between(x, fact) => fact.say(x),
             Possible(x, fact) => fact.possible(x),
+            CannotMove {state, allowed, name, need} => {
+                let before = state.say(*allowed);
+                let denied = allowed.through().is_some_and(|t| !t.write);
+                let why = if denied { "" } else { "You can’t move it here, because " };
+                match need {
+                    NextNeed::Use {line, when} => {
+                        format!("{before} {why}L{line} needs {name}{}.", when.phrase())
+                    }
+                    NextNeed::Call {function, line, when} => {
+                        format!("{before} {why}{function}({name}) on L{line} needs it{}.", when.phrase())
+                    }
+                    NextNeed::Move {line,at_test} => {
+                        let date = if *at_test { "at the next test" } else { "in the next iteration" };
+                        format!("{before} {why}L{line} would move it again {date}.")
+                    }
+                    NextNeed::SameMove if denied => {
+                        format!("{before} The next iteration would move it again.")
+                    }
+                    NextNeed::SameMove => {
+                        format!("{before} {why}the next iteration would move it again.")
+                    }
+                }
+            }
             IndirectCopy(purpose, use_of_copy) => match use_of_copy {
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
@@ -2395,6 +2542,8 @@ impl Claim {
                 noun[..1].make_ascii_uppercase();
                 format!("{noun} is returned to the caller.")
             }
+            FirstReplacement => "The old String is dropped here only in the first iteration.".into(),
+            ReplacementAfterSkip => "The old String is dropped here only after zero iterations.".into(),
             MaybeReplaced { name, ty, still } => conditional_drop(name, ty, *still, "first"),
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
@@ -2402,6 +2551,7 @@ impl Claim {
                 let end = format!("{x} goes out of scope.");
                 match why {
                     Exit::Plain => end,
+                    Exit::NoIterations => format!("{end} Its String is dropped here only after zero iterations."),
                     Exit::MaybeDropped { moves: Some(m), .. } if m.refill() => {
                         format!("{end} {x} moved {}. If it has a new value, that value is dropped here.", dates(&m.lines))
                     }
@@ -2515,6 +2665,7 @@ pub enum Notice {
     Crowded,
     TooLong,
     TooManyBranches,
+    LoopLimit,
     PageLimit,
     Unchecked,
     InternalError,
@@ -2531,7 +2682,7 @@ impl Notice {
         let reason = match self {
             Self::Outside => "RustViz doesn't cover everything used here yet",
             Self::EarlyReturn => "this version shows `return` only at the end of the function",
-            Self::Loop => "this version doesn’t show loops",
+            Self::Loop => "this version doesn’t show this kind of loop",
             Self::Generic => "this version doesn’t show functions with type or const parameters",
             Self::Destructure => "a `let` statement uses a destructuring pattern",
             Self::And => "this version doesn’t show `&&`",
@@ -2610,6 +2761,8 @@ impl Notice {
             Self::TooLong => "they’re too long",
             Self::TooManyBranches if one => "it has too many branches",
             Self::TooManyBranches => "they have too many branches",
+            Self::LoopLimit if one => "its loop has too many different cases",
+            Self::LoopLimit => "their loops have too many different cases",
             Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",

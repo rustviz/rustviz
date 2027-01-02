@@ -156,7 +156,8 @@ impl Marks {
                 };
                 return Ok((!fields[n].written_constant()).then_some(At(assembly(event(i)?))));
             }
-            Local::Close(_)
+            Local::Break
+            | Local::Close(_)
             | Local::Question(_)
             | Local::Split(_)
             | Local::Entrance(_)

@@ -11,9 +11,17 @@ use rustc_hir::{
 use rustc_middle::ty;
 
 #[derive(Default)]
-struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
+struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>, Vec<(Span, Span)>);
 
 impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
+    fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
+        if matches!(l.pat.kind, hir::PatKind::Wild) {
+            if let Some(e) = l.init.filter(|e| matches!(e.kind, E::Path(_))) {
+                self.1.push((l.pat.span, e.span))
+            }
+        }
+        intravisit::walk_local(self, l);
+    }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if e.span.from_expansion() {
             // Rust supplies the aggregate, but its field expressions
@@ -28,6 +36,23 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
             // The invocation can end a loan. Its generated calls
             // have separate compiler witnesses.
             self.0.push(e);
+            return;
+        }
+        if let E::Loop(body, _, hir::LoopSource::Loop, _) = e.kind {
+            self.0.push(e);
+            self.visit_block(body);
+            return;
+        }
+        if let E::Loop(control, _, hir::LoopSource::While, _) = e.kind {
+            self.0.push(e);
+            if let Some(hir::Expr {
+                kind: E::If(test, body, _),
+                ..
+            }) = control.expr
+            {
+                self.visit_expr(test);
+                self.visit_expr(body);
+            }
             return;
         }
         if matches!(
@@ -95,11 +120,30 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
+        let mut abandoned = None;
+        let paid = if let Some(p) = &h.piece {
+            let header = syntax
+                .0
+                .iter()
+                .find(|e| matches!(e.kind, E::Loop(..)))
+                .and_then(|e| locate(e.span))
+                .context("missing loop")?;
+            abandoned = p.departure.map(|d| d.site.end..header.end);
+            match (p.from, p.to) {
+                (None, Some(_)) => 0..header.start,
+                (Some(_), Some(_)) => header.start..header.end,
+                (Some(_), None) => header.start..usize::MAX,
+                _ => bail!("no incident loop"),
+            }
+        } else {
+            0..usize::MAX
+        };
         visit(
             tcx,
             file,
             types,
             &syntax,
+            |start| paid.contains(&start) && abandoned.as_ref().is_none_or(|r| !r.contains(&start)),
             &path.value,
             result.as_ref(),
             &locate,
@@ -146,7 +190,19 @@ fn choice<'tcx>(
         ensure!(fork.arms[index].body == Some(range), "incomplete arm body");
         Ok(())
     };
-    let (test, selected) = match e.kind {
+    let written = if let E::Loop(control, _, hir::LoopSource::While, _) = e.kind {
+        let Some(hir::Expr {
+            kind: E::If(test, body, Some(_)),
+            ..
+        }) = control.expr
+        else {
+            bail!("no while test")
+        };
+        E::If(test, body, None)
+    } else {
+        e.kind
+    };
+    let (test, selected) = match written {
         E::If(condition, yes, no) => {
             ensure!(fork.arms.len() == 2, "wrong if arity");
             body(0, yes)?;
@@ -569,6 +625,7 @@ fn visit<'tcx>(
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
+    paid: impl Fn(usize) -> bool,
     proof: &crate::steps::replay::Proof,
     result: Option<&ReferenceReturn<'_, 'tcx>>,
     locate: &dyn Fn(Span) -> Option<Site>,
@@ -579,17 +636,33 @@ fn visit<'tcx>(
     // refused by earlier choices. Tests cannot have inner choices.
     let mut choices = turns.iter();
     let mut outside = Vec::<Site>::new();
-    let mut mentions = events.iter().filter_map(|e| match e.action {
-        Action::Mention {
-            source, pattern, ..
-        } => Some((source.token, pattern)),
-        _ => None,
-    });
+    let mut mentions = events
+        .iter()
+        .skip(h.first())
+        .filter_map(|e| match e.action {
+            Action::Mention {
+                source, pattern, ..
+            } if pattern.start > source.token.start => Some((source.token, pattern)),
+            _ => None,
+        });
     let mut suppliers = BTreeMap::new();
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();
-    for (index, event) in events.iter().enumerate() {
+    for (index, event) in events.iter().enumerate().skip(h.first()) {
+        if let Action::Mention {
+            source, pattern, ..
+        } = event.action
+        {
+            if pattern.start < source.token.start {
+                ensure!(
+                    syntax.1.iter().any(
+                        |&(p, s)| locate(p) == Some(pattern) && locate(s) == Some(source.token)
+                    ),
+                    "missing wildcard declaration"
+                );
+            }
+        }
         if let Some(s) = event.arm_value {
             ensure!(
                 suppliers.insert(s.bounds(), s).is_none(),
@@ -651,6 +724,9 @@ fn visit<'tcx>(
         let Some(at) = locate(e.span.source_callsite()) else {
             continue;
         };
+        if !paid(at.start) {
+            continue;
+        }
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {
             if let Some(ptr) = locate(base.span) {
                 if let Some((_, &(name, row))) = loads.range((ptr.start, 0)..(ptr.end, 0)).next() {
@@ -699,10 +775,12 @@ fn visit<'tcx>(
         if e.span.from_expansion() {
             continue;
         }
-        if matches!(e.kind, E::If(..) | E::Match(..))
-            && !outside
-                .iter()
-                .any(|s| s.start <= at.start && at.end <= s.end)
+        if matches!(
+            e.kind,
+            E::If(..) | E::Match(..) | E::Loop(_, _, hir::LoopSource::While, _)
+        ) && !outside
+            .iter()
+            .any(|s| s.start <= at.start && at.end <= s.end)
         {
             if let E::Match(input, [a], hir::MatchSource::Normal) = e.kind {
                 let (place, pattern) = mentions.next().context("missing wildcard mention")?;

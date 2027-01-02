@@ -138,6 +138,7 @@ pub(in crate::steps::audit) fn check_conclusion(
             // Compare each whole premise
             // before collapsing distinct last uses on the same row.
             let mut dates = BTreeSet::new();
+            let mut crosses = false;
             let mut expected = line.clone();
             for premise in arrivals {
                 let Line::Borrowed { until: date, .. } = premise else {
@@ -148,13 +149,17 @@ pub(in crate::steps::audit) fn check_conclusion(
                 };
                 until.clone_from(date);
                 ensure!(
-                    date.len() == 1 && &expected == premise,
+                    date.len() <= 1 && &expected == premise,
                     "different loans at break"
                 );
-                dates.insert(date[0]);
+                crosses |= date.is_empty();
+                dates.extend(date.iter().copied());
             }
             ensure!(
-                dates.into_iter().eq(until.iter().copied()),
+                dates
+                    .into_iter()
+                    .filter(|_| !crosses)
+                    .eq(until.iter().copied()),
                 "wrong end dates"
             );
             Ok(())
@@ -280,6 +285,7 @@ impl JointEvidence {
         let mut moved = BTreeSet::new();
         let mut vacant = 0;
         let mut last = BTreeSet::new();
+        let mut crosses = false;
         let mut several = false;
         let mut causes = Vec::new();
         let mut uses = Vec::new();
@@ -383,8 +389,9 @@ impl JointEvidence {
                     owner,
                     ..
                 } => {
-                    ensure!(owner == &a.name && until.len() == 1, "wrong ongoing demand");
-                    last.insert(until[0]);
+                    ensure!(owner == &a.name && until.len() <= 1, "wrong ongoing demand");
+                    crosses |= until.is_empty();
+                    last.extend(until.iter().copied());
                     several |= *many;
                     restricted += 1;
                     for r in restrictions {
@@ -408,7 +415,10 @@ impl JointEvidence {
             empty == a.empty
                 && self.movement(a.moves.as_ref(), &moved, vacant)
                 && several == a.several
-                && last.into_iter().eq(a.until.iter().copied()),
+                && last
+                    .into_iter()
+                    .filter(|_| !crosses)
+                    .eq(a.until.iter().copied()),
             "missing or wrong dates"
         );
         // Read the conjunction literally. Every named keeper must

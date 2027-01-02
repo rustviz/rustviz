@@ -1,6 +1,6 @@
 //! One declaration table per function. Within it a receipt, a cut,
-//! a pending operand or a loan witness belongs to one complete path.
-//! The path is a word of written choices, in evaluation order.
+//! a pending operand or a loan witness belongs to one word of written
+//! choices. A complete tree of words starts at each entry.
 use super::Site;
 use serde::{Serialize, Serializer};
 
@@ -23,26 +23,54 @@ pub(super) struct Path<T> {
 }
 
 #[derive(Debug)]
-pub(super) struct Paths<T>(Vec<Path<T>>);
+pub(super) struct Paths<T> {
+    words: Vec<Path<T>>,
+    // One row per entry, one destination per leaf in tree order.
+    // None returns. Only the first entry installs the parameters.
+    exits: Vec<Vec<Option<usize>>>,
+}
 
 impl<T> TryFrom<Vec<Path<T>>> for Paths<T> {
     type Error = ();
     fn try_from(paths: Vec<Path<T>>) -> Result<Self, ()> {
-        let result = Self(paths);
-        result.complete().then_some(result).ok_or(())
+        Self::from_entries(vec![vec![None; paths.len()]], paths)
     }
 }
 
 impl<T> Paths<T> {
     pub fn straight(value: T) -> Self {
-        Self(vec![Path { via: vec![], value }])
+        Self::try_from(vec![Path { via: vec![], value }]).unwrap()
+    }
+
+    // Discover entries by scanning the words of each complete tree
+    // from left to right. A cycle cannot prove its own reachability.
+    pub fn from_entries(exits: Vec<Vec<Option<usize>>>, words: Vec<Path<T>>) -> Result<Self, ()> {
+        let mut rest = words.as_slice();
+        let mut reached = 1;
+        for (entry, row) in exits.iter().enumerate() {
+            let (tree, tail) = rest.split_at_checked(row.len()).ok_or(())?;
+            if entry >= reached || !Self::complete(tree) {
+                return Err(());
+            }
+            for &to in row.iter().flatten() {
+                if to == 0 || to > reached {
+                    return Err(());
+                }
+                reached += usize::from(to == reached);
+            }
+            rest = tail;
+        }
+        if !rest.is_empty() || reached != exits.len() {
+            return Err(());
+        }
+        Ok(Self { words, exits })
     }
 
     /// Is this the complete left-to-right list of leaves of a choice
     /// tree? Check each nonempty prefix group, including the root.
     /// No set insertion can erase a duplicate path or an empty arm.
-    fn complete(&self) -> bool {
-        let mut groups = vec![(self.0.as_slice(), 0)];
+    fn complete(tree: &[Path<T>]) -> bool {
+        let mut groups = vec![(tree, 0)];
         while let Some((mut group, depth)) = groups.pop() {
             let Some(first) = group.first() else {
                 return false;
@@ -75,17 +103,27 @@ impl<T> Paths<T> {
         true
     }
 
+    /// Leaf ranges and continuations in order of first discovery.
+    pub fn entries(&self) -> impl ExactSizeIterator<Item = (&[Path<T>], &[Option<usize>])> {
+        let mut rest = self.words.as_slice();
+        self.exits.iter().map(move |row| {
+            let (tree, tail) = rest.split_at(row.len());
+            rest = tail;
+            (tree, row.as_slice())
+        })
+    }
+
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.words.len()
     }
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Path<T>> {
-        self.0.iter()
+        self.words.iter()
     }
 
     /// Updating an answer must never change the choice tree.
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.0.iter_mut().map(|p| &mut p.value)
+        self.words.iter_mut().map(|p| &mut p.value)
     }
 
     /// Produce a separate result for each path, preserving its key.
@@ -93,7 +131,7 @@ impl<T> Paths<T> {
         &self,
         mut f: impl FnMut(&Path<T>) -> Result<U, E>,
     ) -> Result<Paths<U>, E> {
-        self.0
+        self.words
             .iter()
             .map(|p| {
                 Ok(Path {
@@ -102,7 +140,10 @@ impl<T> Paths<T> {
                 })
             })
             .collect::<Result<_, E>>()
-            .map(Paths)
+            .map(|words| Paths {
+                words,
+                exits: self.exits.clone(),
+            })
     }
 
     /// Match the whole ordered key lists before zipping any values.
@@ -110,18 +151,19 @@ impl<T> Paths<T> {
         &'a self,
         other: &'a Paths<U>,
     ) -> Option<impl Iterator<Item = (&'a T, &'a U)>> {
-        if !self
-            .0
-            .iter()
-            .map(|p| &p.via)
-            .eq(other.0.iter().map(|p| &p.via))
+        if self.exits != other.exits
+            || !self
+                .words
+                .iter()
+                .map(|p| &p.via)
+                .eq(other.words.iter().map(|p| &p.via))
         {
             return None;
         }
         Some(
-            self.0
+            self.words
                 .iter()
-                .zip(&other.0)
+                .zip(&other.words)
                 .map(|(a, b)| (&a.value, &b.value)),
         )
     }
@@ -129,7 +171,7 @@ impl<T> Paths<T> {
     /// A reader for the straight language must never pick a favourite
     /// arm, even in the presence of an incomplete family.
     pub fn single(&self) -> Option<&T> {
-        match &self.0[..] {
+        match &self.words[..] {
             [p] if p.via.is_empty() => Some(&p.value),
             _ => None,
         }
@@ -137,7 +179,7 @@ impl<T> Paths<T> {
 
     #[cfg(test)]
     pub fn single_mut(&mut self) -> &mut T {
-        let [p] = self.0.as_mut_slice() else {
+        let [p] = self.words.as_mut_slice() else {
             panic!("expected a single path")
         };
         assert!(p.via.is_empty());
@@ -150,7 +192,14 @@ impl<T: Serialize> Serialize for Paths<T> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self.single() {
             Some(value) => value.serialize(s),
-            None => self.0.serialize(s),
+            None if self.exits.len() == 1 => self.words.serialize(s),
+            None => {
+                use serde::ser::SerializeStruct;
+                let mut graph = s.serialize_struct("Visits", 2)?;
+                graph.serialize_field("exits", &self.exits)?;
+                graph.serialize_field("words", &self.words)?;
+                graph.end()
+            }
         }
     }
 }
@@ -200,13 +249,41 @@ mod tests {
             [(&5, &6), (&5, &6), (&6, &7)]
         );
         let mut other = family();
-        for p in &mut other.0[..2] {
+        for p in &mut other.words[..2] {
             p.via[1].test = edge(18, 0).test;
         }
-        assert!(other.complete());
+        assert!(Paths::complete(&other.words));
         assert!(a.pair(&other).is_none());
         assert!(a.pair(&Paths::straight(5)).is_none());
         assert!(Paths::straight(5).pair(&a).is_none());
+    }
+
+    #[test]
+    fn each_entry_owes_a_tree_and_each_leaf_a_destination() {
+        let stem = || Path {
+            via: vec![],
+            value: 7,
+        };
+        let build = |exits| {
+            let mut words = vec![stem()];
+            words.extend(family().words);
+            Paths::from_entries(exits, words)
+        };
+        let graph = build(vec![vec![Some(1)], vec![Some(1), None, Some(1)]]).unwrap();
+        let changed = build(vec![vec![Some(1)], vec![None, Some(1), Some(1)]]).unwrap();
+        assert!(graph.pair(&changed).is_none());
+        let copy = graph.try_map(|p| Ok::<_, ()>(p.value.to_string())).unwrap();
+        assert_eq!(copy.pair(&graph).unwrap().count(), 4);
+        assert!(build(vec![vec![None], vec![Some(1), None, None]]).is_err());
+        assert!(build(vec![vec![Some(1)], vec![None, None, Some(2)]]).is_err());
+        assert!(build(vec![vec![Some(1)], vec![None, None, Some(0)]]).is_err());
+        assert!(build(vec![vec![Some(1)], vec![None, None]]).is_err());
+        assert!(build(vec![vec![Some(1)], vec![None; 4]]).is_err());
+        assert!(build(vec![vec![Some(1), None], vec![None; 2]]).is_err());
+        let forever =
+            Paths::from_entries(vec![vec![Some(1)], vec![Some(1)]], vec![stem(), stem()]).unwrap();
+        assert!(forever.single().is_none());
+        assert!(forever.pair(&Paths::straight(7)).is_none());
     }
 
     #[test]
@@ -227,8 +304,8 @@ mod tests {
         ];
         for change in edits {
             let mut a = family();
-            change(&mut a.0);
-            assert!(Paths::try_from(a.0).is_err());
+            change(&mut a.words);
+            assert!(Paths::try_from(a.words).is_err());
         }
     }
 }

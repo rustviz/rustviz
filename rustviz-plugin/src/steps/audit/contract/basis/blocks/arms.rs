@@ -26,7 +26,7 @@ impl Scan<'_> {
         let subject = self.expression(test)?;
         ensure!(self.result.turns.len() == n, "dispatch inside a test");
         let points = self.basis.positions;
-        let start = points.partition_point(|&p| p <= subject_site.end);
+        let start = self.basis.cut(|&p| p <= subject_site.end);
         ensure!(subject.is_none_or(|k| k < start), "late test result");
         let input = self.input(subject);
         self.boundary(start, None)?;
@@ -59,7 +59,7 @@ impl Scan<'_> {
         // In 2024 the end of an if-let temporary is still on the leg,
         // even on a skip. That brace can also end an outer else-if.
         let limit = e.ungrouped.end;
-        let mut end = points.partition_point(|&p| p < limit);
+        let mut end = self.basis.cut(|&p| p < limit);
         if points.get(end) == Some(&limit) {
             if let Action::Drop {
                 cause: Cause::Test { turn, completed },
@@ -164,7 +164,9 @@ impl Scan<'_> {
         loop {
             e = match &e.form {
                 Form::Block(b) => b.tail.as_ref().context("missing tail of selected block")?,
-                Form::Mention { body, .. } => body,
+                Form::Mention { body, .. } => {
+                    body.as_deref().context("missing tail of wildcard")?
+                }
                 Form::Choose { arms, .. } => {
                     let turn = self
                         .result

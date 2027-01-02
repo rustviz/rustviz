@@ -12,6 +12,7 @@ use stops::Stop::{self, *};
 mod collect;
 mod common;
 mod release;
+mod repetition;
 
 #[derive(Default)]
 struct Drafts {
@@ -74,7 +75,7 @@ impl Table<'_> {
             for (_, pair) in std::mem::take(&mut b.calls) {
                 calls.insert(pair.1.start, pair);
             }
-            walks.push(Walk::read(&mut b));
+            walks.push(Walk::read(&mut b, a.first));
             drafts.add(self, r, &mut b)?;
             common.get_or_insert(b);
         }
@@ -89,7 +90,11 @@ impl Table<'_> {
             legs: BTreeMap::new(),
         };
         let all = self.rows().fold(0, |v, (r, _)| v | r.bit());
-        let mut root = page.trail(&self.structure.main, all, file)?;
+        let mut root = if let Some(s) = &f.iteration {
+            page.repeated(file, s)?
+        } else {
+            page.trail(&self.structure.main, all, file)?
+        };
         root.control(&self.labels, b.columns.len(), false);
         ensure!(
             page.drafts.points.is_empty(),
@@ -165,7 +170,12 @@ impl Page<'_, '_> {
             ..Trail::default()
         };
         for &at in dates {
-            ensure!(t.crossing(at) == ways, "broken arm domain");
+            let ways = t.continuing(ways, dates[0], at);
+            ensure!(
+                t.crossing(at) == ways || matches!(t.columns[at].position.role, Operation::Join(_)),
+                "broken arm domain at {:?}",
+                t.columns[at].position
+            );
             match t.columns[at].position.role {
                 Operation::Question(_) => {
                     let (row, byte) = t
@@ -177,6 +187,12 @@ impl Page<'_, '_> {
                     if let Some(byte) = byte {
                         out.stages.push(Stage::Edit { row, byte });
                     }
+                }
+                Operation::Break(_) => {
+                    let at = t
+                        .together(at, |_, h, _| Some(h.piece.as_ref()?.departure?.site))
+                        .context("unresolved departure")?;
+                    out.stages.push(Stage::Jump(at));
                 }
                 Operation::Split(span) => {
                     let fork = t.fork(at)?.clone();

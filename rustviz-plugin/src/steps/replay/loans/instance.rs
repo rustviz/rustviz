@@ -93,7 +93,7 @@ impl Boundary {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize)]
 pub(in crate::steps) struct Application {
     pub(in crate::steps) call: Id,
     #[serde(skip)]

@@ -5,6 +5,8 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub(super) enum Fact {
     Heading(Slot),
+    Control(usize, usize),
+    State(Slot),
     ResultColumn(usize),
     TestColumn(usize),
     TestEnd(usize, Option<usize>),
@@ -184,7 +186,10 @@ impl Caption {
             );
             ensure!(
                 matches!(item.fact, Fact::Gap(..) | Fact::Inline(..))
-                    == matches!(sentence.claim, Claim::AtBreak(..)),
+                    == matches!(
+                        sentence.claim,
+                        Claim::AtBreak(..) | Claim::CannotMove { .. }
+                    ),
                 "statement explanation on the wrong mark"
             );
             ensure!(

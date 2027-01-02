@@ -7,7 +7,7 @@ use chains::{Need, Sources};
 impl Basis<'_> {
     pub(super) fn gaps(
         &self,
-        file: &File,
+        _file: &File,
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
@@ -17,17 +17,14 @@ impl Basis<'_> {
             first,
             last,
             inline,
+            byte,
             cut,
         } in breaks
         {
             let mut visible = BTreeMap::new();
             let mut active = Vec::new();
             for (slot, b) in self.f.bindings.iter().enumerate() {
-                let live = match inline {
-                    Some(p) => b.declared.end <= p && p < b.scope.end,
-                    None => b.declared.last < first && first <= b.scope.last,
-                };
-                if live && !s.changes[slot].is_empty() {
+                if !s.changes[slot].is_empty() && b.declared.end <= byte && byte < b.scope.end {
                     active.push(slot);
                     visible.insert(&b.name, slot);
                 }
@@ -39,7 +36,7 @@ impl Basis<'_> {
                 demand,
             } in keepers
             {
-                if !(from < cut && (cut, inline.unwrap_or(file.lines[first - 1])) <= until) {
+                if !(from < cut && (cut, byte) <= until) {
                     continue;
                 }
                 let x = s.loans[&demand.issue].owner;
@@ -153,14 +150,22 @@ impl Basis<'_> {
         keepers: &[Need],
     ) -> Result<BTreeMap<Id, history::AcrossStorage>> {
         let mut observations = BTreeMap::new();
-        for (&slot, &at) in s.retired.range(self.f.parameters..) {
-            let head = s.changes[slot].iter().rev().find_map(|&(_, state)| {
-                if let State::Full(id) = state {
-                    Some(id)
-                } else {
-                    None
-                }
-            });
+        for (slot, at) in s
+            .retired
+            .range(self.f.parameters..)
+            .flat_map(|(&slot, times)| times.iter().map(move |&at| (slot, at)))
+        {
+            let head = s.changes[slot]
+                .iter()
+                .rev()
+                .filter(|&&(k, _)| k < at)
+                .find_map(|&(_, state)| {
+                    if let State::Full(id) = state {
+                        Some(id)
+                    } else {
+                        None
+                    }
+                });
             let bases = head
                 .into_iter()
                 .flat_map(|id| s.obligations(&s.references[&id]))

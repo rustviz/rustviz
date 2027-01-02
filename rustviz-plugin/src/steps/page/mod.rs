@@ -115,6 +115,9 @@ pub(super) fn offer<'a>(
             Decision::TooLarge {
                 dimension: "ways", ..
             } => Some(Notice::TooManyBranches),
+            Decision::TooLarge {
+                dimension: "loop", ..
+            } => Some(Notice::LoopLimit),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::InternalError => Some(Notice::InternalError),
@@ -125,7 +128,7 @@ pub(super) fn offer<'a>(
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
                     bodies.push(drawing::one(r.owner, || {
-                        let table = branch::Table::ordinary(file, f, h)?;
+                        let table = branch::Table::for_paths(file, f, h)?;
                         let mut body = match h.single() {
                             Some(path) => {
                                 let mut b =

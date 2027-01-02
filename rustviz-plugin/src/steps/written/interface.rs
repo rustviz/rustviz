@@ -162,8 +162,15 @@ pub(super) fn signature(
     };
     source(tcx, id, span)?;
     let definition = root.is_some();
+    let mut never_result = false;
     if let Some(bangs) = root {
         syntax(tcx, site, bangs)?;
+        if let hir::FnRetTy::Return(t) = sig.decl.output {
+            if matches!(t.kind, hir::TyKind::Never) {
+                source(tcx, t.hir_id, t.span)?;
+                never_result = bangs.remove(&t.span.lo());
+            }
+        }
     }
     if sig.decl.opt_delegation_sig_id().is_some()
         || !sig.header.is_safe()
@@ -200,7 +207,11 @@ pub(super) fn signature(
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
         inputs.push(lifetimes.outer(tcx, syntax, &kind(tcx, file, d, t, syntax.span)?)?);
     }
-    let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
+    let result = if never_result && signature.output().is_never() {
+        Kind::NEVER
+    } else {
+        kind(tcx, file, d, signature.output(), sig.decl.output.span())?
+    };
     let output = match sig.decl.output {
         hir::FnRetTy::Return(syntax) => lifetimes.outer(tcx, syntax, &result)?,
         _ => None,

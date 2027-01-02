@@ -51,7 +51,7 @@ impl<'a> Inside<'a> {
                 _ => continue,
             };
             if owner == slot {
-                revisions.insert(geo.time(i)?, i);
+                revisions.insert(if i < h.first { 0 } else { geo.time(i)? }, i);
             }
         }
         // Some assignments can carry the waiting result in an

@@ -8,14 +8,14 @@ use rustc_middle::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Actual {
     Local(usize),
     Literal(usize),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(in crate::steps) struct Formal {
     pub(in crate::steps) call: Id,
     pub(in crate::steps) argument: usize,
@@ -92,6 +92,8 @@ pub(super) struct Edges {
     outgoing: Arcs,
     incoming: Arcs,
     reserved: BTreeSet<usize>,
+    // Repeating one MIR call reuses that call's own formal regions.
+    instances: BTreeMap<usize, usize>,
 }
 
 impl Edges {
@@ -289,7 +291,8 @@ impl Edges {
             outgoing.entry(a).or_default().insert((b, point));
         }
         for v in private {
-            if !self.reserved.insert(*v)
+            if self.reserved.contains(v)
+                || self.instances.insert(*v, mid).is_some_and(|old| old != mid)
                 || self.incoming.get(v) != incoming.get(v)
                 || self.outgoing.get(v) != outgoing.get(v)
             {
@@ -616,7 +619,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     place,
                     private,
                 };
-                if self.saved.insert(local, saved).is_some() {
+                if self
+                    .saved
+                    .insert(local, saved)
+                    .is_some_and(|old| self.points[old.call] > self.paid)
+                {
                     return Err(bad(i, "reused operand"));
                 }
             }

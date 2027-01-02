@@ -6,7 +6,9 @@ mod interface;
 pub(super) use borrowing::access;
 mod borrowing;
 mod flow;
+use super::loops::compiler as iteration;
 use super::{Interfaces, Lifetime, Signature};
+#[cfg(test)]
 use flow::blocks;
 use interface::signature;
 mod transfers;
@@ -66,6 +68,8 @@ pub(super) struct Program {
     pub vectors: Vectors,
     pub normal: Paths<Vec<usize>>,
     #[serde(skip)]
+    pub iteration: Option<Box<iteration::Program>>,
+    #[serde(skip)]
     pub definitions: Paths<Vec<Definition>>,
     #[serde(skip)]
     pub switches: BTreeMap<mir::BasicBlock, flow::Switch>,
@@ -92,7 +96,7 @@ impl Program {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Eq, PartialEq)]
 pub(super) struct Root {
     #[serde(skip)]
     pub name: String,
@@ -228,10 +232,11 @@ fn joins_inputs<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> bool {
     })
 }
 
-fn size<'tcx>(
+pub(super) fn size<'tcx>(
     tcx: TyCtxt<'tcx>,
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     rows: usize,
+    live_never: Option<mir::Local>,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
     let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
@@ -271,8 +276,7 @@ fn size<'tcx>(
     // Include the mutable part of all chains, as in 19.
     let mut bases = 0usize;
     let mut carriers = 0usize;
-    // A final return leaves a destination of type ! in the table.
-    // No instruction, even a storage marker, may mention it.
+    // Only the verified loop marker can mention a never destination.
     for (l, d) in b.local_decls.iter_enumerated() {
         if let ty::Ref(_, _, m) = d.ty.kind() {
             carriers += 1;
@@ -280,7 +284,7 @@ fn size<'tcx>(
                 bases += 1;
             }
         }
-        if d.ty.is_never() && counts[l.index()] != 0 {
+        if d.ty.is_never() && counts[l.index()] != usize::from(Some(l) == live_never) {
             return Err((Type, d.source_info.span));
         }
     }
@@ -720,7 +724,8 @@ fn instructions<'tcx>(
             }
         }
         let last = b.terminator_loc(bb);
-        if forms.steps.contains_key(&last)
+        if controls.contains(&last)
+            || forms.steps.contains_key(&last)
             || forms.support.contains(&last)
             || vectors.calls.contains_key(&last)
         {
@@ -804,7 +809,7 @@ fn instructions<'tcx>(
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Program> {
-    let own = signature(tcx, file, id.to_def_id(), tcx.def_span(id))?;
+    let own = interface::root(tcx, file, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {
@@ -851,9 +856,23 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         return Err((Header, b.span));
     }
 
-    let (normal, cleanup) = blocks(b)?;
+    let iteration = iteration::candidate(tcx, id)
+        .then(|| iteration::read(tcx, file, id).map(Box::new))
+        .transpose()?;
+    let (normal, cleanup) = flow::ordered(b, iteration.as_deref())?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
+    // Resolve the return declaration's own token before inspecting
+    // any possible macro invocation or logical negation in the body.
+    if b.return_ty().is_never() && iteration.as_ref().is_some_and(|p| p.syntax.test.is_none()) {
+        let at = b.local_decls[mir::RETURN_PLACE].source_info.span;
+        if at.from_expansion()
+            || at.hi() != at.lo() + rustc_span::BytePos(1)
+            || !bangs.remove(&at.lo())
+        {
+            return Err((Type, at));
+        }
+    }
     let prefixes = flow::conditions::prefixes(b.span, &snippet, &mut bangs)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
@@ -906,7 +925,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         {
             continue;
         }
-        if at.from_expansion() && !formats.results.contains(&l) && !vectors.scratch.contains(&l) {
+        if at.from_expansion()
+            && !formats.results.contains(&l)
+            && !vectors.scratch.contains(&l)
+            && !iteration.as_ref().is_some_and(|p| p.generated(at))
+        {
             return Err((Expansion, at));
         }
         let named = d.is_user_variable() || (1..=b.arg_count).contains(&l.index());
@@ -949,8 +972,21 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             }
         }
     }
-    let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
-    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
+    let (mut size, counts) = size(
+        tcx,
+        facts,
+        snippet.lines().count(),
+        iteration.as_ref().and_then(|c| c.storage.map(|(_, l)| l)),
+    )?;
+    let routes = flow::walks(
+        tcx,
+        file,
+        b,
+        (&normal, &counts),
+        &mut size,
+        prefixes,
+        iteration.as_deref(),
+    )?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
     let mut interfaces = instructions(
         tcx,
@@ -977,7 +1013,14 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         cleanup,
         roots,
         parameters: b.arg_count,
-        result: classify(tcx, file, b.local_decls[mir::RETURN_PLACE].ty, b.span)?,
+        result: if b.return_ty().is_never()
+            && iteration.as_ref().is_some_and(|c| c.syntax.test.is_none())
+        {
+            Kind::NEVER
+        } else {
+            classify(tcx, file, b.return_ty(), b.span)?
+        },
+        iteration,
         size,
     })
 }

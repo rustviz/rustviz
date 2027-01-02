@@ -40,6 +40,14 @@ pub(in crate::steps) fn signature<'tcx>(
     id: DefId,
     at: Span,
 ) -> Check<Signature> {
+    read(tcx, file, id, at, false)
+}
+
+pub(super) fn root<'tcx>(tcx: TyCtxt<'tcx>, file: &File, id: DefId, at: Span) -> Check<Signature> {
+    read(tcx, file, id, at, true)
+}
+
+fn read<'tcx>(tcx: TyCtxt<'tcx>, file: &File, id: DefId, at: Span, root: bool) -> Check<Signature> {
     if !id.is_local() {
         return Err((FunctionItem, at));
     }
@@ -106,7 +114,11 @@ pub(in crate::steps) fn signature<'tcx>(
         .iter()
         .map(|&t| lifetime(t))
         .collect::<Check<Vec<_>>>()?;
-    let output = lifetime(sig.output())?;
+    let output = if root && sig.output().is_never() {
+        None
+    } else {
+        lifetime(sig.output())?
+    };
     let mutable = sig
         .inputs()
         .iter()

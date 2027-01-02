@@ -435,26 +435,44 @@ impl Book<'_> {
                     }
                 }
             }
-            let last = &h.shared.ends[end];
-            let date = match last.requirement() {
-                history::Requirement::Use(k) => {
-                    let last = demand(f, h, k);
-                    links.push(last.site);
-                    links.extend(last.finish(self.file));
-                    last.end
+            let until = if let Some(end) = end {
+                let last = &h.shared.ends[end];
+                vec![match last.requirement() {
+                    history::Requirement::Across { .. } => {
+                        unreachable!("later demand has no local date")
+                    }
+                    history::Requirement::Use(k) => {
+                        let last = demand(f, h, k);
+                        links.push(last.site);
+                        links.extend(last.finish(self.file));
+                        last.end
+                    }
+                    history::Requirement::Entrance { turn } => {
+                        let t = &h.turns[turn];
+                        links.push(branch::entrance(self.file, &t.fork, t.arm).1);
+                        t.fork.entrance_row(t.arm)
+                    }
+                }]
+            } else {
+                links.push(f.iteration.as_ref().unwrap().keyword);
+                let issues = answer
+                    .demands
+                    .iter()
+                    .map(|d| d.issue)
+                    .collect::<std::collections::BTreeSet<_>>();
+                for k in issues {
+                    for d in h.shared.suspended.get(&k).into_iter().flatten() {
+                        links.extend(d.uses.iter().copied());
+                    }
                 }
-                history::Requirement::Entrance { turn } => {
-                    let t = &h.turns[turn];
-                    links.push(branch::entrance(self.file, &t.fork, t.arm).1);
-                    t.fork.entrance_row(t.arm)
-                }
+                vec![]
             };
             self.suppliers(&answer.demands, &mut links);
             Line::Borrowed {
                 restrictions,
                 owner: name,
                 several,
-                until: vec![date],
+                until,
                 hidden,
             }
         } else if let Some((spelling, by)) = hidden {
@@ -594,6 +612,19 @@ fn unsettled(
     let finish = |token| statement_end(h, token);
     let mut full = vec![false; f.bindings.len()];
     for (id, e) in h.events.iter().enumerate() {
+        if id < h.first() {
+            match e.action {
+                Enter { slot } => full[slot] = true,
+                Write { target, .. } => full[target.slot] = true,
+                Read {
+                    source,
+                    mode: Mode::Move,
+                    ..
+                } => full[source.slot] = false,
+                _ => (),
+            }
+            continue;
+        }
         match e.action {
             Enter { slot } => {
                 full[slot] = true;
@@ -1143,9 +1174,11 @@ impl Book<'_> {
                 next,
                 names,
                 line: None,
-                here: self
-                    .view
-                    .qualifier(id, end.row(self.h), departed.iter().map(|r| r.slot)),
+                here: self.view.qualifier(
+                    id,
+                    end.row(self.h, self.f.iteration.as_ref().and_then(|s| s.test)),
+                    departed.iter().map(|r| r.slot),
+                ),
             });
             let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
             for r in departed {
@@ -1157,9 +1190,10 @@ impl Book<'_> {
             word = write.into_iter().fold(word, Word::also);
             if !self.view.sending(id) {
                 let dot = self.named(owner, word, after);
-                self.body
-                    .moments
-                    .push(Moment::dots(end.row(self.h), vec![dot]));
+                self.body.moments.push(Moment::dots(
+                    end.row(self.h, self.f.iteration.as_ref().and_then(|s| s.test)),
+                    vec![dot],
+                ));
                 return;
             }
             let moved = self.h.events[..t.start].iter().any(|e|
@@ -1174,7 +1208,7 @@ impl Book<'_> {
                 self.named(keeper.slot, word.clone(), sender),
             ];
             self.transfer(
-                end.row(self.h),
+                end.row(self.h, self.f.iteration.as_ref().and_then(|s| s.test)),
                 Port::Column(keeper.slot),
                 Port::Column(owner),
                 false,

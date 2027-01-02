@@ -288,6 +288,17 @@ impl Artist<'_> {
         for s in &fig.lines {
             self.stroke(s);
         }
+        for (s, y, ways, word) in &fig.heads {
+            let x = fig.x[*s];
+            let who = self.lane(*s);
+            let first = word.pieces[0].first;
+            let attrs =
+                self.attributes("head", first, first, std::slice::from_ref(word)) + &masks(*ways);
+            write!(self.out,r#"<g {attrs} {who}><circle cx="{x}" cy="{y}" r="5" stroke="var(--ink)" stroke-width="2" fill="var(--rv-bg)"/></g>"#).unwrap();
+        }
+        for side in &fig.sides {
+            self.side(side);
+        }
         for j in &fig.junctions {
             self.junction(j);
         }
@@ -303,6 +314,43 @@ impl Artist<'_> {
         for s in &fig.signs {
             self.sign(s);
         }
+    }
+
+    fn side(&mut self, s: &Side) {
+        let x = self.fig.x[s.slot];
+        let who = self.lane(s.slot);
+        let (from, to) = (s.from, s.to);
+        let (kind, side, tip, base, first, last) = if from > to {
+            (
+                if s.jump { "continue" } else { "back" },
+                x - s.reach,
+                x - 6,
+                x - 15,
+                s.link.pieces[1].first,
+                s.link.pieces[0].last,
+            )
+        } else {
+            (
+                if s.jump { "break" } else { "leave" },
+                x + s.reach,
+                x + 6,
+                x + 15,
+                s.link.pieces[0].first,
+                s.link.pieces[1].last,
+            )
+        };
+        let attrs =
+            self.attributes(kind, first, last, std::slice::from_ref(&s.link)) + &masks(s.ways);
+        let path = format!(
+            "{},{from} {side},{from} {side},{} {tip},{to}",
+            s.start_x,
+            if from > to { to + s.rise } else { to - s.rise }
+        );
+        write!(self.out,r#"<g {attrs} {who} data-rv-next="{:x}"><polyline class="hit" stroke-width="11" points="{path}"/><polyline points="{path}" fill="none" stroke="var(--ink)" stroke-width="2"/><polyline points="{base},{} {tip},{to} {base},{}" fill="none" stroke="var(--ink)" stroke-width="2"/>"#,s.next,to-6,to+6).unwrap();
+        for (x, cy) in [(s.start_x, from), (x, to)] {
+            write!(self.out,r#"<circle cx="{x}" cy="{cy}" r="5" stroke="var(--ink)" stroke-width="2" fill="var(--rv-bg)"/>"#).unwrap();
+        }
+        self.out.push_str("</g>");
     }
 
     fn lane(&self, slot: Slot) -> String {
@@ -525,11 +573,17 @@ impl Artist<'_> {
         let mut possible = false;
         let drop = if let Some(b) = &self.fig.body.branches {
             let key = d.item.payment();
-            b.drops.get(&(d.item.slot, key)).map(|&mask| {
-                possible = mask != d.ways;
-                let certainty = if possible { "may" } else { "true" };
-                format!(r#" data-rv-drop="{certainty}" data-rv-drop-ways="{mask:x}""#)
-            })
+            b.drops
+                .get(&(d.item.slot, key))
+                .and_then(|&paid| {
+                    let mask = paid & d.ways;
+                    (mask != 0).then_some(mask)
+                })
+                .map(|mask| {
+                    possible = mask != d.ways;
+                    let certainty = if possible { "may" } else { "true" };
+                    format!(r#" data-rv-drop="{certainty}" data-rv-drop-ways="{mask:x}""#)
+                })
         } else {
             d.item
                 .drop

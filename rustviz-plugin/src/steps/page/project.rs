@@ -52,6 +52,7 @@ impl Request {
         use Fact::*;
         match f {
             Heading(s)
+            | State(s)
             | Fixed(s)
             | Scope(s)
             | End(s)
@@ -66,9 +67,9 @@ impl Request {
             }
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
             ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
-            At(..) | StoreAt(_) | DirectAt(_) | ReleaseAt(..) | ReleaseOn(..) | StorageAt(..)
-            | StorageOn(..) | StorageAcross(..) | StorageFor(..) | OneEnd(..) | Prior(_)
-            | Way(..) => {
+            Control(..) | At(..) | StoreAt(_) | DirectAt(_) | ReleaseAt(..) | ReleaseOn(..)
+            | StorageAt(..) | StorageOn(..) | StorageAcross(..) | StorageFor(..) | OneEnd(..)
+            | Prior(_) | Way(..) => {
                 unreachable!("project from complete visits before common marks are folded")
             }
         }
@@ -282,7 +283,15 @@ impl Request {
                         }
                     }
                 }
-                branch::Stage::Point(..) | branch::Stage::Edit { .. } => {}
+                branch::Stage::Repeat(r) => {
+                    for &s in r.start.keys() {
+                        self.join(s, self.fixed);
+                    }
+                    for trail in r.parts() {
+                        self.controls(trail);
+                    }
+                }
+                branch::Stage::Point(..) | branch::Stage::Edit { .. } | branch::Stage::Jump(_) => {}
             }
         }
     }
@@ -347,6 +356,12 @@ fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> boo
             }
             true
         }
-        branch::Stage::Return { .. } | branch::Stage::Edit { .. } => true,
+        branch::Stage::Repeat(r) => {
+            for t in r.parts_mut() {
+                restrict_points(t, keep, gone);
+            }
+            true
+        }
+        branch::Stage::Return { .. } | branch::Stage::Edit { .. } | branch::Stage::Jump(_) => true,
     });
 }

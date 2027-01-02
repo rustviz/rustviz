@@ -141,7 +141,8 @@ impl Loans<'_> {
         let mut possible = BTreeSet::new();
         let mut site = None;
         for peer in self.peers {
-            if peer.turns.len() < prefix
+            if peer.entry != self.h.entry
+                || peer.turns.len() < prefix
                 || self.h.turns[..prefix]
                     .iter()
                     .zip(&peer.turns)
@@ -558,6 +559,10 @@ impl Loans<'_> {
             let slot = h.shared.loans[&i].owner;
             ensure!(slot == source.slot, "wrong owner of a loan");
             let ((token, finish), row) = match end.requirement() {
+                history::Requirement::Across { .. } => {
+                    let head = self.f.iteration.as_ref().context("no header")?.keyword;
+                    ((head, None), head.first)
+                }
                 history::Requirement::Use(last) => (self.last_tokens(last)?, h.end(last)?),
                 history::Requirement::Entrance { turn } => {
                     let step = &h.turns[turn];
@@ -568,7 +573,11 @@ impl Loans<'_> {
             let detail = match access.kind {
                 BorrowKind::Shared | BorrowKind::Mutable => Stretch::Borrow {
                     access,
-                    until: vec![row],
+                    until: if matches!(end.requirement(), history::Requirement::Across { .. }) {
+                        vec![]
+                    } else {
+                        vec![row]
+                    },
                 },
                 BorrowKind::Reserved => {
                     let saved = h
@@ -633,16 +642,24 @@ impl Loans<'_> {
             .with_sites(&loss.links);
             c.conflicts.insert(receipt, word);
         }
+        c.obstacles = conflicts
+            .iter()
+            .map(|(&receipt, conflict)| (receipt, conflict.links))
+            .collect();
         let mut until = BTreeMap::new();
         for e in &h.shared.ends {
             ensure!(until.insert(e.issue, e).is_none(), "two ends on a chain");
         }
         ensure!(
-            until.keys().eq(h
-                .shared
-                .loans
-                .keys()
-                .filter(|&&k| Some(k) != h.shared.returned)),
+            h.shared.loans.keys().all(|i| {
+                let paid = until.contains_key(i);
+                let crosses = h.shared.suspended.contains_key(i);
+                if Some(*i) == h.shared.returned {
+                    !paid && !crosses
+                } else {
+                    !(paid && crosses) && (paid || crosses || *i < h.first)
+                }
+            }),
             "wrong set of releases"
         );
         for (i, gap) in h.gaps.iter().enumerate() {
@@ -650,7 +667,12 @@ impl Loans<'_> {
             // holders can carry one and one call can hold several.
             let mut open = BTreeMap::<Slot, BTreeSet<Id>>::new();
             for (&issue, loan) in h.shared.loans.range(..gap.cut) {
-                let end = *until.get(&issue).context("gap after return")?;
+                let Some(end) = until.get(&issue) else {
+                    if h.shared.suspended.contains_key(&issue) {
+                        open.entry(loan.owner).or_default().insert(issue);
+                    }
+                    continue;
+                };
                 let active = match end.point {
                     history::End::Use(u) => gap.cut <= u.after,
                     history::End::Entry { turn, .. } => {
@@ -992,11 +1014,19 @@ impl Loans<'_> {
                     // Each issue has to agree on its own, even where
                     // the sentence gives only the last of several ends.
                     for (issue, &date) in &dates {
+                        if h.shared.suspended.contains_key(issue) {
+                            ensure!(
+                                date == (h.events.len(), usize::MAX),
+                                "suspended issue with a local end"
+                            );
+                            continue;
+                        }
                         let end = until[issue];
                         let usage = match end.last().map(|u| u.by) {
                             Some(Holder::Storage { last, .. } | Holder::Replaced { last, .. }) => {
                                 match last {
-                                    history::Requirement::Use(op) => (op, usize::MAX),
+                                    history::Requirement::Use(op)
+                                    | history::Requirement::Across { cut: op } => (op, usize::MAX),
                                     history::Requirement::Entrance { turn } => {
                                         let t = &h.turns[turn];
                                         (t.start, t.fork.test.end)
@@ -1008,20 +1038,33 @@ impl Loans<'_> {
                         ensure!(date == usage, "keepers disagree on the end of a borrow");
                     }
                     let last = *dates.values().max().context("missing last demand")?;
-                    let (date, turn) = h.date(last)?;
-                    if let Some(t) = turn {
-                        links.push(arm_label(file, self.grid, &t.fork, t.arm)?.1);
+                    let until = if last == (h.events.len(), usize::MAX) {
+                        links.push(f.iteration.as_ref().context("no test")?.keyword);
+                        for issue in dates.keys() {
+                            if let Some(debts) = h.shared.suspended.get(issue) {
+                                for d in debts {
+                                    links.extend(d.uses.iter().copied());
+                                }
+                            }
+                        }
+                        vec![]
                     } else {
-                        let (at, finish) = self.last_tokens(last.0)?;
-                        links.push(at);
-                        links.extend(finish);
-                    }
+                        let (date, turn) = h.date(last)?;
+                        if let Some(t) = turn {
+                            links.push(arm_label(file, self.grid, &t.fork, t.arm)?.1);
+                        } else {
+                            let (at, finish) = self.last_tokens(last.0)?;
+                            links.push(at);
+                            links.extend(finish);
+                        }
+                        vec![date]
+                    };
                     self.suppliers(&answer.demands, &mut links)?;
                     Line::Borrowed {
                         restrictions,
                         owner: name,
                         several: due.len() > 1,
-                        until: vec![date],
+                        until,
                         hidden,
                     }
                 } else if let Some(current) = other {
@@ -1096,11 +1139,20 @@ impl Loans<'_> {
     // obligation and several other events share a line.
     fn releases(&self, c: &mut Contract) -> Result<()> {
         let (h, f) = (self.h, self.f);
-        if h.shared.ends.is_empty() {
+        if h.shared.ends.is_empty() && h.shared.suspended.is_empty() {
             return Ok(());
         }
         let mut joined = BTreeSet::new();
-        let mut due = BTreeSet::new();
+        let mut due = h
+            .shared
+            .loans
+            .keys()
+            .copied()
+            .take_while(|&k| k < h.first)
+            .filter(|k| {
+                !h.shared.ends.iter().any(|e| e.issue == *k) && !h.shared.suspended.contains_key(k)
+            })
+            .collect::<BTreeSet<_>>();
         let mut ends = h.shared.ends.iter().peekable();
         let mut display: Vec<_> = h.shared.ends.iter().enumerate().collect();
         display.sort_by_key(|(i, _)| c.release_rank[*i]);
@@ -1161,7 +1213,15 @@ impl Loans<'_> {
                 history::End::Entry { turn, departed } => {
                     let t = &h.turns[*turn];
                     let site = arm_label(self.file, self.grid, &t.fork, t.arm)?.1;
-                    let row = t.fork.entrance_row(t.arm);
+                    let row = if let Some(s) = f
+                        .iteration
+                        .as_ref()
+                        .filter(|s| s.test == Some(t.fork.test) && t.arm == 1)
+                    {
+                        s.body.last
+                    } else {
+                        t.fork.entrance_row(t.arm)
+                    };
                     let from = departed.first().context("no departing name")?.slot;
                     let mut names = Vec::new();
                     let mut related = Vec::new();
@@ -1297,7 +1357,12 @@ impl Loans<'_> {
                             let reset = matches!(l.by, Holder::Replaced { .. });
                             if let Holder::Replaced { last: needed, .. } = l.by {
                                 let valid = match needed {
-                                    history::Requirement::Use(k) => k >= l.after,
+                                    history::Requirement::Use(k) => {
+                                        k >= l.after && k < h.events.len()
+                                    }
+                                    history::Requirement::Across { cut } => {
+                                        h.to.is_some() && cut == h.events.len()
+                                    }
                                     history::Requirement::Entrance { turn } => {
                                         h.turns[turn].start > l.after
                                     }
@@ -1399,7 +1464,10 @@ impl Loans<'_> {
                             ensure!(
                                 slot == owner
                                     && match last {
-                                        history::Requirement::Use(op) => op > l.after,
+                                        history::Requirement::Use(op) =>
+                                            op > l.after && op < h.events.len(),
+                                        history::Requirement::Across { cut } =>
+                                            h.to.is_some() && cut == h.events.len(),
                                         history::Requirement::Entrance { turn } =>
                                             h.turns[turn].start > l.after,
                                     }
@@ -1529,6 +1597,26 @@ impl Loans<'_> {
                         word,
                     },
                 );
+            }
+        }
+        // A suspension is still open on every later change.
+        for &issue in h.shared.suspended.keys() {
+            let owner = h.shared.loans[&issue].owner;
+            let Action::Borrow { access, .. } = h.events[issue].action else {
+                bail!("no issue")
+            };
+            for mark in &mut c.columns[owner].changes {
+                if (issue, usize::MAX) <= position(h, &c.release_rank, mark).0 {
+                    ensure!(
+                        matches!(mark.after, Some(Access::Read | Access::ReadWrite)),
+                        "move during an outstanding loan"
+                    );
+                    mark.after = Some(if access.kind == BorrowKind::Mutable {
+                        Access::None
+                    } else {
+                        Access::Read
+                    });
+                }
             }
         }
         // Geometry checks joined loans through the height of the

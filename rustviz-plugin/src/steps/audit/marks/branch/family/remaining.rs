@@ -21,6 +21,9 @@ pub(super) fn where_present(
         passing &= passing - 1;
         let w = &arrivals[i].history;
         let date = corresponding(h, e, w)?;
+        if w.shared.suspended.keys().any(|&k|
+            (k,usize::MAX)<=date && matches!(w.events[k].action,
+                Action::Borrow{source,access,..} if source.slot==owner && access.through==(place==BorrowedPlace::Referent))) {covered|=1<<i; continue }
         if w.shared.ends.iter().any(|end| {
             matches!(w.events[end.issue].action,
                 Action::Borrow{source,access,..}

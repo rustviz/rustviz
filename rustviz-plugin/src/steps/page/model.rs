@@ -6,6 +6,8 @@ use crate::steps::words::{Borrowing, Claim};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
     Heading(Slot),
+    Control(usize, usize),
+    State(Slot),
     ResultColumn(usize),
     TestColumn(usize),
     /// The same call can have two alternative ends at one brace.

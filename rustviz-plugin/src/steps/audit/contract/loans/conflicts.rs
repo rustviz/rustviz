@@ -207,22 +207,37 @@ fn obstacle(
             )
         }
         Loss::Activation(call) => {
-            let mut ends = h.shared.ends.iter().filter(|e| {
-                let Some(u) = e.last() else { return false };
-                matches!(u.by, Holder::Argument { call:c, .. } if c == call)
-                    && matches!(h.events[e.issue].action,Action::Borrow {source,access,..}
-                                if source.slot == x && access.kind == BorrowKind::Reserved)
+            // The compiler's operand-to-issue relation identifies
+            // the reservation. Only a call in this piece owes a
+            // payment for that reservation.
+            let mut receivers = h.shared.arguments.iter().filter(|&(id, w)| {
+                w.call == call
+                    && w.issues.contains(id)
+                    && matches!(h.events[*id].action, Action::Borrow{source,access,..}
+                    if source.slot==x && access.kind==BorrowKind::Reserved)
             });
-            let reserved = ends.next().context("missing activation")?;
-            let after = reserved.last().context("reservation ends at entry")?.after;
+            let (&receiver, _) = receivers.next().context("missing reservation")?;
+            let after = call.checked_sub(1).context("missing completion")?;
             ensure!(
-                ends.next().is_none()
+                receivers.next().is_none()
+                    && receiver < after
                     && issue < after
-                    && after + 1 == call
-                    && matches!(h.events[after].action,Action::Complete { call:c } if c==call),
+                    && matches!(h.events[after].action,Action::Complete{call:c} if c==call),
                 "wrong activation"
             );
-            let Action::Borrow { source, access, .. } = h.events[reserved.issue].action else {
+            let mut ends = h.shared.ends.iter().filter(|e| e.issue == receiver);
+            if call >= h.first {
+                let u = ends
+                    .next()
+                    .and_then(|e| e.last())
+                    .context("missing reservation end")?;
+                ensure!(
+                    u.after == after && matches!(u.by,Holder::Argument{call:c,..} if c==call),
+                    "wrong reservation end"
+                );
+            }
+            ensure!(ends.next().is_none(), "extra payment for reservation");
+            let Action::Borrow { source, access, .. } = h.events[receiver].action else {
                 bail!("missing receiver");
             };
             let Action::Call { path, .. } = h.events[call].action else {

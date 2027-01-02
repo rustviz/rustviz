@@ -44,7 +44,8 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         return Ok((shared, Hits::new()));
     }
     let mut latest = vec![None; f.bindings.len()];
-    let mut replaced = BTreeMap::new();
+    let mut stopped = BTreeMap::new();
+    let mut scopes = closes.iter().peekable();
     // A borrowed temporary also has a slot, after the named ones.
     let mut pending: Vec<Conflicts> = (0..latest.len() + f.discards.len())
         .map(|_| Conflicts::default())
@@ -52,6 +53,14 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     let mut losses = BTreeMap::new();
     let mut operands = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
+        while let Some(c) = scopes.next_if(|c| c.cut == id) {
+            for &slot in &c.slots {
+                pending[slot] = Conflicts::default();
+                if let Some(old) = latest[slot].take() {
+                    stopped.insert(old, id);
+                }
+            }
+        }
         let (slot, receipt) = match &e.action {
             Borrow {
                 source,
@@ -216,7 +225,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 // accesses through it concern a different base.
                 pending[slot] = Conflicts::default();
                 if let Some(prior) = old {
-                    replaced.insert(prior, id);
+                    stopped.insert(prior, id);
                 }
                 let origin = match e.action {
                     Enter { .. } => Origin::Parameter(slot),
@@ -326,24 +335,30 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             return Err(Error::Carrier);
         }
     }
-    let mut ends = vec![events.len(); latest.len()];
+    let mut ends = vec![Vec::new(); latest.len()];
     for c in closes {
         for &s in &c.slots {
-            ends[s] = c.cut
+            ends[s].push(c.cut)
         }
     }
+    let death = |s: usize, birth: usize| {
+        let v = &ends[s];
+        v.get(v.partition_point(|&i| i <= birth))
+            .copied()
+            .unwrap_or(events.len())
+    };
     // A dormant receipt can be used again only if the *whole*
     // derivation can be extended. Consider the first conflict on
     // each link, including the death of a direct owner.
     let mut barriers = vec![];
     for (&id, r) in &shared.references {
-        let until = if let Some(&at) = replaced.get(&id) {
+        let until = death(r.slot, id).min(if let Some(&at) = stopped.get(&id) {
             at
         } else if latest[r.slot] == Some(id) {
-            ends[r.slot]
+            events.len()
         } else {
             continue; // consumed by a move
-        };
+        });
         let mut conflicts = BTreeMap::new();
         let mut first = None;
         for k in shared.required(&r.origin) {
@@ -353,10 +368,13 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             let (order, cause) = match losses.get(&k) {
                 Some(&(at, cause)) if at < until => ((at, true, 0), cause),
                 None if !f.bindings[owner].ty.is_reference()
-                    && ends[owner] <= until
+                    && death(owner, k) <= until
                     && f.bindings[owner].scope.end < f.bindings[r.slot].scope.end =>
                 {
-                    ((ends[owner], false, usize::MAX - owner), Loss::Close(owner))
+                    (
+                        (death(owner, k), false, usize::MAX - owner),
+                        Loss::Close(owner),
+                    )
                 }
                 _ => continue,
             };

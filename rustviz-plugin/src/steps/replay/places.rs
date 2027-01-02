@@ -78,6 +78,15 @@ impl<'tcx> Census<'tcx> {
     }
 
     pub(super) fn visit(&mut self, m: &Machine<'_, 'tcx>, h: &History) -> Check<()> {
+        self.visit_from(m, h, 0)
+    }
+
+    pub(super) fn visit_from(
+        &mut self,
+        m: &Machine<'_, 'tcx>,
+        h: &History,
+        first: usize,
+    ) -> Check<()> {
         let Self {
             data,
             roots,
@@ -95,12 +104,10 @@ impl<'tcx> Census<'tcx> {
         // belongs to neither this path nor its installation inventory.
         let mut installs = BTreeMap::new();
         let mut takes = BTreeSet::new();
-        let after: BTreeMap<_, _> = m
-            .path
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| (p, i + 1))
-            .collect();
+        let mut after = BTreeMap::new();
+        for (i, &p) in m.path.iter().enumerate() {
+            after.entry(p).or_insert_with(Vec::new).push(i + 1);
+        }
         if m.outline.vars.len() != roots.len() {
             return Err(Error::Binding);
         }
@@ -110,22 +117,19 @@ impl<'tcx> Census<'tcx> {
                 return Err(Error::Binding);
             }
             for &index in &data.init_path_map[path] {
-                let point = match data.inits[index].location {
-                    InitLocation::Argument(l) if l == var.local => 0,
+                let occurrences: &[usize] = match data.inits[index].location {
+                    InitLocation::Argument(l) if l == var.local => &[0],
                     InitLocation::Argument(_) => return Err(Error::Binding),
-                    InitLocation::Statement(loc) => {
-                        let Some(&point) = after.get(&loc) else {
-                            continue;
-                        };
-                        point
-                    }
+                    InitLocation::Statement(loc) => after.get(&loc).map_or(&[], Vec::as_slice),
                 };
-                if installs.insert((point, slot), index).is_some() {
-                    return Err(Error::Order);
+                for &point in occurrences {
+                    if installs.insert((point, slot), index).is_some() {
+                        return Err(Error::Order);
+                    }
                 }
             }
             for &index in &data.path_map[path] {
-                if let Some(&point) = after.get(&data.moves[index].source) {
+                for &point in after.get(&data.moves[index].source).into_iter().flatten() {
                     if !takes.insert((point, slot)) {
                         return Err(Error::Order);
                     }
@@ -135,8 +139,24 @@ impl<'tcx> Census<'tcx> {
         if m.points.len() != h.events.len() || !m.points.is_sorted() {
             return Err(Error::Order);
         }
+        // Count the incoming header edge on each visit that
+        // traverses it. Only one prefix per distinct arrival will be
+        // chosen later. The last control instruction may still copy
+        // the discriminant, paid at this terminal cut.
+        let returning = if h.piece.as_ref().is_some_and(|p| p.to.is_some()) {
+            Some(
+                m.program
+                    .iteration
+                    .as_ref()
+                    .ok_or(Error::Order)?
+                    .header()
+                    .start_location(),
+            )
+        } else {
+            None
+        };
         let mut events = h.events.iter().enumerate().peekable();
-        for (step, &loc) in m.path.iter().enumerate() {
+        for (step, loc) in m.path.iter().copied().chain(returning).enumerate() {
             let bad = |slot| Error::Initialization { step, slot };
             if let Some(&prev) = step.checked_sub(1).map(|i| &m.path[i]) {
                 if let Some(s) = b[prev.block].statements.get(prev.statement_index) {
@@ -161,7 +181,9 @@ impl<'tcx> Census<'tcx> {
                         ..
                     } => {
                         full[slot] = Some(id);
-                        if !prior.insert(installs.remove(&(step, slot)).ok_or_else(|| bad(slot))?) {
+                        if !prior.insert(installs.remove(&(step, slot)).ok_or_else(|| bad(slot))?)
+                            && h.piece.is_none()
+                        {
                             return Err(bad(slot));
                         }
                     }
@@ -258,6 +280,11 @@ impl<'tcx> Census<'tcx> {
                     _ => {}
                 }
             }
+            // A witness prefix reconstructs the incoming bits. Its
+            // own occurrences already belong to other leaves.
+            if step < first {
+                continue;
+            }
             // The same successor state contributes to an incoming edge
             // and to the possibly shared instruction just beyond it.
             let mut add = |cut| {
@@ -273,17 +300,23 @@ impl<'tcx> Census<'tcx> {
                 }
                 p.prior.union(&prior);
             };
-            if loc.statement_index == 0 && step != 0 {
-                add(Cut::incoming(b, m.path[step - 1], loc)?);
+            if loc.statement_index == 0 && step > first {
+                add(Cut::incoming(m, step, loc)?);
             }
-            add(Cut::before(loc));
+            if step < m.path.len() {
+                add(Cut::before(loc));
+            }
         }
         // There is no successor point of Return in the place
         // analysis. All and only the terminal parameter retirements
         // must remain. These neither take nor install a value.
         for slot in (0..b.arg_count).rev() {
             let var = &m.outline.vars[slot];
-            if !b.return_ty().is_ref() && var.mutable && var.kind.is_mutable_reference() {
+            if !b.return_ty().is_ref()
+                && h.piece.as_ref().is_none_or(|p| p.to.is_none())
+                && var.mutable
+                && var.kind.is_mutable_reference()
+            {
                 let (id, e) = events.next().ok_or(Error::Ownership)?;
                 if !matches!(e.action, Retire { slot: s } if s == slot)
                     || m.points[id] != m.path.len()
