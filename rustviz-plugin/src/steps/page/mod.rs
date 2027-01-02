@@ -137,7 +137,7 @@ pub(super) fn offer<'a>(
                             }
                             b
                         }
-                        None => branch::describe(file, r.owner, r.heading, f, h, products),
+                        None => branch::describe(file, r.owner, r.heading, f, h, products, &table)?,
                     };
                     bodies.push(body);
                     None

@@ -425,6 +425,11 @@ pub(super) fn occupant(
                 _ => continue,
             };
             if k >= h.first && v.geo.event_height(k)? > y {
+                // Receive the components in fresh storage. A previous
+                // visit's installation is not the present occupant.
+                if v.c.assembling(slot, k) {
+                    state = Some(None);
+                }
                 break;
             }
             state = Some(status);

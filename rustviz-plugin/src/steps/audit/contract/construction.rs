@@ -43,7 +43,7 @@ impl Contract {
             *n = i + 1;
         }
         for (c, h) in out.iter_mut().zip(&member.visits) {
-            for (id, e) in h.events.iter().enumerate() {
+            for (id, e) in h.operations() {
                 let Action::Build { shape, .. } = &e.action else {
                     continue;
                 };
@@ -69,6 +69,14 @@ impl Contract {
         Ok(out)
     }
 
+    // The receiver can be drawn from the first contribution.
+    // It has no value until the whole product is installed.
+    pub(in crate::steps::audit) fn assembling(&self, slot: Slot, write: Id) -> bool {
+        self.fresh
+            .values()
+            .any(|&(k, p)| k == write && p.slot == slot)
+    }
+
     fn constructions(
         &mut self,
         file: &File,
@@ -77,7 +85,7 @@ impl Contract {
         numbers: &mut BTreeMap<usize, usize>,
     ) -> Result<()> {
         let mut positions = BTreeSet::new();
-        for (id, event) in h.events.iter().enumerate() {
+        for (id, event) in h.operations() {
             let Action::Build {
                 shape,
                 site,
@@ -105,6 +113,7 @@ impl Contract {
                 Element::Constant { cut, .. } => cut,
                 Element::Produced(i) => i,
             });
+            ensure!(first >= h.first, "assembly crosses an entry");
             let mut cursor = first;
             let mut direct = true;
             let mut assigned = BTreeSet::new();

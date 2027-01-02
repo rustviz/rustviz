@@ -76,6 +76,54 @@ impl<'h> Table<'h> {
         Ok(())
     }
 
+    pub(in crate::steps::page::branch) fn controls(
+        &self,
+        f: &Function,
+    ) -> Result<super::super::repeat::Holdings> {
+        use super::super::repeat::{Holdings, StrokeStart};
+        let mut states = Holdings::default();
+        for (_, a) in self.rows() {
+            if a.entry != 0 {
+                states.control(a.history, StrokeStart::Head, a.first);
+            }
+        }
+        for c in &self.columns {
+            let Operation::Join(site) = c.position.role else {
+                continue;
+            };
+            let positions = c.visits.partition(|r, &local| {
+                let Local::Join(i) = local else {
+                    unreachable!()
+                };
+                let h = self.history(r);
+                let p = h.piece.as_ref()?;
+                let turn = &h.turns[i];
+                // The loop itself dispatches without rejoining.
+                let mark = if f
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|s| s.test == turn.fork.test)
+                {
+                    let arm = if p.to.is_some() {
+                        StrokeStart::Enter
+                    } else {
+                        StrokeStart::Leave
+                    };
+                    (arm, turn.start)
+                } else {
+                    (StrokeStart::Join(site.0), turn.end)
+                };
+                Some(mark)
+            })?;
+            for (at, visits) in positions {
+                for (r, &cut) in visits.iter() {
+                    states.control(self.history(r), at, cut);
+                }
+            }
+        }
+        Ok(states)
+    }
+
     // Packing an assembly in the receiving column requires
     // unanimous permission at the build. Save each row's actual
     // write even if local event numbers differ across arms.

@@ -69,6 +69,14 @@ pub(in crate::steps::audit) struct Facts<'a> {
 }
 
 impl<'a> Facts<'a> {
+    /// Operations owing marks on this visit. Keep the original indices
+    /// for looking up the actual suppliers, also before this interval.
+    pub fn operations(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (Id, &'a Event)> + ExactSizeIterator {
+        self.events.iter().enumerate().skip(self.first)
+    }
+
     pub fn check(file: &File, f: &'a Function, proof: &'a Paths<Proof>) -> Result<Vec<Self>> {
         // Exhaustive on purpose. A candidate word is a premise,
         // subject to a complete check by projection in blocks.

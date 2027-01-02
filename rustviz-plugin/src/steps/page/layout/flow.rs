@@ -3,7 +3,7 @@
 //! order and meet their final brushes before resuming in the middle.
 use super::*;
 use crate::steps::words::Claim;
-use branch::{Stage, Trail};
+use branch::{Stage, StrokeStart, Trail};
 
 const KNEE: usize = 16;
 const LANE: usize = 66;
@@ -43,6 +43,9 @@ pub struct Junction {
 
 #[derive(Clone, Copy)]
 struct Pen {
+    // Preserve the operation or control which supplied this
+    // state. A vertical need not start at a visible dot.
+    at: StrokeStart,
     when: Tick,
     shoulder: usize,
     ways: Ways,
@@ -135,12 +138,7 @@ impl Links {
             {
                 None
             } else {
-                let event = fig
-                    .dots
-                    .iter()
-                    .find(|d| d.item.slot == slot && d.y == a)
-                    .map(|d| d.item.payment());
-                Some(&branches.states[&(slot, event)])
+                Some(&branches.states[&(slot, pen.at)])
             };
             let b = end.y(rows) - shoulder;
             let visible = branches
@@ -349,6 +347,7 @@ impl Drawing<'_> {
                 self.edge(d.slot, pen, when, 0);
             }
             self.pen[d.slot] = d.after.map(|brush| Pen {
+                at: StrokeStart::Mark(d.payment()),
                 when,
                 brush,
                 ways,
@@ -410,6 +409,7 @@ impl Drawing<'_> {
                 dot.after.unwrap()
             };
             self.pen[s] = Some(Pen {
+                at: StrokeStart::Mark(dot.payment()),
                 when,
                 brush,
                 ..prior
@@ -452,6 +452,7 @@ impl Drawing<'_> {
             let incoming = self.pen[s].take().expect("incoming binding");
             self.edge(s, incoming, head, 0);
             self.pen[s] = Some(Pen {
+                at: StrokeStart::Head,
                 when: head,
                 shoulder: 0,
                 ways: tests,
@@ -466,6 +467,7 @@ impl Drawing<'_> {
             self.edge(s, stem, switch, 0);
             exits.push((s, stem.brush));
             self.pen[s] = Some(Pen {
+                at: StrokeStart::Enter,
                 when: switch,
                 shoulder: 0,
                 ways: yes,
@@ -483,6 +485,7 @@ impl Drawing<'_> {
                 let pen = self.pen[s].take().unwrap();
                 self.edge(s, pen, back, 0);
                 self.pen[s] = Some(Pen {
+                    at: StrokeStart::Leave,
                     when: after,
                     shoulder: 0,
                     ways: no,
@@ -607,6 +610,7 @@ impl Drawing<'_> {
                 self.x[s] = *left + (count - 1) * self.pitch[s] / 2;
                 *left += count * self.pitch[s];
                 self.pen[s] = j.before.map(|brush| Pen {
+                    at: StrokeStart::Join(fork.extent.start),
                     when: top.expect("upper slope"),
                     brush,
                     ways: arm.ways,
@@ -650,6 +654,7 @@ impl Drawing<'_> {
             }
             self.x[s] = j.x;
             self.pen[s] = (s != self.no_variable || original.is_some()).then_some(Pen {
+                at: StrokeStart::Join(fork.extent.start),
                 when: bottom,
                 brush: after,
                 ways: original.map_or(ways, |p| p.ways),

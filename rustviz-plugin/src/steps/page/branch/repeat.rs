@@ -288,34 +288,56 @@ pub(super) fn qualify(
 }
 
 // Between operations a faded line has an occupant, but offers no edit.
-// A dot and a control boundary at the same row are different stops.
-// At a Boolean test the read preserves the occupancy on both arms.
+// Its origin is the actual boundary, even without a dot. The two
+// continuations of a test can have different sets of arriving rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::steps::page) enum StrokeStart {
+    Head,
+    Enter,
+    Leave,
+    Join(usize),
+    Mark(Fact),
+}
+
 #[derive(Default)]
-pub(super) struct Holdings(BTreeMap<(Slot, Option<Fact>), States>);
+pub(super) struct Holdings {
+    at: BTreeMap<(Slot, StrokeStart), States>,
+    installing: BTreeMap<Slot, Id>,
+}
 
 impl Holdings {
-    pub(super) fn arrival(&mut self, h: &History) {
-        let Some(p) = &h.piece else { return };
-        if p.from.is_some() {
-            for (s, _) in h.exit.iter().enumerate() {
-                if let Some(value) = last_state(h, s, h.first()) {
-                    self.0.entry((s, None)).or_default().add(h, value);
-                }
+    pub(super) fn control(&mut self, h: &History, at: StrokeStart, cut: Id) {
+        for (s, _) in h.exit.iter().enumerate() {
+            if let Some(value) = last_state(h, s, cut) {
+                self.at.entry((s, at)).or_default().add(h, value);
+            }
+        }
+    }
+
+    pub(super) fn preparing(&mut self, mounts: &BTreeMap<Id, describe::construction::Mount>) {
+        self.installing.clear();
+        for &m in mounts.values() {
+            if let describe::construction::Mount::Fresh(write, p) = m {
+                self.installing.insert(p.slot, write);
             }
         }
     }
 
     pub(super) fn after(&mut self, h: &History, d: &Dot, cut: Id) {
         let s = d.slot;
-        let occupant = state(h, s, cut);
-        self.0
-            .entry((s, Some(d.payment())))
+        let occupant = if self.installing.get(&s).is_some_and(|&write| cut <= write) {
+            State::Empty
+        } else {
+            state(h, s, cut)
+        };
+        self.at
+            .entry((s, StrokeStart::Mark(d.payment())))
             .or_default()
             .add(h, occupant);
     }
 
-    pub(super) fn words(self, f: &Function) -> BTreeMap<(Slot, Option<Fact>), Word> {
-        self.0
+    pub(super) fn words(self, f: &Function) -> BTreeMap<(Slot, StrokeStart), Word> {
+        self.at
             .into_iter()
             .map(|(key, states)| {
                 let s = key.0;

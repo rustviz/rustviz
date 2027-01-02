@@ -26,7 +26,7 @@ pub(in crate::steps::audit) fn results(
     let mut inside = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
     for h in visits {
         let mut used = BTreeSet::new();
-        for (i, e) in h.events.iter().enumerate() {
+        for (i, e) in h.operations() {
             let Action::Write {
                 target,
                 input: Input::From(k),

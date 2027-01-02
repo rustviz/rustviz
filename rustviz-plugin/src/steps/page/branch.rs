@@ -10,7 +10,7 @@ mod qualifications;
 mod releases;
 mod repeat;
 mod table;
-pub(super) use repeat::Repeat;
+pub(super) use repeat::{Repeat, StrokeStart};
 pub(super) use table::Table;
 
 use super::{model::*, *};
@@ -30,7 +30,7 @@ pub(super) struct Arm {
 
 pub(super) struct Branches {
     pub root: Trail,
-    pub states: BTreeMap<(Slot, Option<Fact>), Word>,
+    pub states: BTreeMap<(Slot, StrokeStart), Word>,
     // A change can wait on one visit and already be settled on
     // another. Each pair of dates keeps its own set of visits.
     pub changing: Vec<BTreeMap<(usize, usize), Ways>>,
@@ -280,7 +280,7 @@ fn steps(
             let position = d.install.unwrap_or(index.0);
             d.words.iter_mut().for_each(&mut word);
             if h.piece.is_some() && d.after.is_some() {
-                let cut = if index.1 == usize::MAX {
+                let cut = if d.install.is_some() || index.1 == usize::MAX {
                     position + 1
                 } else {
                     position
@@ -1057,7 +1057,8 @@ pub(super) fn describe(
     f: &Function,
     paths: &Paths<History>,
     products: Vec<BTreeMap<Id, describe::construction::Mount>>,
-) -> Body {
+    table: &Table<'_>,
+) -> anyhow::Result<Body> {
     let mut common: Option<Body> = None;
     let mut request = None;
     let mut tokens = BTreeMap::new();
@@ -1067,11 +1068,12 @@ pub(super) fn describe(
         ..Fold::default()
     };
     let mut visits = vec![];
-    let mut states = repeat::Holdings::default();
+    let mut states = table.controls(f)?;
     let mut changing = vec![];
     for (i, (path, builds)) in paths.iter().zip(products).enumerate() {
         let bit = 1 << i;
         let h = &path.value;
+        states.preparing(&builds);
         let mut b = describe::body(file, owner, heading, f, h, &fold.plan, builds);
         if common.is_none() {
             request = project::Request::new(file, f, &b);
@@ -1097,7 +1099,6 @@ pub(super) fn describe(
         }
         fold.intervals(i, std::mem::take(&mut b.intervals));
         let mut losses = BTreeMap::new();
-        states.arrival(h);
         let sequence = steps(
             h,
             std::mem::take(&mut b.moments),
@@ -1145,5 +1146,5 @@ pub(super) fn describe(
     if let Some(request) = request {
         request.apply(&mut b);
     }
-    b
+    Ok(b)
 }
