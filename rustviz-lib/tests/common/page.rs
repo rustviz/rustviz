@@ -842,6 +842,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // that delivered the result, including when a later name is a copy.
     let mut string_inputs = BTreeSet::new();
     let mut mutable_strings = BTreeSet::new();
+    let mut vectors_of_strings = BTreeSet::new();
     let mut slices = BTreeSet::new();
     let mut labels = BTreeSet::new();
     for mark in group
@@ -861,6 +862,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             mutable_strings.insert(slot);
         } else if d.items[0].text.starts_with(&format!("{name}: &str,")) {
             slices.insert(slot);
+        } else if ["Vec<String>", "&Vec<String>", "&mut Vec<String>"]
+            .iter()
+            .any(|ty| d.items[0].text.starts_with(&format!("{name}: {ty},")))
+        {
+            vectors_of_strings.insert(slot);
         }
     }
     let mut returns = loans::Results {
@@ -893,7 +899,20 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to-label").unwrap();
         let call = mark.attribute("data-rv-label").unwrap();
         let slot = mark.attribute("data-rv-to").unwrap();
-        let direct = if call.ends_with(']') && pointers.contains(slot) {
+        let indexed = call.ends_with(']');
+        let sliced = mark.attribute("data-rv-event") == Some("slice");
+        let (converted, passed, returned) = if indexed {
+            (
+                format!("{to} is assigned a slice of the String at {call}."),
+                format!("A slice of the String at {call} is passed to {to}."),
+                format!("The caller receives a slice of the String at {call}."),
+            )
+        } else {
+            (format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String."),
+             format!("{call} returns an immutable reference to a String. A slice of that String is passed to {to}."),
+             format!("{call} returns an immutable reference to a String. The caller receives a slice of that String."))
+        };
+        let direct = if indexed && (pointers.contains(slot) || sliced) {
             let base = loans::indexed(source, call, &d.pieces[0]);
             assert_eq!(d.pieces.len(), 3);
             let mut inputs = group.children().filter(|node| {
@@ -909,19 +928,33 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             let input = inputs.next().expect("receiver of index");
             assert!(inputs.next().is_none());
             let from = input.attribute("data-rv-var").unwrap();
+            if sliced {
+                assert!(vectors_of_strings.contains(from));
+                if !pointers.contains(from) {
+                    assert_eq!(input.attribute("data-rv-event"), Some("borrow"));
+                    let text = caption(input, source);
+                    let sentence = &text.items[0].text;
+                    assert!(
+                        sentence.starts_with(&format!(
+                            "Rust borrows {base} immutably to take a slice of {call} for {to}."
+                        )),
+                        "{sentence}"
+                    );
+                }
+            }
             let expected = if pointers.contains(from) {
                 format!("{to} is assigned a reference to {call}.")
             } else {
                 assert_eq!(input.attribute("data-rv-event"), Some("borrow"));
                 format!("{to} is assigned a reference into {base}.")
             };
-            assert!(d.items[0].text.starts_with(&expected), "{expected}");
+            if !sliced {
+                assert!(d.items[0].text.starts_with(&expected), "{expected}");
+            }
             expected
         } else {
             format!("{to} is assigned the immutable reference that {call} returns.")
         };
-        let converted = format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String.");
-        let passed = format!("{call} returns an immutable reference to a String. A slice of that String is passed to {to}.");
         let mut text = d.items[0].text.as_str();
         let suffix = " The reference it returns isn’t used.";
         if unused.contains(mark.attribute("data-rv-id").unwrap()) {
@@ -945,51 +978,60 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .strip_suffix(" borrowed.")
                     .expect("owner of mutable loan");
                 assert!(pointers.contains(slot));
-                let [origin, _, operand] = d.pieces.as_slice() else {
-                    panic!("missing mutable argument")
+                let [origin, _, operands @ ..] = d.pieces.as_slice() else {
+                    panic!("missing mutable result")
                 };
-                // A later use of the moved pointer can trigger both
-                // E0382 and a conflict on the loan passed to the call.
-                // Carry its site even across the result arrow.
+                assert!(!operands.is_empty(), "missing mutable argument");
+                // A later use can require every loan passed to the
+                // call. Pair the input arrows with the argument links
+                // by position, even when they share a line or track.
                 let function = mark.attribute("data-rv-var").unwrap();
-                let mut inputs = group.children().filter(|arrow| {
-                    arrow.attribute("data-rv-event") == Some("borrow")
-                        && arrow.attribute("data-rv-to") == Some(function)
-                });
-                let arrow = inputs.next().expect("missing mutable borrow");
-                assert!(inputs.next().is_none());
-                assert_eq!(arrow.attribute("data-rv-label"), Some(owner));
-                let base = arrow.attribute("data-rv-var").unwrap();
-                let input = caption(arrow, source);
-                let site = input.pieces[0][0];
-                let arg = source.bytes(operand[0]);
-                let used = source.bytes(site);
-                assert!(exclusive_issues.contains(&site));
-                assert_eq!(input.pieces.get(1), Some(origin));
-                assert!(arg.start <= used.start && used.end <= arg.end);
-                assert!(visits(mark).eq(visits(arrow)));
-                let at = supply_track(arrow);
-                for visit in visits(mark) {
-                    assert!(suppliers
-                        .entry((function, visit))
-                        .or_default()
-                        .insert(
-                            at,
-                            loans::Supply {
-                                at,
-                                from: base,
-                                issue: Some(site)
-                            }
-                        )
-                        .is_none());
+                let mut inputs = group
+                    .children()
+                    .filter(|arrow| {
+                        arrow.attribute("data-rv-event") == Some("borrow")
+                            && arrow.attribute("data-rv-to") == Some(function)
+                    })
+                    .collect::<Vec<_>>();
+                let mut sites = BTreeMap::new();
+                let mut names = Vec::new();
+                let mut previous = 0;
+                for operand in operands {
+                    let start = source.bytes(operand[0]).start;
+                    assert!(previous <= start);
+                    previous = source.bytes(*operand.last().unwrap()).end;
+                    let mut within = inputs.iter().enumerate().filter(|(_, arrow)| {
+                        let [row, a, b] = caption(**arrow, source).pieces[0][0];
+                        operand
+                            .iter()
+                            .any(|&[n, x, y]| row == n && x <= a && b <= y)
+                    });
+                    let (index, _) = within.next().expect("missing mutable borrow");
+                    assert!(within.next().is_none());
+                    let arrow = inputs.remove(index);
+                    let base = arrow.attribute("data-rv-var").unwrap();
+                    names.push(arrow.attribute("data-rv-label").unwrap());
+                    let input = caption(arrow, source);
+                    let site = input.pieces[0][0];
+                    assert!(exclusive_issues.contains(&site));
+                    assert_eq!(input.pieces.get(1), Some(origin));
+                    assert!(visits(mark).eq(visits(arrow)));
+                    assert!(sites.insert(base, site).is_none());
                 }
-                returns.link(function, origin[0], call, Some(owner.to_owned()));
-                assert!(returns.mutable.insert(origin[0], site).is_none());
+                assert!(inputs.is_empty());
+                let expected = match names.as_slice() {
+                    [x] => (*x).to_owned(),
+                    [a, b] => format!("{a} and {b}"),
+                    [xs @ .., last] => format!("{}, and {last}", xs.join(", ")),
+                    [] => unreachable!(),
+                };
+                assert_eq!(owner, expected);
+                returns.link(function, origin[0], call, Some(expected));
+                assert!(returns.mutable.insert(origin[0], sites).is_none());
             }
             continue;
         }
-        let sliced = mark.attribute("data-rv-event") == Some("slice");
-        let returned = format!("{call} returns an immutable reference to a String. The caller receives a slice of that String.");
+
         let target = if slot == "caller" {
             "to the caller".to_owned()
         } else {

@@ -35,11 +35,10 @@ impl Row<'_> {
     }
 }
 
-// Each public reborrow has at most one parent. A format argument
-// borrows the reference itself and also keeps every source of
-// its contents, including multiple inputs of a single call.
+// Include every input of a returned address. Formatting a
+// reference also needs the loans carried by its contents.
 fn parents(h: &History, issue: Id) -> impl Iterator<Item = Id> + '_ {
-    h.shared.loans[&issue].parent.into_iter().chain(
+    h.shared.loans[&issue].parents.iter().copied().chain(
         h.shared
             .arguments
             .get(&issue)
@@ -240,13 +239,13 @@ pub(super) fn sheets_for<'h, D: Copy + Ord>(
                 .entry(key)
                 .or_insert((h.shared.loans[&issue].owner, 0))
                 .1 |= 1 << i;
-            // Keep the first simultaneous ancestor on *each*
-            // path. A loan returned to the caller has no local date.
+            // Keep every simultaneous ancestor, including those
+            // reached through intermediates paid at another date.
             for head in parents(h, issue) {
-                if let Some(parent) = h
+                for parent in h
                     .shared
                     .lineage(head)
-                    .find(|p| times.get(p) == Some(&Some(time)))
+                    .filter(|p| times.get(p) == Some(&Some(time)))
                 {
                     batch
                         .children

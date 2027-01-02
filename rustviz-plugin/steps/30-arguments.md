@@ -163,7 +163,7 @@ by the existence of a saved value with the same origin.
 For a precise cut, between a completed non-unit argument
 and the next there is no insertion just at the comma. A
 break in a later block is after entry to that block. Use
-the ordinary bracket and the [instruction frontier](24-reading.md)
+the ordinary bracket and the [instruction frontier](21-if.md)
 there. Its named state is exactly the one just described.
 An inserted statement cannot redirect the enclosing non-unit
 destination. For a call in unit tail position keep the

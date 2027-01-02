@@ -637,10 +637,21 @@ impl Shared {
             .is_some_and(|step| step.kind == BorrowKind::Shared)
     }
 
-    // Public reborrows can branch but every issue has just one supplier.
-    // Allocation order gives a decreasing index even after pointer moves.
+    // The next receipt can be a call with several fresh inputs.
+    // Follow later issues first, as in the reverse instruction walk.
+    // Every step goes to an earlier event, even across pointer moves.
     pub fn lineage(&self, head: Id) -> impl Iterator<Item = Id> + '_ {
-        std::iter::successors(Some(head), |&k| self.loans[&k].parent)
+        let mut pending = vec![head];
+        std::iter::from_fn(move || {
+            let k = pending.pop()?;
+            pending.extend(&self.loans[&k].parents);
+            Some(k)
+        })
+    }
+
+    pub fn roots(&self, head: Id) -> impl Iterator<Item = Id> + '_ {
+        self.lineage(head)
+            .filter(|k| self.loans[k].parents.is_empty())
     }
 
     /// Follow moves even when the first public loan is through a
@@ -810,8 +821,22 @@ pub(super) struct Forward {
 pub(super) struct Loan {
     pub owner: Slot,
     pub receipt: Id,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent: Option<Id>,
+    /// Loans required by the pointer being reborrowed, in issue order.
+    #[serde(flatten, serialize_with = "loan_parents")]
+    pub parents: Vec<Id>,
+}
+
+// Keep the checked history of a single reborrow readable by
+// earlier readers. Only a call can supply several parents.
+fn loan_parents<S: serde::Serializer>(ids: &[Id], serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = serializer.serialize_map(None)?;
+    match ids {
+        [] => {}
+        [id] => map.serialize_entry("parent", id)?,
+        _ => map.serialize_entry("parents", ids)?,
+    }
+    map.end()
 }
 
 /// Exactly one end per issue *on this word*. A use on an unchosen

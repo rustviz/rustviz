@@ -4237,6 +4237,71 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "higher_score",
+            include_str!("../../rustviz-plugin/steps/88/higher_score.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "select_score",
+            include_str!("../../rustviz-plugin/steps/88/select_score.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "the_last_point",
+            include_str!("../../rustviz-plugin/steps/89/the_last_point.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_lifetime",
+            include_str!("../../rustviz-plugin/steps/89/same_lifetime.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "overtime",
+            include_str!("../../rustviz-plugin/steps/89/overtime.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "third_player",
+            include_str!("../../rustviz-plugin/steps/89/third_player.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "say_name",
+            include_str!("../../rustviz-plugin/steps/95/say_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "say_page",
+            include_str!("../../rustviz-plugin/steps/95/say_page.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "first_word",
+            include_str!("../../rustviz-plugin/steps/95/first_word.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "say_word",
+            include_str!("../../rustviz-plugin/steps/95/say_word.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "say_number",
+            include_str!("../../rustviz-plugin/steps/96/say_number.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "add_name",
+            include_str!("../../rustviz-plugin/steps/96/add_name.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "say_part",
+            include_str!("../../rustviz-plugin/steps/96/say_part.rs"),
+            (3, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

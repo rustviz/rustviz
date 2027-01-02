@@ -1009,6 +1009,75 @@ fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
 }
 
 #[test]
+fn check_the_source_of_a_slice_before_its_destination() {
+    refused(
+        "95/say_name",
+        "x",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let k = h.shared.slices.pop_first().unwrap();
+                assert!(matches!(h.events[k].action, Action::Read { .. }));
+                assert!(matches!(h.events[k + 1].action, Action::Save { .. }));
+                assert!(h.shared.slices.insert(k + 1));
+            }
+            None
+        },
+        "wrong slice adjustments",
+    );
+    refused(
+        "95/say_word",
+        "choose",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let k = h.shared.slices.pop_first().unwrap();
+                assert!(matches!(h.events[k].action, Action::Call { .. }));
+                let input = h.shared.results[&k][0];
+                assert!(h.shared.slices.insert(input));
+            }
+            None
+        },
+        "wrong slice adjustments",
+    );
+    refused(
+        "95/say_page",
+        "choose",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let saved = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        Action::Save { result, .. } => Some(result),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(*saved, Kind::STR);
+                *saved = Kind::Shared(crate::steps::words::Ground::String);
+            }
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+    refuse_phrases(
+        "95/first_word",
+        &[
+            ("a slice of the String at v[0]", "a reference into v"),
+            (
+                "to take a slice of v[0] for say",
+                "to take a slice of v for say",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "95/say_word",
+        &[(
+            "A slice of the String at v[0] is passed",
+            "An immutable reference to v[0] is passed",
+        )],
+    );
+}
+
+#[test]
 fn converting_the_tail_preserves_the_block_boundary_and_exact_supplier() {
     refused(
         "86/the_last_line",
@@ -1998,6 +2067,75 @@ fn a_shared_borrow_cannot_explain_a_refused_read() {
 }
 
 #[test]
+fn a_saved_literal_has_a_source_even_when_the_arm_has_no_read() {
+    refused(
+        "96/say_number",
+        "x",
+        |_, h| {
+            let t = &mut h.turns[0];
+            if t.arm == 0 {
+                assert!(matches!(
+                    h.events[t.end].action,
+                    Action::Save {
+                        input: history::Input::Constant,
+                        ..
+                    }
+                ));
+                t.end += 1;
+            }
+            None
+        },
+        "wrong dispatch, selected body or control cut",
+    );
+    refused(
+        "96/say_number",
+        "braced",
+        |_, h| {
+            let t = &mut h.turns[0];
+            if t.arm == 0 {
+                assert!(matches!(
+                    h.events[t.end - 1].action,
+                    Action::Save {
+                        input: history::Input::Constant,
+                        ..
+                    }
+                ));
+                t.end -= 1;
+            }
+            None
+        },
+        "wrong dispatch, selected body or control cut",
+    );
+    refused(
+        "96/say_part",
+        "part",
+        |_, h| {
+            let t = &h.turns[0];
+            if t.arm == 0 {
+                let save = &mut h.events[t.end];
+                assert_ne!(save.row, t.fork.join);
+                save.row = t.fork.join;
+            }
+            None
+        },
+        "wrong deferred installation",
+    );
+    refused(
+        "96/add_name",
+        "append",
+        |_, h| {
+            let t = &h.turns[0];
+            if t.arm == 0 {
+                let save = &mut h.events[t.end];
+                save.arm_value = t.fork.arms[1].body;
+            }
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+}
+
+#[test]
 fn an_address_argument_keeps_its_saved_value_and_its_actual_supplier() {
     use history::Input;
 
@@ -2253,6 +2391,70 @@ fn a_result_alternative_names_its_supplier_and_preserves_a_reborrow() {
         &[(
             "an immutable reborrow of the reference that slot returned",
             "the immutable reference that slot returned",
+        )],
+    );
+}
+
+#[test]
+fn required_together_is_different_from_either_or() {
+    refuse_phrases(
+        "89/the_last_point",
+        &[(
+            "keeps home and away borrowed",
+            "keeps home or away borrowed",
+        )],
+    );
+    refuse_phrases(
+        "89/overtime",
+        &[("home and away stay borrowed", "home stays borrowed")],
+    );
+    refuse_phrases(
+        "89/third_player",
+        &[
+            (
+                "Rust keeps either a and b, or c borrowed",
+                "Rust keeps a and b or c borrowed",
+            ),
+            (
+                "Rust keeps either a and b, or c borrowed",
+                "Rust keeps either a, or b and c borrowed",
+            ),
+            ("what lead’s result points to", "a"),
+            (
+                "the mutable reference that lead returned, or one to c. What p points to",
+                "a mutable reference to a or c. What p points to",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_mutable_return_keeps_the_chosen_parameter_and_every_adjustment() {
+    refused(
+        "88/select_score",
+        "select",
+        |_, h| {
+            let other = 1 - h.turns[0].arm;
+            h.events.last_mut().unwrap().arm_value = h.turns[0].fork.arms[other].body;
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+    refused(
+        "88/higher_score",
+        "bigger",
+        |_, h| {
+            let k = h.shared.returned.unwrap();
+            h.shared.forwarded.get_mut(&k).unwrap().pop().unwrap();
+            None
+        },
+        "wrong or missing final reborrow",
+    );
+    refuse_phrases(
+        "88/higher_score",
+        &[(
+            "Rust reborrows what a points to",
+            "Rust reborrows what b points to",
         )],
     );
 }

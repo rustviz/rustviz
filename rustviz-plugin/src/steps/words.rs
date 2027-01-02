@@ -267,8 +267,7 @@ pub enum Referent {
     Reborrow(String),
     Result(String),
     ResultSlice(String),
-    /// A result reached through the first binding that received it.
-    Received(String),
+
     LocalSlice(String),
     Local(String),
     /// Keep the parameter's identity when two inputs have the same type.
@@ -278,17 +277,26 @@ pub enum Referent {
 
 impl Referent {
     fn alternatives(roots: &[Self]) -> String {
+        let mut seen = Vec::new();
         disjunction(
             &roots
                 .iter()
+                .filter(|r| {
+                    if seen.contains(r) {
+                        return false;
+                    }
+                    seen.push(*r);
+                    true
+                })
                 .map(|x| match x {
                     Self::Local(name) => name.clone(),
                     Self::External(_, parameter) => format!("what {parameter} pointed to on entry"),
-                    Self::Received(name) => format!("what {name} first pointed to"),
+
                     Self::Result(name) if name.ends_with(']') => name.clone(),
                     Self::Result(name) | Self::Reborrow(name) => {
-                        format!("what {name} returned a reference to")
+                        format!("what {name}’s result points to")
                     }
+                    Self::ResultSlice(name) if name.ends_with(']') => format!("a slice of {name}"),
                     Self::ResultSlice(name) => {
                         format!("a slice of what {name} returned a reference to")
                     }
@@ -1024,7 +1032,8 @@ pub enum EndCause {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Survival {
     Certain {
-        owners: Vec<Option<String>>,
+        /// Every group is one possibility. Every name in it stays borrowed.
+        owners: Vec<Vec<Option<String>>>,
         used: bool,
     },
     /// The possibility concerns which value, if any, p
@@ -1038,19 +1047,32 @@ impl Survival {
         let mut parts = Vec::new();
         let subject = match self {
             Self::Certain { owners, .. } => {
-                let what = if matches!(owners.as_slice(), [None]) {
-                    "What it pointed to".to_owned()
+                let groups: Vec<Vec<_>> = owners
+                    .iter()
+                    .map(|group| {
+                        group
+                            .iter()
+                            .map(|name| {
+                                name.clone()
+                                    .unwrap_or_else(|| "a value borrowed from the caller".into())
+                            })
+                            .collect()
+                    })
+                    .collect();
+                if groups.iter().any(|g| g.len() > 1) {
+                    if let [group] = &groups[..] {
+                        format!("{} stay borrowed", conjunction(group))
+                    } else {
+                        format!("Rust{}", requirements(&[], &groups, false))
+                    }
+                } else if owners.len() == 1 && owners[0] == [None] {
+                    "What it pointed to stays borrowed".to_owned()
                 } else {
-                    let alternatives = owners
-                        .iter()
-                        .map(|x| {
-                            x.clone()
-                                .unwrap_or_else(|| "a value borrowed from the caller".into())
-                        })
-                        .collect::<Vec<_>>();
-                    disjunction(&alternatives)
-                };
-                format!("{what} stays borrowed")
+                    format!(
+                        "{} stays borrowed",
+                        disjunction(&groups.into_iter().flatten().collect::<Vec<_>>())
+                    )
+                }
             }
             Self::Possible(p) => format!("{p} may have pointed to a value still borrowed"),
             Self::Reason => "Rust may still need that value".into(),
@@ -1734,6 +1756,9 @@ impl Line {
             Reference(name, Referent::Result(call)) => {
                 format!("{name} holds the immutable reference returned by {call}.")
             }
+            Reference(name, Referent::ResultSlice(call)) if call.ends_with(']') => {
+                format!("{name} holds a slice of the String at {call}.")
+            }
             Reference(name, Referent::ResultSlice(call)) => {
                 format!("{name} holds a slice of the String that {call}’s result refers to.")
             }
@@ -1745,8 +1770,7 @@ impl Line {
                     Referent::Local(x) => x.clone(),
                     Referent::External(ty, _) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
-                    Referent::Received(_)
-                    | Referent::Reborrow(_)
+                    Referent::Reborrow(_)
                     | Referent::Result(_)
                     | Referent::ResultSlice(_)
                     | Referent::LocalSlice(_) => {
@@ -2018,6 +2042,9 @@ impl Claim {
                     if call.ends_with(']') {
                         let target = access.target(owner);
                         let action = match to {
+                        Receipt::Binding(name) | Receipt::Argument(name) if *slice_result => {
+                            format!("Rust borrows {target} immutably to take a slice of {call} for {name}")
+                        }
                             Receipt::Binding(name) => format!("{name} borrows {target} immutably through {call}"),
                             Receipt::Argument(outer) => format!("Rust borrows {target} immutably through {call} for {outer}"),
                             Receipt::Element(name) => {
@@ -2111,6 +2138,13 @@ impl Claim {
                     (to, form)
                 {
                     format!("{name} is assigned a slice of the String that {receiver} refers to.")
+                } else if *brackets && matches!(form, ResultForm::Converted) {
+                    match to {
+                        Receipt::Binding(x) => format!("{x} is assigned a slice of the String at {call}."),
+                        Receipt::Argument(f) => format!("A slice of the String at {call} is passed to {f}."),
+                        Receipt::Caller => format!("The caller receives a slice of the String at {call}."),
+                        Receipt::Unused | Receipt::Element(_) => unreachable!("unexpected conversion"),
+                    }
                 } else if matches!(form, ResultForm::Converted) {
                     let destination = match to {
                         Receipt::Binding(name) => {

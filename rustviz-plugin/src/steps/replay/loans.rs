@@ -991,9 +991,11 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             _ => return Err(bad(i, "wrong owner")),
         }
-        // The last public issue reaching the base is the parent.
+        // For a returned address each public issue on its MIR
+        // trail is a direct input. For a reborrow the last
+        // public issue alone is the immediate predecessor.
         // A formatting address borrows the slot, not its referent.
-        let parent = if access.through {
+        let parents = if access.through {
             let c = self
                 .carriers
                 .at(place.local, i)
@@ -1001,12 +1003,18 @@ impl<'tcx> Walk<'_, 'tcx> {
             if c.receipt != Some(receipt) {
                 return Err(bad(i, "base receipt"));
             }
-            c.trail
+            let mut public = c
+                .trail
                 .iter()
-                .rev()
-                .find_map(|idx| self.issued.get(idx).copied())
+                .filter_map(|idx| self.issued.get(idx).copied());
+            match c.origin {
+                Origin::Result(_) => public.collect(),
+                Origin::Issue(k) if public.next_back() == Some(k) => vec![k],
+                Origin::Parameter(_) if public.next().is_none() => vec![],
+                _ => return Err(bad(i, "wrong reborrow base")),
+            }
         } else {
-            None
+            vec![]
         };
         if h.shared
             .loans
@@ -1015,7 +1023,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Loan {
                     owner: source.slot,
                     receipt,
-                    parent,
+                    parents,
                 },
             )
             .is_some()
@@ -1400,8 +1408,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(0, "issue inventory"));
         }
         if matches!(*b.return_ty().kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
-            // Follow the actual return local to the single incoming
-            // parameter. Its public loan is still live at Return.
+            // Trace _0 to the parameter actually selected on this
+            // visit. Its public loan is still live at Return.
             let c = self
                 .carriers
                 .first(mir::RETURN_PLACE)
@@ -1409,12 +1417,13 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Origin::Issue(k) = c.origin else {
                 return Err(bad(c.first, "no mutable return loan"));
             };
-            if b.arg_count != 1
-                || c.root != Some(Object::Binding(0))
-                || c.operand != Some(k)
+            if c.operand != Some(k)
                 || c.last != Some(self.path.len() - 1)
                 || self.issued.len() != 1
-                || !matches!(h.events[k].action,Borrow{access,..} if access.through && access.kind==BorrowKind::Mutable)
+                || !matches!(h.events[k].action, Borrow { source, receipt, access }
+                    if access.through && access.kind == BorrowKind::Mutable
+                    && source.slot < b.arg_count && c.root == Some(Object::Binding(source.slot))
+                    && matches!(h.events[receipt].action, Enter { slot } if slot == source.slot))
                 || !self
                     .events(c.first - 1)
                     .any(|j| matches!(h.events[j].action, Return { input: Input::From(i) } if i==k))
@@ -1461,15 +1470,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .iter()
                     .rev()
                     .filter_map(|i| self.issued.get(i).copied());
-                let mut next = Some(k);
-                for seen in public {
-                    if Some(seen) != next {
-                        return Err(bad(c.first, "issue ancestry"));
-                    }
-                    next = h.shared.loans[&seen].parent;
-                }
-                if next.is_some() {
-                    return Err(bad(c.first, "incomplete issue ancestry"));
+                if public.ne(h.shared.lineage(k)) {
+                    return Err(bad(c.first, "issue ancestry"));
                 }
             }
         }
@@ -2628,6 +2630,71 @@ fn the_second_installation_needs_an_edge_at_its_own_assignment() {
             ),
             "{err:?}"
         );
+    });
+}
+
+#[test]
+fn a_shared_lifetime_does_not_choose_the_mutable_parameter() {
+    use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
+    with_compiler("88/higher_score", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d).ends_with("bigger"))
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let runtime = Runtime::new(tcx, &facts.body).unwrap();
+        assert_eq!(program.normal.len(), 2);
+        for path in program.normal.iter() {
+            let mut m = Machine::for_path(tcx, &file, def, &program, &path.via, &runtime).unwrap();
+            let mut h = m.trace().unwrap();
+            let mut raw = m.facts.input_facts.as_deref().unwrap().clone();
+            let mut proof = prove(&m, &raw, &mut h).unwrap();
+            let slot = path.via[0].arm;
+            let issue = h.shared.returned.unwrap();
+            assert!(proof.returned_parameter(slot, issue));
+            assert!(!proof.returned_parameter(1 - slot, issue));
+            assert!(h.shared.ends.is_empty());
+
+            // Change just the local in the first reborrow. The two
+            // inputs have the same universal and different local regions.
+            let (&dst, _) = proof
+                .reborrows
+                .iter()
+                .find(|(_, rs)| rs.iter().any(|r| r.source == slot + 1))
+                .unwrap();
+            proof.reborrows.get_mut(&dst).unwrap()[0].source = 2 - slot;
+            for s in [0, 1] {
+                assert!(!proof.returned_parameter(s, issue));
+            }
+
+            // The same local regions are still connected. Only the
+            // instruction supplying the result has been changed.
+            let &[_, a, b] = proof.single_path(0).unwrap() else {
+                panic!()
+            };
+            let edge = raw
+                .subset_base
+                .iter_mut()
+                .find(|(from, to, _)| (from.as_usize(), to.as_usize()) == (a, b))
+                .unwrap();
+            let at = m
+                .facts
+                .location_table
+                .as_ref()
+                .unwrap()
+                .mid_index(m.path[0]);
+            assert_ne!(at, edge.2);
+            edge.2 = at;
+            h.shared = Shared::default();
+            assert!(matches!(
+                prove(&m, &raw, &mut h),
+                Err(Error::Loan {
+                    reason: "reborrow constraints",
+                    ..
+                })
+            ));
+        }
     });
 }
 

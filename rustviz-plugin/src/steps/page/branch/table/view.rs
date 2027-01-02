@@ -152,8 +152,10 @@ impl<'a> View<'a> {
         self.table.packing.products.contains_key(&self.date(id))
     }
 
-    pub fn objects(self, id: Id) -> impl Iterator<Item = Slot> + 'a {
-        self.table.delivery.objects[&self.date(id)].keys().copied()
+    pub fn objects(self, id: Id) -> impl Iterator<Item = (Slot, Option<Site>)> + 'a {
+        self.table.delivery.objects[&self.date(id)]
+            .iter()
+            .map(|(&(slot, _), address)| (slot, address.call))
     }
 
     pub fn destinations(self) -> Vec<Destination> {

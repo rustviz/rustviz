@@ -660,11 +660,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                         if !matches!(h.events[issue].action,
                             Borrow { access, .. } if !access.through && access.kind==BorrowKind::Mutable)
                             || h.shared.weakens(issue)
-                            || !needs.is_empty()
+                            || !needs.insert(issue)
                         {
-                            return Err(bad(i, "expected one mutable argument"));
+                            return Err(bad(i, "expected a fresh mutable argument"));
                         }
-                        needs.insert(issue);
                     } else {
                         for &issue in origin.issues(&h.shared.results) {
                             if !matches!(h.events[issue].action, Borrow { access, .. } if access.kind == BorrowKind::Shared)
@@ -676,6 +675,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                 }
             }
+        }
+        if result.is_mutable_reference() && needs.is_empty() {
+            return Err(bad(i, "no mutable supplier"));
         }
         if selected.into_iter().ne(requires.iter().map(|r| r.position)) {
             return Err(bad(i, "wrong call requirements"));

@@ -11,8 +11,9 @@ pub(super) struct Run {
 }
 
 pub(super) struct Object {
-    pub owner: Slot,
-    pub place: Slot,
+    // The first place can differ from the incoming parameter.
+    // All the pairs on this arrival are required together.
+    pub bases: BTreeSet<(Slot, Slot)>,
     pub sources: BTreeMap<Id, Site>,
 }
 
@@ -54,17 +55,19 @@ impl Retirement {
             })
             .collect::<BTreeSet<_>>();
         for (&id, holders) in across {
-            let base = &h.shared.loans[&h.shared.lineage(id).last().unwrap()];
-            // The earliest public issue can be a reborrow on a
-            // local which received an incoming pointer by move.
-            let owner = if f.bindings[base.owner].ty.is_mutable_reference() {
-                h.shared
-                    .referent(base.receipt)
-                    .context("missing incoming address")?
-            } else {
-                base.owner
-            };
-            owners.insert((owner, base.owner));
+            for root in h.shared.roots(id) {
+                let base = &h.shared.loans[&root];
+                // The earliest public issue can be a reborrow on a
+                // local which received an incoming pointer by move.
+                let owner = if f.bindings[base.owner].ty.is_mutable_reference() {
+                    h.shared
+                        .referent(base.receipt)
+                        .context("missing incoming address")?
+                } else {
+                    base.owner
+                };
+                owners.insert((owner, base.owner));
+            }
             let Action::Borrow { source, .. } = h.events[id].action else {
                 bail!("missing reborrow")
             };
@@ -110,11 +113,7 @@ impl Retirement {
         for (by, need) in users {
             self.needed.entry(by).or_default().put(r, need)?;
         }
-        ensure!(
-            owners.len() == 1,
-            "different objects behind a closing pointer"
-        );
-        let (owner, place) = owners.pop_first().unwrap();
+        ensure!(!owners.is_empty(), "missing loans at storage end");
         ensure!(
             issues.iter().all(|i| sources.contains_key(i)),
             "storage without a surviving issue"
@@ -122,8 +121,7 @@ impl Retirement {
         self.objects.put(
             r,
             Object {
-                owner,
-                place,
+                bases: owners,
                 sources,
             },
         )?;
@@ -162,8 +160,8 @@ impl Retirement {
         let mut cited = BTreeSet::new();
         if primary {
             match charges {
-                Some(ids) => cited.extend(ids.iter().copied()),
-                None => cited.extend(object.sources.keys().copied()),
+                Some(ids) if object.bases.len() == 1 => cited.extend(ids.iter().copied()),
+                _ => cited.extend(object.sources.keys().copied()),
             }
         }
         let mut sites = vec![];
@@ -217,9 +215,11 @@ impl Retirement {
                 let mut owners = BTreeSet::new();
                 let mut pieces = Vec::new();
                 for (r, obj) in self.objects.iter().filter(|(r, _)| on & r.bit() != 0) {
-                    owners.insert(obj.owner);
-                    let names = [obj.owner, obj.place]
-                        .into_iter()
+                    owners.insert(obj.bases.iter().map(|&(s, _)| s).collect::<Vec<_>>());
+                    let names = obj
+                        .bases
+                        .iter()
+                        .flat_map(|&(owner, place)| [owner, place])
                         .map(|s| f.bindings[s].token);
                     for link in names.chain(self.links(r, obj, &users, primary)) {
                         if !pieces.contains(&link) {
@@ -228,12 +228,17 @@ impl Retirement {
                     }
                 }
                 let mut objects = Vec::new();
-                for s in owners {
-                    let b = &f.bindings[s];
-                    let name = (!b.ty.is_mutable_reference()).then(|| b.label.clone());
+                for group in owners {
+                    let names = group
+                        .into_iter()
+                        .map(|s| {
+                            let b = &f.bindings[s];
+                            (!b.ty.is_mutable_reference()).then(|| b.label.clone())
+                        })
+                        .collect::<Vec<_>>();
                     // Different incoming objects share the generic phrase.
-                    if !objects.contains(&name) {
-                        objects.push(name);
+                    if !objects.contains(&names) {
+                        objects.push(names);
                     }
                 }
                 let mut held = Vec::new();

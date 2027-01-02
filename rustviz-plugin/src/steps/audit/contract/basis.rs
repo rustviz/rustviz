@@ -230,7 +230,7 @@ impl<'a> Facts<'a> {
             discarded.values().copied().eq(&f.discards),
             "wrong discard statements"
         );
-        contents::joint(f, &mut visits)?;
+        contents::joint(file, f, &mut visits)?;
         Ok(visits)
     }
 

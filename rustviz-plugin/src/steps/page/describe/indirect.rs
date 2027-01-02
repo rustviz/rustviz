@@ -3,8 +3,13 @@
 use super::*;
 
 impl Book<'_> {
-    fn objects(&self, id: Id) -> impl Iterator<Item = (Slot, &crate::steps::written::Binding)> {
-        self.view.objects(id).map(|s| (s, &self.f.bindings[s]))
+    fn objects(
+        &self,
+        id: Id,
+    ) -> impl Iterator<Item = (Option<Site>, &crate::steps::written::Binding)> {
+        self.view
+            .objects(id)
+            .map(|(s, path)| (path, &self.f.bindings[s]))
     }
     pub(super) fn pointed(&self, id: Id, slot: Slot) -> Pointee {
         let objects: Vec<_> = self.objects(id).collect();
@@ -14,12 +19,9 @@ impl Book<'_> {
                 None,
                 objects
                     .into_iter()
-                    .map(|(s, b)| {
-                        if s >= self.f.parameters && b.ty.is_reference() {
-                            Referent::Received(b.label.clone())
-                        } else {
-                            referent(b)
-                        }
+                    .map(|(path, b)| match path {
+                        Some(at) => Referent::Result(self.view.names().calls[&at.start].clone()),
+                        None => referent(b),
                     })
                     .collect(),
             ),
@@ -35,7 +37,7 @@ impl Book<'_> {
         let several = self.objects(id).nth(1).is_some();
         self.objects(id)
             .filter(|(_, b)| several || !b.ty.is_reference())
-            .fold(word, |w, (_, b)| w.also(b.token))
+            .fold(word, |w, (path, b)| w.also(path.unwrap_or(b.token)))
     }
 
     pub(super) fn starred(&self, id: Id, slot: Slot, word: Word) -> Dot {

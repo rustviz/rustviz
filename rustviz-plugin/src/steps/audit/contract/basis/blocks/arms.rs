@@ -105,7 +105,7 @@ impl Scan<'_> {
                 "wrong receiver of chosen reference"
             );
             if let Some(wait) = delay {
-                let row = if matches!(event.action, Action::Return { .. }) {
+                let row = if marks_supplier(&event.action) {
                     match supplied {
                         Some(id) => self.basis.events[id].row,
                         None => literals::result(self.file, leaf)?.first,
@@ -113,8 +113,18 @@ impl Scan<'_> {
                 } else {
                     wait.last
                 };
+                // Delivery at the function's final adjustment is
+                // inside the last brace. An inner block adjusts
+                // after its own closing effects.
+                let point = if matches!(event.action, Action::Return { .. })
+                    && wait == self.basis.f.body.block
+                {
+                    wait.end - 1
+                } else {
+                    wait.end
+                };
                 ensure!(
-                    end <= k && points[k] == wait.end && event.row == row,
+                    end <= k && points[k] == point && event.row == row,
                     "wrong deferred installation"
                 );
             } else {
@@ -176,10 +186,14 @@ impl Scan<'_> {
     // a temporary. A selected address can have private reborrows.
     pub(super) fn operand(&mut self, value: &Expr) -> Result<Option<Id>> {
         let producer = self.expression(value)?;
+        if reference(&value.ty) {
+            self.reference_input(producer, &value.ty)?;
+        }
         if matches!(value.form, Form::Choose { .. }) {
             let saved = self.need(At::Save(value.site))?;
+            let site = self.selected_tail(value)?;
             ensure!(
-                self.basis.events[saved].arm_value == Some(self.selected_tail(value)?),
+                self.basis.events[saved].arm_value == Some(site),
                 "wrong selected tail"
             );
             ensure!(

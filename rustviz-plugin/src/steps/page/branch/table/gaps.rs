@@ -393,7 +393,25 @@ impl Table<'_> {
                                     _,
                                 ) => address.clone(),
                                 _ if owner.ty.is_reference() && *slot >= f.parameters => {
-                                    Referent::Received(owner.label.clone())
+                                    // A restriction can supply this line's local
+                                    // sentence. The address still came from a call.
+                                    let h = self.history(r);
+                                    let direct = h.shared.references[&id].origin;
+                                    let history::Origin::Result(call) =
+                                        describe::supplier(h, direct)
+                                    else {
+                                        bail!("missing result behind restricted address")
+                                    };
+                                    let Action::Call { path, .. } = h.events[call].action else {
+                                        bail!("missing supplying call")
+                                    };
+                                    let label = self.labels.calls[&path.start].clone();
+                                    origins.push(path);
+                                    if matches!(direct, history::Origin::Issue(_)) {
+                                        Referent::Reborrow(label)
+                                    } else {
+                                        Referent::Result(label)
+                                    }
                                 }
                                 _ => describe::referent(owner),
                             }

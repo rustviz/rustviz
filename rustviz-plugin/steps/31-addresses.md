@@ -9,6 +9,10 @@ arm? In `two` there is a break after each assignment. In
 statement position after that result. By the next break `r`
 has received its value.
 
+The [general rule](67-carriers.md) now covers this case. The
+specialized checks described here are in `written/branches/fresh.rs`
+and `lowered/paired.rs` at `980af6043`.
+
 ## The rule
 
 Keep the earlier classes, including [30](30-arguments.md).
@@ -24,7 +28,7 @@ Extend just the two fresh alternatives of [28](28-fresh.md).
   `let r: &String;`. Keep the same required unary use.
 
 So [an earlier pointer or another installation](31/previous_address.rs)
-is still outside this rule. The [recognizer](../src/steps/written/branches/fresh.rs)
+is still outside this rule. The recognizer
 checks the statements and the result of each arm. A call
 spending the other String can follow a completed assignment
 within an arm. In the new form such a call must precede the
@@ -89,7 +93,7 @@ from the ordinary boolean test, shared coercion and lowering
 to an assignment operand.
 
 To see why the destinations agree, start at the final call
-as in [the check of pairs](../src/steps/lowered/paired.rs).
+as in the check of pairs.
 Require the last reference destination to supply its sole
 operand, the preceding one to be the named local and the
 entire suffix strictly after `J` to agree across the two
