@@ -945,46 +945,56 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .strip_suffix(" borrowed.")
                     .expect("owner of mutable loan");
                 assert!(pointers.contains(slot));
-                let [origin, _, operand] = d.pieces.as_slice() else {
-                    panic!("missing mutable argument")
+                let [origin, _, operands @ ..] = d.pieces.as_slice() else {
+                    panic!("missing mutable result")
                 };
-                // A later use of the moved pointer can trigger both
-                // E0382 and a conflict on the loan passed to the call.
-                // Carry its site even across the result arrow.
+                assert!(!operands.is_empty(), "missing mutable argument");
+                // A later use can require every loan passed to the
+                // call. Pair the input arrows with the argument links
+                // by position, even when they share a line or track.
                 let function = mark.attribute("data-rv-var").unwrap();
-                let mut inputs = group.children().filter(|arrow| {
-                    arrow.attribute("data-rv-event") == Some("borrow")
-                        && arrow.attribute("data-rv-to") == Some(function)
-                });
-                let arrow = inputs.next().expect("missing mutable borrow");
-                assert!(inputs.next().is_none());
-                assert_eq!(arrow.attribute("data-rv-label"), Some(owner));
-                let base = arrow.attribute("data-rv-var").unwrap();
-                let input = caption(arrow, source);
-                let site = input.pieces[0][0];
-                let arg = source.bytes(operand[0]);
-                let used = source.bytes(site);
-                assert!(exclusive_issues.contains(&site));
-                assert_eq!(input.pieces.get(1), Some(origin));
-                assert!(arg.start <= used.start && used.end <= arg.end);
-                assert!(visits(mark).eq(visits(arrow)));
-                let at = supply_track(arrow);
-                for visit in visits(mark) {
-                    assert!(suppliers
-                        .entry((function, visit))
-                        .or_default()
-                        .insert(
-                            at,
-                            loans::Supply {
-                                at,
-                                from: base,
-                                issue: Some(site)
-                            }
-                        )
-                        .is_none());
+                let mut inputs = group
+                    .children()
+                    .filter(|arrow| {
+                        arrow.attribute("data-rv-event") == Some("borrow")
+                            && arrow.attribute("data-rv-to") == Some(function)
+                    })
+                    .collect::<Vec<_>>();
+                let mut sites = BTreeMap::new();
+                let mut names = Vec::new();
+                let mut previous = 0;
+                for operand in operands {
+                    let start = source.bytes(operand[0]).start;
+                    assert!(previous <= start);
+                    previous = source.bytes(*operand.last().unwrap()).end;
+                    let mut within = inputs.iter().enumerate().filter(|(_, arrow)| {
+                        let [row, a, b] = caption(**arrow, source).pieces[0][0];
+                        operand
+                            .iter()
+                            .any(|&[n, x, y]| row == n && x <= a && b <= y)
+                    });
+                    let (index, _) = within.next().expect("missing mutable borrow");
+                    assert!(within.next().is_none());
+                    let arrow = inputs.remove(index);
+                    let base = arrow.attribute("data-rv-var").unwrap();
+                    names.push(arrow.attribute("data-rv-label").unwrap());
+                    let input = caption(arrow, source);
+                    let site = input.pieces[0][0];
+                    assert!(exclusive_issues.contains(&site));
+                    assert_eq!(input.pieces.get(1), Some(origin));
+                    assert!(visits(mark).eq(visits(arrow)));
+                    assert!(sites.insert(base, site).is_none());
                 }
-                returns.link(function, origin[0], call, Some(owner.to_owned()));
-                assert!(returns.mutable.insert(origin[0], site).is_none());
+                assert!(inputs.is_empty());
+                let expected = match names.as_slice() {
+                    [x] => (*x).to_owned(),
+                    [a, b] => format!("{a} and {b}"),
+                    [xs @ .., last] => format!("{}, and {last}", xs.join(", ")),
+                    [] => unreachable!(),
+                };
+                assert_eq!(owner, expected);
+                returns.link(function, origin[0], call, Some(expected));
+                assert!(returns.mutable.insert(origin[0], sites).is_none());
             }
             continue;
         }

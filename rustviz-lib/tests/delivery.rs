@@ -4187,6 +4187,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "the_last_point",
+            include_str!("../../rustviz-plugin/steps/89/the_last_point.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_lifetime",
+            include_str!("../../rustviz-plugin/steps/89/same_lifetime.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "overtime",
+            include_str!("../../rustviz-plugin/steps/89/overtime.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "third_player",
+            include_str!("../../rustviz-plugin/steps/89/third_player.rs"),
+            (3, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

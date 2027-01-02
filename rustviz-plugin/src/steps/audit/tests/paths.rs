@@ -2171,6 +2171,39 @@ fn a_result_alternative_names_its_supplier_and_preserves_a_reborrow() {
 }
 
 #[test]
+fn required_together_is_different_from_either_or() {
+    refuse_phrases(
+        "89/the_last_point",
+        &[(
+            "keeps home and away borrowed",
+            "keeps home or away borrowed",
+        )],
+    );
+    refuse_phrases(
+        "89/overtime",
+        &[("home and away stay borrowed", "home stays borrowed")],
+    );
+    refuse_phrases(
+        "89/third_player",
+        &[
+            (
+                "Rust keeps either a and b, or c borrowed",
+                "Rust keeps a and b or c borrowed",
+            ),
+            (
+                "Rust keeps either a and b, or c borrowed",
+                "Rust keeps either a, or b and c borrowed",
+            ),
+            ("what lead’s result points to", "a"),
+            (
+                "the mutable reference that lead returned, or one to c. What p points to",
+                "a mutable reference to a or c. What p points to",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn the_mutable_return_keeps_the_chosen_parameter_and_every_adjustment() {
     refused(
         "88/select_score",

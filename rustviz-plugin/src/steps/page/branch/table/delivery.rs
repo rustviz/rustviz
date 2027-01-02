@@ -59,10 +59,17 @@ pub(super) fn receipt_row(file: &File, h: &History, id: Id) -> usize {
     }
 }
 
+// The same binding can receive different call results in two
+// arms. Their contents and their links belong to different calls.
+pub(super) struct Address {
+    pub call: Option<Site>,
+    since: On<Id>,
+}
+
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub consumers: Vec<Vec<Use>>,
-    pub objects: BTreeMap<Date, BTreeMap<Slot, On<Id>>>,
+    pub objects: BTreeMap<Date, BTreeMap<(Slot, Option<usize>), Address>>,
     pub results: BTreeMap<Span, Waiting>,
     // A horizontal arrow commits both columns at one height.
     // A split needs one dot for each of the two acts.
@@ -149,14 +156,32 @@ impl Deliveries {
                 }
             }
             for (i, e) in h.events.iter().enumerate().skip(a.first) {
-                if matches!(e.action, Load { .. } | Store { .. }) {
+                if let Load { receipt, .. } | Store { receipt, .. } = e.action {
                     let at = t.date(row, Local::Event(i))?;
                     let object = h.shared.contents[&i];
+                    let base = h
+                        .shared
+                        .object(receipt)
+                        .context("missing address at access")?;
+                    ensure!(base.slot() == object.root, "different target at access");
+                    let call = match base {
+                        history::Object::Binding(_) => None,
+                        history::Object::Result { call, .. } => {
+                            let Call { path, .. } = h.events[call].action else {
+                                bail!("missing supplying call")
+                            };
+                            Some(path)
+                        }
+                    };
                     d.objects
                         .entry(at)
                         .or_default()
-                        .entry(object.root)
-                        .or_default()
+                        .entry((object.root, call.map(|s| s.start)))
+                        .or_insert_with(|| Address {
+                            call,
+                            since: On::default(),
+                        })
+                        .since
                         .put(row, object.since)?;
                 }
                 match &e.action {
@@ -272,7 +297,7 @@ impl Deliveries {
                             } => {
                                 let same = match receipt.action {
                                     Store { .. } => source.slot == target.slot,
-                                    _ => d.objects[&date].contains_key(&target.slot),
+                                    _ => d.objects[&date].keys().any(|&(s, _)| s == target.slot),
                                 };
                                 if !same && !t.payments.ends.contains_key(&date) {
                                     continue;

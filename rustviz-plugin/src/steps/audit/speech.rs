@@ -258,7 +258,10 @@ impl Reader<'_> {
         match why {
             EndCause::AfterCopy => self.take("Rust has copied the element, so ")?,
             EndCause::Unused(call) => {
-                ensure!(access.direct_shared(), "wrong discarded result");
+                ensure!(
+                    access.direct_shared() || access.kind == BorrowKind::Mutable && !access.through,
+                    "wrong discarded result"
+                );
                 self.take("The result of ")?;
                 self.take(call)?;
                 self.take(" isn’t used, so ")?;
@@ -586,6 +589,12 @@ impl Reader<'_> {
 
     fn objects(&mut self, alternatives: &[Referent]) -> Result<()> {
         ensure!(alternatives.len() >= 2, "single alternative");
+        let alternatives: Vec<_> = alternatives
+            .iter()
+            .enumerate()
+            .filter(|(i, value)| !alternatives[..*i].contains(value))
+            .map(|(_, r)| r)
+            .collect();
         for (i, r) in alternatives.iter().enumerate() {
             if i > 0 {
                 if alternatives.len() > 2 {
@@ -609,11 +618,7 @@ impl Reader<'_> {
                 self.take(" pointed to on entry")?;
             }
             Referent::Literal => self.take("a string literal")?,
-            Referent::Received(name) => {
-                self.take("what ")?;
-                self.take(name)?;
-                self.take(" first pointed to")?;
-            }
+
             Referent::Result(name) if name.ends_with(']') => self.take(name)?,
             Referent::Result(name) | Referent::Reborrow(name) | Referent::ResultSlice(name) => {
                 if matches!(r, Referent::ResultSlice(_)) {
@@ -621,7 +626,11 @@ impl Reader<'_> {
                 }
                 self.take("what ")?;
                 self.take(name)?;
-                self.take(" returned a reference to")?;
+                self.take(if matches!(r, Referent::ResultSlice(_)) {
+                    " returned a reference to"
+                } else {
+                    "’s result points to"
+                })?;
             }
             Referent::LocalSlice(name) => {
                 self.take("a slice of ")?;
@@ -1049,11 +1058,23 @@ impl Reader<'_> {
         ensure!(n > 0 && options.len() > 1, "missing alternative owner");
         let optional = n < options.len();
         if common.is_empty() {
-            self.take(if optional && !extra_use { " may keep " } else { keep })?;
+            self.take(if optional && !extra_use {
+                " may keep "
+            } else {
+                keep
+            })?;
         } else if optional {
-            self.take(if extra_use { " and might also keep " } else { " and may also keep " })?;
+            self.take(if extra_use {
+                " and might also keep "
+            } else {
+                " and may also keep "
+            })?;
         } else {
-            self.take(if extra_use { " and also keep " } else { " and also keeps " })?;
+            self.take(if extra_use {
+                " and also keep "
+            } else {
+                " and also keeps "
+            })?;
         }
         let grouped = n > 1 && options.iter().any(|g| g.len() > 1);
         if grouped {
@@ -2095,20 +2116,40 @@ impl Reader<'_> {
                 ensure!(object || !waiting.is_empty(), "empty survival");
                 match how {
                     Survival::Certain { owners, .. } => {
-                        ensure!(!owners.is_empty(), "no subject");
-                        if matches!(owners.as_slice(), [None]) {
-                            self.take("What it pointed to")?;
-                        } else {
-                            let mut alternatives = Vec::new();
-                            for name in owners {
-                                alternatives.push(match name {
+                        ensure!(
+                            !owners.is_empty() && owners.iter().all(|g| !g.is_empty()),
+                            "no subject"
+                        );
+                        let mut groups = Vec::new();
+                        for group in owners {
+                            let mut names = Vec::new();
+                            for name in group {
+                                names.push(match name {
                                     Some(n) => n.clone(),
                                     None => "a value borrowed from the caller".to_owned(),
                                 });
                             }
-                            self.alternatives(&alternatives)?;
+                            groups.push(names);
                         }
-                        self.take(" stays borrowed")?;
+                        match &groups[..] {
+                            [both] if both.len() > 1 => {
+                                self.list(both)?;
+                                self.take(" stay borrowed")?;
+                            }
+                            _ if groups.iter().any(|g| g.len() > 1) => {
+                                self.take("Rust")?;
+                                self.requirements(&[], &groups, false)?;
+                            }
+                            [_] if owners[0] == [None] => {
+                                self.take("What it pointed to stays borrowed")?
+                            }
+                            _ => {
+                                self.alternatives(
+                                    &groups.into_iter().flatten().collect::<Vec<_>>(),
+                                )?;
+                                self.take(" stays borrowed")?;
+                            }
+                        }
                     }
                     Survival::Possible(pointer) => {
                         self.take(pointer)?;

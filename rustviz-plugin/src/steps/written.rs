@@ -1646,14 +1646,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         // though rustc records no installation in the caller's slot.
         if let Form::Call { args, selected, .. } = &form {
             if ty.is_mutable_reference() {
-                // Only a fresh mutable borrow of one local can
-                // supply this result. The adjustments on that operand
-                // may reborrow it, but never through a named pointer.
-                let [i] = selected[..] else {
-                    return Err((Call, e.span));
-                };
-                if !matches!(&args[i].form, Form::Borrow { access, .. }
-                    if access.kind == BorrowKind::Mutable && !access.through)
+                // Each selected input supplies a fresh loan of a local.
+                // The call can require them all without choosing a
+                // named target for a write through the result.
+                if selected.is_empty()
+                    || selected.iter().any(|&i| {
+                        !matches!(&args[i].form, Form::Borrow { access, .. }
+                        if access.kind == BorrowKind::Mutable && !access.through)
+                    })
                 {
                     return Err((MutableSupplier, e.span));
                 }

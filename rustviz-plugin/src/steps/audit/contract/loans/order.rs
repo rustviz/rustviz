@@ -30,7 +30,7 @@ impl Contract {
                     .get(&i)
                     .into_iter()
                     .flat_map(|w| w.issues.iter().copied().skip(1));
-                for k in supplied.chain(loan.parent) {
+                for k in supplied.chain(loan.parents.iter().copied()) {
                     ensure!(k < i, "parent not yet issued");
                     earlier.entry(at).or_default().insert(occurrence(h, k)?);
                 }
@@ -171,7 +171,7 @@ impl Charge {
         ensure!(heads.first() == Some(&k), "wrong operand at release");
         let mut parents = BTreeSet::new();
         for head in heads {
-            if let Some(&p) = h.paths[head].iter().rev().find(|&&j| {
+            for &p in h.paths[head].iter().filter(|&&j| {
                 j != k
                     && due
                         .get(&j)

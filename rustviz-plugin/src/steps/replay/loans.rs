@@ -991,9 +991,11 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             _ => return Err(bad(i, "wrong owner")),
         }
-        // The last public issue reaching the base is the parent.
+        // For a returned address each public issue on its MIR
+        // trail is a direct input. For a reborrow the last
+        // public issue alone is the immediate predecessor.
         // A formatting address borrows the slot, not its referent.
-        let parent = if access.through {
+        let parents = if access.through {
             let c = self
                 .carriers
                 .at(place.local, i)
@@ -1001,12 +1003,18 @@ impl<'tcx> Walk<'_, 'tcx> {
             if c.receipt != Some(receipt) {
                 return Err(bad(i, "base receipt"));
             }
-            c.trail
+            let mut public = c
+                .trail
                 .iter()
-                .rev()
-                .find_map(|idx| self.issued.get(idx).copied())
+                .filter_map(|idx| self.issued.get(idx).copied());
+            match c.origin {
+                Origin::Result(_) => public.collect(),
+                Origin::Issue(k) if public.next_back() == Some(k) => vec![k],
+                Origin::Parameter(_) if public.next().is_none() => vec![],
+                _ => return Err(bad(i, "wrong reborrow base")),
+            }
         } else {
-            None
+            vec![]
         };
         if h.shared
             .loans
@@ -1015,7 +1023,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Loan {
                     owner: source.slot,
                     receipt,
-                    parent,
+                    parents,
                 },
             )
             .is_some()
@@ -1462,15 +1470,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .iter()
                     .rev()
                     .filter_map(|i| self.issued.get(i).copied());
-                let mut next = Some(k);
-                for seen in public {
-                    if Some(seen) != next {
-                        return Err(bad(c.first, "issue ancestry"));
-                    }
-                    next = h.shared.loans[&seen].parent;
-                }
-                if next.is_some() {
-                    return Err(bad(c.first, "incomplete issue ancestry"));
+                if public.ne(h.shared.lineage(k)) {
+                    return Err(bad(c.first, "issue ancestry"));
                 }
             }
         }

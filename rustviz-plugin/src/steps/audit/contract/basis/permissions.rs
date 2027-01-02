@@ -136,8 +136,8 @@ impl Basis<'_> {
     }
 
     // Stop at the death of each local pointer. Work from the
-    // last installation and independent coverage, including the
-    // first issue even if no reborrow expires at that position.
+    // last installation and independent coverage, including
+    // each root even if no reborrow expires at that position.
     pub(super) fn retirements(
         &self,
         s: &Sources,
@@ -154,13 +154,17 @@ impl Basis<'_> {
                     None
                 }
             });
-            let object = head.and_then(|id| s.obligations(&s.references[&id]).first().copied());
+            let bases = head
+                .into_iter()
+                .flat_map(|id| s.obligations(&s.references[&id]))
+                .filter(|k| s.loans[k].parents.is_empty())
+                .collect::<BTreeSet<_>>();
             let mut on = history::AcrossStorage::new();
             for end in ends {
                 let issue = end.issue;
                 if issue < at
                     && end.at(turns) >= family::operation(at)
-                    && (s.loans[&issue].owner == slot || Some(issue) == object)
+                    && (s.loans[&issue].owner == slot || bases.contains(&issue))
                 {
                     on.insert(issue, Vec::new());
                 }

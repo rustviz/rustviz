@@ -1414,9 +1414,9 @@ fn follow_the_entire_pointer_path_and_date_each_individual_kill() {
                         .shared
                         .loans
                         .values_mut()
-                        .find(|loan| loan.parent.is_some())
+                        .find(|loan| !loan.parents.is_empty())
                         .unwrap();
-                    child.parent = None;
+                    child.parents.clear();
                 });
                 reject(|h| {
                     let end = h
@@ -1440,7 +1440,9 @@ fn follow_the_entire_pointer_path_and_date_each_individual_kill() {
                                 .is_some_and(|u| matches!(u.by, Holder::Storage { .. }))
                         })
                         .unwrap();
-                    let k = h.shared.loans[&child.issue].parent.unwrap();
+                    let [k] = h.shared.loans[&child.issue].parents[..] else {
+                        panic!()
+                    };
                     let d = h
                         .gaps
                         .iter_mut()

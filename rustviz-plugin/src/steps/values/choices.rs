@@ -512,13 +512,14 @@ impl Active<'_> {
                 continue;
             }
             let mut alive = BTreeSet::new();
-            // A call can deliver the pointer. Follow the actual input
-            // on this visit, just as for a directly borrowed address.
+            // A returned address can keep several fresh inputs
+            // borrowed. A later reborrow retains the whole set.
             if let Some(origin) = latest.get(&slot) {
                 for &head in origin.issues(&self.shared.results) {
-                    let root = self.shared.lineage(head).last().unwrap();
-                    if ends[&root] >= (id, usize::MAX) {
-                        alive.insert(root);
+                    for root in self.shared.roots(head) {
+                        if ends[&root] >= (id, usize::MAX) {
+                            alive.insert(root);
+                        }
                     }
                 }
             }
@@ -681,7 +682,7 @@ fn global_transfers_preserve_both_directions_even_when_only_one_value_has_a_loan
         Loan {
             owner: 0,
             receipt: 0,
-            parent: None,
+            parents: vec![],
         },
     );
     shared
@@ -692,7 +693,7 @@ fn global_transfers_preserve_both_directions_even_when_only_one_value_has_a_loan
         Loan {
             owner: 5,
             receipt: 5,
-            parent: Some(4),
+            parents: vec![4],
         },
     );
     shared.references.insert(7, Reference::new(3, later));

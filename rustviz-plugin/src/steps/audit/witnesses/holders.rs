@@ -35,51 +35,47 @@ impl Holding {
 // checking descent independently of the stored parent links.
 pub(super) fn chain(h: &History, heads: &[Id]) -> Result<Vec<Id>> {
     let mut all = vec![];
-    for &head in heads {
-        let mut k = head;
-        loop {
-            let loan = h.shared.loans.get(&k).context("missing ancestor")?;
-            all.push(k);
-            let Borrow {
-                access,
-                receipt,
-                source,
-            } = h.events[k].action
-            else {
-                bail!("missing issue")
-            };
-            let previous = if access.through {
-                let r = h.shared.references.get(&receipt).context("missing base")?;
-                ensure!(receipt < k && r.slot == source.slot, "wrong pointer base");
-                match r.origin {
-                    Origin::Parameter(_) => None,
-                    Origin::Issue(i) if i < receipt => Some(i),
-                    Origin::Result(call) if call < receipt => {
-                        let [i] = issues(h, &r.origin)? else {
-                            bail!("wrong mutable supplier")
-                        };
-                        ensure!(
-                            *i < call
-                                && matches!(
-                                    &h.events[call].action,
-                                    Call {
-                                        result: Kind::Mutable(_),
-                                        ..
-                                    }
-                                ),
-                            "missing mutable result"
-                        );
-                        Some(*i)
-                    }
-                    _ => bail!("not an earlier mutable pointer"),
+    let mut todo = heads.iter().copied().rev().collect::<Vec<_>>();
+    while let Some(k) = todo.pop() {
+        let loan = h.shared.loans.get(&k).context("missing ancestor")?;
+        all.push(k);
+        let Borrow {
+            access,
+            receipt,
+            source,
+        } = h.events[k].action
+        else {
+            bail!("missing issue")
+        };
+        let previous = if access.through {
+            let r = h.shared.references.get(&receipt).context("missing base")?;
+            ensure!(receipt < k && r.slot == source.slot, "wrong pointer base");
+            match r.origin {
+                Origin::Parameter(_) => vec![],
+                Origin::Issue(i) if i < receipt => vec![i],
+                Origin::Result(call) if call < receipt => {
+                    let inputs = issues(h, &r.origin)?;
+                    ensure!(
+                        !inputs.is_empty()
+                            && inputs.iter().all(|&i| i < call)
+                            && matches!(
+                                &h.events[call].action,
+                                Call {
+                                    result: Kind::Mutable(_),
+                                    ..
+                                }
+                            ),
+                        "missing mutable result"
+                    );
+                    inputs.to_vec()
                 }
-            } else {
-                None
-            };
-            ensure!(loan.parent == previous, "wrong parent of a reborrow");
-            let Some(prior) = previous else { break };
-            k = prior;
-        }
+                _ => bail!("not an earlier mutable pointer"),
+            }
+        } else {
+            vec![]
+        };
+        ensure!(loan.parents == previous, "wrong parents of a reborrow");
+        todo.extend(previous);
     }
     Ok(all)
 }

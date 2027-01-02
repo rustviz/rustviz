@@ -93,7 +93,7 @@ impl Contract {
                     matches!(to, Receipt::Binding(_) | Receipt::Unused)
                         && slice_of.is_none()
                         && !shared.slices.contains(&i)
-                        && requires.len() == 1,
+                        && !requires.is_empty(),
                     "wrong mutable result destination or requirements"
                 );
             }
@@ -242,8 +242,8 @@ impl Contract {
             }
             let form = if mutable {
                 ensure!(
-                    owners.len() == 1,
-                    "mutable result without one borrowed place"
+                    owners.len() == requires.len(),
+                    "each mutable input requires its own borrowed place"
                 );
                 ResultForm::Mutable
             } else if let Some(slot) = *slice_of {

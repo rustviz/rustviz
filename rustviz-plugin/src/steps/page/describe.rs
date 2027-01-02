@@ -21,7 +21,7 @@ pub(super) fn supplier(h: &History, mut origin: Origin) -> Origin {
     let shared = &h.shared;
     while let Origin::Issue(k) = origin {
         let loan = &shared.loans[&k];
-        if loan.parent.is_none() {
+        if loan.parents.is_empty() {
             break;
         }
         origin = shared.references[&loan.receipt].origin;
