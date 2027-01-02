@@ -91,25 +91,58 @@ fn read_back_the_single_return_arrow() {
         assert_eq!(book.attribute("data-rv-ways"), Some("6"));
         assert_eq!(book.attribute("data-rv-next"), Some("4"));
         let range = book.range();
+        let held = arcs
+            .iter()
+            .find(|m| {
+                m.attribute("data-rv-line") == Some("40")
+                    && m.attribute("data-rv-label") == Some("book")
+            })
+            .unwrap()
+            .range();
         assert!(arcs
             .iter()
             .any(|m| m.attribute("data-rv-line") == Some("54")));
         audit::publish(tcx, &file, &records, good).unwrap();
-        for (from, to) in [
+        // Corrupt a single mark. A second invalid lane elsewhere in
+        // the diagram would hide a missing check on this very arrow.
+        for (at, from, to, reason) in [
             (
+                &range,
                 "leads back to the start of the loop",
                 "leads back to the test",
+                "",
             ),
-            ("in the next iteration", "after the loop"),
-            ("read(r) on L41", "read(r) on L42"),
-            ("data-rv-next=\"4\"", "data-rv-next=\"6\""),
-            ("data-rv-ways=\"6\"", "data-rv-ways=\"4\""),
-            ("data-rv-kind=\"back\"", "data-rv-kind=\"leave\""),
+            (&held, "in the next iteration", "after the loop", ""),
+            (&held, "read(r) on L41", "read(r) on L42", ""),
+            (
+                &range,
+                "data-rv-next=\"4\"",
+                "data-rv-next=\"6\"",
+                "wrong data-rv-next",
+            ),
+            (
+                &range,
+                "data-rv-ways=\"6\"",
+                "data-rv-ways=\"4\"",
+                "wrong paying leaves",
+            ),
+            (
+                &range,
+                "data-rv-kind=\"back\"",
+                "data-rv-kind=\"leave\"",
+                "",
+            ),
         ] {
             let mut p = render();
-            assert!(p.timeline_panel.contains(from), "{from}");
-            p.timeline_panel = p.timeline_panel.replace(from, to);
-            audit::publish(tcx, &file, &records, p).expect_err(from);
+            let mark = &p.timeline_panel[at.clone()];
+            let changed = mark.replace(from, to);
+            assert_ne!(mark, changed, "{from}");
+            p.timeline_panel.replace_range(at.clone(), &changed);
+            Document::parse(&p.timeline_panel).unwrap();
+            let error = audit::publish(tcx, &file, &records, p).expect_err(from);
+            if !reason.is_empty() {
+                assert!(format!("{error:#}").contains(reason), "{error:#}");
+            }
         }
         let mut p = render();
         p.timeline_panel.replace_range(range, "");
