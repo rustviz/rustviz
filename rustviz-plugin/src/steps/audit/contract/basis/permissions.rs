@@ -9,12 +9,20 @@ impl Basis<'_> {
         &self,
         file: &File,
         breaks: &[blocks::Break],
+        closes: &[Close],
         s: &Sources,
         keepers: &[Need],
         blocked: &BTreeMap<Id, history::Barrier>,
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
         for &blocks::Break { first, last, cut } in breaks {
+            // A later arm can lend a local to an incoming list.
+            // Missing from the active names can mean not born yet.
+            let exited: BTreeSet<_> = closes
+                .iter()
+                .filter(|c| (c.cut, c.block.end) < (cut, file.lines[first - 1]))
+                .flat_map(|c| c.slots.iter().copied())
+                .collect();
             let mut visible = BTreeMap::new();
             let mut active = Vec::new();
             for (slot, b) in self.f.bindings.iter().enumerate() {
@@ -69,7 +77,7 @@ impl Basis<'_> {
                     | Loss::SharedBorrow(i)
                     | Loss::Reservation(i)
                     | Loss::Update(i) => i < cut,
-                    Loss::Close(owner) => active.binary_search(&owner).is_err(),
+                    Loss::Close(owner) => exited.contains(&owner),
                 };
                 let invalid = full.and_then(|id| {
                     if let Some(b) = blocked.get(&id) {

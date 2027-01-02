@@ -334,11 +334,7 @@ impl Basis<'_> {
         // into the same inventory before asking about connectivity.
         let mut product_holders = BTreeSet::new();
         for (&id, held) in positions {
-            let first = match self.events[id].action {
-                Lend { value, .. } => value,
-                _ => id,
-            };
-            let from = self.completion(first).unwrap_or(first);
+            let from = self.operand_start(id);
             let until = later.get(&id).map_or(operation(held.last), |edge| {
                 edge.at.max(operation(held.last))
             });
@@ -450,7 +446,14 @@ impl Basis<'_> {
             let d = n.demand;
             if product_holders.contains(&(d.issue, d.by)) {
                 if let Holder::Argument { operand, call } = d.by {
-                    let token = match self.events[operand].action {
+                    let source = match self.events[operand].action {
+                        Save {
+                            input: Input::From(k),
+                            ..
+                        } if k < operand => k,
+                        _ => operand,
+                    };
+                    let token = match self.events[source].action {
                         Borrow { source, .. } | Read { source, .. } | Load { source, .. } => {
                             source.token
                         }

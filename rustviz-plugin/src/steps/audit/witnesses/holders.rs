@@ -157,6 +157,13 @@ fn last_use(proof: &Proof, date: usize, slot: Slot, receipt: Id) -> Result<Id> {
 // A completed call supplies its result right at the end of the
 // saved operands' demand, even if the Write is a later instruction.
 fn available(h: &History, k: Id) -> Id {
+    let k = match h.events[k].action {
+        Save {
+            input: Input::From(i),
+            ..
+        } => i,
+        _ => k,
+    };
     if k > 0 && matches!(h.events[k-1].action,Complete{call} if call==k) {
         k - 1
     } else {

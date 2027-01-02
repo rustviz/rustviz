@@ -114,9 +114,9 @@ impl Walk<'_, '_> {
                 let receipt = *receipts
                     .get(&(local, first))
                     .ok_or(bad(switch, "no arriving lifetime"))?;
-                if h.shared.enclosed.get(&receipt).is_some_and(|held| {
-                    held.issues.iter().any(|&issue| issue < h.turns[turn].start)
-                }) {
+                // This is a use of the incoming definition. Its
+                // first local loan may be issued by a later push.
+                if h.shared.enclosed.contains_key(&receipt) {
                     h.shared.carried.insert(receipt, turn);
                 }
                 let until = last.entry((local, first)).or_default();

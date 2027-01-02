@@ -11,7 +11,7 @@ struct Position {
     invariant: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Value {
     cells: Vec<Position>,
     // The pointer's own path is already accounted for by carriers.
@@ -21,6 +21,7 @@ struct Value {
 #[derive(Default)]
 struct Flow {
     edges: Vec<Vec<usize>>,
+    selected: BTreeMap<usize, Value>,
     // The pointed-to value becomes the value of a reference name.
     // Requirements crossing this edge count even at its first lifetime.
     opens: BTreeSet<(usize, usize)>,
@@ -127,8 +128,8 @@ impl Flow {
     }
 }
 
-// The lifetime positions of a binding belong to the body. Private
-// operands and the dates of uses and loans belong to one visit.
+// A binding or a choice with one private result has one set
+// of positions in the body. Uses and loans belong to a visit.
 pub(super) fn requirements(f: &Function, paths: &mut Paths<History>) -> Check<()> {
     if f.bindings.iter().all(|b| b.ty.inner_lifetimes().is_empty())
         && paths.iter().all(|p| {
@@ -174,6 +175,20 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
         match &e.action {
             Enter { slot } => {
                 receipts.insert(id, *slot);
+            }
+            Save {
+                choice,
+                input: Input::From(k),
+                result,
+            } => {
+                value = if let Some(place) = flow.selected.get(&choice.start) {
+                    place.clone()
+                } else {
+                    let place = flow.value(result);
+                    flow.selected.insert(choice.start, place.clone());
+                    place
+                };
+                flow.transfer(&values[*k].cells, &value.cells)?;
             }
             Write { target, input } => {
                 let slot = target.slot;
@@ -441,7 +456,11 @@ impl Visit {
 // inputs are consumed. Complete and Call share that boundary.
 pub(super) fn start(events: &[Event], id: Id) -> Id {
     let id = match events[id].action {
-        Lend { value, .. } => value,
+        Lend { value, .. }
+        | Save {
+            input: Input::From(value),
+            ..
+        } => value,
         _ => id,
     };
     if id > 0 && matches!(events[id-1].action,Complete{call} if call==id) {

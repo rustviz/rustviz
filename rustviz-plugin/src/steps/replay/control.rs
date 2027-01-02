@@ -719,7 +719,16 @@ impl Saved {
         if operand >= call {
             return Err(Error::Operand);
         }
-        let argument = match h.events[operand].action {
+        // The saved input is consumed by this call. Its source
+        // token belongs to the expression in the selected arm.
+        let source = match h.events[operand].action {
+            Save {
+                input: Input::From(k),
+                ..
+            } if k < operand => k,
+            _ => operand,
+        };
+        let argument = match h.events[source].action {
             Borrow { source, .. } | Read { source, .. } => source.token,
             Call { path, .. } => path,
             Build { site, .. } | Lend { site, .. } => site,

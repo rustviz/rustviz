@@ -946,7 +946,7 @@ impl Outline {
                 uninitialized,
                 local,
                 initializer_close: match init.map(|e| &e.kind) {
-                    Some(E::If(..) | E::Match(..)) if kind.is_reference() => {
+                    Some(E::If(..) | E::Match(..)) if kind.has_lifetimes() => {
                         Some(site(file, init.ok_or(Error::Source)?.span)?.last)
                     }
                     Some(E::Block(frame, _)) if !frame.span.from_expansion() => {
@@ -1438,7 +1438,7 @@ impl Outline {
             projection,
             loads,
             stores: stores.into(),
-            stages: stages(file, b, program, &slot, choices, arguments)?,
+            stages: stages(tcx, file, b, program, &slot, choices, arguments)?,
             slot,
             calculations: calculations.into(),
             calls,
@@ -1506,9 +1506,10 @@ struct Argument {
 // Work backwards from the actual consuming move. A replacing store
 // has the span of just the left side. The cleanup copy of the
 // store is never an alternative on the normal graph.
-fn stages(
+fn stages<'tcx>(
+    tcx: TyCtxt<'tcx>,
     file: &File,
-    b: &Body<'_>,
+    b: &Body<'tcx>,
     program: &lowered::Program,
     slots: &[Option<Slot>],
     choices: Vec<Assignment>,
@@ -1560,7 +1561,7 @@ fn stages(
             let src = p.as_local().ok_or(Error::Destination)?;
             if slots[src.index()].is_some()
                 || src == rustc_middle::mir::RETURN_PLACE
-                || b.local_decls[src].ty != b.local_decls[dst].ty
+                || !lowered::same(tcx, b.local_decls[src].ty, b.local_decls[dst].ty)
                 || !seen.insert(a.target.token.start)
             {
                 return Err(Error::Destination);

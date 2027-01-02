@@ -345,7 +345,7 @@ impl<'a> Basis<'a> {
         } = self.coverage(&sources, &turns, &later, &all, &positions)?;
         let (enclosed, blocked) =
             self.obstructions(&sources, &turns, &ends, positions, &barriers, &closes)?;
-        let gaps = self.gaps(file, &breaks, &sources, &keepers, &blocked)?;
+        let gaps = self.gaps(file, &breaks, &closes, &sources, &keepers, &blocked)?;
         let at_reservation =
             self.reservations(&sources, &turns, &ends, &arguments, &enclosed, &keepers)?;
         let carried = later

@@ -73,6 +73,20 @@ impl Basis<'_> {
         matches!(self.events[at].action,Complete{call} if call==id).then_some(at)
     }
 
+    // Lend and Save forward a value produced by an earlier
+    // event. The private input begins at that production.
+    pub(super) fn operand_start(&self, id: Id) -> Id {
+        let producer = match self.events[id].action {
+            Lend { value, .. }
+            | Save {
+                input: Input::From(value),
+                ..
+            } => value,
+            _ => id,
+        };
+        self.completion(producer).unwrap_or(producer)
+    }
+
     pub(super) fn sources(&self) -> Result<Sources> {
         let f = self.f;
         let mut changes = vec![Vec::<(Id, State)>::new(); f.bindings.len()];

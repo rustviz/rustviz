@@ -520,6 +520,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut inputs = BTreeMap::<_, Vec<_>>::new();
+    let mut receivers = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
     let mut suppliers = loans::Suppliers::new();
     let mut pointers = BTreeSet::new();
@@ -534,6 +535,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let ty = &details.items[0].text;
         if ty.starts_with(&format!("{name}: &")) {
             pointers.insert(slot);
+            if ty
+                .split(", which ")
+                .next()
+                .unwrap()
+                .strip_prefix(&format!("{name}: &mut "))
+                .is_some_and(|t| t.contains('&'))
+            {
+                containers.insert(slot);
+            }
         } else if ty.split(", which ").next().unwrap().contains('&') {
             containers.insert(slot);
         }
@@ -573,19 +583,27 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .children()
             .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
             .unwrap();
+        // Access to a list through a mutable address can update
+        // the contents. Keep the address loan separate from the
+        // possible sources of the list's own inner references.
+        let write_access = containers.contains(from)
+            && event == "borrow"
+            && shaft.attribute("stroke-width") == Some("4")
+            && (to.starts_with('f') || pointers.contains(to) && containers.contains(to));
         for visit in visits(mark) {
             inputs.entry((to, visit)).or_default().push(loans::Supply {
                 at: track(shaft).min().unwrap(),
                 from,
-                issue: (event == "borrow").then_some(site),
+                issue: (event == "borrow" && !write_access).then_some(site),
             });
-            // A method taking a mutable list can store another input
-            // in its contents. Keep that route for later span checks.
-            if containers.contains(from)
-                && event == "borrow"
-                && shaft.attribute("stroke-width") == Some("4")
-                && to.starts_with('f')
-            {
+            if write_access {
+                if to.starts_with('f') {
+                    let head = evidence.pieces[1][0];
+                    let label = mark.attribute("data-rv-to-label").unwrap();
+                    if let Some(old) = receivers.insert((head, visit), (to, label)) {
+                        assert_eq!(old, (to, label));
+                    }
+                }
                 inputs
                     .entry((from, visit))
                     .or_default()
@@ -848,6 +866,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             );
         }
     }
+    loans::passed_inputs(group, source, &receivers, &mut inputs);
     returns.inputs(group, source, &pointers);
     // A receipt across a block close has two dots instead of an
     // arrow. Pair the source occurrence, declaration and brace before

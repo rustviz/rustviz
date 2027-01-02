@@ -33,11 +33,7 @@ impl Basis<'_> {
         let extent = |_: &Id, held: &history::Held| family::operation(held.last);
         let mut stretches = BTreeMap::<Id, Vec<Stretch>>::new();
         for (&id, held) in &positions {
-            let first = match self.events[id].action {
-                Lend { value, .. } => value,
-                _ => id,
-            };
-            let start = self.completion(first).unwrap_or(first);
+            let start = self.operand_start(id);
             for &issue in &held.issues {
                 ensure!(s.loans.contains_key(&issue), "foreign lifetime source");
                 let last = extent(&id, held);

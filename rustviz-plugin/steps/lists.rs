@@ -1102,23 +1102,29 @@ fn a_list_can_keep_both_books_until_the_choice() {
 }
 
 #[test]
-fn new_sources_in_an_arm_need_separate_returns() {
-    let rows = checked("20/a_choice_of_titles");
+fn new_sources_in_an_arm_have_separate_returns() {
+    let rows = inside("20/a_choice_of_titles");
     assert_eq!(rows.len(), 3);
-    for r in rows {
-        assert_eq!(r["decision"], "Outside");
-        assert_eq!(r["written"]["Err"]["reason"], "If");
+    let xml = panel("20/a_choice_of_titles");
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    // choose_list owes just one end per visit. add_book and
+    // earlier_book owe two on the first and one on the second.
+    for (row, red, blue) in [("5", "1", "2"), ("14", "3", "1"), ("24", "3", "1")] {
+        for (owner, ways) in [("red", red), ("blue", blue)] {
+            let end =
+                format!("println! has returned, so this immutable borrow of {owner} ends here.");
+            let mut marks = vec![];
+            for m in doc.descendants().filter(|m| {
+                m.attribute("data-rv-line") == Some(row)
+                    && m.attribute("data-tooltip-text") == Some(end.as_str())
+            }) {
+                assert_eq!(m.attribute("data-rv-ways"), Some(ways));
+                marks.push(m.attribute("data-rv-kind").unwrap());
+            }
+            marks.sort_unstable();
+            assert_eq!(marks, ["arrow", "dot"]);
+        }
     }
-    let p = output(
-        "page",
-        "20/a_choice_of_titles",
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/20/a_choice_of_titles.rs"),
-    );
-    assert!(p["inventory"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|r| r["drawn"] == false));
 }
 
 #[test]

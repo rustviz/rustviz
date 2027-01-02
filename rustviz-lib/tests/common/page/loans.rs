@@ -18,6 +18,55 @@ pub(super) struct Supply<'a> {
     pub issue: Option<Token>,
 }
 
+// A single input arrow can also describe the delivery of a
+// reference result to an enclosing call. Recover the latter by
+// its linked occurrence on this visit, even on a crowded row.
+pub(super) fn passed_inputs<'a>(
+    group: Node<'a, '_>,
+    source: &Source<'_>,
+    receivers: &BTreeMap<(Token, u32), (&'a str, &'a str)>,
+    inputs: &mut BTreeMap<(&'a str, u32), Vec<Supply<'a>>>,
+) {
+    if receivers.is_empty() {
+        return;
+    }
+    for arrow in group.children().filter(|m| {
+        m.attribute("data-rv-kind") == Some("arrow")
+            && m.attribute("data-rv-event") == Some("borrow")
+    }) {
+        let text = arrow.attribute("data-tooltip-text").unwrap();
+        let Some((_, tail)) = text.split_once(" is passed to ") else {
+            continue;
+        };
+        let inner = arrow.attribute("data-rv-to").unwrap();
+        let d = caption(arrow, source);
+        let shaft = arrow
+            .children()
+            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+            .unwrap();
+        let at = track(shaft).max().unwrap();
+        for visit in visits(arrow) {
+            for link in d.pieces.iter().skip(2) {
+                let Some(&(outer, name)) = receivers.get(&(link[0], visit)) else {
+                    continue;
+                };
+                if tail
+                    .strip_prefix(name)
+                    .is_some_and(|s| s.starts_with([',', '.']))
+                {
+                    assert_ne!(inner, outer);
+                    inputs.entry((outer, visit)).or_default().push(Supply {
+                        at,
+                        from: inner,
+                        issue: None,
+                    });
+                    break;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Results<'a> {
     pub mutable: BTreeMap<Token, Token>,
@@ -515,12 +564,10 @@ impl<'a> Loans<'a> {
                         // A copy drops the outer list address. A store
                         // through a mutable receiver cannot store that
                         // receiver loan back in the list.
-                        if let Some(site) = edge.issue.filter(|site| {
-                            !self.returns.elements.contains_key(dst)
-                                && !(self.containers.contains(edge.from)
-                                    && self.exclusive.contains(site)
-                                    && dst.starts_with('f'))
-                        }) {
+                        if let Some(site) = edge
+                            .issue
+                            .filter(|_| !self.returns.elements.contains_key(dst))
+                        {
                             let bytes = source.bytes(site);
                             if !path.contains(&bytes) {
                                 path.push(bytes);

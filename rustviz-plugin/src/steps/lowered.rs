@@ -470,7 +470,7 @@ fn interface<'tcx>(
 // The borrowed MIR renumbers even the inner lifetime positions
 // of otherwise identical operands. This comparison is only about
 // type structure. Check the lifetime relations in replay::loans.
-fn same<'tcx>(tcx: TyCtxt<'tcx>, a: Ty<'tcx>, b: Ty<'tcx>) -> bool {
+pub(super) fn same<'tcx>(tcx: TyCtxt<'tcx>, a: Ty<'tcx>, b: Ty<'tcx>) -> bool {
     tcx.erase_and_anonymize_regions(a) == tcx.erase_and_anonymize_regions(b)
 }
 

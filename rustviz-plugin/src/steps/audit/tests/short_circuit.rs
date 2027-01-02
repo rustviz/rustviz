@@ -313,7 +313,10 @@ fn the_other_shelf_supplies_the_same_destination() {
         let text = &mut changed.timeline_panel;
         let truth = "title holds an immutable reference copied out of day or night.";
         assert!(text.matches(truth).count() >= 2);
-        *text = text.replace(truth, "title holds an immutable reference copied out of day.");
+        *text = text.replace(
+            truth,
+            "title holds an immutable reference copied out of day.",
+        );
         Document::parse(text).unwrap();
         assert!(publish(tcx, &file, &records, changed).is_err());
         for (r, name) in records.iter_mut().take(2).zip([7, 5]) {
@@ -336,6 +339,48 @@ fn the_other_shelf_supplies_the_same_destination() {
             assert_eq!(title.issues.len(), 2);
             title.issues.pop();
             assert!(Member::derive(tcx, &file, &Grid::new(&file), r).is_err());
+        }
+    });
+}
+
+#[test]
+fn the_earlier_book_is_due_on_both_ways_and_the_new_book_on_one() {
+    with_compiler("20/a_choice_of_titles", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+
+        for (owner, wrong) in [("blue", Some("3")), ("red", Some("2")), ("blue", None)] {
+            let mut p = page::render(&file, &records);
+            let xml = &mut p.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let sentence =
+                format!("println! has returned, so this immutable borrow of {owner} ends here.");
+            // Change both ends of the sign together. Checking just
+            // the agreement between dot and arrow would accept it.
+            let parts: Vec<_> = doc
+                .descendants()
+                .filter(|m| {
+                    m.attribute("data-rv-line") == Some("24")
+                        && m.attribute("data-tooltip-text") == Some(sentence.as_str())
+                })
+                .map(|m| {
+                    if wrong.is_some() {
+                        m.attribute_node("data-rv-ways").unwrap().range_value()
+                    } else {
+                        m.range()
+                    }
+                })
+                .collect();
+            assert_eq!(parts.len(), 2);
+            for range in parts.into_iter().rev() {
+                xml.replace_range(range, wrong.unwrap_or(""));
+            }
+            Document::parse(xml).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "{owner} {wrong:?}"
+            );
         }
     });
 }

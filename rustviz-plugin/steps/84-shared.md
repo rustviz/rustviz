@@ -300,3 +300,32 @@ replay/loans/relations starts the inner propagation there.
 replay/loans checks both edges with the common reborrow test,
 including an instruction change for each. The public reader
 runs 84/annotated_title through rustviz-lib/tests/delivery/short_circuit.
+
+## A list on one way
+
+[The argument](84-lists-on-one-way.md) uses the existing payments
+and the shared lifetime positions. Remove the snapshot restriction
+from written/branches and its call in written/boolean. The HIR
+check in replay/outline dates the inspection of a product at the
+same closing brace as a reference. replay/loans/enclosed records
+the last possible later use of an incoming definition even when
+its first local loan comes later. The source evaluator and
+independent reader already ask this question about the definition.
+
+Replace the exclusion in steps/lists with checks of the exact
+visits of the two ends. audit/tests/short_circuit changes both
+halves together. rustviz-lib/tests/delivery/short_circuit checks
+the four programs of lists on the installed page with the pin.
+
+At a break, audit/contract/basis and its permissions module
+use the recorded exits to distinguish a future lender from
+an expired one. A private delivery shares the lifetime positions
+of its choice in values/enclosed. In audit/contract/basis the
+inverse calculation in positions, the dates in chains, coverage
+and intervals, and the compiler witnesses in audit/witnesses/holders
+trace the same supply independently. lowered shares the operand
+type comparison with replay/outline. replay/control and page/describe
+link a saved result back to its arm when another argument has a
+break. rustviz-lib/tests/common/page and page/loans follow the
+links of a result delivered to a mutable receiver, including a
+receiver used through a named mutable reference.

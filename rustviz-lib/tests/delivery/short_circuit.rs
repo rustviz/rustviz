@@ -49,6 +49,13 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/scores_and_titles", 2),
         lesson!("84/two_shelves", 5),
         lesson!("84/annotated_title", 5),
+        lesson!("20/a_choice_of_titles", 3),
+        lesson!("84/shelving_books", 10),
+        lesson!("84/choosing_lists", 7),
+        lesson!("84/inspect_lists", 5),
+        lesson!("84/a_temporary_shelf", 3),
+        lesson!("84/storing_lists", 10),
+        lesson!("84/setting_the_table", 4),
     ];
     common::run("short circuit", &files, "RV_JOBS", |path, &count, rv, r| {
         assert_eq!(r.drawn, count, "{path}");
@@ -114,6 +121,46 @@ fn short_circuit_expressions_reach_the_library() {
                     .next()
                     .unwrap()
                     .contains("Index::index")));
+            }
+            "84/a_temporary_shelf" => {
+                assert!(gap(r, "books", 4));
+                assert!(!gap(r, "books", 9));
+                assert!(rv
+                    .timeline_panel_string()
+                    .contains("title may have gone out of scope on L9, so you can’t use books"));
+            }
+            "84/setting_the_table" => {
+                for name in ["red", "blue"] {
+                    for (during, after) in [(13, 16), (27, 30)] {
+                        let at = |row| {
+                            r.gaps
+                                .iter()
+                                .find(|g| g.row == row && g.name == name)
+                                .unwrap()
+                                .exclusive
+                        };
+                        assert!(!at(during));
+                        assert!(at(after));
+                    }
+                }
+            }
+            "84/shelving_books" => {
+                let can_change = |name, row| {
+                    r.gaps
+                        .iter()
+                        .find(|g| g.name == name && g.row == row)
+                        .unwrap()
+                        .exclusive
+                };
+                assert!(!can_change("red", 4));
+                assert!(can_change("blue", 4));
+                for name in ["red", "blue"] {
+                    assert!(!can_change(name, 8));
+                    assert!(can_change(name, 9));
+                    assert!(can_change(name, 39));
+                    assert!(!can_change(name, 44));
+                    assert!(can_change(name, 45));
+                }
             }
             "82/later_reader" => {
                 assert!(gap(r, "saved", 24));

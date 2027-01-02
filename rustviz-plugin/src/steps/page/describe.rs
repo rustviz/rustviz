@@ -102,6 +102,10 @@ fn argument(h: &History, operand: Id) -> Site {
         Lend { site, .. } => site,
         Call { path, .. } => path,
         Build { ref shape, .. } => shape.head,
+        Save {
+            input: Input::From(k),
+            ..
+        } => argument(h, k),
         _ => unreachable!("saved reference operand"),
     }
 }

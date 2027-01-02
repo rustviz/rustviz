@@ -9,6 +9,7 @@ use history::{Action::*, Constant, Constructor, Element, Literal};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Position {
     Binding(Slot, usize),
+    Selected(usize, usize),
     Operand(Id, usize),
     Formal(Id, usize),
 }
@@ -90,22 +91,23 @@ impl Shape {
     }
 }
 
-// Only bindings can join the prerequisites of different visits.
-// Stop at the next binding, retaining whether an element was opened.
-// No loan number or private operand can leave the visit that owns it.
+// Stop at the next common destination, retaining whether an
+// element was opened. A private result has a destination on
+// every visit to the choice just as a binding does. Event and
+// loan numbers cannot leave the visit that owns them.
 #[derive(Default)]
 pub(super) struct Bindings(BTreeMap<Position, BTreeSet<(Position, bool)>>);
 
 impl Bindings {
     fn include(&mut self, graph: &Inverse) {
         for &p in graph.requires.keys() {
-            if !matches!(p, Binding(..)) {
+            if !matches!(p, Binding(..) | Selected(..)) {
                 continue;
             }
             let mut seen = BTreeSet::new();
             let mut stack: Vec<_> = graph.inputs(p, false).collect();
             while let Some((q, opened)) = stack.pop() {
-                if matches!(q, Binding(..)) {
+                if matches!(q, Binding(..) | Selected(..)) {
                     self.0.entry(p).or_default().insert((q, opened));
                 } else if seen.insert((q, opened)) {
                     stack.extend(graph.inputs(q, opened));
@@ -134,9 +136,10 @@ impl Basis<'_> {
             .events
             .iter()
             .map(|e| match &e.action {
-                Call { result, .. } | Load { result, .. } | Build { result, .. } => {
-                    Shape::read(result)
-                }
+                Call { result, .. }
+                | Load { result, .. }
+                | Build { result, .. }
+                | Save { result, .. } => Shape::read(result),
                 Read { source, .. } => Shape::read(&self.f.bindings[source.slot].ty),
                 _ => Shape::default(),
             })
@@ -153,6 +156,21 @@ impl Basis<'_> {
         let mut consumers = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate() {
             match &e.action {
+                Save {
+                    choice,
+                    input: Input::From(k),
+                    ..
+                } => {
+                    ensure!(
+                        *k < i && shapes[i].invariant == shapes[*k].invariant,
+                        "different lifetime positions in a selected value"
+                    );
+                    for (n, &both) in shapes[i].invariant.iter().enumerate() {
+                        let cell = Selected(choice.start, n);
+                        graph.connect(Operand(i, n), cell, true);
+                        graph.connect(cell, Operand(*k, n), both);
+                    }
+                }
                 InspectResult { call } => {
                     ensure!(
                         call + 1 == i
