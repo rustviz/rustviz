@@ -363,13 +363,13 @@ The obsolete file `audit/choices/reassign.rs` is removed.
 | `rustviz-plugin/steps/branches.rs`, `rustviz-plugin/steps/check.rs`, `rustviz-plugin/steps/conditions.rs`, `rustviz-plugin/steps/exclusive.rs`, `rustviz-plugin/steps/page.rs`, `rustviz-plugin/steps/page/answers.rs`, `rustviz-plugin/steps/page/key.rs`, `rustviz-plugin/steps/page/notices.rs`, `rustviz-plugin/steps/page/receipts.rs`, `rustviz-plugin/steps/receivers.rs`, `rustviz-plugin/steps/show.py`, `rustviz-plugin/steps/temporary.rs`, `rustviz-plugin/steps/tested.rs`, `rustviz-plugin/steps/vectors.rs`, `rustviz-plugin/steps/wholes.rs` | Include the lessons in the driver and check coverage, release words and the dates and masks on published marks. |
 | `README.md`, `rustviz-plugin/README.md`, `rustviz-plugin/docs/element-ids.md`, `rustviz-plugin/steps/12-formatting.md`, `rustviz-plugin/steps/15-printing.md`, `rustviz-plugin/steps/19-answers.md`, `rustviz-plugin/steps/75-roles.md`, `rustviz-plugin/tests/book/README.md` | Describe the admitted cases and the meanings of the affected signs and notices. |
 
-## Shared with steps/116-waiting
+## Shared with steps/118-branches
 
-These 197 files already existed at edec4233d. Each differs
+These 197 files already existed at d3e2f4c71. Each differs
 in this branch. Source paths below are relative to
 `rustviz-plugin/src/steps/` unless they start with a crate name
 or `README`. Earlier sections trace the successive integrations.
-For the rules at this join see [the argument](84-meeting-116.md).
+For the rules at this join see [the argument](84-meeting-118.md).
 The obsolete file `audit/choices/reassign.rs` is removed.
 
 | Files | Why |

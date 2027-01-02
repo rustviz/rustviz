@@ -1452,7 +1452,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Ok(());
         }
         if self.program.controls.contains(&loc) {
-            return Ok(());
+            return self.control(s);
         }
         if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
             self.formatting(loc, index, role)?;

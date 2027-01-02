@@ -877,6 +877,190 @@ fn the_return_instruction_and_the_exit_are_two_different_dates() {
 }
 
 #[test]
+fn a_read_conflict_needs_its_instruction_on_every_visit() {
+    for (file, expected) in [
+        ("117/which_variant", 6),
+        ("117/reading_twice", 10),
+        ("117/test_inputs", 9),
+    ] {
+        with_compiler(file, move |tcx, mut input| {
+            let mut records = read(tcx, &mut input);
+            evidence(tcx, &input, &mut records, Trace::Page);
+            publish(tcx, &input, &records, page::render(&input, &records)).unwrap();
+            let mut count = 0;
+            for record in &mut records {
+                let paths = record.proof.as_mut().unwrap().as_mut().unwrap();
+                let proof = |paths: &crate::steps::Paths<crate::steps::replay::Proof>| {
+                    witnesses::compiler_edges(tcx, record.def, paths)
+                };
+                proof(paths).unwrap();
+                let visits = paths.iter().len();
+                for v in 0..visits {
+                    let p = paths.values_mut().nth(v).unwrap();
+                    let Some(k) =
+                        p.observed
+                            .shared
+                            .references
+                            .values()
+                            .find_map(|r| match r.lost {
+                                Some(history::Loss::Read(k)) => Some(k),
+                                _ => None,
+                            })
+                    else {
+                        continue;
+                    };
+                    let d = &mut p.loans.instructions;
+                    let at = d.points[k];
+                    // A second test can have the same owner,
+                    // receipt and a genuine invalidation of its own.
+                    let mut wrong = vec![at - 1];
+                    if let history::Action::Read {
+                        source,
+                        mode: history::Mode::Discriminant,
+                        ..
+                    } = p.observed.events[k].action
+                    {
+                        wrong.push(at + 1); // switch on the private tag
+                        if let Some(i) = (k + 1..p.observed.events.len()).find(|&i| {
+                            matches!(p.observed.events[i].action,
+                                Action::Read { source: other, mode: history::Mode::Discriminant, .. }
+                                if source.slot == other.slot)
+                        }) {
+                            wrong.push(d.points[i]);
+                        }
+                    }
+                    for date in wrong {
+                        paths.values_mut().nth(v).unwrap().loans.instructions.points[k] = date;
+                        assert!(
+                            format!("{:#}", proof(paths).unwrap_err())
+                                .contains("wrong first compiler conflict at read"),
+                            "{}",
+                            record.name
+                        );
+                    }
+                    paths.values_mut().nth(v).unwrap().loans.instructions.points[k] = at;
+                    count += 1;
+                }
+                proof(paths).unwrap();
+            }
+            assert_eq!(count, expected, "{file}");
+        });
+    }
+}
+
+#[test]
+fn every_column_touched_by_the_test_has_room_before_the_split() {
+    with_compiler("117/before_the_split", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        let doc = Document::parse(&page.timeline_panel).unwrap();
+        assert_eq!(records.len(), 5);
+        for record in &records {
+            let visits = record.values.as_ref().unwrap().as_ref().unwrap();
+            let test = visits
+                .iter()
+                .next()
+                .unwrap()
+                .value
+                .turns
+                .last()
+                .unwrap()
+                .fork
+                .test;
+            let choice = test.start.to_string();
+            let row = test.last.to_string();
+            let center = |kind: &str, name: &str, key: &str, id: &str| {
+                doc.descendants()
+                    .find(|m| {
+                        m.attribute("data-rv-kind") == Some(kind)
+                            && m.attribute("data-rv-label") == Some(name)
+                            && m.attribute(key) == Some(id)
+                    })
+                    .unwrap()
+                    .descendants()
+                    .find_map(|n| n.attribute("cy"))
+                    .unwrap()
+                    .parse::<i32>()
+                    .unwrap()
+            };
+            let dot = center("dot", "a", "data-rv-line", &row);
+            let ring = center("fork", "p", "data-rv-choice", &choice);
+            if record.name == "together" {
+                // Disjoint columns can still share a track.
+                assert_eq!(ring, dot);
+            } else {
+                assert!(ring > dot, "{} has no room for the loss", record.name);
+            }
+        }
+        // Keep the two histories, the loss explanation and both
+        // rings. Shorten just the intervening stroke by one pixel.
+        let line = doc
+            .descendants()
+            .find(|m| {
+                m.attribute("data-rv-kind") == Some("connector")
+                    && m.attribute("data-rv-line") == Some("5")
+                    && m.attribute("data-rv-label") == Some("p")
+            })
+            .unwrap();
+        let range = line.range();
+        let points = line
+            .first_element_child()
+            .unwrap()
+            .attribute("points")
+            .unwrap();
+        let y = points.rsplit_once(',').unwrap().1.parse::<i32>().unwrap();
+        let mut changed = page::render(&file, &records);
+        let old = &page.timeline_panel[range.clone()];
+        let short = old.replace(&format!(",{y}\""), &format!(",{}\"", y - 1));
+        assert_ne!(old, short);
+        changed.timeline_panel.replace_range(range, &short);
+        publish(tcx, &file, &records, page).unwrap();
+        let error = publish(tcx, &file, &records, changed).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("unexpected line on column"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
+fn a_second_test_cannot_explain_the_first_loss() {
+    use history::{Loss, Mode};
+    refused_at(
+        "117/reading_twice",
+        "first_read",
+        |_, h| {
+            let r = h.shared.references.values_mut().next().unwrap();
+            let Some(Loss::Read(first)) = r.lost else {
+                panic!()
+            };
+            if let Some(later) = h
+                .events
+                .iter()
+                .rposition(|e| {
+                    matches!(
+                        e.action,
+                        Action::Read {
+                            mode: Mode::Discriminant,
+                            ..
+                        }
+                    )
+                })
+                .filter(|&i| i > first)
+            {
+                assert_eq!(r.conflicts.len(), 1);
+                r.conflicts[0].1 = Loss::Read(later);
+                r.lost = Some(Loss::Read(later));
+            }
+            None
+        },
+        "wrong reference or first obstacle",
+        Some(Additional::Member("wrong conflicts")),
+    );
+}
+
+#[test]
 fn two_temporary_strings_on_one_row_must_end_in_the_written_order() {
     refused(
         "45/the_semicolon",

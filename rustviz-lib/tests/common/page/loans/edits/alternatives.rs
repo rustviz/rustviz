@@ -235,7 +235,7 @@ impl Original<'_> {
                 return code(e);
             }
             let op = Action::observed(e, self.edited, p.exclusive);
-            let hit = |w: &Pair| at(e, &w.site, true) && Action::target(e, self.edited, &w.site);
+            let hit = |w: &Pair| Action::target(e, self.edited, &w.site);
             assert!(c
                 .pairs
                 .iter()
@@ -262,7 +262,7 @@ impl Original<'_> {
         assert_eq!(primary(&errors, |i| i, code), expected);
         let mut exact = 0;
         for e in &errors {
-            if !at(e, &conflict, true) || !Action::target(e, &control, &conflict) {
+            if !Action::target(e, &control, &conflict) {
                 continue;
             }
             exact += 1;
@@ -301,9 +301,10 @@ impl Original<'_> {
                 }
                 assert!(end <= self.offset && !q.extension);
                 let obstacle = start..end;
-                let mut reported = self.errors.iter().filter(|e| {
-                    at(e, &obstacle, true) && Action::target(e, self.edited, &obstacle)
-                });
+                let mut reported = self
+                    .errors
+                    .iter()
+                    .filter(|e| Action::target(e, self.edited, &obstacle));
                 let report = reported
                     .next()
                     .expect("no diagnostic at the claimed conflict");

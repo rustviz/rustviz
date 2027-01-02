@@ -1,6 +1,7 @@
 //! Check the errors of inserting each advertised use in a fresh
 //! copy of the original program. Every first conflict needs both
 //! ends of an actual compiler diagnostic.
+use super::super::dates::scalar_operand;
 use super::*;
 
 mod alternatives;
@@ -64,8 +65,21 @@ impl Action {
     }
 
     fn target(e: &serde_json::Value, text: &str, site: &Bytes) -> bool {
-        Self::write(e, text)
-            .is_none_or(|(_, left)| left.start <= site.start && site.end <= left.end)
+        let mut primary = e["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["is_primary"] == true);
+        if primary.clone().any(|s| covers(s, site)) {
+            return Self::write(e, text)
+                .is_none_or(|(_, left)| left.start <= site.start && site.end <= left.end);
+        }
+        e["code"]["code"] == "E0503"
+            && primary.any(|s| {
+                let start = s["byte_start"].as_u64().unwrap() as usize;
+                let end = s["byte_end"].as_u64().unwrap() as usize;
+                scalar_operand(text, start..end).as_ref() == Some(site)
+            })
     }
 
     // Only the write of an update obstructs a shared loan.
@@ -261,7 +275,7 @@ impl Question<'_> {
                             && if end {
                                 secondary(site)
                             } else {
-                                primary(site) && Action::target(err, &edit, &translated(site))
+                                Action::target(err, &edit, &translated(site))
                             }
                         {
                             let action = Action::observed(err, &edit, p.exclusive).claim(c, site);
@@ -487,4 +501,41 @@ impl Question<'_> {
         };
         assert_eq!(loan, conflicts, "{}", context());
     }
+}
+
+#[test]
+fn a_pattern_diagnostic_only_witnesses_its_own_scalar_operand() {
+    let text = "#!/usr/bin/env rust\nfn f() { if let true = (α) {} if let true = *p {} if let 4 = g(α) {} if let None = a {} }";
+    let site = |s: &str| {
+        let i = text.find(s).unwrap();
+        i..i + s.len()
+    };
+    let diagnostic = |code: &str, r: Bytes| {
+        serde_json::json!({
+            "code": {"code": code},
+            "spans": [{"byte_start": r.start, "byte_end": r.end, "is_primary": true}]
+        })
+    };
+    let first = diagnostic("E0503", site("true"));
+    assert!(Action::target(&first, text, &site("α")));
+    let second = text.rfind("true").unwrap();
+    let p = site("p {}").start;
+    assert!(!Action::target(&first, text, &(p..p + 1)));
+    assert!(Action::target(
+        &diagnostic("E0503", second..second + 4),
+        text,
+        &(p..p + 1)
+    ));
+    assert!(!Action::target(
+        &diagnostic("E0506", site("true")),
+        text,
+        &site("α")
+    ));
+    assert!(!Action::target(
+        &diagnostic("E0503", site("tru")),
+        text,
+        &site("α")
+    ));
+    assert_eq!(scalar_operand(text, site("4")), None);
+    assert_eq!(scalar_operand(text, site("None")), None);
 }

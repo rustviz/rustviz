@@ -500,6 +500,29 @@ impl Drawing<'_> {
         }
     }
 
+    // A test dot may stand next to the rings of this choice.
+    // Check the incoming strokes as well as the dot. Reading `a`
+    // can have stopped a reference on a different column at the
+    // very same height, even when only some visits lose it.
+    fn beside_test(&self, test: Site, slots: &[Slot]) -> Option<Tick> {
+        let row = test.last;
+        let (last, earlier) = self.bands.get(&row)?.split_last()?;
+        let tick = Tick {
+            row,
+            track: earlier.len(),
+        };
+        let dot = last.dots.values().next()?;
+        let word = &dot.words[0];
+        (last.dots.len() == 1
+            && matches!(word.claim, Claim::Test(_))
+            && test.start <= word.pieces[0].start
+            && word.pieces[0].end <= test.end
+            && slots
+                .iter()
+                .all(|&s| s != dot.slot && self.pen[s].is_none_or(|p| p.when != tick)))
+        .then_some(tick)
+    }
+
     fn split(&mut self, fork: history::Fork, slots: Vec<Slot>, arms: Vec<Trail>, ways: Ways) {
         let row = fork.test.last;
         self.rows[row].fork = true;
@@ -510,25 +533,8 @@ impl Drawing<'_> {
             .iter()
             .any(|&s| s == self.no_variable || self.pen[s].is_some())
             .then(|| {
-                // A plain test dot can stand beside the rings, as long as
-                // that very column doesn't itself need a ring there.
-                let prior = self.bands.get(&row).and_then(|tracks| tracks.last());
-                if prior.is_some_and(|t| {
-                    t.dots.len() == 1
-                        && t.dots.values().all(|d| {
-                            matches!(d.words[0].claim, Claim::Test(_))
-                                && !slots.contains(&d.slot)
-                                && fork.test.start <= d.words[0].pieces[0].start
-                                && d.words[0].pieces[0].end <= fork.test.end
-                        })
-                }) {
-                    Tick {
-                        row,
-                        track: self.bands[&row].len() - 1,
-                    }
-                } else {
-                    self.allocate(row, Track::default())
-                }
+                self.beside_test(fork.test, &slots)
+                    .unwrap_or_else(|| self.allocate(row, Track::default()))
             });
         let mut columns = vec![];
         let mut spread = 0;

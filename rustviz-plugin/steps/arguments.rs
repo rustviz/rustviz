@@ -167,6 +167,11 @@ fn independent_arguments_multiply_ways_but_reuse_the_lanes() {
     assert_eq!(rows[2]["dimension"], "ways");
     assert_eq!(rows[2]["measured"], 128);
     let page = output("page", "number_of_choices", &file);
+    assert_eq!(page["inventory"][2]["notice"], "TooManyBranches");
+    assert_eq!(
+        page["notes"][0],
+        "Not drawn, because it has too many branches: `seven`."
+    );
     for (i, r) in page["inventory"].as_array().unwrap().iter().enumerate() {
         assert_eq!(r["drawn"], i != 2);
     }
