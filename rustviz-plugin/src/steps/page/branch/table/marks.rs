@@ -193,7 +193,7 @@ impl Marks {
                             flow(from, to, result.moves())
                         }));
                     }
-                    if !d.apart.contains(&event(k)?) {
+                    if !d.apart.contains_key(&event(k)?) {
                         return silent;
                     }
                 }
@@ -223,7 +223,7 @@ impl Marks {
             }
         };
         let dest = match usage {
-            Use::Write(_, _) if d.apart.contains(&at) => return Ok(Some(At(from))),
+            Use::Write(_, _) if d.apart.contains_key(&at) => return Ok(Some(At(from))),
             Use::Write(_, target) => Binding(target.slot),
             Use::Build(j, _) => assembly(event(j)?),
             Use::Call(j) | Use::Selected(j) => Function(event(j)?),

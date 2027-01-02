@@ -23,8 +23,9 @@ access through the pointer, including a write through it.
 A write to the binding installs a new value. It does not
 use the old pointer. Dates of occurrences of names are
 the source lines of their tokens. For an end use the
-date of completion of the last demand, even when its
-dot is higher on the page. For an entrance use its
+date of completion of the last demand. Its row and the
+row of the return agree, even when the link names an
+earlier operand. For an entrance use its
 line, including the test line for an unwritten skip.
 
 Fix one last-use clause, its list of declarations `S` and

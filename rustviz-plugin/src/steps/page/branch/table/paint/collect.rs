@@ -201,11 +201,14 @@ impl Drafts {
                     };
                     match source {
                         Action::Store { target, .. } => Fact::StoreAt(target.token.start),
-                        Action::Write { target, .. }
-                            if matches!(w.claim, Claim::SavedCopy { .. }) =>
-                        {
-                            Fact::StoreAt(target.token.start)
-                        }
+                        // Two stops may have exactly the same links.
+                        // Key the receipt by the destination even when
+                        // the sentence begins with its supplier.
+                        Action::Write {
+                            target,
+                            input: Input::From(_),
+                            ..
+                        } if target.token.start != at => Fact::StoreAt(target.token.start),
                         // The same initial byte can also select the
                         // receiver, e.g. in r.len() + 1.
                         Action::Compute { site, .. } if *site == w.pieces[0] => {

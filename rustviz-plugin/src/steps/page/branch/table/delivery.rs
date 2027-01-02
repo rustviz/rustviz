@@ -20,14 +20,53 @@ pub(super) enum Use {
     Unused,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Apart {
+    // A mutable pointer handed out of a block. The close
+    // belongs to both explanations, even on a single line.
+    Block,
+    // Two distinct dates, or an intervening end or star.
+    Assignment,
+}
+
+// The dashed or solid arrow on an arm dates the supply. A common
+// adjustment can put the actual installation after the join. Keep
+// that later date in the history, including for the end of a loan.
+pub(super) fn receipt_row(file: &File, h: &History, id: Id) -> usize {
+    use Action::Write;
+    let e = &h.events[id];
+    let (Some(leaf), Write { input, .. }) = (e.arm_value, &e.action) else {
+        return e.row;
+    };
+    if !h.shared.references.contains_key(&id) {
+        return e.row;
+    }
+    match input {
+        Input::From(k) => h.events[*k].row,
+        Input::Constant => {
+            use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
+            let mut at = leaf.start;
+            for t in tokenize(file.snippet(leaf), FrontmatterAllowed::No) {
+                let end = at + t.len as usize;
+                if matches!(t.kind, TokenKind::Literal { .. }) {
+                    return file.range(at, end).unwrap().first;
+                }
+                at = end;
+            }
+            unreachable!("missing string literal")
+        }
+        Input::Computed(_) => unreachable!("calculated address"),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub consumers: Vec<Vec<Use>>,
     pub objects: BTreeMap<Date, BTreeMap<Slot, On<Id>>>,
     pub results: BTreeMap<Span, Waiting>,
-    // A star that cannot be the tail of a single copy arrow.
-    // The matched receipt needs a mark as well.
-    pub apart: BTreeSet<Date>,
+    // A horizontal arrow commits both columns at one height.
+    // A split needs one dot for each of the two acts.
+    pub apart: BTreeMap<Date, Apart>,
     // Binding receiving a whole product in uninterrupted steps.
     pub fresh: BTreeMap<Date, Slot>,
 }
@@ -81,7 +120,16 @@ impl Waiting {
 }
 
 impl Deliveries {
-    pub fn collect(f: &Function, t: &Table<'_>) -> Result<Self> {
+    // A result sign names the supplier at delivery. It has
+    // no continuing column to update at the earlier use.
+    pub fn product_row(&self, row: Row, h: &History, id: Id) -> usize {
+        match self.consumers[row.0][id] {
+            Use::Write(w, _) => h.events[w].row,
+            _ => h.events[id].row,
+        }
+    }
+
+    pub fn collect(file: &File, f: &Function, t: &Table<'_>) -> Result<Self> {
         use Action::*;
         let mut d = Self::default();
         for (row, a) in t.rows() {
@@ -181,31 +229,40 @@ impl Deliveries {
                             continue;
                         };
                         let dest = &f.bindings[target.slot];
-                        let separate = match h.events[k].action {
+                        let item = &h.events[k];
+                        let receipt = &h.events[write];
+                        let separate = match item.action {
+                            Read { .. } | Borrow { .. }
+                                if dest.ty.is_mutable_reference()
+                                    && target.token == dest.token
+                                    && receipt.arm_value.is_none()
+                                    && (k + 1 != write
+                                        || item.row != receipt.row
+                                        || h.departures().any(|c| c.cut == write)) =>
+                            {
+                                Apart::Block
+                            }
+                            _ if item.row != receipt_row(file, h, write) => Apart::Assignment,
                             Load {
                                 source,
                                 direct: None,
                                 ..
                             } => {
-                                let same = match h.events[write].action {
+                                let same = match receipt.action {
                                     Store { .. } => source.slot == target.slot,
                                     _ => d.objects[&date].contains_key(&target.slot),
                                 };
-                                same || t.payments.ends.contains_key(&date)
+                                if !same && !t.payments.ends.contains_key(&date) {
+                                    continue;
+                                }
+                                Apart::Assignment
                             }
-                            Read { .. } | Borrow { .. } => {
-                                dest.ty.is_mutable_reference()
-                                    && target.token == dest.token
-                                    && h.events[write].arm_value.is_none()
-                                    && (k + 1 != write
-                                        || h.events[k].row != h.events[write].row
-                                        || h.departures().any(|c| c.cut == write))
-                            }
-                            _ => false,
+                            _ => continue,
                         };
-                        if separate {
-                            d.apart.insert(date);
-                        }
+                        ensure!(
+                            *d.apart.entry(date).or_insert(separate) == separate,
+                            "two kinds of delayed transfer at one supply"
+                        );
                     }
                 }
                 Operation::Build(_) => {

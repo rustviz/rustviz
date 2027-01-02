@@ -202,6 +202,26 @@ pub(super) fn visible_text(raw: &str) -> impl Iterator<Item = char> + '_ {
 
 type Spans<'a> = BTreeMap<(usize, usize), Element<'a>>;
 
+fn read_text<'a>(
+    parts: impl Iterator<Item = Element<'a>>,
+    n: usize,
+    spans: &mut Spans<'a>,
+) -> Result<String> {
+    let mut s = String::new();
+    let mut column = 0;
+    for part in parts {
+        let body = if part.is_text() {
+            part.text().context("source text")?
+        } else {
+            ensure!(spans.insert((n, column), part).is_none(), "repeated span");
+            text(part)?
+        };
+        s.push_str(body);
+        column += body.encode_utf16().count();
+    }
+    Ok(s)
+}
+
 fn read_line<'a>(
     node: Element<'a>,
     n: usize,
@@ -232,18 +252,7 @@ fn read_line<'a>(
     num.expect("class", "line-number")?;
     num.finish()?;
     ensure!(text(gutter)? == format!("{n:>digits$}  "), "line number");
-    let mut s = String::new();
-    let mut column = 0;
-    for part in parts {
-        let body = if part.is_text() {
-            part.text().context("source text")?
-        } else {
-            ensure!(spans.insert((n, column), part).is_none(), "repeated span");
-            text(part)?
-        };
-        s.push_str(body);
-        column += body.encode_utf16().count();
-    }
+    let s = read_text(parts, n, spans)?;
     ensure!(
         s.chars().eq(visible_text(raw)),
         "source changed on line {n}"
@@ -448,6 +457,57 @@ fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_
     Ok(())
 }
 
+fn read_omission(
+    file: &Listing,
+    node: Element<'_>,
+    first: usize,
+    last: usize,
+    digits: usize,
+) -> Result<(Px, String)> {
+    let mut tag = Tag::open(node, "text")?;
+    tag.expect("class", "code")?;
+    tag.expect("data-rv-kind", "omission")?;
+    tag.expect("x", (12 + 9 * (digits + 3)).to_string())?;
+    tag.expect("style", "fill:var(--rv-comment)")?;
+    let y = tag.coord("y")?;
+    tag.finish()?;
+    let range = if first == last {
+        format!("Line {first}")
+    } else {
+        format!("Lines {first} to {last}")
+    };
+    let mut spans = Spans::new();
+    let actual = read_text(node.children(), first, &mut spans)?;
+    let mut expected = format!("{range} not shown: ");
+    let mut units = expected.len();
+    let mut names = 0;
+    for row in first..=last {
+        if let crate::steps::author::Cut::Hidden(Some(site)) = file.author.cuts[&row] {
+            if names > 0 {
+                expected.push_str(", ");
+                units += 2;
+            }
+            let name = file.snippet(site);
+            if !name.is_ascii() {
+                let span = spans
+                    .remove(&(first, units + 1))
+                    .context("missing name isolate")?;
+                Tag::open(span, "tspan")?.finish()?;
+                ensure!(text(span)? == name, "split helper name");
+            }
+            expected.push_str(&format!("`{name}`"));
+            units += name.encode_utf16().count() + 2;
+            names += 1;
+        }
+    }
+    expected.push('.');
+    ensure!(
+        names > 0 && spans.is_empty() && actual == expected,
+        "wrong omission"
+    );
+    Ok((y - 5, actual))
+}
+
 pub(super) fn inspect(
     file: &Listing,
     doc: &Document<'_>,
@@ -479,27 +539,42 @@ pub(super) fn inspect(
     let mut expected_width = 160;
     let mut previous: Option<&Row> = None;
     let mut previous_fork = false;
+    let mut omitted_through = 0;
     for (i, row) in grid.rows.iter_mut().enumerate() {
-        if file.author.hidden(i + 1) {
-            ensure!(!headers.contains(&(i + 1)), "heading on hidden row");
-            // An empty interval cannot receive a track. Lower bounds
-            // on last still find the original, printed row.
-            row.last = previous.map_or(0, |p| p.last);
+        let n = i + 1;
+        let hidden = file.author.hidden(n);
+        ensure!(!hidden || !headers.contains(&n), "heading on hidden row");
+        if n <= omitted_through {
+            // No baseline. Searches by height still find the marker.
+            row.last = previous.context("missing omission")?.last;
             row.first = row.last + 1;
             continue;
         }
         let start = row.start;
-        let raw = &file.text[start..row.end];
         let line = elements.next().context("missing code line")?;
-        let (center, tracks, spread) = read_line(line, i + 1, digits, &mut spans, raw)?;
-        // Every advertised track must be occupied (see complete).
-        ensure!(
-            (1..=height / 22 + 1).contains(&tracks)
-                && spread % 2 == 0
-                && (22 * (tracks - 1)..=36 * (tracks - 1)).contains(&spread),
-            "invalid track count or extent"
-        );
-        row.count = tracks;
+        let message;
+        let (center, spread, raw) = if hidden {
+            omitted_through = (n..=file.lines.len())
+                .take_while(|&k| file.author.hidden(k))
+                .last()
+                .unwrap();
+            // Leave count at zero. Even the marker has no track.
+            let (center, caption) = read_omission(file, line, n, omitted_through, digits)?;
+            message = caption;
+            (center, 0, message.as_str())
+        } else {
+            let raw = &file.text[start..row.end];
+            let (center, tracks, spread) = read_line(line, n, digits, &mut spans, raw)?;
+            // Every advertised track must be occupied (see complete).
+            ensure!(
+                (1..=height / 22 + 1).contains(&tracks)
+                    && spread % 2 == 0
+                    && (22 * (tracks - 1)..=36 * (tracks - 1)).contains(&spread),
+                "invalid track count or extent"
+            );
+            row.count = tracks;
+            (center, spread, raw)
+        };
         let half = spread / 2;
         row.first = center - half;
         row.last = center + half;
@@ -530,7 +605,7 @@ pub(super) fn inspect(
         expected_width = expected_width.max(
             32 + 9 * (digits + 3 + raw.width() + 4 * raw.bytes().filter(|&b| b == b'\t').count()),
         );
-        if !raw.is_ascii() {
+        if !hidden && !raw.is_ascii() {
             let mut units = 0;
             for (byte, c) in raw.char_indices() {
                 units += c.len_utf16();

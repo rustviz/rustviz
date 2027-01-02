@@ -276,6 +276,8 @@ pub enum Change {
     Read,
     Update,
     SharedBorrow,
+    /// A grouped mark dates the end of the formatting call.
+    Formatting,
 }
 
 /// A written `&mut` excludes readers immediately. A reservation
@@ -511,6 +513,7 @@ pub enum WriteFrom {
     Literal,
     Calculation,
     Saved(String),
+    Value(String),
 }
 
 /// The names holding shared references and the number of
@@ -705,6 +708,7 @@ impl Stretch {
                     Change::Read => "read",
                     Change::Update => "update",
                     Change::SharedBorrow => "immutable borrow",
+                    Change::Formatting => "call, which ends",
                     Change::Reservation => "reservation",
                 };
                 format!("The borrow behind {x} can’t extend past this {what} on L{line}.")
@@ -903,6 +907,9 @@ pub enum Claim {
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
+    ForAssignment(String, bool),
+    BorrowForAssignment(String, Borrowing),
+    Received(String, String),
     SavedCopy {
         pointer: String,
         owner: String,
@@ -1243,6 +1250,7 @@ impl Change {
             }
             Self::Read => format!("{be} read"),
             Self::SharedBorrow => format!("{be} borrowed immutably"),
+            Self::Formatting => format!("{be} borrowed immutably by the call that ended"),
             Self::Update => format!("{be} updated"),
         };
         let when = dates(lines);
@@ -1492,7 +1500,9 @@ impl Claim {
             IndirectWrite(target, ty, from) => {
                 let drop = ty.needs_drop();
                 let how = match from {
-                    WriteFrom::Binding(y) if drop => format!("the value from {y} moves"),
+                    WriteFrom::Binding(y) | WriteFrom::Value(y) if drop => {
+                        format!("the value from {y} moves")
+                    }
                     WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
                     WriteFrom::Binding(y) => format!("{y} is copied"),
                     WriteFrom::Call(f) if drop => format!("the result of {f} moves"),
@@ -1502,9 +1512,14 @@ impl Claim {
                     WriteFrom::Literal => "This value goes".into(),
                     WriteFrom::Calculation => "The result of this calculation goes".into(),
                     WriteFrom::Saved(q) => format!("The copy read through {q} goes"),
+                    WriteFrom::Value(q) => format!("The value from {q} goes"),
                 };
                 target.receive(&how, drop)
             }
+            BorrowForAssignment(x, access) => format!("This assignment {}.", access.action(x)),
+            ForAssignment(x, true) => format!("{x} moves out for this assignment."),
+            ForAssignment(x, false) => format!("{x} is copied for this assignment."),
+            Received(from, name) => format!("The value from {from} goes into {name}."),
             SavedCopy { pointer, owner } => {
                 format!("The copy read through {pointer} goes into {owner}.")
             }

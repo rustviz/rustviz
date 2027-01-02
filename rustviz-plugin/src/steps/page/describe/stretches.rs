@@ -63,7 +63,7 @@ impl Book<'_> {
                         target.slot,
                         Stretch::Full(ty.clone()),
                         target.token,
-                        (last > delivery_row(self.file, h, id))
+                        (last > self.view.mark_row(self.file, id))
                             .then(|| (last, Stretch::Receiving(ty.clone()))),
                     )
                 }

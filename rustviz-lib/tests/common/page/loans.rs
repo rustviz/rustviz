@@ -4,6 +4,7 @@
 use super::*;
 
 mod edits;
+pub(super) mod paired;
 
 type Token = [usize; 3];
 type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
@@ -117,6 +118,11 @@ impl Conflict {
                 " been borrowed immutably on L",
                 Action::Shared,
             ),
+            (
+                " was borrowed immutably by the call that ended on L",
+                " been borrowed immutably by the call that ended on L",
+                Action::Shared,
+            ),
         ];
         for text in sentence.split(". ") {
             // Conjuncts divide at dates, never at the comma between
@@ -183,7 +189,7 @@ impl Conflict {
             "assignment" => Action::Assign,
             "end of the scope" => Action::End,
             "read" => Action::Read,
-            "immutable borrow" => Action::Shared,
+            "immutable borrow" | "call, which ends" => Action::Shared,
             "reservation" if mutable => Action::Mutable,
             "call" if !mutable => Action::Mutable,
             "mutable borrow" => Action::Mutable,
@@ -360,11 +366,20 @@ impl<'a> Loans<'a> {
             "full_privilege_uninit" => (false, false),
             s => panic!("unknown line state {s}"),
         };
-        let active_mut = sentence.contains(" borrowed mutably by ")
-            || sentence.contains(" borrowed mutably through ")
-            || sentence.contains(" borrowed mutably for ");
-        let active_shared = sentence.contains(" borrowed immutably by ")
-            || sentence.contains(" borrowed immutably for ");
+        // “was borrowed ... by the call” explains a past conflict.
+        // Only a present holder needs an issue on this column.
+        let present = |claim: &str| {
+            sentence.match_indices(claim).any(|(at, _)| {
+                [" is", " may be", " is still", " may still be"]
+                    .iter()
+                    .any(|verb| sentence[..at].ends_with(verb))
+            })
+        };
+        let active_mut = present(" borrowed mutably by ")
+            || present(" borrowed mutably through ")
+            || present(" borrowed mutably for ");
+        let active_shared =
+            present(" borrowed immutably by ") || present(" borrowed immutably for ");
         let reserved = sentence.contains(" has reserved a mutable borrow of ");
         let mut active = Vec::new();
         if active_shared || reserved || active_mut {

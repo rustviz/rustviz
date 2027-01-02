@@ -76,6 +76,7 @@ impl Reader<'_> {
                 self.take(match why {
                     Change::Borrow => "mutable borrow",
                     Change::SharedBorrow => "immutable borrow",
+                    Change::Formatting => "call, which ends",
                     Change::Read => "read",
                     Change::Update => "update",
                     Change::Reservation => "reservation",

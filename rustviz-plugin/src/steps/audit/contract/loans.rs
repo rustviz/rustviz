@@ -85,8 +85,13 @@ impl Loans<'_> {
                     let Action::Write { target, .. } = peer.events[k].action else {
                         bail!("not an assignment after the last use")
                     };
-                    possible.insert(Some((s, target.token.start, target.token.end)));
-                    site = Some(target.token);
+                    ensure!(
+                        target.token != self.f.bindings[s].token,
+                        "the next assignment cannot be the declaration"
+                    );
+                    let end = peer.end(k)?;
+                    possible.insert(Some((s, target.token.start, target.token.end, end)));
+                    site = Some((target.token, end));
                 } else {
                     possible.insert(None);
                 }
@@ -95,7 +100,7 @@ impl Loans<'_> {
         ensure!(!possible.is_empty(), "no visit for an end");
         Ok(match site {
             None => (NextValue::None, None),
-            Some(t) if possible.len() == 1 => (NextValue::On(t.first), Some(t)),
+            Some((t, end)) if possible.len() == 1 => (NextValue::On(end), Some(t)),
             Some(_) => (NextValue::Varies, None),
         })
     }

@@ -5,20 +5,20 @@ use super::{at, center, draw, ends, faded, last_tracks, marks, Document};
 
 #[test]
 fn an_extra_track_leaves_room_for_the_marks_and_their_targets() {
-    for (example, row, who, step) in [
+    for (example, row, end, who, step) in [
         // The star at b is above the read, clear of the return.
         // The star at a sits between the arrowhead and the write.
-        ("19/swap", "29", "b", 28),
-        ("19/swap", "29", "a", 28),
+        ("19/swap", "29", "29", "b", 28),
+        ("19/swap", "29", "29", "a", 28),
         // The two ƒ boxes beside r would overlap at 22.
-        ("19/call_ends", "14", "r", 28),
+        ("19/call_ends", "14", "14", "r", 28),
         // Keep the scope explanation reachable between two dots.
-        ("17/last_loan", "5", "child", 28),
+        ("17/last_loan", "5", "6", "child", 36),
     ] {
         let page = draw(example);
         let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
         let ys: Vec<_> = marks(&doc, "dot")
-            .filter(|&d| at(d, row, who))
+            .filter(|&d| at(d, row, who) || at(d, end, who))
             .map(center)
             .collect();
         assert_eq!(ys.len(), 2, "{example}");
@@ -50,27 +50,49 @@ fn pale(
     }
 }
 
+fn before_and_after(doc: &Document<'_>, from: usize, change: usize, end: usize) {
+    for (start, finish, state, dash) in [
+        (from, change, "partial_privilege", None),
+        (change, end, "full_privilege_uninit", Some("4 3")),
+    ] {
+        if start == finish {
+            continue;
+        }
+        let stroke = marks(doc, "connector")
+            .find(|&m| m.attribute("data-rv-label") == Some("old") && ends(m) == (start, finish))
+            .unwrap();
+        assert_eq!(stroke.attribute("data-rv-state"), Some(state));
+        assert!(!stroke.has_attribute("opacity"));
+        for path in stroke
+            .children()
+            .filter(|p| p.is_element() && p.attribute("class") != Some("hit"))
+        {
+            assert_eq!(path.attribute("stroke-dasharray"), dash);
+        }
+    }
+    let after = marks(doc, "line")
+        .find(|&m| m.attribute("data-rv-label") == Some("old") && ends(m).0 == end)
+        .unwrap();
+    assert_eq!(
+        after.attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+}
+
 #[test]
 fn a_loss_is_a_stop_on_both_sides() {
     let page = draw("15/stops");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
-    // The triangle and the assignment to done are on different tracks.
-    // The dashes stay pale from the triangle to the semicolon.
-    for (row, end) in [(6, 7), (14, 15)] {
+    // The old reference works through the last input. It stops at
+    // the replacement, even if more work follows on that same row.
+    for (start, row, extra) in [(5, 7, 0), (12, 15, 44)] {
         let drop = marks(&doc, "dot")
             .find(|&m| at(m, &row.to_string(), "book"))
             .unwrap();
         assert_eq!(drop.attribute("data-rv-drop"), Some("true"));
-        assert_eq!(center(drop) + 22, last[row]);
-        pale(
-            &doc,
-            "old",
-            center(drop),
-            last[end],
-            &["1.6", "1.6"],
-            Some("4 3"),
-        );
+        assert_eq!(center(drop) + extra, last[row]);
+        before_and_after(&doc, last[start], center(drop), last[row]);
     }
     // The reference still works just after the declaration.
     // Assigning to price on the same row then invalidates it.
@@ -263,7 +285,7 @@ fn the_triangle_and_the_store_are_stops_for_old() {
     let page = draw("18/store_tracks");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
-    for row in [8, 16] {
+    for row in [9, 17] {
         // The final dot of p returns its borrow on this same row.
         // The preceding dot is the first conflict for old.
         let dots: Vec<_> = marks(&doc, "dot")
@@ -274,27 +296,8 @@ fn the_triangle_and_the_store_are_stops_for_old() {
         };
         assert_eq!(center(end), last[row]);
         assert_eq!(center(change) + 28, center(end));
-        assert_eq!(change.has_attribute("data-rv-drop"), row == 8);
-        assert!(
-            marks(&doc, "connector").any(|m| m.attribute("data-rv-label") == Some("old")
-                && ends(m) == (last[row - 1], center(change))
-                && m.attribute("data-rv-state") == Some("partial_privilege"))
-        );
-        pale(
-            &doc,
-            "old",
-            center(change),
-            last[row + 1],
-            &["1.6", "1.6"],
-            Some("4 3"),
-        );
-        let after = marks(&doc, "line")
-            .find(|&m| at(m, &(row + 1).to_string(), "old"))
-            .unwrap();
-        assert_eq!(
-            after.attribute("data-rv-state"),
-            Some("full_privilege_uninit")
-        );
+        assert_eq!(change.has_attribute("data-rv-drop"), row == 9);
+        before_and_after(&doc, last[row - 2], center(change), last[row]);
     }
     let src = include_str!("../18/store_tracks.rs");
     let inside = src

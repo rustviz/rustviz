@@ -63,8 +63,8 @@ fn argument(h: &History, operand: Id) -> Site {
     }
 }
 
-// Underline the operation at its name. "Ends" and "after" cite
-// completion. These can all differ from the placement of its dot.
+// The link identifies the operand. The row of the operation is
+// both the date in the sentence and the position of the release.
 struct Demand {
     site: Site,
     end: usize,
@@ -72,33 +72,26 @@ struct Demand {
 
 fn demand(f: &Function, h: &History, id: Id) -> Demand {
     let e = &h.events[id];
-    let (site, end) = match e.action {
-        Read { source, .. } | Mention { source, .. } => (source.token, source.token.first),
-        Load {
+    let site = match e.action {
+        Read { source, .. }
+        | Mention { source, .. }
+        | Load {
             source,
             implicit: false,
             ..
-        } => (source.token, e.row),
-        Write { target, rhs, .. } | Store { target, rhs, .. } => (target.token, rhs.last),
-        Inspect { slot, receipt } => {
-            let Write { rhs, .. } = h.events[receipt].action else {
-                unreachable!("only a new binding is inspected")
-            };
-            (f.bindings[slot].token, rhs.last)
-        }
-        Retire { slot } => {
-            let close = last_byte(f.bindings[slot].scope);
-            (close, close.first)
-        }
+        } => source.token,
+        Write { target, .. } | Store { target, .. } => target.token,
+        Inspect { slot, .. } => f.bindings[slot].token,
+        Retire { slot } => last_byte(f.bindings[slot].scope),
         Complete { call } => {
             let Call { path, .. } = h.events[call].action else {
                 unreachable!()
             };
-            (path, e.row)
+            path
         }
         _ => unreachable!("last demand for a local reference"),
     };
-    Demand { site, end }
+    Demand { site, end: e.row }
 }
 
 impl Book<'_> {
@@ -373,47 +366,19 @@ fn statement_end(h: &History, token: Site) -> usize {
         .last
 }
 
-// The dashed or solid arrow on an arm dates the supply. A common
-// adjustment can put the actual installation after the join. Keep
-// that later date in the history, including for the end of a loan.
-fn delivery_row(file: &File, h: &History, id: Id) -> usize {
-    let e = &h.events[id];
-    let (Some(leaf), Write { input, .. }) = (e.arm_value, &e.action) else {
-        return e.row;
-    };
-    if !h.shared.references.contains_key(&id) {
-        return e.row;
-    }
-    match input {
-        Input::From(k) => h.events[*k].row,
-        Input::Constant => {
-            use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
-            let mut at = leaf.start;
-            for t in tokenize(file.snippet(leaf), FrontmatterAllowed::No) {
-                let end = at + t.len as usize;
-                if matches!(t.kind, TokenKind::Literal { .. }) {
-                    return file.range(at, end).unwrap().first;
-                }
-                at = end;
-            }
-            unreachable!("missing string literal")
-        }
-        Input::Computed(_) => unreachable!("calculated address"),
-    }
-}
-
-// A mark can lie above or below the row where its change happens.
-// An assignment is dated by its operand but happens at the end of
-// its statement. A loan ending there waits for it too. A macro
-// borrows a name where it's written, but has its dot on the last
-// row. A parameter belongs to the body, so nothing above the row of
-// its brace settles it. The borrow checker skips code after a final return.
+// Even after the last token a probe can extend an operand
+// before its semicolon. In name = name followed by a lone ;
+// putting a use after the RHS but inside the assignment observes
+// the move before the write. Mask that ambiguity through the item.
+// A formatting borrow can also precede its dot. A parameter only
+// belongs to the body. Rust skips code after a final return.
 fn unsettled(
     file: &File,
     f: &Function,
-    h: &History,
+    view: branch::View<'_>,
     losses: &BTreeMap<Id, loss::Obstruction>,
 ) -> Vec<Vec<(usize, usize)>> {
+    let h = view.history();
     let mut rows = vec![vec![]; f.bindings.len()];
     if let Some(end) = f.body.return_end() {
         rows.fill(vec![(end, f.body.block.last)]);
@@ -437,7 +402,7 @@ fn unsettled(
             // The old value can still be used in the operand, so
             // replacing it doesn't change the line.
             Write { target, .. } if !std::mem::replace(&mut full[target.slot], true) => {
-                rows[target.slot].push((delivery_row(file, h, id), finish(target.token)));
+                rows[target.slot].push((view.mark_row(file, id), finish(target.token)));
             }
             _ => {}
         }
@@ -466,7 +431,7 @@ fn unsettled(
             }
             // A formatting argument can be borrowed before the
             // invocation's last row.
-            (Fact::Event(k), Change::SharedBorrow) => {
+            (Fact::Event(k), Change::SharedBorrow | Change::Formatting) => {
                 rows[slot].push((loss.site.first, h.events[k].row))
             }
             _ => (),
@@ -510,7 +475,7 @@ pub(super) fn body(
         branches: None,
     };
     let losses = loss::losses(file, f, h);
-    let mut unsettled = unsettled(file, f, h, &losses);
+    let mut unsettled = unsettled(file, f, view, &losses);
     let mut stops = vec![BTreeMap::new(); f.bindings.len()];
     for (&id, loss) in &losses {
         stops[h.shared.references[&id].slot].insert(id, loss.dot);
@@ -1100,9 +1065,24 @@ impl Book<'_> {
     }
 
     fn supply(&mut self, id: Id, from: Port, token: Site, ty: &Kind) {
-        let row = self.h.events[id].row;
-        let moved = ty.moves();
         let receiver = self.to[id];
+        let row = self.view.mark_row(self.file, id);
+        let moved = ty.moves();
+        if let (Port::Column(s), Destination::Store(_, p)) = (from, receiver) {
+            if self.view.separate(id) {
+                let claim = Claim::ForAssignment(self.f.bindings[s].label.clone(), moved);
+                let word = Word::new(Fact::Event(id), claim, token).also(p.token);
+                let brush = if moved {
+                    Brush::Missing
+                } else {
+                    self.access(s, (id, None))
+                };
+                self.body
+                    .moments
+                    .push(Moment::dots(row, vec![self.named(s, word, brush)]));
+                return;
+            }
+        }
         if matches!(receiver, Destination::Calculation) {
             let Port::Column(s) = from else {
                 unreachable!()
@@ -1273,7 +1253,7 @@ impl Book<'_> {
             _ => return None,
         };
         let dest = &self.f.bindings[p.slot];
-        if !self.view.separate(k) || !matches!(h.events[k].action, Read { .. } | Borrow { .. }) {
+        if !self.view.leaves_block(k) {
             return None;
         }
         let (source, loan) = match h.events[k].action {
@@ -1373,7 +1353,7 @@ impl Book<'_> {
                 self.contribute(build, field);
                 continue;
             }
-            let row = delivery_row(self.file, h, id);
+            let row = self.view.mark_row(self.file, id);
             if let Some(dot) = self.block_transfer(id) {
                 self.body.moments.push(Moment::dots(row, vec![dot]));
                 continue;
@@ -1465,24 +1445,34 @@ impl Book<'_> {
                     let Destination::Store(write, p) = self.to[id] else {
                         unreachable!("borrow without a destination")
                     };
-                    let claim = Claim::Borrow {
-                        access: *access,
-                        weakened: access.kind == BorrowKind::Mutable
-                            && !f.bindings[p.slot].ty.is_mutable_reference(),
-                        name: f.bindings[p.slot].label.clone(),
-                        owner: f.bindings[source.slot].label.clone(),
+                    let separate = self.view.separate(id);
+                    let owner = f.bindings[source.slot].label.clone();
+                    let claim = if separate {
+                        Claim::BorrowForAssignment(owner, *access)
+                    } else {
+                        Claim::Borrow {
+                            access: *access,
+                            weakened: access.kind == BorrowKind::Mutable
+                                && !f.bindings[p.slot].ty.is_mutable_reference(),
+                            name: f.bindings[p.slot].label.clone(),
+                            owner,
+                        }
                     };
                     let word = Word::new(fact, claim, source.token).also(p.token);
                     // As for any self-transfer, the outgoing
                     // arrow and the one receiving dot have
                     // different jobs even in a single column.
                     let mut dots = vec![];
-                    if p.slot != source.slot {
+                    if separate || p.slot != source.slot {
                         dots.push(self.named(
                             source.slot,
                             word.clone(),
                             self.access(source.slot, (id, None)),
                         ));
+                    }
+                    if separate {
+                        self.body.moments.push(Moment::dots(row, dots));
+                        continue;
                     }
                     dots.push(self.receipt(write, p, word.clone()));
                     self.transfer(
@@ -1504,7 +1494,7 @@ impl Book<'_> {
                     }
                 }
                 Store { target, input, .. } | Write { target, input, .. } if matches!(input, Input::From(k) if self.view.separate(*k)) => {
-                    self.receive_copy(id, *target, input)
+                    self.receive_saved(id, *target, input)
                 }
                 Store {
                     target,

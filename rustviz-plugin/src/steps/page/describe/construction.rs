@@ -171,7 +171,7 @@ impl Book<'_> {
         let Build { shape, result, .. } = &e.action else {
             unreachable!()
         };
-        let row = e.row;
+        let row = self.view.mark_row(self.file, id);
         let n = match self.builds[&id] {
             Mount::Fresh(write, p) => {
                 let claim = Claim::Fresh(

@@ -600,6 +600,11 @@ fn each_kind_has_its_own_visible_explanation() {
                 "An arrow for a number, bool or char read only in a calculation or comparison: ",
                 "next(x) has an arrow from x, next(x + 1) has none."
             ),
+            concat!(
+                "An arrow when a value leaves on one row and arrives on a later one. You see two dots; ",
+                "point at each to read where the value goes. The same happens on one row in ",
+                "let b = &a; a = *b;: first the copy, then the borrow ends, then the write."
+            ),
             "Numbers, bool, char and () that go straight from one call into another.",
             "A call that neither takes nor gives back anything the drawing shows, such as hello().",
         ]

@@ -145,7 +145,7 @@ impl<'h> Table<'h> {
         table.structure = Structure::collect(&table)?;
         table.collect_payments()?;
         table.questions = Questions::collect(f, &table)?;
-        table.delivery = Deliveries::collect(f, &table)?;
+        table.delivery = Deliveries::collect(file, f, &table)?;
         table.marks = Marks::collect(f, &table)?;
         table.consequences = Consequences::collect(f, &table)?;
         table.packing = Packing::select(&table)?;

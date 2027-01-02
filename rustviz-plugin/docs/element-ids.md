@@ -63,9 +63,9 @@ choice inside an argument. The two `WithReference` notices say that
 the choice supplies an argument directly and that this receiving
 call takes a reference, possibly as the receiver. `TooLong`,
 `Crowded` and `Unchecked` have separate notices. A failed proof
-also gives `Unchecked`. Author omissions are silent.
+also gives `Unchecked`. Author omissions have no notice.
 
-The roots carry width and height in px, viewBox, xml:space and data-rv-panel. The embedded stylesheet includes the palette. The source layer has id code. Each visible row has one text element, a leading space and a tspan with class line-number followed by the code itself. Row numbers on **both panels** count every source row. There are no text elements for the rows of a hidden helper. Find a row by its data-rv-line, since the numbers can jump. Elsewhere a directive removes its comment suffix and keeps the row. Classes var and fn mark linked identifiers. For var, data-hash is the list of stable subject keys, space-separated. For fn, hash is that list and data-hash starts at 0 before hover. Repeated input prevents the timeline of either occurrence. Classes kw, comment and string style static tokens. Unstyled non-ASCII tokens have a plain tspan for direction isolation. Browser offsets exclude the entire gutter. Forbidden XML controls are rendered as control pictures, U+FFFE and U+FFFF as U+FFFD. If any character needs such a substitution, the entire file is withheld from drawing.
+The roots carry width and height in px, viewBox, xml:space and data-rv-panel. The embedded stylesheet includes the palette. The source layer has id code. Each numbered source row has one text element, a leading space and a tspan with class line-number followed by the code itself. Row numbers on **both panels** count every source row. In place of each maximal run of omitted helpers and their comments there is one unnumbered text element with `data-rv-kind="omission"`. It gives the original range and helper names in source order, in the colour of comments. It has no data-rv-id, data-rv-line or tracks. Find a source row by its data-rv-line, since the numbers can jump. Elsewhere a directive removes its comment suffix and keeps the row. Classes var and fn mark linked identifiers. For var, data-hash is the list of stable subject keys, space-separated. For fn, hash is that list and data-hash starts at 0 before hover. Repeated input prevents the timeline of either occurrence. Classes kw, comment and string style static tokens. Unstyled non-ASCII tokens have a plain tspan for direction isolation. Browser offsets exclude the entire gutter. Forbidden XML controls are rendered as control pictures, U+FFFE and U+FFFF as U+FFFD. If any character needs such a substitution, the entire file is withheld from drawing.
 
 The timeline has one group per drawn owner, including an empty body. `data-rv-owner` gives its number. A confirmed group can be empty, including after an [excerpt](../steps/15-excerpts.md). The children with data-rv-kind are groups. Read the actual shapes inside them. The subject key in data-rv-var and data-hash is v{owner}-{slot}, f{owner}-{call event}, d{owner}-{build event}, caller or literal. The name is data-rv-label. Marks carry a style setting the ink. data-rv-kind is header, temporary, line, scope, connector, dot, arrow, build or fn. Only a temporary heading lacks a tooltip. All lengths of a column, including both rails of a double line, are interactive.
 
@@ -130,9 +130,10 @@ set or `may` for a proper subset. Neither attribute occurs on a dot
 with no destruction.
 
 [Pointers in arms](../steps/70-pointers.md) use `StoreAt(offset)`
-for the fact of an indirect store or of the receipt of a saved copy.
+for an indirect store or a separate receipt from a column.
 The offset selects the target token. This separates the store from
-the copy in `*p += 1` or `n = *r`. A single transfer can still carry
+the copy in `*p += 1` or `n = *r`, and a delayed receipt from the
+earlier move or borrow, even when both dots link to the source. A single transfer can still carry
 both ends under the supplier’s key. `StorageAt([slot,length])` on
 an intermediate pointer’s close accounts for a run of restrictions
 ending with that slot. `Storage.last` is the last requirement for

@@ -150,9 +150,9 @@ fn two_arrows_can_feed_one_call_and_a_chain_can_keep_going() {
 fn each_end_of_a_multiline_result_uses_its_own_call() {
     let p = draw("19/between_calls");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    // Both results wait for the lower input. The tokens come
-    // from different physical rows even though the dates agree.
-    let mut transfers = marks(&doc, "arrow").filter(|&n| at(n, "27", "keep"));
+    // Each result waits for its own closing parenthesis.
+    let mut transfers =
+        marks(&doc, "arrow").filter(|&n| at(n, "27", "keep") || at(n, "28", "keep"));
     let first = transfers.next().unwrap();
     let next = transfers.next().unwrap();
     assert!(transfers.next().is_none());
@@ -160,7 +160,8 @@ fn each_end_of_a_multiline_result_uses_its_own_call() {
     assert_eq!(details(first)["pieces"][1], details(next)["pieces"][0]);
     assert_eq!(details(first)["pieces"][1], super::json!([[26, 9, 13]]));
     assert_eq!(details(first)["pieces"][0], super::json!([[27, 8, 12]]));
-    assert_eq!(height(first), height(next));
+    assert!(at(first, "27", "keep") && at(next, "28", "keep"));
+    assert!(height(first) < height(next));
 }
 
 #[test]

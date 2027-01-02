@@ -139,7 +139,7 @@ column, or the departing slot for a terminal return.
 | “the borrow behind … can’t extend” | The first conflict on the path of this receipt, at or above a. Check type of access, date and the linked binding, owner, loan and obstruction. This can refer to a different column. |
 | “reserves a mutable borrow” or “this … borrow … ends” | An issue on this place covering the interval. Check the addressed token and last demand. A reservation must go to the named call. Prefer a mutable issue or reservation, then the latest issue. This asserts one witness and makes no claim of uniqueness. |
 | “is still being built” | Payments on a fresh directly built result before its installation, with the binding and the constructor head. |
-| “is a parameter” or “this assignment gives” | The entry before the row of the body's opening brace, or a receipt whose enclosing item has yet to reach its last row. The type and the particular assignment are known even if the ink is early. |
+| “is a parameter” or “this assignment gives” | The entry before the row of the body's opening brace, or a receipt whose enclosing item has yet to reach its last row. The type and assignment are known even where an edit could still extend the right operand. See [dates of writes](19-rows.md). |
 | “has no value yet” or “moved … has no value here” | A declaration without an initializer or the unreplaced take. Link the binding and operation. Name a call only if that operand goes to the call, and link its occurrence too. |
 | “holds” or “owns” | A reaching installation or entry with the stated type and no intervening take. There is no claim about identity of the contents. |
 

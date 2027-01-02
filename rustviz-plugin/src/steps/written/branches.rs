@@ -400,7 +400,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             Ok(Cost::ONE)
         }
-        Form::Assign { value, target }
+        Form::Assign { value, target, .. }
             if position == Position::Unit
                 && !target.through
                 && matches!(value.form, Form::Choose { .. } | Form::Call { .. })

@@ -177,8 +177,8 @@ In both cases verify the actual carriers against the history.
 There are two corrections inherited from step 6 that also affect
 straight walks. In [nested](15/stops.rs) the old line says L6.
 Reading `old` afterwards gives E0506 on L5, at `book =`.
-Keep the arrow on the row of the incoming value and cite the
-target in the explanation of the conflict. In [external](17/surviving.rs)
+Date the replacement at the end of its right operand and cite
+the target by underlining it in the explanation of the conflict. In [external](17/surviving.rs)
 the loan goes through `r` after it acquired `p`. Even beyond the
 inner block the object addressed by `q` is the caller's. Follow
 the carriers to `p` for the reference link, as the independent
@@ -204,10 +204,11 @@ though one moves the book and the other replaces it.
 
 Use the [citation rule](19-lines.md) **before** combining
 visits. In [count_pages](91/last_write_in_each_arm.rs) the
-two writes finish on L11 and L18. Both dates belong above the
-fork, one on each leg. In the next function the choice itself
-is the initializer. Its extent ends on L28 on either visit. Following the receipt
-back to a particular arm must retain that extent. The reader
+two writes finish on L11 and L18. A common piece above the
+fork cites both dates. Each leg needs the write and the return at
+its own date. In the next function the choice itself is the
+initializer. Its extent ends on L28 on either visit. Following the
+receipt back to a particular arm must retain that extent. The reader
 compares a pair, the written place and the entire operand, in
 the sequence of occurrences on that visit. A cut at entry into
 an arm remains an entry, even for an empty arm.
@@ -217,3 +218,71 @@ is on L18, the call ends on L19, and the last operation
 requiring the pointer finishes on L20. An underline on the
 pointer is evidence for the operation. Its position alone
 cannot settle when the loan ends.
+
+## Where should the line change?
+
+Apply the [placement rule](19-rows.md) on each visit before
+combining the marks. In [choose](36/which_write.rs), the page
+formerly showed one move and the drop of the old `book` at `a`
+on L8. Rustc accepts a read of `old` after evaluating `a` in the
+same operand. It rejects that read after L9, pointing at `book`
+on L7. Draw the move on L8, and the receiving dot and triangle
+on L9. The line for `old` must change at the second of these.
+
+The first link of each dot can point at `a`. Sharing a link does
+not identify an operation. On a fork the dots for a completed
+transfer have a common key. Where the receipt has a dot of its
+own, give it the place being written, even when the first link
+is to the supplier. Then a loss caused by the installation can
+only be paid by the receiving dot. This also separates the keys
+of the two dots on a transfer out of a block.
+
+An address supplied by an arm can undergo a further adjustment
+at the join. Keep the arrow of the borrow at the supplying
+expression. Keep the installation in the history at the join.
+An end due to the subsequent inspection uses the whole initializer.
+This does not give the name a new place for use inside the arm.
+
+In [replace_a_book](94/replace_a_book.rs) rustc accepts a use of
+`old` just after taking `other` inside the operand. It refuses one
+after the assignment with E0506 at `*p` on L5. Date the move
+from `other` at L6. Describe the destruction and installation at
+L7 as the drop and then the transfer **of the value from** `other`.
+At this point the source binding has already given up that value.
+
+## Which date survives the join?
+
+Choose the first conflict **on each visit** and give its marked
+occurrence the row in [19-rows](19-rows.md). Carry that date with
+the change and the separate links to its witnesses. Only then
+combine equal changes, collect dates and qualify partial claims.
+Using the start of a link instead would give “L7 or L11” in
+[choose](36/which_write.rs). The write on the first arm finishes
+on L9. The common piece says “L9 or L11” and still links `book`
+on L7 and L11. In `through` the call itself ends on L19 and
+the replacement ends on L20. A grouped formatting borrow also
+keeps its qualification on a shared stretch. The date tells
+when the call ended, even if the conflict began in an argument.
+
+The installed check starts from source expressions and both ends of
+each shaft. A straight history orders deliveries by event number.
+A fork identifies an occurrence. For a separate receipt look up
+the destination, even if its first link goes back to an earlier
+move. For a return on entry use the chosen pattern or doorway.
+For an end of the test use its end link. Check the column as one
+interval only on straight paths. The fork reader checks each way
+through a branching column. Two bent arrows can end at one sign.
+Their tips must meet its two attachment points.
+
+## A missing definition beside a fork
+
+In [one_helper](90/one_helper.rs), `due` has two visits and one
+source interval. The [later hide rule](19-hide.md) replaces that
+interval with one unnumbered caption. Line 12 is still the blank
+line the author wrote. The caption has a baseline for spacing
+and no track. The grid reader accounts for it just once, when
+it reaches the first row in the interval. Every subsequent row
+in the interval has no baseline. Neither a fork nor the body
+of a neighbouring definition can extend into a hidden definition.
+The call to `due` and its two possible results still come from
+the original file.

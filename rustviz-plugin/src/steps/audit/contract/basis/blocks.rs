@@ -154,7 +154,11 @@ impl Scan<'_> {
                             e.site,
                         ))?;
                         if reference(&b.ty) {
-                            self.need(At::Inspect(*slot))?;
+                            let id = self.need(At::Inspect(*slot))?;
+                            ensure!(
+                                self.basis.events[id].row == e.site.last,
+                                "inspection before the end of the initializer"
+                            );
                         }
                     } else {
                         self.need(At::Empty(*slot))?;
@@ -287,23 +291,34 @@ impl Scan<'_> {
                 self.need(At::Call(*path))?
             }
             Form::Update { target, value, .. } => {
+                ensure!(value.site.end == e.ungrouped.end, "incomplete update");
                 self.expression(value)?;
-                self.need(if target.through {
+                let read = self.need(if target.through {
                     At::Load(target.place)
                 } else {
                     At::Read(target.place)
                 })?;
+                ensure!(
+                    self.basis.events[read].row == value.site.last,
+                    "early read of update target"
+                );
                 self.need(At::Compute(e.site))?;
                 self.store(*target, value.site)?;
                 return Ok(None);
             }
-            Form::Assign { target, value } => {
+            Form::Assign { target, value, rhs } => {
+                ensure!(
+                    rhs.end == e.ungrouped.end
+                        && rhs.start <= value.site.start
+                        && rhs.end >= value.site.end,
+                    "incomplete right operand"
+                );
                 if matches!(value.form, Form::Choose { .. }) && reference(&value.ty) {
                     self.delivered(value, Some(value.site))?;
                 } else {
                     self.operand(value)?;
                 }
-                self.store(*target, value.site)?;
+                self.store(*target, *rhs)?;
                 return Ok(None);
             }
             Form::Format { path, args, .. } => {

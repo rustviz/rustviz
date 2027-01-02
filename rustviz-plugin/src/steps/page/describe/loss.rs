@@ -27,7 +27,14 @@ impl Obstruction {
                 Load { .. } => true,
                 _ => unreachable!("access invalidating a reference"),
             };
-            (Fact::Event(i), through, cause, site, site.first)
+            // A grouped formatting mark names the end of the call.
+            let row = h.events[i].row;
+            let cause = if cause == Change::SharedBorrow && site.first < row {
+                Change::Formatting
+            } else {
+                cause
+            };
+            (Fact::Event(i), through, cause, site, row)
         };
         let (dot, through, cause, site, line) = match loss {
             Loss::Move(i) => mark(i, Change::Move),
@@ -55,7 +62,9 @@ impl Obstruction {
                 } else {
                     Change::Assignment
                 };
-                (Fact::Event(i), through, verb, token, token.first)
+                // The name identifies the place. The receipt
+                // and any replacing drop share the date of the act.
+                (Fact::Event(i), through, verb, token, h.events[i].row)
             }
             Loss::Activation(call) => {
                 // The reservation still permits an immutable loan.

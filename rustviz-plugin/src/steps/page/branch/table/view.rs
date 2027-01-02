@@ -79,7 +79,21 @@ impl<'a> View<'a> {
     }
 
     pub fn separate(self, id: Id) -> bool {
-        self.table.delivery.apart.contains(&self.date(id))
+        self.table.delivery.apart.contains_key(&self.date(id))
+    }
+
+    pub fn leaves_block(self, id: Id) -> bool {
+        self.table.delivery.apart.get(&self.date(id)) == Some(&delivery::Apart::Block)
+    }
+
+    pub fn mark_row(self, file: &File, id: Id) -> usize {
+        let h = self.history();
+        match h.events[id].action {
+            Action::Call { .. } | Action::Build { .. } => {
+                self.table.delivery.product_row(self.row, h, id)
+            }
+            _ => delivery::receipt_row(file, h, id),
+        }
     }
 
     /// Describe only the marks charged on this row, before contraction.
@@ -251,20 +265,23 @@ impl<'a> View<'a> {
             count += 1;
             let later = t.consequences.next[&(at, slot)].unanimous(|r, &next| {
                 Some(next.map(|i| {
-                    let Action::Write { target, .. } = t.history(r).events[i].action else {
+                    let e = &t.history(r).events[i];
+                    let Action::Write { target, .. } = e.action else {
                         unreachable!()
                     };
-                    target.token
+                    // The link names the target. The promise concerns
+                    // the installation, after the entire operand.
+                    (target.token, e.row)
                 }))
             });
-            let Some(token) = later else {
+            let Some(receipt) = later else {
                 return (NextValue::Varies, None);
             };
-            site = site.or(token);
+            site = site.or(receipt);
         }
         match site {
             None => (NextValue::None, None),
-            Some(token) if count == 1 => (NextValue::On(token.first), Some(token)),
+            Some((token, row)) if count == 1 => (NextValue::On(row), Some(token)),
             Some(_) => (NextValue::Varies, None),
         }
     }

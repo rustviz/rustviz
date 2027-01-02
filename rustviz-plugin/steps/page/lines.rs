@@ -1,14 +1,14 @@
-//! A citation is a claim independent of the mark and the underline.
+//! A number dates the act. The underline identifies its place.
 use super::super::compiler_errors;
 use super::*;
 
 // These examples are ASCII. The compiler's columns are one-based.
 #[test]
-fn an_assignment_cites_the_target_even_if_its_dot_is_lower() {
+fn an_assignment_links_the_target_and_dates_the_write() {
     for (lesson, name, after, pointer, count) in [
-        ("15/joins", "assigned", 40, "r", 3),
-        ("15/parentheses", "pack", 35, "old", 3),
-        ("15/stops", "nested", 7, "old", 2),
+        ("15/joins", "assigned", 40, "r", 2),
+        ("15/parentheses", "pack", 35, "old", 2),
+        ("15/stops", "nested", 7, "old", 1),
         ("15/stops", "whole", 15, "old", 2),
         ("18/store_tracks", "through", 9, "old", 2),
         ("18/store_tracks", "update", 17, "old", 2),
@@ -72,7 +72,7 @@ fn an_assignment_cites_the_target_even_if_its_dot_is_lower() {
                 .split(|c: char| !c.is_ascii_digit())
                 .next()
                 .unwrap();
-            assert_eq!(date, row.to_string(), "{text}");
+            assert_eq!(date, after.to_string(), "{text}");
             found += 1;
         }
         assert_eq!(found, count, "{name}");
@@ -104,6 +104,26 @@ fn borrow_ends_after_the_write() {
         std::fs::write(&file, &src).unwrap();
         let page = output("page", "count_pages", &file);
         let xml = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        // The extra pair closes on L11. Check both the ink and the
+        // number before trying edits on either side of the write.
+        let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+        let tracks = last_tracks(&code);
+        let dots: Vec<_> = marks(&xml, "dot").filter(|&n| at(n, "10", "r")).collect();
+        let (write, end) = match (op, dots.as_slice()) {
+            ("=", &[write, end]) => (write, end),
+            ("+=", &[read, write, end]) => {
+                assert!(tracks[9] < center(read) && center(read) < center(write));
+                (write, end)
+            }
+            _ => panic!("missing read, write or release for {op}"),
+        };
+        assert!(tracks[9] < center(write) && center(write) < center(end));
+        assert_eq!(center(end), tracks[10]);
+        let back = marks(&xml, "arrow").find(|&n| at(n, "10", "r")).unwrap();
+        assert_eq!(calls::height(back), center(end));
+        assert_eq!(back.attribute("data-rv-to-label"), Some("pages"));
+        let input = marks(&xml, "dot").find(|&n| at(n, "8", "extra")).unwrap();
+        assert_eq!(center(input), tracks[8]);
         let tips: Vec<_> = xml
             .descendants()
             .filter_map(|m| m.attribute("data-tooltip-text"))
@@ -146,6 +166,27 @@ fn the_last_write_depends_on_the_arm() {
     ] {
         assert!(tips.iter().any(|s| s.contains(phrase)), "missing {phrase}");
     }
+    // Read heights independently of the captions. In the first
+    // arm r is written, in the second it is read and then written.
+    // A final inspection at the join returns to two possible owners.
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let tracks = last_tracks(&code);
+    for (line, count, returns) in [(11, 2, 1), (18, 3, 1), (28, 2, 2)] {
+        let row = line.to_string();
+        let dots: Vec<_> = marks(&xml, "dot")
+            .filter(|&n| at(n, &row, "r"))
+            .map(center)
+            .collect();
+        assert_eq!(dots.len(), count);
+        assert!(dots.windows(2).all(|d| d[0] < d[1]));
+        assert!(tracks[line - 1] < dots[0]);
+        assert_eq!(dots[count - 1], tracks[line]);
+        let arrows: Vec<_> = marks(&xml, "arrow")
+            .filter(|&n| at(n, &row, "r"))
+            .map(calls::height)
+            .collect();
+        assert_eq!(arrows, dots[count - returns..]);
+    }
     let src = include_str!("../91/last_write_in_each_arm.rs");
 
     for (value, line) in [(2, 10), (3, 17)] {
@@ -162,4 +203,32 @@ fn the_last_write_depends_on_the_arm() {
     );
     assert_eq!(after.matches("let _ = &mut pages;").count(), 2);
     super::super::check_compiler(&after, &[]);
+}
+
+#[test]
+fn a_move_precedes_the_replacement_through_a_pointer() {
+    let page = draw("94/replace_a_book");
+    let xml = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let tracks = last_tracks(&code);
+    let moved = marks(&xml, "dot").find(|&m| at(m, "6", "other")).unwrap();
+    assert_eq!(center(moved), tracks[6]);
+    assert_eq!(
+        moved.attribute("data-tooltip-text"),
+        Some("other moves out for this assignment.")
+    );
+    let write = marks(&xml, "dot")
+        .find(|&m| at(m, "7", "p") && m.attribute("data-rv-drop") == Some("true"))
+        .unwrap();
+    assert!(tracks[6] < center(write) && center(write) <= tracks[7]);
+    assert_eq!(write.attribute("data-tooltip-text"), Some("The old value of book is dropped. Then the value from other moves into book through p."));
+    let src = include_str!("../94/replace_a_book.rs");
+    let before = src.replace(
+        "            other\n",
+        "            (other, { let _ = &old; }).0\n",
+    );
+    assert_ne!(before, src);
+    super::super::check_compiler(&before, &[]);
+    let after = src.replace("        );", "        ); let _ = &old;");
+    super::super::check_compiler(&after, &[("E0506", 5, 7)]);
 }

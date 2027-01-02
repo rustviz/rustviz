@@ -133,9 +133,10 @@ is offered between them.
 
 The [outline](../src/steps/replay/outline.rs) orders operations by
 expression end, inside first on ties. Sibling intervals are ordered
-and each parent ends after its operands or at the same byte. Use the
-last operand's date, including the first token of a literal or the
-closing brace of a block. In `store`, b drops before division writes
+and each parent ends after its operands or at the same byte. A calculation finishes at the
+last token of its final operand, including grouping around that
+operand. In a compound assignment the read of the previous value
+waits for the [whole right side](19-rows.md) too. In `store`, b drops before division writes
 x on line 30. The outer String survives both tests.
 
 The [drawing](../src/steps/page/describe.rs) and [reader](../src/steps/audit/contract.rs)

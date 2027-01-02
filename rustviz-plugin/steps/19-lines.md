@@ -1,60 +1,47 @@
 # Which line does a sentence name?
 
-In [through](18/store_tracks.rs) the old page says “What p points
-to was reassigned on L8”. The underline is on L7. On adding a
-read of `old`, rustc reports E0506 at `*p` on L7. It is possible
-to read `old` while evaluating the right side, before installing
-the result. The arrow and triangle still belong down on L8.
+In [through](18/store_tracks.rs) the page once said “What p points
+to was reassigned on L8”. That dated the write by the call.
+The next version said L7, where rustc underlines `*p` for E0506.
+But a use of `old` inside the right operand still works. The
+[write and its triangle](19-rows.md) belong on L9.
 
-## The mistake
+## What a number means
 
-We checked three things. The two histories agreed on a track,
-the reader found the assignment at that track and checked the
-sentence against its row, and the edit test required the compiler
-span to cover the linked target. All three held. Both readings
-had chosen the date for **placement**. The edit test recognised
-the verb but ignored the digits after L.
+**A number dates the act being described.** The link shows
+the student which part of the program to look at. A diagnostic
+can cover just the place or the whole expression. A number
+can fall inside that span and still be wrong. The [assignment
+tests](page/lines.rs) check the underline against the compiler
+and the date against the end of the operation.
 
-## A rule for a citation
-
-Choose the witness for the stated fact. A named access cites
-the token of the place accessed, even inside a larger expression.
-A boundary cites the point reached. A span covering both lines
-of `&mut
-    book` includes the token on the second. A span can
-also include more than the token, as for `count += (1)`.
-Requiring the first line of every compiler span would fail.
-Checking only that the date falls somewhere inside it could
-still admit the right operand of the update.
-
-* A move, read or conflicting borrow names its operand. A write
-  or update names its target. A replacing drop can precede the
-  installation, with a construction between them. Follow the
-  installation on that very dot to recover the target. Use this
-  same witness on a connection and at a statement break.
+* A move happens at the name. A read through a star needs its
+  operand. A write or update needs its whole right side.
+  A replacing drop uses that same date. Follow the installation
+  on that dot to recover the target for both. This applies at
+  a statement break and between edits.
 * A scope ends at its closing brace. A declaration with a
   semicolon takes effect after that semicolon. A destruction
   of a temporary cites its terminator. A handoff **from** a
-  block cites the supplier inside the block.
+  block cites the supplying dot inside the block.
 * A reservation can permit a read up to activation. “Once the
   arguments were ready” cites completion of the argument list
   even when the receiver and method are several rows earlier.
-* “Ends” and “isn’t used after” describe the [last demand](19-answers.md),
-  in evaluation order. It can be a complete operation. For example
-  in [send](11/arguments.rs), rustc underlines the first input
-  on L7 when describing a later use. The call holds it through
-  the second input on L9. Ending the loan on L7 would license an
-  invalid edit inside the second argument. Distinguish a use of
-  a reference from the end of the operation needing it.
+* “Ends” and “isn’t used after” describe the [last demand](19-answers.md).
+  In [send](11/arguments.rs) rustc underlines the input on L7.
+  The call holds it through its last input on L9. Ending the
+  loan on L7 would license an invalid edit inside the call.
 
-A citation is independent of the drawing row. In particular a
-conflict check has no use for the height of an assignment. Take
-the token once, use its line for the sentence, and carry that
-same token to the links. In the other direction recover the
-conflicting token from the checked event and look up the line
-from its byte position in the original file. For usable edit
-diagnostics also compare the **printed** number with the span
-for that operation, on the correct side of the diagnostic.
+**What if one dot stands for several acts?** In
+[print_price](17/last_loan.rs) the page groups the borrows at
+the end of `println!` on L28. Rustc already refuses `&old` in
+the last input on L27. The explicit use of `price` on L26
+has begun the borrow. In [captured](19/call_ends.rs) the name
+in the format string is borrowed after the explicit inputs.
+The same edit then works. Keep both underlines. Date the call
+by its end and say so. For this wording the reader requires the
+actual formatting call and its completion. The [two compiler
+tests](page/inside.rs) distinguish the cases.
 
 ## Which declaration explains a pointer?
 
@@ -76,25 +63,23 @@ in place of the second argument. A release that early would
 grant the edit. The link to the pointer and the rejection of
 an attempted use of an older borrower can both be correct.
 
-The row of the dot is chosen for a transfer. The last delivery
-or the position of a calculation can constrain that drawing.
-It need not be the source position of either the target or
-the end of the operation. Keep the dot. Give a write a second
-witness, the complete right operand, in both histories. The
-source walk knows the expression it evaluated. The instruction
-walk pairs this particular installation with its destination in
-the compiler's list of writes. Compare the extents, even when no
-sentence needs one.
+The [row of the dot](19-rows.md) makes a claim too. Give each write
+the complete right operand in both histories. The source walk
+knows the expression it evaluated. The instruction walk pairs
+this particular installation with its destination in the compiler's
+list of writes. Compare the extents even when no sentence needs
+one. Put its effects on the row of its last token.
 
 Here is the complete list of dated forms in the straight-line
-[grammar](../src/steps/words.rs). An access cites the place
-named, a boundary the point reached.
+[grammar](../src/steps/words.rs). The act can have an
+earlier or later mark than the line on which one reads about it.
 
 | Sentence or part of one | Source of the date |
 | --- | --- |
 | Moved, including into a call, behind another name, or at exit for either a String or another value | Access at the move operand |
 | Gets the reference from | Access at the supplying operand inside the block |
-| Can’t use, can’t extend past | Conflicting access at the linked place, or the scope or activation boundary below |
+| Can’t use, can’t extend past | Date of the conflicting operation or closing mark |
+| Borrowed by the call that ended | End of the formatting call |
 | Out of scope, dropped | Closing brace or terminator |
 | Comes into scope after | The declaration semicolon |
 | Once the arguments are ready or were ready | The closing delimiter of that argument list |
@@ -120,8 +105,8 @@ final demand. The store itself still needs that pointer. The
 each written target with its own operand again and checks the
 row from the final byte. Shortening the operand in both histories
 fails this check. The intervening ink remains subject to the
-[delivery rule](delivery-proof.md). An early transfer dot on its
-own grants no edit.
+[delivery rule](delivery-proof.md). A mark for an earlier input
+does not give a date to the write.
 
 Read the printed number separately in the installed page. Match
 the operand, punctuation or operation in the original text. Use

@@ -46,8 +46,9 @@ impl Table<'_> {
                             (self.date(r, Local::Element(i, index)).ok()?, row)
                         }
                     };
-                    (h.events[i].row == on && self.crossing(last) == self.crossing(at))
-                        .then_some(last)
+                    (self.delivery.product_row(r, h, i) == on
+                        && self.crossing(last) == self.crossing(at))
+                    .then_some(last)
                 }
                 _ => None,
             }

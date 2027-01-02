@@ -1475,7 +1475,9 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(rv.notes()[0].ends_with("one line: `busy`."));
             assert!(rv.code_panel_string().contains("flow"));
-            assert!(!rv.code_panel_string().contains("hidden"));
+            assert!(rv
+                .code_panel_string()
+                .contains("Lines 3 to 5 not shown: `hidden`."));
         }
         "order" => {
             let src = include_str!("../../rustviz-plugin/steps/4/order.rs");
@@ -2735,6 +2737,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 2),
         ),
         (
+            "a_comment_on_its_helper",
+            include_str!("../../rustviz-plugin/steps/92/a_comment_on_its_helper.rs"),
+            (2, 1, 0),
+        ),
+        (
+            "two_titles",
+            include_str!("../../rustviz-plugin/steps/92/two_titles.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "borrow_a_ticket",
+            include_str!("../../rustviz-plugin/steps/92/borrow_a_ticket.rs"),
+            (2, 3, 0),
+        ),
+        (
+            "comments_and_strings",
+            include_str!("../../rustviz-plugin/steps/92/comments_and_strings.rs"),
+            (1, 1, 0),
+        ),
+        (
             "groups",
             include_str!("../../rustviz-plugin/steps/15/groups.rs"),
             (18, 0, 0),
@@ -3115,6 +3137,21 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "later_receipt",
+            include_str!("../../rustviz-plugin/steps/69/later_receipt.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "replace_a_book",
+            include_str!("../../rustviz-plugin/steps/94/replace_a_book.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "replace_a_title",
+            include_str!("../../rustviz-plugin/steps/93/replace_a_title.rs"),
+            (5, 0, 0),
+        ),
+        (
             "borrow_ends_after_the_write",
             include_str!("../../rustviz-plugin/steps/91/borrow_ends_after_the_write.rs"),
             (3, 0, 0),
@@ -3224,6 +3261,44 @@ fn moves_and_omissions_reach_the_library() {
     common::run("controls", &examples, "RV_JOBS", accounting);
 }
 
+// Change only when an operand finishes. Both panels in a pair
+// have the same height. The links, words, dots, arrows and joints
+// of either timeline agree with one another, even after the swap.
+#[test]
+fn the_receipt_must_belong_to_this_program() {
+    for (signature, body) in [
+        (
+            "copy_back(mut price: i32)",
+            "let view = &price;\n    price = (\n        *view",
+        ),
+        (
+            "add_pages(mut pages: i32)",
+            "let r = &mut pages;\n    *r += (\n        1",
+        ),
+        (
+            "rename(mut book: String)",
+            "book = String::from(\n        \"Rust\"",
+        ),
+        ("discard()", "String::from(\n        \"Rust\""),
+    ] {
+        let program = |close| format!("fn {signature} {{\n    {body}\n{close}\n    ;\n}}\n");
+        let first = program("    )\n");
+        let last = program("\n    )");
+        let a = common::plugin::render(&first).unwrap();
+        let b = common::plugin::render(&last).unwrap();
+        assert_eq!(a.height(), b.height());
+        for (src, page, other) in [(&first, &a, &b), (&last, &b, &a)] {
+            assert_eq!(page::verify(src, page, false).drawn, 1);
+            let swapped = other.timeline_panel_string();
+            assert!(
+                std::panic::catch_unwind(|| page::verify_timeline(src, page, &swapped, false))
+                    .is_err(),
+                "{signature}"
+            );
+        }
+    }
+}
+
 #[test]
 fn inline_edits_after_hidden_helpers_use_the_original_bytes() {
     let source = "#!/usr/bin/env rust-script\n\
@@ -3233,6 +3308,9 @@ fn inline_edits_after_hidden_helpers_use_the_original_bytes() {
     let rv = common::plugin::render(source).unwrap();
     let r = page::verify(source, &rv, common::enabled("RV3_ORACLE"));
     assert_eq!((r.author, r.drawn), (2, 1));
+    assert!(rv
+        .code_panel_string()
+        .contains("Lines 2 to 3 not shown: `r#type`, `<tspan>cafe\u{301}</tspan>`."));
     assert!(rv.author_warnings().is_empty());
     let cuts: Vec<_> = r
         .gaps

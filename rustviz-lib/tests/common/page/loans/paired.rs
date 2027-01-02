@@ -1,0 +1,156 @@
+//! An address can reach its receiver in two dots. Pair them by
+//! both occurrences before following the loan from the receiver.
+use super::*;
+
+pub(in crate::common::page) struct Pair<'a, 'input> {
+    pub sender: Node<'a, 'input>,
+    pub receiver: Node<'a, 'input>,
+    pub issue: Option<(Token, bool)>,
+}
+
+#[derive(Clone, Copy)]
+enum Sent {
+    Block(bool),
+    Assignment,
+}
+
+pub(in crate::common::page) fn read<'a, 'input>(
+    group: Node<'a, 'input>,
+    source: &Source<'_>,
+    pointers: &BTreeSet<&str>,
+) -> Vec<Pair<'a, 'input>> {
+    let mut sent = BTreeMap::new();
+    let mut arrivals = BTreeMap::new();
+    for dot in group
+        .children()
+        .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
+    {
+        let text = dot.attribute("data-tooltip-text").unwrap();
+        let name = dot.attribute("data-rv-label").unwrap();
+        let slot = dot.attribute("data-rv-var").unwrap();
+        let pointer = pointers.contains(slot);
+        if text.ends_with(" is assigned an immutable reference to a string literal.") {
+            continue;
+        }
+        let block = text.starts_with("Rust borrows ") && text.contains(" for ");
+        let receipt = text.contains(" gets the mutable reference from L");
+        let sending = if block || text.ends_with(" moves out of the block.") {
+            Some(Sent::Block(block))
+        } else if text.starts_with("This assignment ")
+            || pointer
+                && (text == format!("{name} is copied for this assignment.")
+                    || text == format!("{name} moves out for this assignment."))
+        {
+            Some(Sent::Assignment)
+        } else if receipt
+            || pointer
+                && (text.starts_with(&format!("{name} is assigned "))
+                    || text.starts_with("The value from ")
+                        && text.ends_with(&format!(" goes into {name}.")))
+        {
+            None
+        } else {
+            continue;
+        };
+        let d = caption(dot, source);
+        let [item] = d.items.as_slice() else {
+            panic!("combined receipt")
+        };
+        let links = dates::links(source, &d, item);
+        assert!(d.pieces.iter().all(|l| l.len() == 1));
+        let row = number(dot, "data-rv-line");
+        let key = if receipt || matches!(sending, Some(Sent::Block(_))) {
+            let &[start, end, brace] = links.as_slice() else {
+                panic!("incomplete transfer across a close")
+            };
+            assert_eq!(source.token(brace), "}");
+            assert!(end < start && start < brace);
+            assert_eq!(row, if receipt { brace[0] } else { start[0] });
+            (start, end, Some(brace))
+        } else {
+            let &[start, end] = links.as_slice() else {
+                panic!("incomplete assignment")
+            };
+            assert!(end < start);
+            let finish = dates::assignment_end(source, end);
+            assert!(start[0] < finish);
+            assert_eq!(row, if sending.is_some() { start[0] } else { finish });
+            (start, end, None)
+        };
+        if let Some(kind) = sending {
+            assert!(sent.insert(key, (dot, kind)).is_none());
+        } else {
+            assert!(arrivals.insert(key, dot).is_none());
+        }
+    }
+
+    let mut pairs = Vec::new();
+    for (key, (sender, kind)) in sent {
+        let receiver = arrivals.remove(&key).expect("lost pointer receipt");
+        let from = sender.attribute("data-rv-var").unwrap();
+        let to = receiver.attribute("data-rv-var").unwrap();
+        let x = sender.attribute("data-rv-label").unwrap();
+        let y = receiver.attribute("data-rv-label").unwrap();
+        let before = sender.attribute("data-tooltip-text").unwrap();
+        let after = receiver.attribute("data-tooltip-text").unwrap();
+        assert!(pointers.contains(to));
+        let issue = match kind {
+            Sent::Block(loan) => {
+                let heading = group
+                    .children()
+                    .find(|node| {
+                        node.attribute("data-rv-kind") == Some("header")
+                            && node.attribute("data-rv-var") == Some(to)
+                    })
+                    .unwrap();
+                let title = caption(heading, source);
+                assert_eq!(title.pieces[0], [key.1]);
+                assert!(title.items[0].text.starts_with(&format!("{y}: &mut ")));
+                let expected = if !loan {
+                    assert!(pointers.contains(from));
+                    format!("{x} moves out of the block.")
+                } else if pointers.contains(from) {
+                    format!("Rust borrows through {x} for {y}.")
+                } else {
+                    format!("Rust borrows {x} mutably for {y}.")
+                };
+                assert_eq!(before, expected);
+                assert_eq!(
+                    after,
+                    format!("{y} gets the mutable reference from L{}.", key.0[0])
+                );
+                loan.then_some((key.0, true))
+            }
+            Sent::Assignment if before.starts_with("This assignment ") => {
+                let action = |how| {
+                    if pointers.contains(from) {
+                        format!("This assignment {how} reborrows what {x} points to.")
+                    } else {
+                        format!("This assignment borrows {x} {how}.")
+                    }
+                };
+                let exclusive = before == action("mutably");
+                assert!(exclusive || before == action("immutably"));
+                assert!(
+                    after.starts_with(&format!("{y} is assigned an immutable reference to "))
+                        || exclusive
+                            && after
+                                .starts_with(&format!("{y} is assigned a mutable reference to "))
+                );
+                Some((key.0, exclusive))
+            }
+            Sent::Assignment => {
+                assert!(pointers.contains(from));
+                assert_eq!(after, format!("The value from {x} goes into {y}."));
+                None
+            }
+        };
+        pairs.push(Pair {
+            sender,
+            receiver,
+            issue,
+        });
+    }
+    assert!(arrivals.is_empty(), "receipt without a transfer");
+    pairs
+}

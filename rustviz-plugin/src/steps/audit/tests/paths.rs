@@ -1297,6 +1297,20 @@ fn closing_words_keep_their_own_subject_qualifier_and_links() {
 }
 
 #[test]
+fn an_end_cannot_date_the_next_receipt_by_its_target_or_input() {
+    refuse_phrases(
+        "69/later_receipt",
+        &[
+            ("gets a new value on L6,", "gets a new value on L4,"),
+            ("gets a new value on L6,", "gets a new value on L5,"),
+            ("gets a new value on L16,", "gets a new value on L14,"),
+            ("gets a new value on L26,", "gets a new value on L25,"),
+            ("gets a new value on L37,", "gets a new value on L35,"),
+        ],
+    );
+}
+
+#[test]
 fn the_competing_arm_is_distinct_from_a_later_assignment_on_this_arm() {
     refuse_phrases(
         "68/competing",

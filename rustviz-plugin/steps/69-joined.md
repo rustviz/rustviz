@@ -1,0 +1,89 @@
+# The two dots of one assignment
+
+In [choose](36/which_write.rs) the move of `a` and the replacement
+of `book` have the same two links. Between the two dots `a` has
+moved and `old` still works. In [maybe](68/changed_base.rs)
+the return to `a` and the arrow back to `a` have the same height.
+Only one visit owes the arrow. Neither the links nor the height
+give the identity or extent of an act.
+
+## Statement
+
+Take the functions and bounds of [68](68-receipts.md) on edition
+2024. Use [19-rows](19-rows.md) for dates and [19-hide](19-hide.md)
+for omissions. With those rules the construction and inverse of
+[68-picture](68-picture.md) give the joint page of [90](90-joined.md).
+In particular every loss can be read at the act causing it, even
+when a separate receipt and its supplier have identical links.
+A through C and the comparison of histories in D1 use the whole
+file. The dated operations, including completion of an inspection,
+are checked before drawing.
+
+## D2 and E · Decide once per written transfer
+
+Take a producer at position `i` and its named destination at `j`
+in the [table](68-table.md). A column has state on both sides of
+a contact. One horizontal transfer gives both columns one height.
+Separate them if their required rows differ. Also separate the
+[handoff across a close](17-reborrows.md) and the [pointer
+copy](18-dereference.md) with coincident stars or an intervening
+release. In these last cases two tracks on the same row may be
+necessary. Decide on the producer's whole domain. In particular
+one visit requiring a return between the two contacts suffices.
+
+For a separated transfer put one contact at each position. Charge
+the move or borrow at `i` and the installation with any replacing
+drop at `j`. A conflict at the first cuts the stroke there. A
+conflict with the drop or write cuts it at the second. These are
+the same dependencies used before shortening, with the two
+positions now required to stay distinct. Removing an equality of
+heights adds no precedence edge. Source order on a visit puts
+the supplying row at or before the receiving row. Thus the
+ordered construction still has room for both under its track
+bound. The common order of simultaneous returns and the support
+of each dot and arrow are unchanged.
+
+Two cases use only one of the two columns. A sign or diamond
+giving a result has no continuing state to change. It can name the
+supplier beside the receiving dot. Its earlier inputs and their
+dates stay where they were. Conversely the arm supplying a
+reference can precede a common reborrow. Give the transfer the
+row of the arm. Keep the later operation and its demands in the
+history. The destination cannot be used between the two by
+virtue of that arrow. The [edit](51-answers.md) and
+[stroke](90-joined.md) arguments apply separately.
+
+## F · Recover the right act
+
+In each visit reconstruct the consumer of each operand from
+the checked actions. Follow the columns in order. A common
+transfer has one supplier key. For separate marks the supplier
+keeps that key and the receipt uses the target with its own
+role, even if the first of its links goes back to the supplier.
+There is one written target per such write and a single visit
+cannot repeat it in this language. A stroke changing on another
+column can therefore cite only the responsible contact. For
+[the write through a pointer](94/replace_a_book.rs) the old
+object goes before the saved value arrives at the second dot.
+
+This also fixes the reverse question. The final demand for
+an old receipt can promise a new value. In
+[choose](69/later_receipt.rs) the link is on L4. L5 borrows
+`b`. The new value arrives on L6. In the backwards sweep of
+[68](68-receipts.md#f--reading-the-next-value) collect the
+pair of target and installation date. A single named promise
+requires agreement on both. The independent forwards search
+takes the end of the checked right operand. The installed
+test pairs the two dots by both links, requires the same
+visits on them and follows the issue at the earlier dot.
+Thus a later edit using the new pointer charges its actual
+supplier even when there was no arrow.
+
+Use the marked date of each change before gathering equal
+reasons. A formatting borrow grouped at the end of a call names
+that end. Its operand link can precede it. A past conflict gives
+no present holder. Finally, omission replaces a whole interval
+of definitions with one caption carrying no mark. No position
+of a retained visit lies on a row in that interval. The caption
+affects vertical spacing but leaves every retained source
+coordinate, ordering and incidence intact.

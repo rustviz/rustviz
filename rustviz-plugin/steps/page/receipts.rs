@@ -39,6 +39,45 @@ fn a_change_to_best_is_neither_a_last_use_of_the_name_nor_a_determinate_new_addr
 }
 
 #[test]
+fn a_promise_identifies_the_next_receipt_even_when_the_operand_is_earlier() {
+    let page = draw("69/later_receipt");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (date, target, sender, source) in [
+        ("3", 4, "b", "5"),
+        ("13", 14, "b", "15"),
+        ("23", 24, "q", "25"),
+        ("34", 35, "q", "36"),
+    ] {
+        let receipt = target + 2;
+        let end = marks(&d, "arrow")
+            .find(|&m| at(m, date, "p") && m.attribute("data-rv-event") == Some("end_borrow"))
+            .unwrap();
+        assert!(end
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(&format!("before it gets a new value on L{receipt}, so ")));
+        let links = details(end);
+        assert_eq!(
+            links["pieces"].as_array().unwrap().last().unwrap()[0][0],
+            target
+        );
+        let sent = marks(&d, "dot").find(|&m| at(m, source, sender)).unwrap();
+        let got = marks(&d, "dot")
+            .find(|&m| at(m, &receipt.to_string(), "p"))
+            .unwrap();
+        assert_eq!(
+            sent.attribute("data-rv-ways"),
+            got.attribute("data-rv-ways")
+        );
+        assert_eq!(details(sent)["pieces"], details(got)["pieces"]);
+        assert_ne!(
+            details(sent)["items"][0]["fact"],
+            details(got)["items"][0]["fact"]
+        );
+    }
+}
+
+#[test]
 fn a_temporary_restriction_can_lift_without_any_further_assignment() {
     let page = draw("68/changed_base");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
@@ -376,6 +415,13 @@ fn inspection_can_need_an_installation_at_the_close_without_a_later_written_use(
 fn competing_uses_belong_to_the_choice_whose_sibling_has_the_later_read() {
     let page = draw("68/competing");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    // The last argument on L31 still needs the write on L32.
+    let input = marks(&d, "arrow").find(|&m| at(m, "31", "r")).unwrap();
+    assert_eq!(input.attribute("data-rv-event"), Some("copy"));
+    assert!(
+        !marks(&d, "arrow").any(|n| n.attribute("data-rv-line") == Some("31")
+            && n.attribute("data-rv-event") == Some("end_borrow"))
+    );
     // Check each clause at its own point. In particular the use of
     // the next value is on the same branch in the first example.
     for (row, reason) in [
@@ -386,7 +432,7 @@ fn competing_uses_belong_to_the_choice_whose_sibling_has_the_later_read() {
         ("15", "In this arm, p isn’t used after L15"),
         ("19", "p isn’t used after L19"),
         ("28", "In this branch, r isn’t used any more"),
-        ("31", "r isn’t used after L32"),
+        ("32", "r isn’t used after L32"),
         ("39", "p isn’t used after L39"),
     ] {
         let mut arrows = marks(&d, "arrow").filter(|n| {

@@ -61,8 +61,7 @@ fn obstacle(
     // An event at k is beyond a gap of cut k. A block can
     // have closed at just this cut. Resolve this order by its brace.
     let mut at = usize::MAX;
-    let mut activation = None;
-    let (cut, cause, through, token) = match lost {
+    let (cut, cause, through, token, line) = match lost {
         Loss::Move(k) => {
             let Action::Read {
                 source,
@@ -73,10 +72,10 @@ fn obstacle(
                 bail!("missing move")
             };
             ensure!(source.slot == x, "wrong move");
-            (k, Why::Move, false, source.token)
+            (k, Why::Move, false, source.token, h.events[k].row)
         }
         Loss::Replace(k) => {
-            let target = c.assignment(h, k)?;
+            let (row, target) = c.assignment(h, k)?;
             ensure!(target.slot == x, "wrong replacement");
             let source = h.shared.loans[&issue].receipt;
             let same = match h.events[k].action {
@@ -96,7 +95,7 @@ fn obstacle(
                 h.events[k].action,
                 Action::DropThrough { .. } | Action::Store { .. }
             );
-            (k, Why::Assignment, indirect, target.token)
+            (k, Why::Assignment, indirect, target.token, row)
         }
         Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Reservation(k) => {
             let Action::Borrow { source, access, .. } = h.events[k].action else {
@@ -108,7 +107,23 @@ fn obstacle(
                 (Loss::SharedBorrow(_), BorrowKind::Shared)
                     if initial.kind == BorrowKind::Mutable =>
                 {
-                    Why::SharedBorrow
+                    if source.token.first == h.events[k].row {
+                        Why::SharedBorrow
+                    } else {
+                        let call = h.shared.arguments.get(&k).context("missing call")?.call;
+                        ensure!(
+                            matches!(
+                                h.events[call].action,
+                                Action::Call {
+                                    format: Some(_),
+                                    ..
+                                }
+                            ) && matches!(h.events[call-1].action, Action::Complete {call: id} if id == call)
+                                && h.events[call - 1].row == h.events[k].row,
+                            "missing grouped return"
+                        );
+                        Why::Formatting
+                    }
                 }
                 (Loss::Reservation(_), BorrowKind::Reserved)
                     if initial.kind == BorrowKind::Mutable =>
@@ -117,7 +132,7 @@ fn obstacle(
                 }
                 _ => bail!("compatible loans"),
             };
-            (k, why, access.through, source.token)
+            (k, why, access.through, source.token, h.events[k].row)
         }
         Loss::Read(k) => {
             let (Action::Read {
@@ -138,7 +153,7 @@ fn obstacle(
                 "compatible read"
             );
             let indirect = matches!(h.events[k].action, Action::Load { .. });
-            (k, Why::Read, indirect, source.token)
+            (k, Why::Read, indirect, source.token, h.events[k].row)
         }
         Loss::Update(k) => {
             let (Action::Write {
@@ -163,7 +178,13 @@ fn obstacle(
                 "different compound store"
             );
             let indirect = matches!(h.events[k].action, Action::Store { .. });
-            (k, Why::Update, indirect, target.token)
+            (
+                k,
+                Why::Update,
+                indirect,
+                target.token,
+                c.assignment(h, k)?.0,
+            )
         }
         Loss::Activation(call) => {
             let mut ends = h.shared.ends.iter().filter(|e| {
@@ -190,8 +211,7 @@ fn obstacle(
             let date = h.end(after)?;
             let name =
                 (path.first < date || source.token.first < date).then(|| c.calls[&call].0.clone());
-            activation = Some(date);
-            (call, Why::Activation(name), access.through, path)
+            (call, Why::Activation(name), access.through, path, date)
         }
         Loss::Close(s) => {
             ensure!(s == x, "wrong end of storage");
@@ -210,15 +230,15 @@ fn obstacle(
                 Why::End,
                 false,
                 end_token(file, owner.scope, "}")?,
+                owner.scope.last,
             )
         }
     };
     ensure!(issue < cut, "the conflict must follow the issue");
 
-    // The claim names the conflicting place. Only an activation
-    // cites a boundary instead, when the arguments are ready.
-    let line = file.lines.partition_point(|&start| start <= token.start);
-    ensure!(line == token.first, "wrong conflict line");
+    // The date and the address need not be on the same line.
+    let place = file.lines.partition_point(|&start| start <= token.start);
+    ensure!(place == token.first, "wrong conflict link");
 
     Ok(Conflict {
         after: (cut, at),
@@ -228,7 +248,7 @@ fn obstacle(
         through,
         links: [owner.token, source.token, token],
         cause,
-        line: activation.unwrap_or(line),
+        line,
     })
 }
 

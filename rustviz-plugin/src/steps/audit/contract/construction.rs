@@ -87,8 +87,17 @@ impl Contract {
             else {
                 continue;
             };
+            let direct = shape.constructor == Constructor::Tuple
+                && matches!(h.events.get(id + 1).map(|e| &e.action),
+                    Some(Action::Store {target, input: Input::From(k), ..} | Action::Write {target, input: Input::From(k), ..})
+                    if *k == id && target.token != f.bindings[target.slot].token);
+            let finish = if direct {
+                site.last
+            } else {
+                end_row(file, *site, shape.head.start)?
+            };
             ensure!(
-                event.row == end_row(file, *site, shape.head.start)?
+                event.row == finish
                     && matches!(result, Kind::Value(Ground::Whole(_)))
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,
@@ -368,7 +377,10 @@ impl Contract {
 
     pub(super) fn deliver(&mut self, h: &Facts<'_>, id: Id, dest: Destination<'_>) -> Result<()> {
         let e = &h.events[id];
-        let row = e.row;
+        let row = match dest {
+            Destination::Binding(w, ..) => h.events[w].row,
+            _ => e.row,
+        };
         let Action::Build {
             shape,
             result,
@@ -381,9 +393,7 @@ impl Contract {
         let product = product(h, id)?;
         if let Destination::Binding(write, p, drop) = dest {
             ensure!(
-                write > id
-                    && h.events[write].row == row
-                    && self.receives(h, write, p.slot)? == *result,
+                write > id && row >= e.row && self.receives(h, write, p.slot)? == *result,
                 "wrong result installation"
             );
             self.groups.insert(Fact::Event(write), Fact::Event(id));
