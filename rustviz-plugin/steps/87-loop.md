@@ -69,3 +69,93 @@ the tail. In an ordinary function returning String the destination
 of the adjustment can be a String, but no String can be delivered
 on a real exit. Compare all of these with the actual compiler
 before using the storage argument.
+
+## What the pin actually needs
+
+The HIR adjustment on the enclosing block can be NeverToAny
+even when both types are `!`. Looking for it in THIR is not a
+complete test. On this pin the conversion to THIR in
+`rustc_mir_build/src/thir/cx/expr.rs` drops the identity case.
+The declaration, the loop and the block each have a role.
+[The control reader](../src/steps/loops/compiler/forever.rs)
+checks their types and adjustments separately. The signature's
+own `!` belongs to the declaration. The callable signature
+reader still has no rule giving a result to a call of that type.
+
+With a tail and an inhabited return type the compiler has a
+private mutable destination at the loop. With a discard it
+can have a destination for the enclosing block and a separate
+immutable discard. Only the latter opens. For a never result
+there is no separate mutable destination. Count the occurrences
+of every local of type `!` including the return place. Only the
+verified opening marker, if any, may contribute a count of one.
+The other counts must be zero. A marker is no evidence of
+ownership.
+
+## A real first choice
+
+The first choice on an arrival can be an ordinary `if`, or there
+can be none. This affects several different readings of a page.
+
+* The arrival, before any decision, takes its occupants from
+  the cut. If the head has no test the body starts at this
+  same cut. [The position table](../src/steps/page/branch/table/visits.rs)
+  then checks participation of the whole body outside its arms
+  against all the arrivals.
+* The reader checks a fork on its own source site. Only a test
+  with the site's actual role gives rise to the two loop
+  successors. In particular, a loan ending outside any proper arm
+  in a plain loop ends at a position crossed by every arrival.
+  The end itself can still be owed on fewer arrivals.
+* The direction of a return edge comes from its endpoints. An
+  earlier move comes from the earlier event on each witness.
+  The first choice on either side of the edge can establish
+  neither fact. On an arrival without a dispatch, a required
+  later operand must be in the next body. Publication still
+  has to find that operand from the compiler records.
+
+## Two receipts even without a choice
+
+In [replace_a_book](87/every_iteration.rs) the compiler accepts
+the replacement on L69. The draft drawing stopped as it tried
+to read the old destruction. It had combined the old destruction
+and the new delivery into one sentence, as for the straight
+replacement on L8 of [a_new_book](87/a_new_book.rs). It then
+tried to qualify the first half independently. A visit without
+a decision need not be the only visit to the operation.
+
+Plan now asks whether the paths consist of a single complete
+straight walk before choosing that combined representation.
+The reader has a different test. A straight walk starts at the
+function entry, has no choice and ends at the function exit.
+A prelude has a successor, even when it has no choice. A body
+starts at a different entry. Thus both retain their own old
+receipt and their own new receipt at the same position. In
+`replace_then_give_away` on L23 only the arrivals with the
+original book owe a destruction, while every arrival must
+deliver a new book. The same test keeps the reader's ranks for
+the closes at L33, second before first.
+
+## What was tried
+
+[The edit test](iterations/plain.rs) substitutes a statement
+at each question and compiles the resulting functions on the
+pin. The five groups contain 44 plain loops and one while,
+plus their helpers and straight comparisons. Rust refused 782
+of 1,389 edits. The test also counts the actual drops on
+one and two visits and checks E0382 and E0506 on
+[cannot_repeat](87/cannot_repeat.rs). The [page tests](../src/steps/loops/tests/plain.rs)
+read the marks back, changing a use, an age, a choice, a drop,
+an edge or its incidence, one at a time. A separate
+[compiler test](../src/steps/loops/compiler/tests.rs)
+changes the location, mutability and number of storage markers.
+These tests sample the premises about the pinned compiler and
+the layout. They give no claim of completeness for a different
+compiler or for arbitrary compositions.
+
+This step admits a single direct final plain loop, a tail or
+discard with no jumping statements. A statement after it would
+require an account of unreachable code. A targeting break
+would require a new ordinary successor, a different result
+type and storage proof, and individual closes charged to the
+jump. These are separate obligations.

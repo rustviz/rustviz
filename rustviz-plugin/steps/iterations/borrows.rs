@@ -25,7 +25,7 @@ fn fresh(ty: &Value) -> String {
     }
 }
 
-fn predictions(r: &Value) -> BTreeMap<(usize, String), bool> {
+fn predictions(r: &Value, original: &str) -> BTreeMap<(usize, String), bool> {
     let mut questions = BTreeMap::new();
     let names = &r["written"]["Ok"]["bindings"];
     let paths = &r["values"]["Ok"];
@@ -39,7 +39,9 @@ fn predictions(r: &Value) -> BTreeMap<(usize, String), bool> {
                 if !a["hidden_by"].is_null() {
                     continue;
                 }
-                let name = var["name"].as_str().unwrap();
+                let token = &var["token"];
+                let name = &original[token["start"].as_u64().unwrap() as usize
+                    ..token["end"].as_u64().unwrap() as usize];
                 let ty = &var["ty"];
                 let mut ask = |op: String, prediction: &Value| {
                     let read = prediction.as_bool().unwrap();
@@ -66,23 +68,30 @@ fn predictions(r: &Value) -> BTreeMap<(usize, String), bool> {
 
 #[test]
 fn edits_at_each_break_of_a_while() {
+    edits(
+        86,
+        &[
+            ("borrow_in_while", 10, 1057, 583),
+            ("borrow_across_iterations", 10, 729, 341),
+            ("choices_in_while", 13, 681, 362),
+            ("longer_borrows", 4, 1014, 436),
+            ("tests_in_while", 11, 735, 382),
+            ("borrow_kept_by_a_copy", 4, 600, 274),
+            ("where_the_use_is", 11, 394, 222),
+            ("borrow_a_local", 11, 576, 364),
+            ("borrow_again", 4, 463, 258),
+            ("build_a_pair", 11, 368, 223),
+            ("move_an_address", 4, 569, 292),
+            ("after_a_read", 8, 706, 387),
+            ("another_visit", 9, 1315, 697),
+        ],
+    );
+}
+
+pub(super) fn edits(step: u32, examples: &[(&str, usize, usize, usize)]) {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    for (example, positive, count, denied) in [
-        ("borrow_in_while", 10, 1057, 583),
-        ("borrow_across_iterations", 10, 729, 341),
-        ("choices_in_while", 13, 681, 362),
-        ("longer_borrows", 4, 1014, 436),
-        ("tests_in_while", 11, 735, 382),
-        ("borrow_kept_by_a_copy", 4, 600, 274),
-        ("where_the_use_is", 11, 394, 222),
-        ("borrow_a_local", 11, 576, 364),
-        ("borrow_again", 4, 463, 258),
-        ("build_a_pair", 11, 368, 223),
-        ("move_an_address", 4, 569, 292),
-        ("after_a_read", 8, 706, 387),
-        ("another_visit", 9, 1315, 697),
-    ] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("steps/86/{example}.rs"));
+    for &(example, positive, count, denied) in examples {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("steps/{step}/{example}.rs"));
         let original = std::fs::read_to_string(&path).unwrap();
         let mut copy = format!("{original}\n");
         // Let the destination supply the type of an entire aggregate.
@@ -124,7 +133,7 @@ fn fresh_mutable<T>() -> &'static mut T { unimplemented!() }
             examples += 1;
             let begin = original.find(&format!("fn {name}(")).unwrap() + 3 + name.len();
             let end = r["written"]["Ok"]["block"]["end"].as_u64().unwrap() as usize;
-            for ((row, op), expected) in predictions(r) {
+            for ((row, op), expected) in predictions(r, &original) {
                 let at: usize = original
                     .split_inclusive('\n')
                     .take(row - 1)

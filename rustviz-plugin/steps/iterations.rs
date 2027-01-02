@@ -2,6 +2,7 @@
 //! in the batch has its own parameters and one insertion.
 use super::*;
 mod borrows;
+mod plain;
 use std::collections::{BTreeMap, BTreeSet};
 
 // Group by written byte, independently of event numbers on each pass.
@@ -184,7 +185,7 @@ fn a_while_can_have_a_test_statements_and_a_continuation() {
     let rows = trace("membership", "69/other_loops");
     for r in &rows[2..] {
         let expect = match r["name"].as_str().unwrap() {
-            "explicit_break" | "plain_loop" | "erased_action" | "returned" => "Outside",
+            "explicit_break" | "erased_action" | "returned" => "Outside",
             _ => "Inside",
         };
         assert_eq!(r["decision"], expect, "{}", r["name"]);
