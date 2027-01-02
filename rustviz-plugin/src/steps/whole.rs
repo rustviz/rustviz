@@ -71,6 +71,8 @@ enum Head {
     Tuple,
     Slice,
     Local(DefId),
+    External(std::string::String),
+    Result,
     String,
     Option,
     Box,
@@ -132,7 +134,16 @@ impl<'tcx> Graph<'tcx> {
             ty::Adt(d, args) => {
                 let id = d.did();
                 let items = tcx.lang_items();
-                if id.is_local() {
+                if Some(id) == items.string() && args.is_empty() {
+                    (String, vec![])
+                } else if tcx.is_diagnostic_item(Symbol::intern("Result"), id) && args.len() == 2 {
+                    if t.walk().any(|a| a.as_region().is_some()) {
+                        return Err(bad);
+                    }
+                    let success = self.intern(args[0].as_type().ok_or(bad)?);
+                    let error = self.intern(args[1].as_type().ok_or(bad)?);
+                    (Result, vec![vec![success], vec![error]])
+                } else if id.is_local() || args.is_empty() {
                     if !(d.is_struct() || d.is_enum())
                         || !args.is_empty()
                         || d.all_fields().any(|field| {
@@ -159,9 +170,12 @@ impl<'tcx> Graph<'tcx> {
                                 .collect(),
                         );
                     }
-                    (Local(id), choices)
-                } else if Some(id) == items.string() && args.is_empty() {
-                    (String, vec![])
+                    let head = if id.is_local() {
+                        Local(id)
+                    } else {
+                        External(format!("::{}", tcx.def_path_str(id)))
+                    };
+                    (head, choices)
                 } else {
                     let head = if Some(id) == items.option_type() && args.len() == 1 {
                         Option
@@ -201,7 +215,12 @@ impl<'tcx> Graph<'tcx> {
                 Head::Primitive | Head::String | Head::Option | Head::Vec | Head::Slice => {
                     ready.push(i)
                 }
-                Head::Tuple | Head::Local(_) | Head::Box | Head::Address(_) => {
+                Head::Tuple
+                | Head::Local(_)
+                | Head::External(_)
+                | Head::Result
+                | Head::Box
+                | Head::Address(_) => {
                     for fields in &node.choices {
                         if fields.is_empty() {
                             ready.push(i);
@@ -256,6 +275,14 @@ impl<'tcx> Graph<'tcx> {
                             invariant.push(inside_mut);
                             out.push_str(if mutable { "&mut " } else { "&" });
                             todo.push(Node(node.choices[0][0], inside_mut || mutable));
+                        }
+                        Head::External(ref name) => out.push_str(name),
+                        Head::Result => {
+                            out.push_str("Result<");
+                            todo.push(Text(">"));
+                            todo.push(Node(node.choices[1][0], inside_mut));
+                            todo.push(Text(", "));
+                            todo.push(Node(node.choices[0][0], inside_mut));
                         }
                         Head::Local(id) => {
                             definitions.push(id.index.as_u32());
@@ -382,8 +409,10 @@ pub(super) fn names(tcx: TyCtxt<'_>, file: &File) -> BTreeMap<u32, Option<Title>
         let id = d.to_def_id();
         let group = tcx.def_path(id).to_string_no_crate_verbose();
         let mut name = local_path(tcx, id);
-        if matches!(name.as_str(), "Box" | "Vec" | "String" | "Option")
-            || rustc_hir::PrimTy::from_name(tcx.item_name(id)).is_some()
+        if matches!(
+            name.as_str(),
+            "Box" | "Vec" | "String" | "Option" | "Result"
+        ) || rustc_hir::PrimTy::from_name(tcx.item_name(id)).is_some()
         {
             name.insert_str(0, "crate::");
         }

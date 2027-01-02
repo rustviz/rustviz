@@ -4,27 +4,38 @@
 use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{self, TyCtxt};
 
+fn contains_alias(t: ty::Ty<'_>) -> bool {
+    t.walk()
+        .any(|arg| matches!(arg.as_type().map(|u| u.kind()), Some(ty::Alias(_))))
+}
+
+// A separately verified operation (notably Index) can have
+// lifetime positions even when the result contains a projection.
+// Keep the original signature whenever normalization would lose
+// such a position.
 pub(super) fn signature<'tcx>(
     tcx: TyCtxt<'tcx>,
     id: DefId,
     params: ty::GenericArgsRef<'tcx>,
-) -> Option<ty::PolyFnSig<'tcx>> {
+) -> ty::PolyFnSig<'tcx> {
     let instance = tcx.fn_sig(id).instantiate(tcx, params);
     let bound = instance.skip_norm_wip();
-    if !matches!(bound.skip_binder().output().kind(), ty::Alias(_)) {
-        return Some(bound);
+    if !contains_alias(bound.skip_binder().output()) {
+        return bound;
     }
-    let normalized = tcx
-        .try_normalize_erasing_regions(ty::TypingEnv::fully_monomorphized(), instance)
-        .ok()?;
+    let Ok(normalized) =
+        tcx.try_normalize_erasing_regions(ty::TypingEnv::fully_monomorphized(), instance)
+    else {
+        return bound;
+    };
     let result = normalized.skip_binder().output();
-    if result.walk().any(|a| a.as_region().is_some()) || matches!(result.kind(), ty::Alias(_)) {
-        return None;
+    if result.walk().any(|a| a.as_region().is_some()) || contains_alias(result) {
+        return bound;
     }
-    Some(bound.map_bound(|sig| ty::FnSig {
+    bound.map_bound(|sig| ty::FnSig {
         inputs_and_output: tcx.mk_type_list_from_iter(sig.inputs().iter().copied().chain([result])),
         ..sig
-    }))
+    })
 }
 
 /// An ordinary function application. The closed shape is for
@@ -84,9 +95,10 @@ pub(super) fn ordinary<'tcx>(
     {
         return None;
     }
-    let signature = signature(tcx, id, params)?;
+    let signature = signature(tcx, id, params);
     let sig = signature.skip_binder();
-    if !sig.is_fn_trait_compatible()
+    if contains_alias(sig.output())
+        || !sig.is_fn_trait_compatible()
         || id.is_local() && sig.output().is_ref()
         || matches!(
             *sig.output().kind(),

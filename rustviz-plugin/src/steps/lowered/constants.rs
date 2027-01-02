@@ -53,7 +53,10 @@ pub(super) fn read<'tcx>(
             let ty::Ref(_, item, mir::Mutability::Not) = *ty.kind() else {
                 continue;
             };
-            if u.promoted.is_none() || scalar(tcx, item).is_none_or(|t| t == Kind::UNIT) {
+            if u.promoted.is_none()
+                || !(matches!(item.kind(), ty::Adt(..) | ty::Tuple(_))
+                    || scalar(tcx, item).is_some())
+            {
                 continue;
             }
             let bad = (UnsupportedOperand, s.source_info.span);

@@ -1292,8 +1292,24 @@ impl Outline {
         // Inside-out on equal ends, even when the left tokens are
         // written in the reverse order of their actual writes.
         stores.sort_by_key(|s| (s.receipt.point, Reverse(s.target.place.token.start)));
+        // For an aggregate constant even the inner operations were
+        // performed in the promoted body. Omit exactly its assignments.
+        let constants = program
+            .formats
+            .promotions
+            .values()
+            .chain(program.temporaries.addresses.constants.values())
+            .filter(|p| p.product())
+            .flat_map(|p| p.steps.iter().map(|s| s.site))
+            .collect::<std::collections::BTreeSet<_>>();
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
+            if file
+                .original_site(e.span)
+                .is_some_and(|t| constants.contains(&t))
+            {
+                continue;
+            }
             if operator(e).is_some() && types.type_dependent_def_id(e.hir_id).is_some() {
                 continue;
             }
@@ -1478,6 +1494,12 @@ impl Outline {
             return Err(Error::Operand);
         }
         for e in syntax.potential {
+            if file
+                .original_site(e.span)
+                .is_some_and(|t| constants.contains(&t))
+            {
+                continue;
+            }
             if let E::Path(ref q) = e.kind {
                 // The head Self of Self(n) is itself a path, with
                 // a function type. Only the enclosing call builds.

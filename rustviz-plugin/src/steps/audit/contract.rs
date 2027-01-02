@@ -1415,7 +1415,7 @@ impl Contract {
                     _ => bail!("unexpected arm value"),
                 };
                 let date = match input {
-                    Input::Constant => literals::result(file, leaf)?.first,
+                    Input::Constant => literals::result(file, leaf, &h.constants)?.first,
                     Input::From(k) | Input::Computed(k) => {
                         ensure!(*k < i, "later arm supplier");
                         h.events[*k].row
@@ -2011,11 +2011,11 @@ impl Contract {
                         }
                         Input::Constant => {
                             let at = literal.take().context("missing return operand")?;
-                            let link = literals::result(file, at)?;
+                            let link = literals::result(file, at, &h.constants)?;
                             ensure!(link.first == row, "literal return date");
                             if let Some(site) = e.arm_value {
                                 ensure!(
-                                    literals::result(file, site)? == link,
+                                    literals::result(file, site, &h.constants)? == link,
                                     "wrong literal in chosen arm"
                                 );
                                 site

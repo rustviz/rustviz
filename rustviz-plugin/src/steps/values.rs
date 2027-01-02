@@ -643,7 +643,16 @@ impl Frame<'_> {
                                 },
                             ))
                         }
-                        FormatInput::Produced(expr) if expr.ty.marked_result() => {
+                        FormatInput::Produced(expr)
+                            if expr.ty.marked_result()
+                                && !matches!(
+                                    expr.form,
+                                    Form::Calculate {
+                                        op: Operator::Literal,
+                                        ..
+                                    }
+                                ) =>
+                        {
                             self.lend(expr, Access::SHARED)?.input
                         }
                         FormatInput::Produced(expr) => self.eval(expr)?.input,

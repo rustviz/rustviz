@@ -258,7 +258,15 @@ impl Scan<'_> {
                                 )),
                         "wrong format result"
                     );
-                    if whole(&x.ty) {
+                    if whole(&x.ty)
+                        && !matches!(
+                            x.form,
+                            Form::Calculate {
+                                op: history::Operator::Literal,
+                                ..
+                            }
+                        )
+                    {
                         self.owner(x, history::Access::SHARED, at)?
                     } else {
                         self.expression_input(x)?

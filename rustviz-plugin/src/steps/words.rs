@@ -180,7 +180,7 @@ impl Kind {
     }
 
     pub fn literal_address(&self) -> bool {
-        matches!(self, Self::Shared(t) if !matches!(t,Ground::String | Ground::Unit | Ground::Whole(_) | Ground::Slice(_)))
+        matches!(self, Self::Shared(t) if !matches!(t,Ground::String | Ground::Slice(_)))
     }
 
     pub fn is_reference(&self) -> bool {
@@ -228,7 +228,7 @@ impl Kind {
             let name = &w.name;
             if name.chars().count() > 32 && !name.contains(" (L") {
                 if let Some((head, _)) = name.split_once('<') {
-                    if matches!(head, "Vec" | "Box" | "Option") {
+                    if matches!(head, "Vec" | "Box" | "Option" | "Result") {
                         return whole_noun(&format!("{head}<…>"));
                     }
                 }

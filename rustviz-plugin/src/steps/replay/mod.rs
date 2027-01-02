@@ -2117,6 +2117,13 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
                 .path
                 .iter()
                 .filter_map(|loc| self.program.temporaries.addresses.constants.get(loc))
+                .chain(
+                    self.program
+                        .formats
+                        .promotions
+                        .values()
+                        .filter(|p| p.product() && self.path.contains(&p.load)),
+                )
                 .map(|p| (p.token, p.steps.clone()))
                 .collect(),
             observed,

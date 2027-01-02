@@ -509,7 +509,7 @@ pub(super) fn supplied_row(file: &File, h: &Facts<'_>, id: Id) -> Result<usize> 
     let e = &h.events[id];
     if matches!(&e.action, Action::Save { input: Input::Constant, result, .. } if reference(result))
     {
-        Ok(literals::result(file, e.arm_value.context("missing literal")?)?.first)
+        Ok(literals::result(file, e.arm_value.context("missing literal")?, &h.constants)?.first)
     } else {
         Ok(e.row)
     }

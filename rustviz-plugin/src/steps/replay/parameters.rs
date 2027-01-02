@@ -15,7 +15,7 @@ pub(super) fn positions<'tcx>(
     if !params.iter().any(|a| a.as_type().is_some()) {
         return Ok(vec![]);
     }
-    let bound = crate::steps::call_types::signature(tcx, id, params).ok_or(Error::Operand)?;
+    let bound = crate::steps::call_types::signature(tcx, id, params);
     let mut seen = BTreeMap::new();
     let mut count = 0;
     let mut groups = vec![];

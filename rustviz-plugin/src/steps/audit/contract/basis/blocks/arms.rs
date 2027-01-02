@@ -218,7 +218,7 @@ impl Scan<'_> {
                 let row = if marks_supplier(&event.action) {
                     match supplied {
                         Some(id) => self.basis.events[id].row,
-                        None => literals::result(self.file, leaf)?.first,
+                        None => literals::result(self.file, leaf, &self.basis.constants)?.first,
                     }
                 } else {
                     wait.last

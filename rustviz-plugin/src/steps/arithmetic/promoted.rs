@@ -1,4 +1,4 @@
-//! A closed scalar expression whose address is in a promoted body.
+//! A closed expression whose address is in a promoted body.
 //! See 84-promoted.md. There is no evaluation of Rust constants here.
 use super::*;
 use crate::steps::{File, Site};
@@ -22,14 +22,27 @@ pub(in crate::steps) struct Promotion {
     pub steps: Vec<Calculation>,
 }
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(in crate::steps) enum Product {
+    Tuple,
+    Variant(rustc_hir::def_id::DefId),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(in crate::steps) enum Ingredient {
+    Token(Site),
+    Step(usize),
+}
+
 #[derive(Debug, Clone)]
 pub(in crate::steps) struct Calculation {
+    pub product: Option<Product>,
     pub site: Site,
     pub operator: Op,
     pub kind: Kind,
     pub result: Kind,
     /// None for a literal, otherwise the earlier calculation it consumes.
-    pub args: Vec<Option<usize>>,
+    pub args: Vec<Ingredient>,
 }
 
 // In formatting rustc supplies the address. At an explicit borrow,
@@ -71,6 +84,10 @@ fn set<'a, 'tcx>(s: &'a mir::Statement<'tcx>) -> Option<(Local, &'a R<'tcx>)> {
 }
 
 impl Promotion {
+    pub(in crate::steps) fn product(&self) -> bool {
+        self.steps.last().is_some_and(|step| step.product.is_some())
+    }
+
     pub(in crate::steps) fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
         file: &File,
@@ -172,12 +189,36 @@ impl Promotion {
                 O::Constant(c)
                     if c.user_ty.is_none() && matches!(c.const_, mir::Const::Val(..)) =>
                 {
-                    Some(None)
+                    file.original_site(c.span).map(Ingredient::Token)
                 }
-                O::Move(place) | O::Copy(place) => unused.remove(&place.as_local()?).map(Some),
+                O::Move(place) | O::Copy(place) => {
+                    unused.remove(&place.as_local()?).map(Ingredient::Step)
+                }
                 _ => None,
             };
+            let mut product = None;
             let (operator, kind, result, args) = match value {
+                R::Aggregate(constructor, args) => {
+                    let result = body.local_decls[local].ty;
+                    lowered::aggregate::check(
+                        tcx,
+                        body,
+                        result,
+                        constructor,
+                        &args.raw,
+                        stmt.source_info.span,
+                    )
+                    .ok()?;
+                    product = Some(match (&**constructor, *result.kind()) {
+                        (mir::AggregateKind::Tuple, ty::Tuple(_)) => Product::Tuple,
+                        (mir::AggregateKind::Adt(_, i, ..), ty::Adt(d, _)) => {
+                            Product::Variant(d.variant(*i).def_id)
+                        }
+                        _ => return None,
+                    });
+                    let args = args.iter().map(take).collect::<Option<Vec<_>>>()?;
+                    (Op::Literal, result, result, args)
+                }
                 R::Use(arg @ O::Constant(c)) if local == root && steps.is_empty() => {
                     (Op::Literal, c.const_.ty(), c.const_.ty(), vec![take(arg)?])
                 }
@@ -224,7 +265,9 @@ impl Promotion {
             // promotion contains no named access, even though its
             // address has two lifetime positions.
             let value = |t: Ty<'tcx>| {
-                if operator == Op::Literal
+                if product.is_some() {
+                    lowered::classify(tcx, file, t, stmt.source_info.span).ok()
+                } else if operator == Op::Literal
                     && !matches!(origin, Address::Written)
                     && matches!(*t.kind(),ty::Ref(_,v,mir::Mutability::Not) if v.is_str())
                 {
@@ -234,6 +277,7 @@ impl Promotion {
                 }
             };
             steps.push(Calculation {
+                product,
                 site,
                 operator,
                 args,

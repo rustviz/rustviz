@@ -23,7 +23,13 @@ fn ungroup(mut tokens: &[Token]) -> &[Token] {
 // This is a recognizer on an already type-checked expression of the
 // admitted grammar. Read every significant token. Parentheses may
 // enclose the expression or just the operand of a unary minus.
-fn atom(file: &File, s: Site) -> Option<Atom> {
+fn atom(file: &File, s: Site, constants: &BTreeSet<Site>) -> Option<Atom> {
+    // A name after & can be a local or a unit constructor. Only the
+    // body of a checked promotion can establish the latter.
+    if constants.contains(&s) {
+        let (start, token) = leading(file, s).ok()?;
+        return (token == "&").then_some(Atom::Address(file.range(start, s.end)?));
+    }
     let mut tokens = Vec::new();
     let mut end = s.start;
     for token in tokenize(fragment(file, s)?, FrontmatterAllowed::No) {
@@ -76,16 +82,21 @@ fn atom(file: &File, s: Site) -> Option<Atom> {
     Some(Atom::Scalar(file.range(core.first()?.1, core.last()?.2)?))
 }
 
-pub(super) fn result(file: &File, operand: Site) -> Result<Site> {
-    let Some(Atom::Scalar(link) | Atom::Address(link)) = atom(file, operand) else {
+pub(super) fn result(file: &File, operand: Site, constants: &BTreeSet<Site>) -> Result<Site> {
+    let Some(Atom::Scalar(link) | Atom::Address(link)) = atom(file, operand, constants) else {
         bail!("return operand is not a literal")
     };
     Ok(link)
 }
 
-pub(super) fn direct(file: &File, field: Site, constant: &Constant) -> Result<bool> {
-    let written = atom(file, field);
-    let immediate = atom(file, constant.site);
+pub(super) fn direct(
+    file: &File,
+    field: Site,
+    constant: &Constant,
+    constants: &BTreeSet<Site>,
+) -> Result<bool> {
+    let written = atom(file, field, constants);
+    let immediate = atom(file, constant.site, constants);
     match constant.value {
         Literal::ImplicitUnit => {
             ensure!(

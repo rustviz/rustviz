@@ -2,7 +2,7 @@
 //! be projected. No implicit field, union or private representation.
 use super::*;
 
-pub(super) fn check<'tcx>(
+pub(in crate::steps) fn check<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     result: Ty<'tcx>,
@@ -52,6 +52,7 @@ pub(super) fn check<'tcx>(
                 && (d.is_struct() || d.is_enum())
                 && (id.is_local()
                     || Some(id) == tcx.lang_items().option_type()
+                    || types::result(tcx, d)
                     || indexing::generated(at)
                         && indexing::bounds(tcx, result) == Some(args.len())) =>
         {

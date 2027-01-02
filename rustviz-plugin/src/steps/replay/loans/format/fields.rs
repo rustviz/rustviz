@@ -49,7 +49,12 @@ impl<'tcx> Walk<'_, 'tcx> {
             if load != value.load
                 || at != value.address
                 || slots.steps[&load] >= start
-                || events.len() != value.steps.len()
+                || events.len()
+                    != if value.product() {
+                        1
+                    } else {
+                        value.steps.len()
+                    }
                 || events.end != k + 1
                 || self.facts.borrow_set.location_map().contains_key(&at)
                 || !matches!(h.events[k].action, Compute{site,..} if site == input.token)
@@ -59,7 +64,11 @@ impl<'tcx> Walk<'_, 'tcx> {
             let mut regions = vec![];
             tcx.for_each_free_region(&c.const_.ty(), |r| regions.push(vid(r)));
             let from = regions.into_iter().collect::<Check<Vec<_>>>()?;
-            if from.len() != 1 + usize::from(h.events[k].action.is_text_literal()) {
+            let Compute { ref result, .. } = h.events[k].action else {
+                return Err(bad(start, "no constant input"));
+            };
+            if from.len() != 1 + result.inner_lifetimes().len() + usize::from(result.is_reference())
+            {
                 return Err(bad(start, "promoted address arity"));
             }
             slots.copy(proof, input.source, &from)?;

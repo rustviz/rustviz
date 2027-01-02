@@ -224,7 +224,7 @@ impl Contract {
                         cursor = k + 1;
                     }
                     Element::Constant { cut, ref value, .. } => {
-                        if literals::direct(file, field.expression, value)? {
+                        if literals::direct(file, field.expression, value, &h.constants)? {
                             self.direct_literals.insert((id, n));
                         }
                         ensure!(cut >= cursor && cut <= id, "literal out of order");

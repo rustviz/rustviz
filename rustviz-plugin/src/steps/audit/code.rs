@@ -334,8 +334,8 @@ impl Links {
                         let id = match *arg {
                             history::Input::Computed(i) => {
                                 ensure!(
-                                    matches!(&h.events[i].action,history::Action::Compute{site,result,..}
-                                if site.start>=lit.end && (scalar(result) || *result==Kind::STR)),
+                                    matches!(&h.events[i].action,history::Action::Compute{site,result,operator,..}
+                                if site.start>=lit.end && (scalar(result) || *operator==history::Operator::Literal)),
                                     "invalid calculated field"
                                 );
                                 continue;

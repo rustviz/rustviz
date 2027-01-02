@@ -59,10 +59,11 @@ pub(super) fn inspect<'tcx>(
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     calls: &[(Site, &'tcx hir::Expr<'tcx>)],
-    h: &history::History,
-    positions: &[usize],
+    proof: &crate::steps::replay::Proof,
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<()> {
+    let h = &proof.observed;
+    let positions = &proof.positions;
     let mut consumers = BTreeMap::new();
     let mut debts = Vec::new();
     let mut actual = Vec::new();
@@ -162,7 +163,17 @@ pub(super) fn inspect<'tcx>(
             let Some(owner) = lent(types, arg) else {
                 continue;
             };
-            let Input::From(k) = *inputs.get(n).context("missing reference argument")? else {
+            let input = inputs.get(n).context("missing reference argument")?;
+            if proof.addresses.iter().any(|(site, steps)| {
+                Some(*site) == locate(arg.span)
+                    && steps
+                        .last()
+                        .is_some_and(|s| Some(s.site) == locate(owner.span))
+            }) {
+                ensure!(*input == Input::Constant, "stack loan on static input");
+                continue;
+            }
+            let Input::From(k) = *input else {
                 bail!("no loan at the written input")
             };
             // A cloned string in a pushed slice is a separate, discarded

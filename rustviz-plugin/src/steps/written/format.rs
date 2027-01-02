@@ -106,9 +106,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             // The generated & either borrows the slot itself (even
             // for a pointer) or materializes a computed result.
             inputs.push(match arg.kind {
-                E::Path(..) => FormatInput::Variable(self.place(arg)?),
+                E::Path(..) if !self.closed_product(arg) => FormatInput::Variable(self.place(arg)?),
                 E::Index(..) => FormatInput::Produced(Box::new(self.indexed_place(arg)?)),
                 E::Lit(_)
+                | E::Path(..)
                 | E::Call(..)
                 | E::MethodCall(..)
                 | E::Binary(..)
@@ -116,15 +117,8 @@ impl<'tcx> Reader<'_, 'tcx> {
                 | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
                 | E::Tup(..)
                 | E::Struct(..) => {
-                    let mut value = self.expr(arg)?;
-                    let actual = self.types.expr_ty(arg);
-                    if matches!(value.form, Form::Literal(_))
-                        && (actual.is_integral()
-                            || actual.is_floating_point()
-                            || actual.is_bool()
-                            || actual == self.cx.types.char
-                            || value.ty == Kind::STR)
-                    {
+                    let mut value = self.value_under_address(arg)?;
+                    if matches!(value.form, Form::Literal(_)) {
                         value = Expr {
                             site: value.site,
                             ungrouped: value.ungrouped,

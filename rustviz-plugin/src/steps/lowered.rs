@@ -1,6 +1,6 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! ordinary walks are ordered by successors, never by block number.
-mod aggregate;
+pub(super) mod aggregate;
 pub(super) mod assertions;
 mod constants;
 pub(super) mod indexing;

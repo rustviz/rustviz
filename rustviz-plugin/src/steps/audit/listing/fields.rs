@@ -114,7 +114,7 @@ pub(super) fn inspect(
             result.as_ref(),
             &locate,
         )?;
-        temporaries::inspect(tcx, file, types, &calls, h, &path.value.positions, &locate)?;
+        temporaries::inspect(tcx, file, types, &calls, &path.value, &locate)?;
     }
     Ok(())
 }
@@ -696,7 +696,7 @@ fn visit<'tcx>(
             "duplicate choice"
         );
     }
-    let promoted = constants::account(tcx, types, syntax, proof, locate)?;
+    let promoted = constants::account(tcx, file, types, syntax, proof, locate)?;
     let mut inversions = std::collections::HashSet::new();
     let mut mentions = events.iter().filter_map(|e| match e.action {
         Action::Mention {
@@ -1010,14 +1010,15 @@ fn visit<'tcx>(
             } = action
             {
                 ensure!(
-                    (matches!(e.kind, E::Lit(_))
+                    (promoted.contains(&e.hir_id)
+                        || matches!(e.kind, E::Lit(_))
                         || matches!(e.kind, E::Unary(hir::UnOp::Neg, arg) if matches!(arg.kind, E::Lit(_))))
                         && args.as_slice() == [Input::Constant]
                         && kind == result
                         && crate::steps::lowered::classify(tcx, file, types.expr_ty(e), e.span)
                             .as_ref()
                             == Ok(result)
-                        && event.row == end_row(file, at, leading(file, at)?.0)?,
+                        && event.row == constants::last_row(file, at, e, locate)?,
                     "missing printed literal"
                 );
                 continue;

@@ -33,6 +33,7 @@ struct Basis<'a> {
     events: &'a [Event],
     positions: &'a [usize],
     literal: Option<Site>,
+    constants: BTreeSet<Site>,
 }
 
 type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
@@ -45,6 +46,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub events: &'a [Event],
     pub positions: &'a [usize],
     pub literal: Option<Site>,
+    pub constants: BTreeSet<Site>,
     pub turns: Vec<history::Turn>,
     pub shared: Shared,
     pub gaps: Vec<Gap>,
@@ -145,6 +147,15 @@ impl<'a> Facts<'a> {
                 events,
                 positions: &path.value.positions,
                 literal: path.value.literal,
+                constants: path
+                    .value
+                    .addresses
+                    .iter()
+                    .filter_map(|(site, steps)| {
+                        let root = steps.last()?;
+                        (root.product.is_some() && root.site != *site).then_some(*site)
+                    })
+                    .collect(),
             });
         }
         let mut bindings = positions::Bindings::default();
@@ -488,6 +499,7 @@ impl<'a> Basis<'a> {
                 positions: self.positions,
                 turns,
                 literal: self.literal,
+                constants: self.constants.clone(),
                 gaps,
                 discards,
                 closes,

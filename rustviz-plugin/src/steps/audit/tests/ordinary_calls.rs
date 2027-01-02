@@ -320,3 +320,84 @@ fn a_local_argument_cannot_disappear_into_a_constant() {
         );
     });
 }
+
+#[test]
+fn a_number_and_its_error_are_one_value() {
+    reject_word_change("84/reading_a_price", "ParseIntError", "ParseFloatError");
+    reject_word_change("84/two_result_types", "crate::Result", "Result");
+}
+
+#[test]
+fn the_variant_and_the_order_of_constant_fields_come_from_the_program() {
+    use crate::steps::arithmetic::promoted::Product;
+    with_compiler("84/checking_a_ticket", |tcx, mut file| {
+        for (name, reason) in [
+            ("two_numbers", "different literal in constant"),
+            ("the_price", "different literal in constant"),
+            ("missing", "wrong constant shape"),
+            ("present", "missing printed literal"),
+        ] {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+            let proof = records
+                .iter_mut()
+                .find(|r| r.name == name)
+                .unwrap()
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            let root = proof.addresses[0].1.last_mut().unwrap();
+            match name {
+                "missing" => root.product = Some(Product::Tuple),
+                "present" => proof.addresses.clear(),
+                _ => root.args.swap(0, 1),
+            }
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{name} {err:#}");
+        }
+    });
+}
+
+#[test]
+fn only_the_temporary_ticket_has_a_local_owner() {
+    with_compiler("84/checking_a_ticket", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for (name, owns, drops) in [
+            ("checking_a_ticket", false, false),
+            ("checking_the_number", true, false),
+            ("missing", false, false),
+            ("paying", true, true),
+        ] {
+            let proof = records
+                .iter_mut()
+                .find(|r| r.name == name)
+                .unwrap()
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            let ends = proof
+                .observed
+                .events
+                .iter()
+                .filter_map(|e| match e.action {
+                    Action::EndTemporary { dropped, .. } => Some(dropped),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                ends,
+                owns.then_some(drops).into_iter().collect::<Vec<_>>(),
+                "{name}"
+            );
+            assert_eq!(proof.addresses.len(), usize::from(!owns), "{name}");
+        }
+    });
+}

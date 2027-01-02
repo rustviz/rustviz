@@ -1,7 +1,8 @@
 use super::*;
+use crate::steps::arithmetic::promoted::{Ingredient, Product};
 
 impl<'tcx> Machine<'_, 'tcx> {
-    // A promoted scalar passed by an explicit shared address is
+    // A promoted constant passed by an explicit shared address is
     // immediate. Its calculations belong to the promoted body.
     pub(super) fn constant_address(&mut self, c: &mir::ConstOperand<'tcx>) -> Check<Option<Value>> {
         let Some(p) = self
@@ -22,7 +23,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Operand);
         }
         for step in &p.steps {
-            if step.operator != Operator::Literal {
+            if !p.product() && step.operator != Operator::Literal {
                 let expr = self
                     .outline
                     .calculations
@@ -55,6 +56,27 @@ impl<'tcx> Machine<'_, 'tcx> {
         if p.token != token || p.address != at || !self.path.contains(&p.load) {
             return Err(Error::Order);
         }
+        if p.product() {
+            let root = p.steps.last().ok_or(Error::Operand)?;
+            let result = root.result.clone();
+            let span = construction::inner_span(
+                self.file,
+                p.source,
+                root.product == Some(Product::Tuple),
+            )?;
+            let row = self.file.original_site(span).ok_or(Error::Source)?.last;
+            return Ok(Input::Computed(self.record(
+                token.end,
+                row,
+                Compute {
+                    site: token,
+                    operator: Operator::Literal,
+                    args: vec![Input::Constant],
+                    kind: result.clone(),
+                    result,
+                },
+            )));
+        }
         let mut operands = Vec::new();
         for step in &p.steps {
             let (site, row) = if step.operator == Operator::Literal {
@@ -78,12 +100,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 .args
                 .iter()
                 .map(|arg| match *arg {
-                    Some(i) => operands
+                    Ingredient::Step(i) => operands
                         .get(i)
                         .copied()
                         .map(Input::Computed)
                         .ok_or(Error::Operand),
-                    None => Ok(Input::Constant),
+                    Ingredient::Token(_) => Ok(Input::Constant),
                 })
                 .collect::<Check<_>>()?;
             operands.push(self.record(

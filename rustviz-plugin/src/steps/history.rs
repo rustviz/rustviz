@@ -30,17 +30,6 @@ pub(super) struct History {
 }
 
 impl Action {
-    pub fn is_text_literal(&self) -> bool {
-        matches!(
-            self,
-            Self::Compute {
-                operator: Operator::Literal,
-                result: Kind::STR,
-                ..
-            }
-        )
-    }
-
     /// Read the reference through its private address. Its outer
     /// lifetime can end here, before evaluation of the next input.
     pub fn reference_element(&self) -> Option<Id> {
@@ -246,7 +235,7 @@ pub(super) use super::words::Logical;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Operator {
-    /// One scalar literal materialised to give a formatter its address.
+    /// One constant at a checked static address, used by a print or comparison.
     Literal,
     /// Read the entire element through the private address returned by Index.
     CopyElement,

@@ -30,6 +30,16 @@ fn string(tcx: TyCtxt<'_>, d: ty::AdtDef<'_>, args: ty::GenericArgsRef<'_>) -> b
 
 // Match the public contracts only. A user-written default allocator
 // or an additional argument cannot stand for Global.
+pub(super) fn result(tcx: TyCtxt<'_>, d: ty::AdtDef<'_>) -> bool {
+    use rustc_hir::LangItem::{ResultErr, ResultOk};
+    d.is_enum()
+        && d.variants().len() == 2
+        && d.variants()
+            .iter()
+            .zip([ResultOk, ResultErr])
+            .all(|(v, item)| tcx.is_lang_item(v.def_id, item))
+}
+
 fn library<'tcx>(
     tcx: TyCtxt<'tcx>,
     id: DefId,
@@ -111,7 +121,23 @@ fn closed<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, at: Span) -> Check<()> {
                 todo.extend(ts.iter());
                 clauses.push((t, ts.iter().collect()));
             }
-            ty::Adt(d, args) if d.did().is_local() => {
+            ty::Adt(d, args) if string(tcx, d, args) => {
+                finite.insert(t);
+            }
+            ty::Adt(d, args) if result(tcx, d) => {
+                let [ok, err] = args.as_slice() else {
+                    return Err(bad);
+                };
+                for part in [ok, err] {
+                    let field = part.as_type().ok_or(bad)?;
+                    if field.walk().any(|x| x.as_region().is_some()) {
+                        return Err(bad);
+                    }
+                    todo.push(field);
+                    clauses.push((t, vec![field]));
+                }
+            }
+            ty::Adt(d, args) if d.did().is_local() || args.is_empty() => {
                 let id = d.did();
                 if !matches!(tcx.def_kind(id), DefKind::Enum | DefKind::Struct)
                     || !args.is_empty()
@@ -140,9 +166,6 @@ fn closed<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, at: Span) -> Check<()> {
                     todo.extend_from_slice(&fields);
                     clauses.push((t, fields));
                 }
-            }
-            ty::Adt(d, args) if string(tcx, d, args) => {
-                finite.insert(t);
             }
             ty::Adt(d, args) => {
                 let (head, element) = library(tcx, d.did(), args).ok_or(bad)?;
@@ -242,6 +265,19 @@ impl Name {
                 self.charge(title.bytes, at)
             }
             ty::Adt(d, args) if string(tcx, d, args) => self.put("String", at),
+            ty::Adt(d, args) if args.is_empty() => {
+                self.put(&format!("::{}", tcx.def_path_str(d.did())), at)
+            }
+            ty::Adt(d, args) if result(tcx, d) => {
+                self.put("Result<", at)?;
+                for (i, part) in args.iter().enumerate() {
+                    if i != 0 {
+                        self.put(", ", at)?;
+                    }
+                    self.read(tcx, file, part.as_type().ok_or((Type, at))?, at)?;
+                }
+                self.put(">", at)
+            }
             ty::Adt(d, args) => {
                 let (head, element) = library(tcx, d.did(), args).ok_or((Type, at))?;
                 self.put(&format!("{head}<"), at)?;

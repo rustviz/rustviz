@@ -596,13 +596,21 @@ fn extent(source: &Source<'_>, prefix: usize, pieces: &[[usize; 3]]) -> Extent {
     (first.start - prefix, last.end - prefix)
 }
 
-// The public assignment needs a written closed expression. In
-// particular, the address of a local can never pay this receipt.
+// Recognize the shape here. Rustc checks the lifetime of the
+// highlighted expression below, including ambiguous paths.
 fn closed(e: &Expr) -> bool {
     match ungroup(e) {
         Expr::Lit(_) => true,
         Expr::Unary(u) => matches!(u.op, syn::UnOp::Neg(_) | syn::UnOp::Not(_)) && closed(&u.expr),
-        Expr::Binary(b) => closed(&b.left) && closed(&b.right),
+        Expr::Binary(b) => {
+            !matches!(b.op, syn::BinOp::And(_) | syn::BinOp::Or(_))
+                && closed(&b.left)
+                && closed(&b.right)
+        }
+        Expr::Path(_) => true,
+        Expr::Call(c) => matches!(ungroup(&c.func), Expr::Path(_)) && c.args.iter().all(closed),
+        Expr::Tuple(t) => t.elems.iter().all(closed),
+        Expr::Struct(s) => s.rest.is_none() && s.fields.iter().all(|f| closed(&f.expr)),
         _ => false,
     }
 }
@@ -619,13 +627,24 @@ pub(super) fn constant_assignment(source: &Source<'_>, d: &Details, item: &Item)
         .or_else(|| ends.assignments.get(&key).map(|s| &s.right))
         .expect("no receiving name");
     assert!(rhs.start <= a && b <= rhs.end);
-    assert_eq!(
-        ends.constants
-            .range((a, 0)..(b, 0))
-            .filter(|(_, end)| *end <= b)
-            .count(),
-        1,
-        "missing constant expression"
+    let mut candidates = ends
+        .constants
+        .range((a, 0)..(b, 0))
+        .filter(|(_, end)| *end <= b);
+    let &(start, end) = candidates.next().expect("missing constant expression");
+    assert!(candidates.next().is_none(), "ambiguous constant expression");
+    // Keep type inference from the receiving context. The function is
+    // local to the callee expression so cannot shadow the operand.
+    let mut code = source.text.to_owned();
+    code.insert(*prefix + end, ')');
+    code.insert_str(
+        *prefix + start,
+        "({ fn keep<T>(x: &'static T) -> &'static T { x } keep })(",
+    );
+    let errors = diagnostics(&code).unwrap();
+    assert!(
+        errors.is_empty(),
+        "local address called a constant: {errors:?}"
     );
 }
 pub(super) fn range_key(source: &Source<'_>, key: &[[usize; 3]]) -> bool {

@@ -149,7 +149,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         let ty::Adt(d, params) = *ty.kind() else {
             return Err(bad);
         };
-        if !d.did().is_local() && Some(d.did()) != self.cx.lang_items().option_type() {
+        if !d.did().is_local()
+            && Some(d.did()) != self.cx.lang_items().option_type()
+            && !self
+                .cx
+                .is_diagnostic_item(rustc_span::Symbol::intern("Result"), d.did())
+        {
             return Err(bad);
         }
         let (path, at, args, record) = match e.kind {
