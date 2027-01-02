@@ -4322,6 +4322,21 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "last_index",
+            include_str!("../../rustviz-plugin/steps/99/last_index.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "last_bound",
+            include_str!("../../rustviz-plugin/steps/99/last_bound.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_receiver",
+            include_str!("../../rustviz-plugin/steps/99/same_receiver.rs"),
+            (1, 0, 1),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

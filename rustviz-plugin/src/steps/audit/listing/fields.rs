@@ -108,6 +108,28 @@ pub(super) fn inspect(
     Ok(())
 }
 
+// A block can read the same name in a statement and again at
+// its tail. Only the latter occurrence can supply the value.
+// Each step must be strictly inside the braces of the preceding one.
+fn tail<'tcx>(
+    mut e: &'tcx hir::Expr<'tcx>,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<(&'tcx hir::Expr<'tcx>, Site)> {
+    let site =
+        |x: &hir::Expr<'_>| locate(x.span.source_callsite()).context("missing result expression");
+    let mut extent = site(e)?;
+    while let E::Block(block, _) = e.kind {
+        e = block.expr.context("no tail in result position")?;
+        let next = site(e)?;
+        ensure!(
+            extent.start < next.start && next.end < extent.end,
+            "tail outside its block"
+        );
+        extent = next;
+    }
+    Ok((e, extent))
+}
+
 // A choice may have a closing parenthesis on a later line than
 // its closing brace. Check the complete occurrence before checking
 // any dates within it. An implicit else has no body at all.
@@ -116,7 +138,7 @@ fn choice<'tcx>(
     types: &ty::TypeckResults<'tcx>,
     t: &history::Turn,
     locate: &dyn Fn(Span) -> Option<Site>,
-) -> Result<Option<&'tcx hir::Expr<'tcx>>> {
+) -> Result<Option<(&'tcx hir::Expr<'tcx>, Site)>> {
     let fork = &t.fork;
     ensure!(t.arm < fork.arms.len(), "unknown alternative");
     let body = |index: usize, written: &hir::Expr<'_>| -> Result<()> {
@@ -174,14 +196,11 @@ fn choice<'tcx>(
     // Only the innermost choice on a tail chain owns a receipt.
     // A call taking a chosen argument ends such a chain. Its
     // argument and its own result must each have a supplier.
-    let mut source = selected.context("no result on a skip")?;
-    while let E::Block(block, _) = source.kind {
-        source = block.expr.context("no tail in result position")?;
-    }
+    let (source, site) = tail(selected.context("no result on a skip")?, locate)?;
     if matches!(source.kind, E::If(..) | E::Match(..)) {
         Ok(None)
     } else {
-        Ok(Some(source))
+        Ok(Some((source, site)))
     }
 }
 
@@ -478,11 +497,15 @@ fn subscript<'tcx>(
             && source.token.end <= object.end,
         "wrong index operand"
     );
-    let check = |expr: &hir::Expr<'_>, input: &Input| -> Result<()> {
-        let scope = locate(expr.span).context("missing key")?;
+    let check = |expr: &'tcx hir::Expr<'tcx>, input: &Input| -> Result<()> {
+        let (value, scope) = tail(expr, locate)?;
+        ensure!(
+            types.expr_ty(expr) == tcx.types.usize && types.expr_ty(value) == tcx.types.usize,
+            "wrong subscript operand type"
+        );
         let origin = match *input {
             Input::Constant => {
-                ensure!(matches!(expr.kind, E::Lit(_)), "expected literal index");
+                ensure!(matches!(value.kind, E::Lit(_)), "expected literal index");
                 return Ok(());
             }
             Input::Computed(i) | Input::From(i) if i > *receiver && i < call => {
@@ -696,9 +719,7 @@ fn visit<'tcx>(
             }
             let t = choices.next().context("missing written choice")?;
             ensure!(at == t.fork.extent, "incomplete choice");
-            if let Some(value) = choice(e, types, t, locate)? {
-                let s =
-                    locate(value.span.source_callsite()).context("missing result expression")?;
+            if let Some((value, s)) = choice(e, types, t, locate)? {
                 // In a function returning a reference a choice can
                 // also feed a local. The final read then has its
                 // own occurrence, separate from the arm's Write.

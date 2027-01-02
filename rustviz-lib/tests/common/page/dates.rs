@@ -6,6 +6,7 @@ use syn::{spanned::Spanned, visit::Visit, Expr};
 #[derive(Default)]
 pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
+    subscripts: BTreeMap<usize, (Bytes, usize)>,
     entries: BTreeMap<usize, usize>,
     assignments: BTreeMap<usize, Assignment>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
@@ -262,7 +263,16 @@ impl<'a> Visit<'a> for Ends {
                 }
             }
             Expr::MethodCall(m) => self.add(&m.method, e),
-            Expr::Index(i) => self.add(i.bracket_token.span.open(), e),
+            Expr::Index(i) => {
+                let delimiters = i.bracket_token.span;
+                self.add(delimiters.open(), e);
+                let open = delimiters.open().byte_range().start;
+                let close = delimiters.close().byte_range().end;
+                assert!(self
+                    .subscripts
+                    .insert(open, (i.expr.span().byte_range(), close))
+                    .is_none());
+            }
             _ => {}
         }
     }
@@ -303,6 +313,40 @@ fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
         ends.visit_file(&file);
         (file.shebang.as_deref().map_or(0, str::len), ends)
     })
+}
+
+// A copied element has no continuing reference in a destination.
+// Its receiver can nevertheless be borrowed across several lines.
+// Recover the actual bracket pair and the base from the source.
+pub(super) fn indexed_base(source: &Source<'_>, pieces: &[[usize; 3]]) -> Bytes {
+    let (prefix, ends) = index(source);
+    let open = source.bytes(pieces[0]).start;
+    let (base, close) = &ends.subscripts[&(open - prefix)];
+    let end = prefix + close;
+    assert_eq!(source.bytes(*pieces.last().unwrap()).end, end);
+    let mut parts = pieces.iter().map(|&p| source.bytes(p)).peekable();
+    for row in pieces[0][0]..=pieces.last().unwrap()[0] {
+        let start = source.physical[row - 1];
+        let lo = start.max(open);
+        let units = source.visible[row - 1].encode_utf16().count();
+        let hi = source.bytes([row, 0, units]).end.min(end);
+        if lo >= hi {
+            continue;
+        }
+        let next = if parts.peek().is_some_and(|p| p.start < hi) {
+            let piece = parts.next().unwrap();
+            assert!(lo <= piece.start && piece.end == hi);
+            piece.start
+        } else {
+            hi
+        };
+        assert!(
+            source.text[lo..next].trim().is_empty(),
+            "missing part of subscript"
+        );
+    }
+    assert!(parts.next().is_none());
+    prefix + base.start..prefix + base.end
 }
 
 // The fork key names a byte in the test, even when the test

@@ -807,10 +807,41 @@ impl<'a> Loans<'a> {
             .iter()
             .map(|&n| {
                 let pieces = &details.pieces[n - 1];
-                assert!(
-                    pieces.len() == 1 || self.returns.calls.contains_key(&pieces[0]),
-                    "long link in {sentence}"
-                );
+                if pieces.len() > 1 && !self.returns.calls.contains_key(&pieces[0]) {
+                    let base = dates::indexed_base(source, pieces);
+                    let mut inputs = self.issues.iter().filter_map(|(&binding, issues)| {
+                        issues
+                            .iter()
+                            .find(|&&site| {
+                                let b = source.bytes(site);
+                                base.start <= b.start
+                                    && b.end <= base.end
+                                    && !self.exclusive.contains(&site)
+                                    && details.pieces.iter().any(|p| p.as_slice() == [site])
+                            })
+                            .map(|&site| (binding, site))
+                    });
+                    let (input, site) = inputs.next().expect("missing subscript receiver");
+                    assert!(inputs.next().is_none());
+                    if input == slot {
+                        assert!(active_shared && active.contains(&(source.bytes(site), false)));
+                    } else {
+                        // On the owner's line the cited index still
+                        // depends on a pointer to this earlier loan.
+                        assert!(active_mut && headers[input].4);
+                        let reaches = |&v| {
+                            let origin =
+                                self.actual(source, input, std::iter::once(v), headers, at);
+                            active
+                                .iter()
+                                .any(|(issue, mutable)| *mutable && origin.path.contains(issue))
+                        };
+                        assert!(
+                            visits.iter().any(reaches),
+                            "no loan through receiver in {sentence}"
+                        );
+                    }
+                }
                 pieces[0]
             })
             .collect();

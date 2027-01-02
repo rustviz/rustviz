@@ -6,6 +6,16 @@ use history::{Action, End, History, State};
 type Change = fn(usize, &mut History) -> Option<usize>;
 
 fn refused(source: &str, function: &'static str, change: Change, message: &'static str) {
+    refused_at(source, function, change, message, None);
+}
+
+fn refused_at(
+    source: &str,
+    function: &'static str,
+    change: impl Fn(usize, &mut History) -> Option<usize> + Send,
+    message: &'static str,
+    listing_error: Option<&'static str>,
+) {
     with_compiler(source, move |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
@@ -54,6 +64,13 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
             format!("{error:#}").contains(message),
             "{function}: {error:#}"
         );
+        if let Some(reason) = listing_error {
+            let error = listing::inspect(tcx, &file, &records).unwrap_err();
+            assert!(
+                format!("{error:#}").contains(reason),
+                "{function}: {error:#}"
+            );
+        }
     });
 }
 
@@ -1402,6 +1419,75 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
             "wrong permissions at break",
         );
     }
+}
+
+#[test]
+fn a_key_or_bound_uses_the_tail_of_its_own_block() {
+    use history::Input;
+    const INPUT: &str = "wrong call or operand producer";
+    for (file, name, index) in [
+        ("99/last_index", "variable", 1),
+        ("99/last_bound", "prefix", 2),
+    ] {
+        refused_at(
+            file,
+            name,
+            move |_, h| {
+                // Both reads of i are after the receiver and in the
+                // same braces. The earlier read belongs to let j.
+                let Action::Call { args, .. } = &mut h.events[7].action else {
+                    unreachable!()
+                };
+                assert_eq!(args[index], Input::From(5));
+                args[index] = Input::From(3);
+                None
+            },
+            INPUT,
+            Some("wrong index source"),
+        );
+    }
+    refused_at(
+        "99/last_index",
+        "variable",
+        |_, h| {
+            let Action::Call { args, .. } = &mut h.events[7].action else {
+                unreachable!()
+            };
+            args[1] = Input::Constant;
+            None
+        },
+        INPUT,
+        Some("expected literal index"),
+    );
+    refused_at(
+        "99/last_bound",
+        "empty",
+        |_, h| {
+            let Action::Call { args, .. } = &mut h.events[6].action else {
+                unreachable!()
+            };
+            args.swap(1, 2);
+            None
+        },
+        INPUT,
+        Some("wrong index source"),
+    );
+}
+
+#[test]
+fn the_key_is_evaluated_while_the_original_receiver_is_pending() {
+    with_compiler("99/same_receiver", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        let [replaced, shadow] = page.inventory.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(replaced.notice, Some(Notice::ReassignedReference));
+        assert!(!replaced.drawn);
+        assert!(shadow.drawn && shadow.notice.is_none());
+        publish(tcx, &file, &records, page).unwrap();
+    });
 }
 
 #[test]
