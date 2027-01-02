@@ -16,6 +16,7 @@ pub(super) struct Packing {
     pub products: BTreeMap<Date, Date>,
     pub chains: BTreeSet<Date>,
     pub returns: BTreeMap<(Date, usize), Direct>,
+    pub arguments: BTreeMap<(Date, usize), Vec<usize>>,
     // Multiple visible returns with the same owner and mode
     // at one position need the line of the issuing borrow.
     pub identify: BTreeSet<(Date, usize)>,
@@ -24,6 +25,50 @@ pub(super) struct Packing {
 }
 
 impl Table<'_> {
+    // Distinguish two returns to one place at this call.
+    // Include every argument which carried the loan.
+    fn arguments(&self, row: Row, id: Id) -> Option<Vec<usize>> {
+        let h = self.history(row);
+        let e = &h.shared.ends[id];
+        let Holder::Argument { call, .. } = e.last()?.by else {
+            return None;
+        };
+        let Action::Borrow { source, access, .. } = h.events[e.issue].action else {
+            return None;
+        };
+        let Action::Call {
+            ref args,
+            format: None,
+            ..
+        } = h.events[call].action
+        else {
+            return None;
+        };
+        if args.len() < 2 || access.kind != BorrowKind::Shared {
+            return None;
+        }
+        let mut positions = vec![];
+        let mut other = false;
+        for (pos, input) in args.iter().enumerate() {
+            let Input::From(k) = *input else { continue };
+            let Some(w) = h.shared.arguments.get(&k) else {
+                continue;
+            };
+            for i in h.shared.kept(*w) {
+                if i == e.issue {
+                    positions.push(pos + 1);
+                } else if !other {
+                    let end = &h.shared.ends[self.payments.until[row.0][&i]];
+                    other = matches!(end.last().map(|l| l.by),
+                        Some(Holder::Argument { operand: arg, call: c }) if c == call && arg == k)
+                        && matches!(h.events[i].action, Action::Borrow { source: p, access: a, .. }
+                            if p.slot == source.slot && a == access);
+                }
+            }
+        }
+        (other && !positions.is_empty()).then_some(positions)
+    }
+
     fn attach(&self, at: Date) -> Option<Date> {
         let shape = self.marks.ordinary.get(&at)?;
         self.together(at, |r, h, local| {
@@ -235,6 +280,9 @@ impl Packing {
                     );
                     p.returns.insert((date, rank), direct);
                 } else if !matches!(end.reason, payments::Reason::Storage(_)) {
+                    if let Some(pos) = end.debts.unanimous(|r, &id| t.arguments(r, id)) {
+                        p.arguments.insert((date, rank), pos);
+                    }
                     let mode = end
                         .debts
                         .unanimous(|r, &id| {

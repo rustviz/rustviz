@@ -966,6 +966,20 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
 }
 
 #[test]
+fn the_argument_number_belongs_to_the_address() {
+    refuse_phrases(
+        "69/two_inputs",
+        &[
+            ("used for argument 1", "used for argument 2"),
+            ("used for argument 2", "used for argument 1"),
+            ("arguments 1 and 4", "arguments 1 and 3"),
+            ("for argument 1 until", "for argument 2 until"),
+            ("for argument 2 until", "until"),
+        ],
+    );
+}
+
+#[test]
 fn the_end_of_an_operand_has_its_own_link() {
     refuse_phrases(
         "69/whole_initializer",

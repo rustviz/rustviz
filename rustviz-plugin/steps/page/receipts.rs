@@ -39,6 +39,63 @@ fn a_change_to_best_is_neither_a_last_use_of_the_name_nor_a_determinate_new_addr
 }
 
 #[test]
+fn two_borrows_on_one_line_can_supply_different_arguments() {
+    let page = draw("69/two_inputs");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, starts, ends) in [
+        ("5", [13, 25], [8, 11]),
+        // p is declared first, but q is passed first.
+        ("11", [29, 17], [12, 15]),
+        ("13", [13, 17], [13, 17]),
+    ] {
+        let mut seen = vec![];
+        for dot in marks(&d, "dot").filter(|&m| at(m, row, "a")) {
+            let links = &details(dot)["pieces"];
+            let (issue, input) = if row == "13" { (0, 0) } else { (1, 2) };
+            let start = links[issue][0][1].as_u64().unwrap();
+            let i = starts.iter().position(|&s| s == start).unwrap();
+            assert_eq!(links[input][0][1], ends[i]);
+            let text = dot.attribute("data-tooltip-text").unwrap();
+            assert!(
+                text.contains(&format!(" for argument {} ", i + 1)),
+                "{text}"
+            );
+            seen.push(i);
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, [0, 1]);
+    }
+    for (row, numbers) in [
+        ("47", ["argument 1", "argument 2"]),
+        ("52", ["arguments 1 and 4", "arguments 2 and 3"]),
+        ("53", ["argument 1", "argument 2"]),
+    ] {
+        let texts = marks(&d, "dot")
+            .filter(|&m| at(m, row, "a"))
+            .map(|m| m.attribute("data-tooltip-text").unwrap())
+            .collect::<Vec<_>>();
+        for number in numbers {
+            assert_eq!(
+                texts.iter().filter(|s| s.contains(number)).count(),
+                1,
+                "L{row} {texts:?}"
+            );
+        }
+    }
+    // Two arguments can carry one address. Two loans can
+    // also exchange positions on different visits.
+    for (row, count) in [("20", 1), ("35", 2)] {
+        let mut ends = 0;
+        for dot in marks(&d, "dot").filter(|&m| at(m, row, "a")) {
+            let text = dot.attribute("data-tooltip-text").unwrap();
+            assert!(!text.contains(" for argument "), "{text}");
+            ends += 1;
+        }
+        assert_eq!(ends, count);
+    }
+}
+
+#[test]
 fn a_promise_identifies_the_next_receipt_even_when_the_operand_is_earlier() {
     let page = draw("69/later_receipt");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

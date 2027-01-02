@@ -3142,6 +3142,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "two_inputs",
+            include_str!("../../rustviz-plugin/steps/69/two_inputs.rs"),
+            (9, 0, 0),
+        ),
+        (
             "whole_initializer",
             include_str!("../../rustviz-plugin/steps/69/whole_initializer.rs"),
             (6, 0, 0),
@@ -3331,6 +3336,27 @@ fn the_receipt_must_belong_to_this_program() {
                 "{signature}"
             );
         }
+    }
+}
+
+#[test]
+fn an_argument_number_is_a_source_coordinate() {
+    let source = include_str!("../../rustviz-plugin/steps/69/two_inputs.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 9);
+    let timeline = page.timeline_panel_string();
+    for (from, to) in [
+        ("used for argument 1", "used for argument 2"),
+        ("arguments 1 and 4", "arguments 1 and 3"),
+        ("used for argument 2", "used for argument 1"),
+        ("argument 2 until", "argument 1 until"),
+    ] {
+        let changed = timeline.replace(from, to);
+        assert_ne!(changed, timeline);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
     }
 }
 

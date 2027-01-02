@@ -823,6 +823,43 @@ impl Loans<'_> {
         Ok(())
     }
 
+    // Work backwards from the two loans ending at this call.
+    // The list contains exactly the saved operands. A lifetime
+    // constraint alone does not identify an argument.
+    fn arguments(&self, end: &history::LoanEnd) -> Vec<usize> {
+        let h = self.h;
+        let Some(Holder::Argument { call, .. }) = end.last().map(|u| u.by) else {
+            return vec![];
+        };
+        let Action::Call {
+            format: None,
+            ref args,
+            ..
+        } = h.events[call].action
+        else {
+            return vec![];
+        };
+        let Action::Borrow { source, access, .. } = h.events[end.issue].action else {
+            return vec![];
+        };
+        if access.kind != BorrowKind::Shared || args.len() < 2 {
+            return vec![];
+        }
+        let repeated = h.shared.ends.iter().any(|other| {
+            other.issue != end.issue && matches!(other.last().map(|u|u.by),
+                Some(Holder::Argument { call: c, .. }) if c == call)
+                && matches!(h.events[other.issue].action,
+                    Action::Borrow { source: p, access: a, .. } if a == access && p.slot == source.slot)
+        });
+        if !repeated {
+            return vec![];
+        }
+        h.held[&(call, end.issue)]
+            .iter()
+            .map(|(id, _)| args.iter().position(|a| *a == Input::From(*id)).unwrap() + 1)
+            .collect()
+    }
+
     // Separate trace identity for each release, even when the final
     // obligation and several other events share a line.
     fn releases(&self, c: &mut Contract) -> Result<()> {
@@ -880,6 +917,7 @@ impl Loans<'_> {
                     issued.push(source.token.first);
                 }
                 Claim::Release {
+                    arguments: self.arguments(end),
                     owner: label,
                     access,
                     why,

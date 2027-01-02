@@ -175,6 +175,45 @@ new fact needs an inverse case and an argument for one of
 these rules. The compiler checks exhaustion of the cases.
 The meaning of new English still needs a proof.
 
+### A name for two payments on one row
+
+Consider [two_inputs](69/two_inputs.rs). Both immutable
+loans on L4 end at the same call. Their issue tokens are
+distinct. The line numbers alone do not distinguish them.
+Number the inputs of the written call from one, including
+the positions of constants. There are two questions.
+
+* Which input borrows the place here? If two direct shared
+  borrows of the same place supply this call, name each by
+  its input. The written order is fixed before dispatch.
+  This works whether the return fits on that dot or needs
+  a separate one.
+* Which inputs carry the loan that ends here? If two such
+  loans of the same place end at the call, collect **all**
+  positions carrying this one. For a separate return print
+  the list only when that rule gives the same nonempty list
+  on every visit paying it. A narrower arrow can inherit
+  that statement by inclusion. A variation in the set of
+  operands disallows the list even if the last operand is
+  always the same.
+
+Both rules concern ordinary calls. The specialized methods
+have at most one shared input. A format operation has its
+own numbering conventions and is excluded. On each visit
+the [table](../src/steps/page/branch/table/packing.rs)
+follows the actual address of each saved operand back
+through its loans. The [checker](../src/steps/audit/contract/loans.rs)
+starts with the ending loan, locates every operand charged
+to it by an actual transfer and reads the positions from
+the instruction for the call. This is the inverse image of
+the same relation. An obligation present only by lifetime
+inclusion cannot supply a position. A copy can give two
+positions for one loan. A written input appears only once
+in argument order. Thus the printed numbers identify exactly
+the linked inputs. The [installed check](../../rustviz-lib/tests/common/page/dates.rs)
+also finds each link in the corresponding argument expression
+of the parsed program.
+
 ## E · An action on the other arm
 
 Suppose `V(c)` and `G` are disjoint. There is a unique choice

@@ -996,6 +996,7 @@ pub enum Claim {
         owner: String,
     },
     CallBorrow {
+        argument: Option<usize>,
         access: Borrowing,
         readers: Option<Readers>,
         /// The base of this loan closes before the call.
@@ -1007,6 +1008,9 @@ pub enum Claim {
         still: Option<Remaining>,
     },
     Release {
+        /// The same written arguments carry this loan on
+        /// every paying visit, even if the issue varies.
+        arguments: Vec<usize>,
         access: Borrowing,
         owner: String,
         why: EndCause,
@@ -1161,6 +1165,7 @@ fn end_of_borrow(
     why: &EndCause,
     still: Option<Remaining>,
     issued: &[usize],
+    arguments: &[usize],
 ) -> String {
     let target = access.target(owner);
     let kind = if access.kind == BorrowKind::Shared {
@@ -1192,7 +1197,7 @@ fn end_of_borrow(
             );
         }
     };
-    let article = match (issued.is_empty(), reason.is_empty()) {
+    let article = match (issued.is_empty() && arguments.is_empty(), reason.is_empty()) {
         (true, true) => "This",
         (true, false) => "this",
         (false, true) => "The",
@@ -1202,6 +1207,16 @@ fn end_of_borrow(
     if !issued.is_empty() {
         end.push(' ');
         end.push_str(&dates(issued));
+    }
+    match arguments {
+        [] => {}
+        [n] => end.push_str(&format!(" used for argument {n}")),
+        many => {
+            end.push_str(" used for arguments ");
+            end.push_str(&conjunction(
+                &many.iter().map(usize::to_string).collect::<Vec<_>>(),
+            ));
+        }
     }
     end.push_str(" ends here");
     if let Some(place) = still {
@@ -1677,6 +1692,7 @@ impl Claim {
                 format!("{name} {}.", access.action(owner))
             }
             CallBorrow {
+                argument,
                 readers,
                 closes,
                 weakened,
@@ -1704,14 +1720,18 @@ impl Claim {
                     };
                     return format!("{call} reserves a mutable borrow of {target}. {reason}");
                 }
-                let mut text = format!("{call} {} until it returns.", access.action(owner));
+                let mut text = format!("{call} {}", access.action(owner));
+                if let Some(n) = argument {
+                    text.push_str(&format!(" for argument {n}"));
+                }
+                text.push_str(" until it returns.");
                 if let Some(place) = still {
                     text.push_str(&format!(" After that, {}.", place.explain(owner)));
                 }
                 text
             }
-            Release { access, owner, why, still, issued } =>
-                end_of_borrow(owner,*access,why,*still,issued),
+            Release { access, owner, why, still, issued, arguments } =>
+                end_of_borrow(owner,*access,why,*still,issued,arguments),
             OneReturn(call) => format!("{call} has returned. One immutable borrow ends here."),
             SelectedEnd(owner) => format!("This immutable borrow of {owner} ends here."),
             Survives { how, held, waiting } => how.explain(held, waiting),
@@ -2075,6 +2095,7 @@ mod tests {
         );
         assert_eq!(
             CallBorrow {
+                argument: None,
                 readers: None,
                 closes: false,
                 weakened: false,
@@ -2089,6 +2110,7 @@ mod tests {
         );
         let reserve = |readers| {
             CallBorrow {
+                argument: None,
                 access: Borrowing {
                     kind: BorrowKind::Reserved,
                     through: false,
@@ -2111,6 +2133,7 @@ mod tests {
         assert_eq!(reserve(Some(Readers::Present { lifetime:false, holders: vec!["r".into(),"q".into()], loans: 2 })),"push reserves a mutable borrow of v. That’s allowed while r and q borrow v, because both immutable borrows end before push uses its mutable borrow.");
         assert_eq!(
             Release {
+                arguments: vec![],
                 access: Borrowing::SHARED,
                 why: EndCause::Call("see".into()),
                 issued: vec![],
@@ -2166,6 +2189,7 @@ mod tests {
         );
         assert_eq!(
             Release {
+                arguments: vec![],
                 why:EndCause::Last{next:NextValue::None,here:None,names:vec![r()],line:Some(7)},
                 issued:vec![],
                 access: Borrowing::SHARED,

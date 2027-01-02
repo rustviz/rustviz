@@ -244,7 +244,17 @@ impl Reader<'_> {
         why: &EndCause,
         issued: &[usize],
         still: Option<Remaining>,
+        arguments: &[usize],
     ) -> Result<()> {
+        if !arguments.is_empty() {
+            ensure!(
+                arguments[0] > 0
+                    && arguments.windows(2).all(|a| a[0] < a[1])
+                    && matches!(why, EndCause::Call(_))
+                    && access.kind == BorrowKind::Shared,
+                "unrelated argument"
+            );
+        }
         if access.kind == BorrowKind::Reserved {
             ensure!(
                 still.is_none() && issued.is_empty(),
@@ -297,7 +307,11 @@ impl Reader<'_> {
         } else {
             "th"
         })?;
-        self.take(if issued.is_empty() { "is " } else { "e " })?;
+        self.take(if issued.is_empty() && arguments.is_empty() {
+            "is "
+        } else {
+            "e "
+        })?;
         self.take(match access.kind {
             BorrowKind::Shared => "immutable",
             BorrowKind::Mutable | BorrowKind::Reserved => "mutable",
@@ -306,6 +320,11 @@ impl Reader<'_> {
         self.target(owner, access.through)?;
         if !issued.is_empty() {
             self.dates(issued)?;
+        }
+        if !arguments.is_empty() {
+            self.take(" used for argument")?;
+            self.take(if arguments.len() == 1 { " " } else { "s " })?;
+            self.list(&arguments.iter().map(usize::to_string).collect::<Vec<_>>())?;
         }
         self.take(" ends here")?;
         if let Some(place) = still {
@@ -1372,6 +1391,7 @@ impl Reader<'_> {
                 }
             }
             CallBorrow {
+                argument,
                 readers,
                 closes,
                 call,
@@ -1383,6 +1403,12 @@ impl Reader<'_> {
             } => {
                 use crate::steps::words::Readers;
                 ensure!(*joined || still.is_none(), "missing possible restriction");
+                if let Some(n) = argument {
+                    ensure!(
+                        *n > 0 && !closes && !weakened && access.kind == BorrowKind::Shared,
+                        "not a direct shared argument"
+                    );
+                }
                 if readers.is_some() {
                     ensure!(
                         access.kind == BorrowKind::Reserved
@@ -1492,6 +1518,9 @@ impl Reader<'_> {
                 } else {
                     self.take(" ")?;
                     self.borrowing(owner, *access)?;
+                    if let Some(n) = argument {
+                        self.take(format!(" for argument {n}"))?;
+                    }
                     self.take(" until it returns")?;
                     if let Some(place) = still {
                         self.take(". After that, ")?;
@@ -1510,7 +1539,8 @@ impl Reader<'_> {
                 why,
                 issued,
                 still,
-            } => self.release(owner, *access, why, issued, *still)?,
+                arguments,
+            } => self.release(owner, *access, why, issued, *still, arguments)?,
             OneReturn(call) => self.take(format!(
                 "{call} has returned. One immutable borrow ends here"
             ))?,

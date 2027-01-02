@@ -56,6 +56,38 @@ fn held(f: &Function, slot: Slot) -> Brush {
     }
 }
 
+// Two outgoing dots can coincide even when neither return
+// fits on its dot. Number the written shared borrows at this
+// call independently of how the ends will be packed.
+fn direct_argument(h: &History, call: Id, operand: Id) -> Option<usize> {
+    let Borrow { source, access, .. } = h.events[operand].action else {
+        return None;
+    };
+    let Call {
+        ref args,
+        format: None,
+        ..
+    } = h.events[call].action
+    else {
+        return None;
+    };
+    if access.kind != BorrowKind::Shared {
+        return None;
+    }
+    let mut same = args.iter().enumerate().filter_map(|(i, a)| {
+        let Input::From(k) = *a else { return None };
+        matches!(h.events[k].action, Borrow {source:p,access:b,..}
+            if p.slot == source.slot && b == access)
+        .then_some((i + 1, k))
+    });
+    let (first, k) = same.next()?;
+    if k == operand {
+        same.next().map(|_| first)
+    } else {
+        same.find_map(|(i, k)| (k == operand).then_some(i))
+    }
+}
+
 fn argument(h: &History, operand: Id) -> Site {
     match h.events[operand].action {
         Read { source, .. } | Borrow { source, .. } | Load { source, .. } => source.token,
@@ -915,6 +947,7 @@ impl Book<'_> {
             unreachable!()
         };
         let release = |why| Claim::Release {
+            arguments: self.view.arguments(id),
             access,
             owner: label,
             still,
@@ -1445,6 +1478,7 @@ impl Book<'_> {
                         let mut links = Vec::new();
                         self.reader_links(id, call, &mut links);
                         let claim = Claim::CallBorrow {
+                            argument: direct_argument(h, call, id),
                             readers: self.view.readers(id),
                             access: *access,
                             closes: h.shared.ends.iter().any(|e| {

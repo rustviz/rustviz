@@ -565,10 +565,69 @@ pub(super) fn links(source: &Source<'_>, d: &Details, i: &Item) -> Vec<[usize; 3
     sites
 }
 
+// The number is a position in this particular invocation.
+// On each visit read every saved operand, in order. A direct
+// loan needs only one token for both the issue and the input.
+fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
+    let Some((_, rest)) = item.text.split_once(" for argument") else {
+        return;
+    };
+    let (prefix, ends) = index(source);
+    let parts = item.pieces.as_slice();
+    let byte = |i: usize| source.bytes(d.pieces[i - 1][0]).start - prefix;
+    let position = |call, operand| {
+        ends.fields[&byte(call)]
+            .iter()
+            .position(|(s, _)| s.contains(&byte(operand)))
+            .unwrap()
+            + 1
+    };
+    let fact = &item.fact;
+    if fact["Release"].is_number() || fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array() {
+        let numbers = rest.split_once(" ends here").unwrap().0;
+        let plural = numbers.starts_with("s ");
+        let printed = numbers
+            .trim_start_matches('s')
+            .split_whitespace()
+            .filter(|&s| s != "and")
+            .map(|n| n.trim_end_matches(',').parse::<usize>().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(plural, printed.len() > 1);
+        for links in parts[1..].split(|p| *p == parts[0]) {
+            let operands = if links.len() == 1 { links } else { &links[1..] };
+            let actual = operands
+                .iter()
+                .map(|&p| position(parts[0], p))
+                .collect::<Vec<_>>();
+            assert_eq!(printed, actual, "wrong call argument in {}", item.text);
+        }
+    } else {
+        assert!(
+            fact["Direct"].is_array()
+                || fact["DirectAt"].is_number()
+                || fact["At"].is_number()
+                || fact["Event"].is_number()
+        );
+        let n = rest
+            .strip_prefix(' ')
+            .unwrap()
+            .split_once(" until it returns")
+            .unwrap()
+            .0;
+        assert_eq!(
+            n.parse::<usize>().unwrap(),
+            position(parts[1], parts[0]),
+            "wrong call argument in {}",
+            item.text
+        );
+    }
+}
+
 pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> Option<Bytes> {
     // Read the operand anew, even for the first contact of
     // a payment with different issues on different visits.
     for item in &d.items {
+        numbered(source, d, item);
         let fact = &item.fact;
         if fact["Release"].is_number()
             || fact["ReleaseAt"].is_array()

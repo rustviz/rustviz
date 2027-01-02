@@ -112,9 +112,25 @@ impl Ends {
             lines.insert(part.sites[1].first);
         }
         if let Claim::Release {
-            why, issued, still, ..
+            why,
+            issued,
+            still,
+            arguments,
+            ..
         } = &mut expected.claim
         {
+            // A narrower arrow still describes the same payment.
+            // Check the claim about the argument on all its dots.
+            let mut numbers = BTreeSet::new();
+            for (_, part) in self.parts.values() {
+                let Claim::Release { arguments, .. } = &part.claim else {
+                    bail!("release without a reason")
+                };
+                numbers.insert(arguments);
+            }
+            if numbers.len() == 1 {
+                *arguments = numbers.pop_first().unwrap().clone();
+            }
             if identify || matches!(why, EndCause::Reassigned(None)) {
                 *issued = lines.into_iter().collect();
             }
@@ -154,9 +170,11 @@ impl Family<'_> {
                             access,
                             still,
                             issued,
+                            arguments,
                             ..
                         } => {
                             issued.clear();
+                            arguments.clear();
                             (*access, still.take())
                         }
                         _ => bail!("wrong payment"),

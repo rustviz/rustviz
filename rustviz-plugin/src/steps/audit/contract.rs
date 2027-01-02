@@ -701,7 +701,24 @@ impl Contract {
                             },
                             "argument loan outlives or misses its call"
                         );
+                        let Action::Call {
+                            ref args,
+                            ref format,
+                            ..
+                        } = h.events[i].action
+                        else {
+                            bail!("missing call")
+                        };
+                        let number = access.kind == BorrowKind::Shared && format.is_none()
+                            && h.shared.arguments.iter().any(|(&k,w)| {
+                                k != id && w.issue == k && w.call == i
+                                    && matches!(h.events[k].action, Action::Borrow{source,access:a,..}
+                                        if a == access && from == Slot(source.slot))
+                            });
                         Claim::CallBorrow {
+                            argument: number.then(|| {
+                                args.iter().position(|a| *a == Input::From(id)).unwrap() + 1
+                            }),
                             readers: None,
                             closes,
                             weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
