@@ -1651,6 +1651,11 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "lineage",
+            include_str!("../../rustviz-plugin/steps/140/lineage.rs"),
+            (24, 0, 1),
+        ),
+        (
             "seals",
             include_str!("../../rustviz-plugin/steps/140/seals.rs"),
             (23, 0, 2),

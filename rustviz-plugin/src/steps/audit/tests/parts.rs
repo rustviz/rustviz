@@ -483,8 +483,8 @@ fn two_receipts_on_one_row_are_not_interchangeable_triangles() {
                 "user.name stays in user.",
             ),
             (
-                "p.name is dropped here. next moves into p.",
-                "p.email is dropped here. next moves into p.",
+                "The old value of p.name is dropped here. next moves into p.",
+                "The old value of p.email is dropped here. next moves into p.",
             ),
         ] {
             let mut p = draft();
@@ -1162,8 +1162,15 @@ fn paying_for_the_only_child_does_not_replace_the_parent() {
             ("n.right.book.title", "n.right"),
         ] {
             let mut p = draft();
-            let old = format!("{exact} is dropped here.");
-            let new = format!("{parent} is dropped here.");
+            let text = |name: &str| {
+                if exact.ends_with(".book") {
+                    format!("The old value of {name} is dropped here.")
+                } else {
+                    format!("The String that {name} owned is dropped here.")
+                }
+            };
+            let old = text(exact);
+            let new = text(parent);
             assert!(p.timeline_panel.matches(&old).count() >= 2, "{old}");
             p.timeline_panel = p.timeline_panel.replace(&old, &new);
             Document::parse(&p.timeline_panel).unwrap();
@@ -1222,7 +1229,10 @@ fn the_page_names_the_enclosing_object_only_where_it_owns_the_drop() {
         (
             "140/layers",
             [
-                ("x.right is dropped here.", "x is dropped here."),
+                (
+                    "The String that x.right owned is dropped here.",
+                    "The String that x owned is dropped here.",
+                ),
                 (
                     "If x still has a value, that value is dropped first.",
                     "Its value is dropped first.",
@@ -1248,4 +1258,62 @@ fn the_page_names_the_enclosing_object_only_where_it_owns_the_drop() {
             }
         })
     }
+}
+
+#[test]
+fn one_child_is_distinct_at_a_move_a_loan_and_both_ends() {
+    with_compiler("140/lineage", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let make = || page::render(&file, &records);
+        publish(tcx, &file, &records, make()).unwrap();
+        for (from, to) in [
+            (
+                "p.bag.book.title moves into send.",
+                "p.bag.book moves into send.",
+            ),
+            (
+                "p.bag.book.title may have moved on L15.",
+                "p.bag may have moved on L15.",
+            ),
+            (
+                "p.bag.book may have moved on L19.",
+                "p.bag.book.title may have moved on L19.",
+            ),
+            (
+                "x borrows p.bag.book.title immutably.",
+                "x borrows p.bag.book immutably.",
+            ),
+            (
+                "x borrows p.bag.book immutably.",
+                "x borrows p.bag immutably.",
+            ),
+            (
+                "x borrows p.bag.book.title mutably.",
+                "x borrows p.bag.book mutably.",
+            ),
+            (
+                "so this immutable borrow of p.bag.book.title ends here.",
+                "so this immutable borrow of p.bag.book ends here.",
+            ),
+            (
+                "so this mutable borrow of p.bag.book.title ends here.",
+                "so this mutable borrow of p.bag.book ends here.",
+            ),
+            (
+                "the immutable borrow of p.right.bag.book.title on L103 ends here.",
+                "the immutable borrow of p.left.bag.book.title on L103 ends here.",
+            ),
+            (
+                "The old value of p.right.bag.book may be dropped here.",
+                "The old value of p.right.bag may be dropped here.",
+            ),
+        ] {
+            let mut p = make();
+            assert!(p.timeline_panel.matches(from).count() >= 2, "{from}");
+            p.timeline_panel = p.timeline_panel.replace(from, to);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{to}");
+        }
+    });
 }

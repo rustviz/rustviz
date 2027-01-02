@@ -132,6 +132,7 @@ impl Dot {
     ) -> Result<(usize, Vec<Sentence>)> {
         let visits = &family.visits;
         let mut before = None;
+        let mut intact = self.destroyed == self.ways;
         let mut last_field: Option<Option<Sentence>> = None;
         let mut balance = vec![];
         let mut storage = Vec::<(usize, Sentence)>::new();
@@ -236,12 +237,19 @@ impl Dot {
                         .context("replacement text")?
                         .printed(&visit.history);
                     ensure!(matches!(old.fact, Fact::Prior(_)), "wrong replaced value");
+                    intact &= matches!(
+                        visit.history.events[change.order].action,
+                        Action::WriteField { .. }
+                    ) && matches!(old.claim, Claim::Replaced(..));
                     if let Some(prior) = &before {
                         let earlier: &Sentence = prior;
                         ensure!(
                             earlier.fact == old.fact && earlier.sites == old.sites,
                             "different prior locations"
                         );
+                        if intact {
+                            ensure!(prior.claim == old.claim, "different intact destinations");
+                        }
                     }
                     before = Some(old);
                 }
@@ -295,7 +303,10 @@ impl Dot {
                     matches!(old.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)),
                     "invalid old field"
                 );
-                old.claim = Claim::OldParts(self.costs(f, visits, s)?);
+                let list = self.costs(f, visits, s)?;
+                if !intact {
+                    old.claim = Claim::OldParts(list);
+                }
             } else {
                 let b = f.bindings.get(s).context("replacing an unnamed result")?;
                 if let Claim::Install { name, moved, .. } = &word.claim {

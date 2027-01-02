@@ -2024,14 +2024,23 @@ impl Join {
     }
 }
 
-fn drop_fields(fields: &[String], when: &str) -> String {
+fn field_names(names: &[String], old: bool) -> String {
+    let list = conjunction(names);
+    match (old, names.len()) {
+        (false, _) => list,
+        (true, 1) => format!("The old value of {list}"),
+        (true, _) => format!("The old values of {list}"),
+    }
+}
+
+fn drop_fields(fields: &[String], when: &str, old: bool) -> String {
     let how = if fields.len() == 1 { "is" } else { "are" };
     let order = if fields.len() == 1 {
         ""
     } else {
         ", in that order"
     };
-    format!("{} {how} dropped {when}{order}.", conjunction(fields))
+    format!("{} {how} dropped {when}{order}.", field_names(fields, old))
 }
 
 /// Each nonempty list names what Rust drops, in order.
@@ -2097,11 +2106,25 @@ pub struct Fields {
     pub names: Vec<(String, u64)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Account {
+    Balance,
+    Exit,
+    Replaced,
+}
+
 impl Fields {
-    fn say(&self, drop: bool) -> String {
+    fn say(&self, account: Account) -> String {
+        let drop = account != Account::Balance;
+        let old = account == Account::Replaced;
         if drop {
             if let [(x, a), (y, b)] = self.names.as_slice() {
                 if a & b == 0 && a | b == self.arrivals {
+                    if old {
+                        return format!(
+                            "Either the old value of {x} or the old value of {y} is dropped here."
+                        );
+                    }
                     return format!("Either {x} or {y} is dropped here.");
                 }
             }
@@ -2109,7 +2132,7 @@ impl Fields {
         let mut lines = vec![];
         for group in self.names.chunk_by(|a, b| a.1 == b.1) {
             let names = group.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-            let what = conjunction(&names);
+            let what = field_names(&names, old);
             let verb = match (drop, group[0].1 == self.arrivals, names.len() == 1) {
                 (true, false, _) => "may be dropped here",
                 (true, true, true) => "is dropped here",
@@ -2487,7 +2510,7 @@ impl Claim {
                         p.receive(&format!("◇{number} {verb}"), ty.needs_drop())
                     }
                     Delivery::Named(x) => format!("{complete} It {verb} into {x}."),
-                    Delivery::ReplaceParts(x,fields)=>format!("◇{number} moves into {x}. {}",drop_fields(fields,"first")),
+                    Delivery::ReplaceParts(x,fields)=>format!("◇{number} moves into {x}. {}",drop_fields(fields,"first",true)),
                     Delivery::Replace(x) => {
                         replacement(Some(x), format!("◇{number} moves into {x}."))
                     }
@@ -2887,9 +2910,9 @@ impl Claim {
                 format!("After the assignment, only {} {verb}.",conjunction(fields))
             }
             Restored(owner)=>format!("After the assignment, {owner} has all its fields again."),
-            ReplacedParts(fields)=>drop_fields(fields,"here"),
-            Balance(list) => list.say(false),
-            OldParts(list) => list.say(true),
+            ReplacedParts(fields)=>drop_fields(fields,"here",true),
+            Balance(list) => list.say(Account::Balance),
+            OldParts(list) => list.say(Account::Replaced),
             OldCases(list)=>list.say(),
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
@@ -2920,13 +2943,13 @@ impl Claim {
                         let mut text = end;
                         if !list.names.is_empty() {
                             text.push(' ');
-                            text.push_str(&list.say(*drop));
+                            text.push_str(&list.say(if *drop { Account::Exit } else { Account::Balance }));
                         }
                         if !drop { text.push_str(" No remaining field needs a drop."); }
                         text
                     }
                     Exit::Parts {left,drops}=>{
-                        if !drops.is_empty() {format!("{end} {}",drop_fields(drops,"here"))}
+                        if !drops.is_empty() {format!("{end} {}",drop_fields(drops,"here",false))}
                         else { match left.as_slice() {
                             []=>format!("{end} All its fields have moved."),
                             [one]=>format!("{end} {one} needs no drop."),

@@ -197,13 +197,13 @@ fn replacing_is_distinct_from_repairing() {
             row != "22"
         );
     }
-    for row in ["31", "36"] {
+    for (row, expected) in [
+        ("31", "user goes out of scope. user.email is dropped here."),
+        ("36", "The old value of user.email is dropped here."),
+    ] {
         let left = dot(row, "user");
         assert!(left.has_attribute("data-rv-drop"));
-        assert!(left
-            .attribute("data-tooltip-text")
-            .unwrap()
-            .contains("user.email is dropped here."));
+        assert_eq!(details(left)["items"][0]["text"], expected);
     }
     let self_move = dot("59", "user.name");
     assert!(!self_move.has_attribute("data-rv-drop"));
@@ -248,7 +248,7 @@ fn replacing_is_distinct_from_repairing() {
     assert!(first.has_attribute("data-rv-drop") && second.has_attribute("data-rv-drop"));
     assert_eq!(
         details(first)["items"][0]["text"],
-        "p.name is dropped here."
+        "The old value of p.name is dropped here."
     );
     assert_eq!(
         details(second)["items"][0]["text"],

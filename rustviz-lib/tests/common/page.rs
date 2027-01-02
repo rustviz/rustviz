@@ -1852,6 +1852,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                         let what = group
                                             .strip_suffix(" may be dropped here")
                                             .expect("unconditional destruction on some visits");
+                                        let what = if item.fact["Prior"].is_number() {
+                                            what.strip_prefix("The old value of ")
+                                                .or_else(|| what.strip_prefix("The old values of "))
+                                                .expect("replacement without an old value")
+                                        } else {
+                                            what
+                                        };
                                         for member in
                                             what.split(", ").flat_map(|g| g.split(" and "))
                                         {

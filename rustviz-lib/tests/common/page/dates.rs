@@ -29,6 +29,7 @@ pub(super) struct Ends {
 }
 
 struct Assignment {
+    selectors: Vec<Bytes>,
     right: Bytes,
     end: usize,
     choice: bool,
@@ -271,9 +272,17 @@ impl Ends {
     fn write(&mut self, left: &Expr, right: &Expr) {
         let place = base(left);
         self.add(place, right);
+        let mut target = left;
+        let mut selectors = vec![];
+        while let Expr::Field(f) = operand(target) {
+            selectors.push(f.member.span().byte_range());
+            target = &f.base;
+        }
+        selectors.reverse();
         self.assignments.insert(
             place.span().byte_range().start,
             Assignment {
+                selectors,
                 right: right.span().byte_range(),
                 end: right.span().end().line,
                 choice: matches!(ungroup(right), Expr::If(_) | Expr::Match(_)),
@@ -1021,6 +1030,40 @@ impl Transfers {
             let at = first[0];
             let fact = &item.fact;
             let event = fact["Event"].as_u64();
+            let prior = fact["Prior"].as_u64().map(|id| id as usize - prefix);
+            // On a straight page the old occupant has its own Event
+            // on the write dot, anchored at the left side itself.
+            let direct = event.is_some()
+                && mark.attribute("data-rv-kind") == Some("dot")
+                && mark.has_attribute("data-rv-drop")
+                && ends.assignments.contains_key(&key(at));
+            if let Some(dest) = prior.or_else(|| direct.then(|| key(at))) {
+                let write = &ends.assignments[&dest];
+                if !write.selectors.is_empty() {
+                    // The written left side fixes the minimum depth,
+                    // even when every mark is on the parent column.
+                    let [root, field] = item.pieces[..] else {
+                        panic!("incomplete target")
+                    };
+                    let [base] = d.pieces[root - 1][..] else {
+                        panic!("split root")
+                    };
+                    assert_eq!(key(base), dest);
+                    let places = &d.pieces[field - 1];
+                    let spans = places
+                        .iter()
+                        .map(|&site| {
+                            let span = source.bytes(site);
+                            span.start - prefix..span.end - prefix
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(write.selectors, spans, "{}", item.text);
+                    let label = mark.attribute("data-rv-label").unwrap();
+                    let root = label.split('.').next().unwrap();
+                    let path = places.iter().map(|&s| source.token(s)).collect::<Vec<_>>();
+                    fields::replacement(root, &path, &item.text);
+                }
+            }
             let expected = if event.is_some() || fact["At"].is_array() {
                 let start = key(at);
                 let stop = source.bytes(*first.last().unwrap()).end - prefix;
@@ -1141,7 +1184,8 @@ impl Transfers {
                 // On a branching drawing a separate installation
                 // names its destination, even if its first link goes
                 // back to an earlier move on the chosen arm.
-                ends.operations[&(id as usize - prefix)]
+                let dest = id as usize - prefix;
+                ends.operations[&dest]
             } else if fact["TestEnd"].is_array() {
                 links[1][0][0]
             } else if fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array() {

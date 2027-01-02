@@ -772,3 +772,64 @@ pub(super) fn same(given: &str, declared: &str) {
         "{given} vs {declared}"
     );
 }
+
+// Read the old occupants independently of the compiler's list
+// of paths with drop glue. Each one must lie inside the written
+// field. A one-child parent can have exactly the same glue.
+pub(super) fn replacement(base: &str, path: &[String], text: &str) {
+    assert!(!path.is_empty());
+    let check = |name: &str| {
+        let mut words = name.split('.');
+        assert_eq!(words.next(), Some(base), "{text}");
+        for member in path {
+            same(
+                words.next().expect("dropped a parent of the written field"),
+                member,
+            );
+        }
+    };
+    for clause in text.strip_suffix('.').unwrap().split(". ") {
+        if let Some(name) = clause.strip_prefix("The String that ") {
+            check(name.strip_suffix(" owned is dropped here").unwrap());
+        } else if let Some(names) = clause.strip_prefix("Either the old value of ") {
+            let (a, b) = names
+                .strip_suffix(" is dropped here")
+                .unwrap()
+                .split_once(" or the old value of ")
+                .unwrap();
+            check(a);
+            check(b);
+        } else {
+            let names = clause
+                .strip_prefix("The old value of ")
+                .or_else(|| clause.strip_prefix("The old values of "))
+                .expect("missing old value");
+            let names = names
+                .strip_suffix(" is dropped here")
+                .or_else(|| names.strip_suffix(" are dropped here, in that order"))
+                .or_else(|| names.strip_suffix(" may be dropped here"))
+                .unwrap();
+            for name in names.split(", ").flat_map(|p| p.split(" and ")) {
+                check(name.strip_prefix("and ").unwrap_or(name));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_parent_name_cannot_stand_for_a_replaced_child() {
+    let written = ["book".into(), "title".into()];
+    replacement(
+        "b",
+        &written,
+        "The String that b.book.title owned is dropped here.",
+    );
+    for claim in [
+        "The String that b.book owned is dropped here.",
+        "The old value of b.book may be dropped here.",
+        "The old values of b.book.title and b.book are dropped here, in that order.",
+        "Either the old value of b.book.title or the old value of b.book is dropped here.",
+    ] {
+        assert!(std::panic::catch_unwind(|| replacement("b", &written, claim)).is_err());
+    }
+}

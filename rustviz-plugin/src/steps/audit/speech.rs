@@ -10,6 +10,13 @@ use crate::steps::words::{
     Referent, Remaining, Restriction, ResultForm, Supply, Survival, To, WriteFrom,
 };
 
+#[derive(Clone, Copy)]
+enum FieldsClause {
+    Kept,
+    AtExit,
+    BeforeWrite,
+}
+
 fn string(ty: &Kind) -> bool {
     matches!(ty, Kind::Value(Ground::String))
 }
@@ -941,7 +948,9 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn fields(&mut self, fields: &crate::steps::words::Fields, drop: bool) -> Result<()> {
+    fn fields(&mut self, fields: &crate::steps::words::Fields, clause: FieldsClause) -> Result<()> {
+        let drop = !matches!(clause, FieldsClause::Kept);
+        let old = matches!(clause, FieldsClause::BeforeWrite);
         let mut rest = fields.names.as_slice();
         let all = fields.arrivals;
         ensure!(!rest.is_empty() && all != 0, "empty account of fields");
@@ -951,8 +960,14 @@ impl Reader<'_> {
         if let [(a, x), (b, y)] = rest {
             if drop && *x == (all ^ y) {
                 self.take("Either ")?;
+                if old {
+                    self.take("the old value of ")?;
+                }
                 self.take(a)?;
                 self.take(" or ")?;
+                if old {
+                    self.take("the old value of ")?;
+                }
                 self.take(b)?;
                 return self.take(" is dropped here");
             }
@@ -965,9 +980,9 @@ impl Reader<'_> {
                 .map(|p| p.0.clone())
                 .collect::<Vec<_>>();
             if drop && on == all {
-                self.drop_fields(&names, "here")?;
+                self.drop_fields(&names, "here", old)?;
             } else {
-                self.list(&names)?;
+                self.field_names(&names, old)?;
                 if drop {
                     self.take(" may be dropped here")?;
                 } else {
@@ -989,8 +1004,19 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn drop_fields(&mut self, fields: &[String], when: &str) -> Result<()> {
-        self.list(fields)?;
+    fn field_names(&mut self, fields: &[String], old: bool) -> Result<()> {
+        ensure!(!fields.is_empty(), "missing field");
+        if old {
+            self.take("The old value")?;
+            if fields.len() > 1 {
+                self.take("s")?;
+            }
+            self.take(" of ")?;
+        }
+        self.list(fields)
+    }
+    fn drop_fields(&mut self, fields: &[String], when: &str, old: bool) -> Result<()> {
+        self.field_names(fields, old)?;
         self.take(if fields.len() == 1 {
             " is dropped "
         } else {
@@ -1024,7 +1050,7 @@ impl Reader<'_> {
             Delivery::ReplaceParts(x, names) => {
                 ensure!(drops(t), "partial replacement without glue");
                 self.take(format!(" moves into {x}. "))?;
-                return self.drop_fields(names, "first");
+                return self.drop_fields(names, "first", true);
             }
             Delivery::Replace(x) => return self.take(format!(" moves into {x}")),
             Delivery::Inspected => return self.take(" is complete. Its value is read here"),
@@ -1218,7 +1244,14 @@ impl Reader<'_> {
                 ensure!(takes(t) && (!drop || drops(t)), "unearned field drop");
                 if *drop || !list.names.is_empty() {
                     self.take(". ")?;
-                    self.fields(list, *drop)?;
+                    self.fields(
+                        list,
+                        if *drop {
+                            FieldsClause::AtExit
+                        } else {
+                            FieldsClause::Kept
+                        },
+                    )?;
                 }
                 if !drop {
                     self.take(". No remaining field needs a drop")?;
@@ -1233,7 +1266,7 @@ impl Reader<'_> {
                         drops(t) && due.iter().all(|k| left.contains(k)),
                         "wrong field destruction"
                     );
-                    return self.drop_fields(due, "here");
+                    return self.drop_fields(due, "here", false);
                 }
                 if left.is_empty() {
                     return self.take("All its fields have moved");
@@ -2540,9 +2573,9 @@ impl Reader<'_> {
             Restored(owner) => self.take(format!(
                 "After the assignment, {owner} has all its fields again"
             ))?,
-            ReplacedParts(items) => self.drop_fields(items, "here")?,
-            Balance(list) => self.fields(list, false)?,
-            OldParts(list) => self.fields(list, true)?,
+            ReplacedParts(items) => self.drop_fields(items, "here", true)?,
+            Balance(list) => self.fields(list, FieldsClause::Kept)?,
+            OldParts(list) => self.fields(list, FieldsClause::BeforeWrite)?,
             OldCases(list) => self.bills(list)?,
             Replaced(x, t) => {
                 ensure!(drops(t), "replacement without drop");

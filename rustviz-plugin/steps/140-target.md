@@ -77,3 +77,43 @@ now rule out naming a parent with exactly the same leaves.
 The straight reader already uses the selection on an intact
 replacement and filters the final full parts within the
 target on a partial one.
+
+## Which occupant?
+
+On every ordinary visit the old value and its path are known
+before the installation. If the old object is a complete
+field on *every* visit, keep its ordinary sentence. Equality
+of the source target fixes the printed place even if the
+group is collapsed, and equality of field type fixes the
+String case. Conversely to keep this sentence the painter
+requires a full old receipt at each field destruction. The
+reader requires an intact occupant at each incoming field
+write, with one and the same ordinary claim. Both still
+account for the entire payment list. Otherwise speak of
+the **old** values of the parts in the partition, with
+their individual supports. The adjective also applies on
+straight visits and at the delivery of a saved result.
+Departure retains its original meaning.
+
+The parent test has no analogue at a move or a borrow. In
+[140/lineage.rs](140/lineage.rs) compare `leaf` and `parent`,
+then `reader` and `look`. A move records the operand. The
+explanation can omit a descendant already accounted for
+by its missing ancestor. It cannot substitute the parent
+for a move of the child, since the parent is then partial.
+An issue fixes its own path and is needed again at its
+release. The final holder comes from propagation of *that
+loan* to its last use or transfer. These identities survive
+a common column. At a join only coincident ends of the
+same issue can be read as a common release. At scope exit,
+in contrast, the two payments can really have the same
+name as the domain now extends to the entire binding.
+
+There is a further check in the installed examples. Read the
+sequence of selectors from the left side of the written
+assignment using an independent parse. On a prior-value
+mark at that destination require links for the base and
+the whole sequence, in order. Parse each of the printed
+old names back to at least this depth. Even agreement on
+a shorter root with the very same glue cannot pass this
+check.

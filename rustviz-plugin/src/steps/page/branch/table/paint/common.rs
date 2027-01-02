@@ -109,12 +109,27 @@ impl Page<'_, '_> {
                         .field_charges(self.f, &t.history(r).events[d.install?].action)
                 })
                 .context("different kinds of replacement")?;
+            // A complete field at every replacement already has
+            // its exact name and type in the ordinary receipt.
+            // Still require every payment within that destination.
             let parts = fields.then(|| self.destroyed(root, ds)).transpose()?;
+            let intact = older == ways
+                && ds.iter().all(|(r, d)| {
+                    d.drop.is_some_and(|k| {
+                        matches!(
+                            t.history(r).events[k].action,
+                            Action::Drop {
+                                cause: history::Cause::Field { .. },
+                                ..
+                            }
+                        )
+                    }) && matches!(d.words[0].claim, Claim::Replaced(..))
+                });
             for (r, d) in ds.iter().filter(|(r, _)| r.bit() & older != 0) {
                 let mut word = d.words[0].clone();
                 if let Some(bills) = &cases {
                     word.claim = Claim::OldCases(bills.clone());
-                } else if let Some(fields) = &parts {
+                } else if let Some(fields) = parts.as_ref().filter(|_| !intact) {
                     ensure!(
                         matches!(word.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)),
                         "wrong field receipt"
