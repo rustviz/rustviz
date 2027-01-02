@@ -1,7 +1,8 @@
 //! The common vocabulary of the lesson. No compiler objects or layout
-//! decisions. The first slots name the function's bindings. A direct
-//! borrow may also name a temporary column, numbered after all
-//! bindings in order of destruction. Event IDs index only this
+//! decisions. The first slots name the function's bindings, including
+//! the private slots of borrowed subjects. A direct borrow may also
+//! name a temporary column numbered after all bindings in order of
+//! destruction. Event IDs index only this
 //! path's list. Both indices start at zero.
 use super::{
     written::{Place, Slot},
@@ -850,6 +851,11 @@ pub(super) struct Gap {
     /// Parallel to slots. Omit the identity map in the trace.
     #[serde(skip_serializing_if = "prefix")]
     pub active: Vec<Slot>,
+    /// A reborrow may also restrict the dereference of a private
+    /// subject. Account for every keeper even though an edit
+    /// cannot name this slot and so has no answer for it.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub subjects: std::collections::BTreeMap<Slot, Vec<Demand>>,
     /// One answer per slot in scope, in binding order.
     pub slots: Vec<Answer>,
 }

@@ -310,7 +310,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         if matches!(p.projection.as_ref(), [] | [mir::PlaceElem::Deref]) {
             return Ok((source, None));
         }
-        let (path, def, t) = lowered::member(self.tcx, self.body, p).ok_or(Error::Operand)?;
+        let (path, def, t) = lowered::component(self.tcx, self.body, p).ok_or(Error::Operand)?;
         let family = &self.outline.vars[source.slot].members;
         let index = family.index_of(&path).ok_or(Error::Binding)?;
         let f = &family[index];
@@ -382,7 +382,12 @@ impl<'tcx> Machine<'_, 'tcx> {
             if !matches!(operand, Operand::Copy(_)) {
                 return Err(Error::Operand);
             }
-            let ty = lowered::place_type(self.tcx, self.body, p, false).ok_or(Error::Operand)?;
+            let ty = if binding.is_some() && self.program.subjects.contains_key(&local) {
+                lowered::subject_field(self.tcx, self.body, p, &self.program.subjects)
+            } else {
+                lowered::place_type(self.tcx, self.body, p, false)
+            }
+            .ok_or(Error::Operand)?;
             let result =
                 lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
             let (source, field, part, base_end, row) = if let Some(b) = binding {
@@ -2047,7 +2052,8 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             || outline.block != f.body.block
             || outline.discards.iter().ne(here)
             || outline.vars.iter().zip(&f.bindings).any(|(v, b)| {
-                v.name != b.name
+                v.subject != b.subject
+                    || v.name != b.name
                     || v.token != b.token
                     || v.kind != b.ty
                     || v.members != b.members

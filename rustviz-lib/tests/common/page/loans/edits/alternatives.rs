@@ -132,13 +132,11 @@ impl Original<'_> {
         (diagnostics(&control).unwrap(), shift, control)
     }
 
-    // An issue reaches the proposed use through the declaration
-    // graph only. Keep every earlier demand for an actual witness.
-    // Giving just this loan independent storage must delete exactly
-    // the attributed errors and leave every other label intact.
-    pub(super) fn additional(&self, issuer: &Bytes, reported: &BTreeSet<usize>) {
-        assert!(!reported.is_empty());
-        let (errors, shift, _) = self.excluding(&[issuer]);
+    // Giving independent storage to the designated issues must
+    // delete exactly the attributed errors and keep every other label.
+    pub(super) fn additional(&self, issuers: &[&Bytes], reported: &BTreeSet<usize>) {
+        assert!(!issuers.is_empty() && !reported.is_empty());
+        let (errors, shift, _) = self.excluding(issuers);
         let labels = |e: &Value, position: &dyn Fn(usize) -> usize| {
             let mut list = e["spans"]
                 .as_array()
@@ -182,9 +180,10 @@ impl Original<'_> {
         let conflict = moved(&selected.site);
         let later = moved(self.inserted);
         // Predict the complete list of primary spans and codes.
-        // Only changing the mode of the issue cited by a diagnostic
-        // can change its code. A read that objected to that very
-        // issue earlier must disappear for a shared replacement.
+        // An earlier objection to the excluded loan cannot be
+        // supplied by a loan issued after that obstacle. Among
+        // competing earlier issues only a mode change can change
+        // the code. A read or shared borrow can then be allowed.
         let code = |e: &Value| Some(e["code"]["code"].as_str().unwrap().to_owned());
         let expected = primary(self.errors, &shift, |e| {
             let mut previous = remove.iter().filter(|p| at(e, &p.issue, false));
@@ -192,6 +191,32 @@ impl Original<'_> {
                 return code(e);
             };
             assert!(previous.next().is_none());
+            if e["spans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s["is_primary"] == true)
+                .all(|s| s["byte_end"].as_u64().unwrap() as usize <= selected.issue.start)
+            {
+                // The original report must point at the insertion,
+                // and the excluded issue must precede this obstacle.
+                assert!(e["spans"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["is_primary"] == false
+                        && covers(s, self.inserted)
+                        && s["label"]
+                            .as_str()
+                            .is_some_and(|l| l.contains("later used"))));
+                assert!(e["spans"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["is_primary"] == true
+                        && s["byte_start"].as_u64().unwrap() as usize >= p.issue.end));
+                return None;
+            }
             if p.exclusive == selected.exclusive {
                 return code(e);
             }

@@ -143,10 +143,7 @@ impl Markers {
                     || dst.is_user_variable()
                     || p.local.index() <= b.arg_count
                     || counts[p.local.index()] != 2
-                    || dst.ty
-                        != place_type(tcx, b, input, false)
-                            .ok_or(bad)?
-                            .discriminant_ty(tcx)
+                    || dst.ty != inspection(tcx, b, input).ok_or(bad)?.discriminant_ty(tcx)
                 {
                     return Err(bad);
                 }
@@ -203,7 +200,7 @@ impl Markers {
             tagged,
         } = *subject;
         let bad = (Branch, b[bb].terminator().source_info.span);
-        let ty = place_type(tcx, b, place_read, false).ok_or(bad)?;
+        let ty = inspection(tcx, b, place_read).ok_or(bad)?;
         let mut variants = BTreeMap::new();
         match (tagged, *ty.kind()) {
             (false, ty::Bool) if matches!(targets.as_static_if(), Some((0, _, _))) => {}
@@ -346,7 +343,7 @@ impl Markers {
                         explicit: place == mentioned,
                     },
                 ),
-                boolean: place_type(tcx, b, place, false).ok_or(bad)?.is_bool(),
+                boolean: inspection(tcx, b, place).ok_or(bad)?.is_bool(),
                 predicate,
                 labels,
             }),

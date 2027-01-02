@@ -486,3 +486,85 @@ fn the_test_precedes_any_new_access_from_a_pattern() {
         assert_eq!(h["shared"]["references"]["3"]["lost"], json!({"Read":5}));
     }
 }
+
+#[test]
+fn one_subject_has_two_closing_positions() {
+    let rows = checked("137/by_address");
+    assert!(
+        rows.iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    let function = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap();
+    let ways = |name: &str| function(name)["values"]["Ok"].as_array().unwrap();
+    for (name, read, end) in [
+        ("conditional", 3, 1),
+        ("name", 3, 1),
+        ("unused", 3, 1),
+        ("split", 4, 3),
+    ] {
+        let root = &function(name)["written"]["Ok"]["bindings"][end];
+        let token = &root["token"];
+        assert_eq!(root["name"], "&");
+        assert!(root["subject"].is_object());
+        assert_eq!(token["start"].as_u64().unwrap() + 1, token["end"]);
+        for w in ways(name) {
+            let h = &w["value"];
+            let e = &h["events"];
+            assert_eq!(e[read - 2]["op"], "Borrow");
+            assert_eq!(e[read - 1]["target"]["token"], *token);
+            assert_eq!(e[read]["op"], "Load");
+            assert_eq!(e[read]["receipt"], read - 1);
+            assert_eq!(e[read]["source"]["slot"], end);
+            assert_eq!(h["turns"][0]["input"]["From"], read);
+            assert_eq!(
+                h["closes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|c| c["slots"] == json!([end]))
+                    .count(),
+                1
+            );
+            assert!(h["gaps"].as_array().unwrap().iter().all(|g| {
+                g["active"].as_array().map_or_else(
+                    || g["slots"].as_array().unwrap().len() <= end,
+                    |slots| !slots.contains(&json!(end)),
+                )
+            }));
+        }
+    }
+    let h = |i: usize| &ways("conditional")[i]["value"];
+    let yes = &h(0)["events"];
+    let no = &h(1)["events"];
+    assert_eq!(yes[4]["receipt"], 2);
+    assert_eq!(yes[4]["access"]["through"], true);
+    assert_eq!(yes[4]["field"]["path"], json!([1, 0]));
+    assert_eq!(
+        h(0)["gaps"][1]["subjects"],
+        json!({"1":[{"issue":4,"by":{"Named":{"slot":2,"receipt":5}}}]})
+    );
+    assert_eq!(yes[9]["op"], "Retire");
+    assert_eq!(yes[9]["slot"], 2);
+    assert_eq!(yes[10]["op"], "Retire");
+    assert_eq!(yes[10]["slot"], 1);
+    assert_eq!(no[4]["op"], "Retire");
+    assert_eq!(no[4]["slot"], 1);
+    assert_eq!(no[4]["row"], yes[10]["row"]);
+    assert_eq!(no[5]["op"], "Build");
+    for w in ways("split") {
+        let e = w["value"]["events"].as_array().unwrap();
+        let i = e.iter().position(|x| x["op"] == "Inspect").unwrap();
+        assert_eq!(e[i]["slot"], 2);
+        assert_eq!(e[i + 1]["op"], "Retire");
+        assert_eq!(e[i + 1]["slot"], 3);
+        assert_eq!(e[i + 2]["op"], "Borrow");
+    }
+    for w in ways("together") {
+        let closes = w["value"]["closes"].as_array().unwrap();
+        let n = closes.len();
+        assert_eq!(closes[n - 3]["slots"], json!([4]));
+        assert_eq!(closes[n - 2]["slots"], json!([2]));
+        assert_eq!(closes[n - 3]["cut"], closes[n - 2]["cut"]);
+    }
+}

@@ -221,6 +221,8 @@ impl<'a> Ink<'a> {
         let (group, crossing, track) = if fact.branch_end() {
             let payment = family.payments.get(fact, 1 << ways.trailing_zeros())?;
             (payment.at(s), payment.crossing, payment.visits)
+        } else if fact == Fact::End(s) && family.forks.values().any(|fork| fork.spent == Some(s)) {
+            (ways, ways, ways)
         } else {
             (0, ways, ways)
         };

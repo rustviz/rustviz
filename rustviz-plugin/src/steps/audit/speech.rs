@@ -2228,6 +2228,11 @@ impl Reader<'_> {
                 self.take(". You can’t move it out through ")?;
                 self.take(owner)?;
             }
+            SubjectReference(label, t) => {
+                self.take(label)?;
+                self.take(" is a temporary reference of type ")?;
+                self.take(spelled(t))?;
+            }
             Heading(x, t) => {
                 self.take(format!("{x}: {}, which can be ", spelled(t)))?;
                 self.take(if takes(t) { "moved" } else { "copied" })?;

@@ -645,9 +645,14 @@ pub(super) fn resolve(
                 }
                 restrict(a, demands, true);
             }
-            if !held.is_empty() {
-                return Err(Error::Carrier);
+            for (&slot, demands) in &held {
+                if f.bindings.get(slot).is_none_or(|b| b.subject.is_none())
+                    || demands.iter().any(|d| !access(d).through)
+                {
+                    return Err(Error::Carrier);
+                }
             }
+            g.subjects = held;
         }
         let mut earlier = BTreeMap::new();
         for (id, e) in h.events.iter().enumerate() {

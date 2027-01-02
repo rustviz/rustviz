@@ -95,6 +95,9 @@ struct Frame<'a> {
     fields: Vec<Vec<State>>,
     parts: Parts,
     active: Vec<Slot>,
+    // A match temporary can outlast the decision, including
+    // the inspection of a let that receives its result.
+    subjects: Vec<Slot>,
     closes: Vec<Close>,
     events: Vec<Event>,
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
@@ -970,7 +973,11 @@ impl Frame<'_> {
     fn arm(&mut self, e: &Expr, dest: Delivery) -> Check<Option<Pending>> {
         match &e.form {
             Form::Block(b) => self.scope(b, &e.ty, dest, false),
-            Form::Choose { .. } => self.branch(e, e.site, dest),
+            Form::Choose { .. } => {
+                let value = self.branch(e, e.site, dest)?;
+                self.expire(e.site.end);
+                Ok(value)
+            }
             Form::Arm { plan, scope, body } => {
                 let base = self.active.len();
                 self.unpack(plan)?;
@@ -991,6 +998,7 @@ impl Frame<'_> {
 
     fn branch(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
         let Form::Choose {
+            setup,
             test,
             negated,
             arms,
@@ -999,6 +1007,13 @@ impl Frame<'_> {
         else {
             return Err(Error::Choices);
         };
+        if let Some(s) = setup {
+            let slot = s.slot;
+            let value = self.eval(&s.input)?;
+            let target = Place::named(slot, self.f.bindings[slot].token);
+            self.install(&Target::direct(target), value, s.input.site)?;
+            self.subjects.push(slot);
+        }
         let input = match (&test.form, test.ty.marked_result()) {
             (Form::Read { source, field }, true) => {
                 self.read(*source, field.as_ref(), Mode::Discriminant)?
@@ -1063,6 +1078,12 @@ impl Frame<'_> {
             } else {
                 (None, None, None)
             };
+        let conditional = setup
+            .as_ref()
+            .filter(|_| matches!(arms[0].label, Label::Let { .. }));
+        if let Some(s) = conditional.filter(|_| arm != 0) {
+            self.expire(self.f.bindings[s.slot].scope.end);
+        }
         if let Some((row, d)) = before {
             self.emit(row, d);
         }
@@ -1082,6 +1103,9 @@ impl Frame<'_> {
                 }
             },
         };
+        if let Some(s) = conditional.filter(|_| arm == 0) {
+            self.expire(self.f.bindings[s.slot].scope.end);
+        }
         if let Some((row, d)) = after {
             self.emit(row, d);
         }
@@ -1212,8 +1236,30 @@ impl Frame<'_> {
     }
 
     fn close(&mut self, base: usize, block: Site, arm: bool, outer: bool, statements: Vec<Site>) {
-        let end = block.last;
         let slots = self.active.split_off(base);
+        self.depart(slots, block, arm, outer, statements);
+    }
+
+    fn expire(&mut self, point: usize) {
+        while let Some(&slot) = self.subjects.last() {
+            let block = self.f.bindings[slot].scope;
+            if block.end > point {
+                break;
+            }
+            self.subjects.pop();
+            self.depart(vec![slot], block, true, false, vec![]);
+        }
+    }
+
+    fn depart(
+        &mut self,
+        slots: Vec<Slot>,
+        block: Site,
+        arm: bool,
+        outer: bool,
+        statements: Vec<Site>,
+    ) {
+        let end = block.last;
         for &slot in slots.iter().rev() {
             self.destroy(slot, end, Cause::Exit(slot));
             if slot >= self.f.parameters && self.f.bindings[slot].ty.is_mutable_reference() {
@@ -1254,6 +1300,7 @@ impl Frame<'_> {
             self.gap(last, s.site.first, previous);
             previous = Some(s.site);
             self.statement(&s.action, s.complete)?;
+            self.expire(s.complete.end);
             last = s.complete.last;
         }
         let end = body.block.last;
@@ -1298,6 +1345,7 @@ impl Frame<'_> {
 
             self.deliver(result, inner, ty, body.tail.as_ref())?
         };
+        self.expire(body.block.end - 1);
         // The final adjustment of a function fills _0 before
         // closing its body. Inner blocks adjust after closing.
         if outer {
@@ -1336,6 +1384,7 @@ fn walk(f: &Function, prefix: Vec<usize>) -> Check<Frame<'_>> {
             .collect(),
         parts: Parts::default(),
         active: (0..f.parameters).collect(),
+        subjects: vec![],
         events: vec![],
         cuts: vec![],
         next_temporary: f.bindings.len(),
@@ -1355,6 +1404,9 @@ fn walk(f: &Function, prefix: Vec<usize>) -> Check<Frame<'_>> {
         Delivery::direct(Destination::Caller),
         true,
     )?;
+    if !frame.subjects.is_empty() {
+        return Err(Error::Choices);
+    }
     Ok(frame)
 }
 
@@ -1647,6 +1699,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
             })
             .collect();
         gaps.push(Gap {
+            subjects: Default::default(),
             inline,
             first,
             last,

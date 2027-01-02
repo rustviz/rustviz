@@ -57,7 +57,7 @@ pub(super) fn blocks<'tcx>(
                 // switch reader must also find its identical mention.
                 match discr {
                     Operand::Copy(_) => {
-                        place_type(tcx, b, *p, false).ok_or((Projection, at))?;
+                        inspection(tcx, b, *p).ok_or((Projection, at))?;
                     }
                     _ => place(*p, at)?,
                 }

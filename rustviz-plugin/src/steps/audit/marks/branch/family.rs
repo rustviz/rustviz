@@ -280,7 +280,10 @@ impl Dot {
                     Exit::Plain
                 }
             };
-            word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
+            let Claim::Leaves(_, _, departure) = &mut word.claim else {
+                bail!("missing scope end")
+            };
+            *departure = why;
             let mut wording = vec![exits.link(word)];
             wording.extend(storage::survivors(f, s, self.ways, &storage, visits)?);
             wording
@@ -402,7 +405,15 @@ pub(in crate::steps::audit) fn forks(
                 spent: tests
                     .iter()
                     .find(|p| p.choice == t.fork.extent && p.split)
-                    .and_then(|p| p.slot),
+                    .and_then(|p| p.slot)
+                    .or_else(|| {
+                        f.bindings.iter().position(|b| {
+                            b.subject == Some(t.fork.test)
+                                && t.fork.arms[0]
+                                    .body
+                                    .is_some_and(|yes| yes.end == b.scope.end)
+                        })
+                    }),
             });
             ensure!(
                 fork.syntax == t.fork && fork.ways & bit == 0,
@@ -528,7 +539,17 @@ pub(in crate::steps::audit) fn forks(
                         );
                         fork.columns.insert(s);
                     }
-                } else if f.bindings[root].token.start < t.fork.extent.start && (touched || expires)
+                } else if fork.spent == Some(s) {
+                    ensure!(
+                        col.changes.last().is_some_and(|c| c.after.is_none()
+                            && t.start <= c.order
+                            && c.order <= t.end),
+                        "subject ends outside its leg"
+                    );
+                    fork.columns.insert(s);
+                } else if (f.bindings[root].token.start < t.fork.extent.start
+                    || f.bindings[root].subject == Some(t.fork.test))
+                    && (touched || expires)
                 {
                     fork.columns.insert(s);
                     if s == root
@@ -642,6 +663,20 @@ impl<'a> Family<'a> {
                     )?;
                     let group = if word.fact.branch_end() {
                         family.payments.get(word.fact, bit)?.at(s)
+                    } else if word.fact == Fact::End(s) {
+                        family
+                            .forks
+                            .values()
+                            .find(|fork| fork.spent == Some(s))
+                            .map(|fork| {
+                                fork.choices
+                                    .iter()
+                                    .copied()
+                                    .find(|&ways| ways & bit != 0)
+                                    .context("end outside alternatives")
+                            })
+                            .transpose()?
+                            .unwrap_or(0)
                     } else {
                         0
                     };

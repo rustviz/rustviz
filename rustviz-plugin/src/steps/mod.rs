@@ -586,6 +586,7 @@ mod tests {
             result: Kind::UNIT,
             parameters: 1,
             bindings: vec![written::Binding {
+                subject: None,
                 name: "n".into(),
                 label: "n".into(),
                 spelling: "n".into(),
@@ -602,6 +603,7 @@ mod tests {
         });
         let compare = |local, ty, mutable, members| {
             let chain = lowered::Program {
+                subjects: Default::default(),
                 interfaces: Interfaces::new(),
                 arithmetic: Default::default(),
                 formats: Default::default(),

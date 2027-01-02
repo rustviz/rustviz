@@ -19,7 +19,7 @@ enum Phase {
     Split,
     Entrance(usize),
     // At one byte nest joins with the ends of pattern scopes.
-    Finish(std::cmp::Reverse<usize>, usize),
+    Finish(std::cmp::Reverse<usize>, Option<usize>),
     Event,
     Release(usize),
 }
@@ -448,7 +448,7 @@ impl Geometry {
         let join = (
             t.end,
             t.fork.extent.end,
-            Phase::Finish(std::cmp::Reverse(t.fork.extent.start), 0),
+            Phase::Finish(std::cmp::Reverse(t.fork.extent.start), None),
         );
         if let Some(y) = top {
             ensure!(self.order.insert(split, y).is_none(), "repeated split");
@@ -479,7 +479,9 @@ impl Geometry {
                     rank
                 };
                 let phase = frame.map_or(Phase::Close(rank), |start| {
-                    Phase::Finish(std::cmp::Reverse(start), rank)
+                    // A match occupying the entire expression joins just
+                    // before its own temporary can expire here.
+                    Phase::Finish(std::cmp::Reverse(start), Some(rank))
                 });
                 let key = (effect.order, end, phase);
                 if self.separate_closes {

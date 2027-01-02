@@ -607,6 +607,7 @@ impl Contract {
         let finish = match h.events[k].action {
             Action::Load {
                 base_end,
+                source,
                 implicit: false,
                 ..
             } if token.last != h.events[k].row => {
@@ -614,10 +615,20 @@ impl Contract {
                     .range(token.start, base_end)
                     .context("missing pointer")?;
                 let close = grid.ending(base)?;
-                ensure!(
-                    fragment(file, close) == Some(")"),
-                    "missing close of pointer"
-                );
+                if let Some(rhs) = f.bindings[source.slot]
+                    .subject
+                    .filter(|_| source.receiver.is_none())
+                {
+                    ensure!(
+                        rhs.end == base_end && grid.ending(rhs)? == close,
+                        "wrong end of inspected reference"
+                    );
+                } else {
+                    ensure!(
+                        fragment(file, close) == Some(")"),
+                        "missing close of pointer"
+                    );
+                }
                 Some(close)
             }
             Action::Inspect { .. } | Action::Store { .. } | Action::Write { .. } => {

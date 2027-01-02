@@ -29,7 +29,7 @@ impl Basis<'_> {
                     Some(p) => b.declared.end <= p && p < b.scope.end,
                     None => b.declared.last < first && first <= b.scope.last,
                 };
-                if live && !s.changes[slot].is_empty() {
+                if b.subject.is_none() && live && !s.changes[slot].is_empty() {
                     active.push(slot);
                     visible.insert(&b.name, slot);
                 }
@@ -218,8 +218,30 @@ impl Basis<'_> {
                     assign,
                 });
             }
-            ensure!(waiting.is_empty(), "loan without a live owner");
+            // A restriction on a private pointer must reach its
+            // unique receipt. No editable place has that spelling.
+            for (&slot, demands) in &waiting {
+                let b = self.f.bindings.get(slot).context("no live owner")?;
+                let point = inline.unwrap_or(file.lines[first - 1]);
+                ensure!(
+                    b.subject.is_some() && b.declared.end <= point && point < b.scope.end,
+                    "loan without a live owner"
+                );
+                let [(k, State::Full(id))] = s.changes[slot].as_slice() else {
+                    bail!("missing subject installation")
+                };
+                for d in demands {
+                    ensure!(
+                        *k < cut
+                            && matches!(self.events[d.issue].action,
+                        Action::Borrow{source,receipt,access,..}
+                            if access.through && source.slot==slot && receipt==*id),
+                        "wrong active reborrow"
+                    );
+                }
+            }
             gaps.push(Gap {
+                subjects: waiting,
                 inline,
                 first,
                 last,

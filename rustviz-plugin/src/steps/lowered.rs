@@ -9,7 +9,9 @@ mod flow;
 use super::{Interfaces, Lifetime, Signature};
 use flow::blocks;
 use interface::signature;
+mod subjects;
 mod transfers;
+use subjects::Subjects;
 pub(super) use transfers::{Definition, Source};
 pub(super) mod invocation;
 pub(super) mod types;
@@ -74,6 +76,8 @@ pub(super) struct Program {
     pub cleanup: BTreeSet<usize>,
     #[serde(serialize_with = "root_map")]
     pub roots: Vec<Root>,
+    #[serde(skip)]
+    pub subjects: Subjects,
     pub parameters: usize,
     pub result: Kind,
     pub size: Size,
@@ -238,6 +242,7 @@ fn size<'tcx>(
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     rows: usize,
     fields: usize,
+    subjects: &Subjects,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
     let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
@@ -282,7 +287,10 @@ fn size<'tcx>(
     for (l, d) in b.local_decls.iter_enumerated() {
         if let ty::Ref(_, _, m) = d.ty.kind() {
             carriers += 1;
-            if m.is_mut() && l.index() > b.arg_count && d.is_user_variable() {
+            if m.is_mut()
+                && l.index() > b.arg_count
+                && (d.is_user_variable() || subjects.contains_key(&l))
+            {
                 bases += 1;
             }
         }
@@ -465,6 +473,17 @@ pub(super) fn member<'tcx>(
     if !d.is_user_variable() && !(1..=b.arg_count).contains(&p.local.index()) {
         return None;
     }
+    component(tcx, b, p)
+}
+
+// A private subject can also supply an arm. The caller has to
+// establish the root independently before checking its projection.
+pub(super) fn component<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    p: Place<'tcx>,
+) -> Option<(Vec<usize>, Option<DefId>, Ty<'tcx>)> {
+    let d = &b.local_decls[p.local];
     use mir::ProjectionElem::{Deref, Downcast, Field};
     let (mut t, fields) = match p.projection.as_ref() {
         [Deref, fields @ ..] => {
@@ -560,6 +579,37 @@ pub(super) fn selection<'tcx>(
     })
 }
 
+// A switch may inspect a single dereference of a private
+// subject. Every such place must be paired with its operator,
+// mention and storage in subjects::verify.
+fn inspection<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, p: Place<'tcx>) -> Option<Ty<'tcx>> {
+    if matches!(p.projection.as_ref(), [mir::PlaceElem::Deref]) {
+        let ty::Ref(_, t, _) = *b.local_decls[p.local].ty.kind() else {
+            return None;
+        };
+        return (!t.is_ref() && !t.is_str()).then_some(t);
+    }
+    place_type(tcx, b, p, false)
+}
+
+// A pattern may also select a field after that dereference.
+// Only a registered subject can use this rule.
+pub(super) fn subject_field<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    p: Place<'tcx>,
+    subjects: &Subjects,
+) -> Option<Ty<'tcx>> {
+    if !p.is_indirect() || !subjects.contains_key(&p.local) {
+        return None;
+    }
+    if p.projection.len() == 1 {
+        inspection(tcx, b, p)
+    } else {
+        component(tcx, b, p).map(|(_, _, ty)| ty)
+    }
+}
+
 // Exactly the place used by one value access. Reborrows through
 // anonymous pointers have a separate discipline in borrowing.
 pub(super) fn place_type<'tcx>(
@@ -632,6 +682,7 @@ fn statement<'tcx>(
     b: &Body<'tcx>,
     s: &mir::Statement<'tcx>,
     cleanup: bool,
+    subjects: &Subjects,
 ) -> Check<()> {
     let at = s.source_info.span;
     if at.from_expansion() {
@@ -684,6 +735,19 @@ fn statement<'tcx>(
                     if !cleanup && !p.projection.is_empty() && member(tcx, b, *p).is_none() =>
                 {
                     Ok(())
+                }
+                Rvalue::Use(Operand::Copy(p))
+                    if !cleanup && p.is_indirect() && subjects.contains_key(&p.local) =>
+                {
+                    if b.local_decls[pair.0.local].is_user_variable()
+                        && pair.0.as_local().is_some()
+                        && subject_field(tcx, b, *p, subjects) == Some(result)
+                        && !classify(tcx, file, result, at)?.moves()
+                    {
+                        Ok(())
+                    } else {
+                        Err((Projection, at))
+                    }
                 }
                 Rvalue::Use(Operand::Copy(p))
                     if !cleanup
@@ -870,6 +934,7 @@ fn instructions<'tcx>(
     forms: &Formats,
     vectors: &Vectors,
     controls: &BTreeSet<mir::Location>,
+    subjects: &Subjects,
 ) -> Check<Interfaces> {
     let mut interfaces = Interfaces::new();
     let mut receivers = BTreeMap::new();
@@ -893,11 +958,11 @@ fn instructions<'tcx>(
             if controls.contains(&loc) || support {
                 continue;
             }
-            statement(tcx, file, b, s, cleanup)?;
+            statement(tcx, file, b, s, cleanup, subjects)?;
             if let S::Assign(pair) = &s.kind {
                 let dst = pair.0.local;
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    borrowing::check(tcx, b, dst, kind, p, loc, &mut receivers)?;
+                    borrowing::check(tcx, b, dst, kind, p, loc, &mut receivers, subjects)?;
                 }
             }
         }
@@ -1061,6 +1126,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             }
         }
     }
+    let subjects = subjects::read(file, b)?;
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -1097,6 +1163,38 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     if roots.windows(2).any(|p| p[0].token.end > p[1].token.start) {
         return Err((Name, b.span));
     }
+    for (&local, subject) in &subjects {
+        let d = &b.local_decls[local];
+        let at = d.source_info.span;
+        if slots.contains(&local) || formats.private.contains_key(&local) {
+            return Err((Name, at));
+        }
+        let ty = classify(tcx, file, d.ty, at)?;
+        let name = "&";
+        roots.push(Root {
+            name: name.into(),
+            token: subject.operator,
+            local: local.index(),
+            ty,
+            members: types::members(
+                tcx,
+                id,
+                d.ty,
+                rustc_span::Symbol::intern(name),
+                at,
+                opened.contains(&local),
+            )?,
+            mutable: false,
+        });
+    }
+    // The decision precedes its arm declarations. The compiler
+    // marks its start at match or at the first pattern token.
+    roots.sort_by_key(|r| {
+        subjects
+            .get(&mir::Local::from_usize(r.local))
+            .map_or((r.token.start, 1), |s| (s.order, 0))
+    });
+
     for (l, d) in b.local_decls.iter_enumerated() {
         if formats.private.contains_key(&l) {
             continue;
@@ -1172,8 +1270,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let fields = roots
         .iter()
         .fold(0usize, |n, r| n.saturating_add(r.members.len()));
-    let (mut size, counts) = size(tcx, facts, snippet.lines().count(), fields)?;
+    let (mut size, counts) = size(tcx, facts, snippet.lines().count(), fields, &subjects)?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
+    subjects::verify(b, &subjects, &routes)?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
     let mut interfaces = instructions(
         tcx,
@@ -1184,6 +1283,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &formats,
         &vectors,
         &routes.controls,
+        &subjects,
     )?;
     interfaces.insert(id.local_def_index.as_u32(), own);
     let definitions = transfers::read(b, &routes.paths, &formats)?;
@@ -1195,6 +1295,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         arithmetic,
         normal: routes.paths,
         definitions,
+        subjects,
         switches: routes.switches,
         controls: routes.controls,
         cleanup,
@@ -1410,6 +1511,7 @@ mod tests {
                     &Formats::default(),
                     &Vectors::default(),
                     &BTreeSet::new(),
+                    &Subjects::new(),
                 )
                 .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()

@@ -54,6 +54,14 @@ fn part(owner: &str, field: &str) -> String {
     [owner, separator, field].concat()
 }
 
+fn departing(b: &crate::steps::written::Binding) -> &str {
+    if b.subject.is_some() {
+        "The temporary"
+    } else {
+        &b.label
+    }
+}
+
 fn selected_name(label: &str, field: Option<&history::Selection>) -> String {
     match field {
         Some(s) => part(label, &s.spelling),

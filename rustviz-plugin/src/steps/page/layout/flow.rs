@@ -475,7 +475,12 @@ impl Drawing<'_> {
                 }
                 Stage::Point(m, support, cuts) => self.point(m, trail.ways, support, cuts),
                 Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
-                Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
+                Stage::Split {
+                    fork,
+                    spent,
+                    slots,
+                    arms,
+                } => self.split(fork, spent, slots, arms, trail.ways),
             }
         }
     }
@@ -503,7 +508,14 @@ impl Drawing<'_> {
         .then_some(tick)
     }
 
-    fn split(&mut self, fork: history::Fork, slots: Vec<Slot>, arms: Vec<Trail>, ways: Ways) {
+    fn split(
+        &mut self,
+        fork: history::Fork,
+        spent: Option<(Slot, Brush)>,
+        slots: Vec<Slot>,
+        arms: Vec<Trail>,
+        ways: Ways,
+    ) {
         let row = fork.test.last;
         self.rows[row].fork = true;
         self.rows[fork.join].fork = true;
@@ -602,10 +614,13 @@ impl Drawing<'_> {
         for (original, mut j, _, ends) in columns {
             j.shoulder = shoulder;
             let s = j.slot;
+            // Exactly the tested temporary of an if let can
+            // have a departure in place of every lower leg.
+            debug_assert_eq!(ends.is_empty(), spent.map(|p| p.0) == Some(s));
             let Some(first) = ends.first() else {
                 // No value survives to join. A companion column
                 // still carries all the ways to the lower ring.
-                debug_assert_eq!(j.before, Some(Brush::Waiting));
+                debug_assert_eq!(j.before, spent.map(|p| p.1));
                 self.x[s] = j.x;
                 self.links.splits.push((top, bottom, j));
                 continue;

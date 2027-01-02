@@ -30,6 +30,7 @@ use std::{
 };
 
 pub(super) struct Var {
+    pub subject: Option<Site>,
     pub name: String,
     pub token: Site,
     pub kind: Kind,
@@ -1148,7 +1149,63 @@ impl Outline {
                 .map_err(|_| Error::Binding)?;
             roots.push((name, debug.name, p.local));
         }
-        roots.sort_by_key(|(s, _, _)| s.start);
+        // Pair the unnamed subjects with the source decisions,
+        // including decisions skipped on this visit. A pattern can
+        // precede its subject in the text of an if let.
+        let mut private = HashMap::new();
+        let mut prepared = BTreeMap::new();
+        for (&local, subject) in &program.subjects {
+            if private.insert(subject.at.start, (local, subject)).is_some() {
+                return Err(Error::Binding);
+            }
+        }
+        for e in &syntax.branches {
+            let (rhs, yes) = match e.kind {
+                E::If(test, yes, _) => match test.kind {
+                    E::Let(l) => (l.init, Some(yes)),
+                    _ => continue,
+                },
+                E::Match(input, _, hir::MatchSource::Normal) => (input, None),
+                _ => return Err(Error::Choices),
+            };
+            let E::AddrOf(hir::BorrowKind::Ref, m, _) = rhs.kind else {
+                continue;
+            };
+            let at = site(file, rhs.span)?;
+            let (local, s) = private.remove(&at.start).ok_or(Error::Binding)?;
+            let d = &b.local_decls[local];
+            let operator = file.ungrouped(rhs).map_err(|_| Error::Binding)?;
+            // The temporary of a let expression ends inside its
+            // condition. The match expression contains its join.
+            let begin = match e.kind {
+                E::If(condition, ..) => site(file, condition.span)?.start,
+                _ => site(file, e.span)?.start,
+            };
+            let scope = file.range(begin, s.end.end).ok_or(Error::Scope)?;
+            if at != s.at
+                || !types.expr_adjustments(rhs).is_empty()
+                || s.operator.start != operator.start
+                || file.original_text(s.operator) != Some("&")
+                || !matches!(*d.ty.kind(),rustc_middle::ty::Ref(_,_,k) if k==m)
+                || yes.is_some_and(|y| site(file, y.span).ok().is_none_or(|t| t.end != scope.end))
+                || prepared.insert(s.operator.start, (scope, rhs)).is_some()
+            {
+                return Err(Error::Binding);
+            }
+            let name = rustc_span::Symbol::intern("&");
+            roots.push((s.operator, name, local));
+            if route.entered(e.span) {
+                frames.push(scope)
+            }
+        }
+        if !private.is_empty() {
+            return Err(Error::Binding);
+        }
+        roots.sort_by_key(|(s, _, _)| {
+            prepared
+                .get(&s.start)
+                .map_or(s.start, |(scope, _)| scope.start)
+        });
         let mut patterns = HashMap::new();
         let mut subjects = BTreeMap::new();
         let mut vars: Vec<Var> = vec![];
@@ -1159,6 +1216,44 @@ impl Outline {
             let d = &b.local_decls[local];
             let kind = lowered::classify(tcx, file, d.ty, d.source_info.span)
                 .map_err(|_| Error::Binding)?;
+            let root = program.roots.get(index).ok_or(Error::Binding)?;
+            if root.local != local.index()
+                || root.token != token
+                || root.name != name.as_str()
+                || root.ty != kind
+            {
+                return Err(Error::Binding);
+            }
+            if let Some((scope, rhs)) = prepared.get(&token.start) {
+                let entered = route.entered(rhs.span);
+                let at = site(file, rhs.span)?;
+                if ids.insert(rhs.hir_id, index).is_some() {
+                    return Err(Error::Binding);
+                }
+                if entered {
+                    stores.push(Store {
+                        target: Target::direct(Place::named(index, token)),
+                        rhs: at,
+                        receipt: receipt(file, types, &route, rhs, Destination::Value)?,
+                    });
+                }
+                vars.push(Var {
+                    subject: Some(at),
+                    name: name.to_string(),
+                    token,
+                    kind,
+                    mutable: false,
+                    entered,
+                    members: root.members.clone(),
+                    declared: at,
+                    scope: *scope,
+                    arm: true,
+                    uninitialized: false,
+                    local,
+                });
+                slot[local.index()] = Some(index);
+                continue;
+            }
             let (pat, declared, scope, init) =
                 declarations.remove(&token.start).ok_or(Error::Binding)?;
             let hir::PatKind::Binding(_, id, ident, _) = pat.kind else {
@@ -1182,19 +1277,25 @@ impl Outline {
                         E::Unary(hir::UnOp::Deref, pointer) if decision.is_some() => pointer,
                         _ => rhs,
                     };
-                    let E::Path(hir::QPath::Resolved(_, p)) = subject.kind else {
-                        return Err(Error::Binding);
+                    let (id, at) = match subject.kind {
+                        E::Path(hir::QPath::Resolved(_, p)) => {
+                            let Res::Local(id) = p.res else {
+                                return Err(Error::Binding);
+                            };
+                            (
+                                id,
+                                Some(site(
+                                    file,
+                                    p.segments.last().ok_or(Error::Binding)?.ident.span,
+                                )?),
+                            )
+                        }
+                        E::AddrOf(..) if decision.is_some_and(|d| !d.1) => (rhs.hir_id, None),
+                        _ => return Err(Error::Binding),
                     };
-                    let Res::Local(old) = p.res else {
-                        return Err(Error::Binding);
-                    };
-                    let slot = *ids.get(&old).ok_or(Error::Binding)?;
+                    let slot = *ids.get(&id).ok_or(Error::Binding)?;
                     let source = vars.get(slot).ok_or(Error::Binding)?;
-                    let mut base = Place::named(
-                        slot,
-                        site(file, p.segments.last().ok_or(Error::Binding)?.ident.span)?,
-                    )
-                    .supplying(token);
+                    let mut base = Place::named(slot, at.unwrap_or(source.token)).supplying(token);
                     let rhs = site(file, rhs.span)?;
                     let at = site(file, pat.span.with_hi(ident.span.hi()))?;
                     let input = (rhs, source.local);
@@ -1231,11 +1332,8 @@ impl Outline {
                 }
             }
             let uninitialized = index >= b.arg_count && init.is_none();
-            let root = program.roots.get(index).ok_or(Error::Binding)?;
-            if root.local != local.index() || root.token != token {
-                return Err(Error::Binding);
-            }
             vars.push(Var {
+                subject: None,
                 members: root.members.clone(),
                 name: name.to_string(),
                 token,

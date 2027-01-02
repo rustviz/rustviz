@@ -5,7 +5,6 @@ mod order;
 mod strokes;
 mod table;
 pub(super) use strokes::Walk;
-use table::Labels;
 pub(super) use table::{Item, Table, View};
 
 use super::{model::*, *};
@@ -66,6 +65,7 @@ pub(super) enum Stage {
     },
     Split {
         fork: Fork,
+        spent: Option<(Slot, Brush)>,
         slots: Vec<Slot>,
         arms: Vec<Trail>,
     },
@@ -75,19 +75,23 @@ impl Trail {
     /// A column with a join already presents all the alternatives.
     /// A test with no such column needs a bare fork. Keep it connected
     /// through any intermediate choice on the way to another bare fork.
-    fn control(&mut self, plan: &Labels, slot: Slot, incoming: bool) -> usize {
+    fn control(&mut self, slot: Slot, incoming: bool) -> usize {
         let mut width = 0;
         for stage in &mut self.stages {
-            let Stage::Split { fork, slots, arms } = stage else {
+            let Stage::Split {
+                spent, slots, arms, ..
+            } = stage
+            else {
                 continue;
             };
             // A tested temporary can end on *both* outgoing legs.
-            let spent = plan.tested.get(&fork.extent.bounds()).and_then(|t| t.slot);
-            let bare = slots.iter().all(|&s| Some(s) == spent);
+            let bare = slots
+                .iter()
+                .all(|&s| Some(s) == spent.map(|(slot, _)| slot));
             let mut parallel = 0;
             let mut widest = 0;
             for arm in arms {
-                let n = arm.control(plan, slot, incoming || bare);
+                let n = arm.control(slot, incoming || bare);
                 parallel += n.max(1);
                 widest = widest.max(n);
             }

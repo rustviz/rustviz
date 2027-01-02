@@ -104,8 +104,13 @@ impl<'a> Places<'a> {
             } else {
                 assert_eq!(caption.pieces.len(), 1);
                 assert!(roots.insert(slot, (name, decl)).is_none());
-                if let Some(ty) = caption.items[0].text.strip_prefix(&format!("{name}: &")) {
-                    let pointee = ty.split_once(", which can be ").unwrap().0;
+                let named = caption.items[0]
+                    .text
+                    .strip_prefix(&format!("{name}: &"))
+                    .map(|t| t.split_once(", which can be ").unwrap().0);
+                let private = dates::reference(source, decl, name, &caption)
+                    .map(|t| t.strip_prefix('&').unwrap());
+                if let Some(pointee) = named.or(private) {
                     let pointee = pointee.strip_prefix("mut ").unwrap_or(pointee);
                     assert!(pointers.insert(slot));
                     assert!(pointees.insert(decl, pointee.to_owned()).is_none());

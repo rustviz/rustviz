@@ -6,6 +6,13 @@ use crate::steps::{
     paths::MAX_WAYS,
 };
 
+use super::patterns::Installation;
+
+struct Decision {
+    test: Box<Expr>,
+    setup: Option<Box<Installation>>,
+}
+
 enum Entrance {
     Single(Span),
     Case,
@@ -17,35 +24,101 @@ fn binds(p: &hir::Pat<'_>) -> bool {
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
-    // The decision can look through a named reference. The
-    // pattern still starts at that reference. For example a
-    // final plain binding may receive the pointer itself.
+    // Name a piece of storage by its operation. It is installed
+    // before dispatch but it never enters the lexical name table.
+    fn prepare(&mut self, input: &hir::Expr<'tcx>, begin: usize, value: &Expr) -> Check<Place> {
+        let at = input.span;
+        let bad = (PatternBinding, at);
+        let token = self
+            .file
+            .range(value.ungrouped.start, value.ungrouped.start + 1)
+            .ok_or(bad)?;
+        if self.file.snippet(token) != "&" || !at.at_least_rust_2024() {
+            return Err(bad);
+        }
+        let last = self.storage_end(input)?;
+        let scope = self.file.range(begin, last.end).ok_or(bad)?;
+        if token.start < begin || value.site.end > scope.end {
+            return Err(bad);
+        }
+        let slot = self.bindings.len();
+        let name = "&";
+        self.suppliers.push(self.supplier(value));
+        self.bindings.push(Binding {
+            subject: Some(value.site),
+            name: name.into(),
+            spelling: name.into(),
+            label: name.into(),
+            declared: value.site,
+            scope,
+            last,
+            token,
+            ty: value.ty.clone(),
+            // A tested type is a scalar or a sum. Its selected
+            // components, if any, are opened by the pattern.
+            members: vec![],
+            mutable: false,
+        });
+        self.changes.push(Changes {
+            last: 0,
+            fields: vec![],
+        });
+        self.charge(token);
+        Ok(Place::named(slot, token))
+    }
+
+    // The test reads the referent. The pattern starts at
+    // the reference itself, including a freshly made reference.
     fn subject(
         &mut self,
         input: &hir::Expr<'tcx>,
+        begin: usize,
         bad: (crate::steps::Reason, Span),
-    ) -> Check<(Box<Expr>, Option<usize>)> {
+    ) -> Check<(Decision, Option<usize>)> {
         let mut test = Box::new(self.expr(input)?);
+        let mut setup = None;
         let subject = self.types.expr_ty(input);
         if subject.is_ref() {
-            let Form::Read {
-                source,
-                field: None,
-            } = test.form
-            else {
-                return Err(bad);
-            };
             if !self.types.expr_adjustments(input).is_empty() {
                 return Err(bad);
             }
             let (Kind::Shared(inner) | Kind::Mutable(inner)) = &test.ty else {
                 return Err(bad);
             };
-            test.ty = Kind::Value(inner.clone());
-            test.form = Form::Load {
-                source,
-                field: None,
+            let ty = Kind::Value(inner.clone());
+            let source = match &test.form {
+                Form::Read {
+                    source,
+                    field: None,
+                } => *source,
+                Form::Borrow { forward: None, .. } | Form::Share { .. }
+                    if matches!(input.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) =>
+                {
+                    self.prepare(input, begin, &test)?
+                }
+                _ => return Err(bad),
             };
+            let ungrouped = if self.bindings[source.slot].subject.is_some() {
+                test.site
+            } else {
+                test.ungrouped
+            };
+            let inspection = Box::new(Expr {
+                site: test.site,
+                ungrouped,
+                ty,
+                form: Form::Load {
+                    source,
+                    field: None,
+                },
+            });
+            if self.bindings[source.slot].subject.is_some() {
+                setup = Some(Box::new(Installation {
+                    slot: source.slot,
+                    input: *test,
+                }));
+            }
+            test = inspection;
         }
         let count = match *subject.peel_refs().kind() {
             ty::Bool => Some(2),
@@ -61,7 +134,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             _ => return Err(bad),
         };
-        Ok((test, count))
+        Ok((Decision { test, setup }, count))
     }
 
     fn pattern(
@@ -146,23 +219,28 @@ impl<'tcx> Reader<'_, 'tcx> {
         pat: &hir::Pat<'tcx>,
         body: &hir::Expr<'tcx>,
         entrance: Entrance,
+        prepared: Option<&Installation>,
     ) -> Check<Expr> {
         let names = binds(pat);
         if !matches!(entrance, Entrance::Single(_)) && !names {
             return self.expr(body);
         }
-        let subject = match (input.kind, self.types.expr_adjustments(input)) {
-            (E::Path(hir::QPath::Resolved(_, p)), []) if matches!(p.res, Res::Local(_)) => {
-                self.place(input)?
-            }
-            (E::Unary(hir::UnOp::Deref, _), []) if !matches!(entrance, Entrance::Single(_)) => {
-                self.dereference(input, false)?
-            }
-            _ => {
-                return Err(match entrance {
-                    Entrance::Single(at) if !names => (Match, at),
-                    _ => (PatternBinding, pat.span),
-                })
+        let subject = if let Some(temp) = prepared {
+            Place::named(temp.slot, self.bindings[temp.slot].token)
+        } else {
+            match (input.kind, self.types.expr_adjustments(input)) {
+                (E::Path(hir::QPath::Resolved(_, p)), []) if matches!(p.res, Res::Local(_)) => {
+                    self.place(input)?
+                }
+                (E::Unary(hir::UnOp::Deref, _), []) if !matches!(entrance, Entrance::Single(_)) => {
+                    self.dereference(input, false)?
+                }
+                _ => {
+                    return Err(match entrance {
+                        Entrance::Single(at) if !names => (Match, at),
+                        _ => (PatternBinding, pat.span),
+                    })
+                }
             }
         };
         let head = self.file.written(pat.span)?;
@@ -217,12 +295,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Match, at));
             }
             self.branching = true;
-            return Ok(self.arm(input, a.pat, a.body, Entrance::Single(at))?.form);
+            return Ok(self
+                .arm(input, a.pat, a.body, Entrance::Single(at), None)?
+                .form);
         }
         if alternatives.is_empty() {
             return Err((Match, at));
         }
-        let (test, count) = self.subject(input, (Match, at))?;
+        let (test, count) = self.subject(input, self.file.written(at)?.start, (Match, at))?;
         let mut arms = Vec::new();
         let mut seen = BTreeSet::new();
         let mut rest = false;
@@ -235,7 +315,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
-                body: Some(self.arm(input, a.pat, a.body, Entrance::Case)?),
+                body: Some(self.arm(
+                    input,
+                    a.pat,
+                    a.body,
+                    Entrance::Case,
+                    test.setup.as_deref(),
+                )?),
             });
         }
         // For bool and enums the finite domain also proves that the
@@ -258,14 +344,16 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn choice(
         &mut self,
         ungrouped: Site,
-        test: Box<Expr>,
+        decision: Decision,
         negated: Option<Site>,
         arms: Vec<Alternative>,
     ) -> Check<Form> {
         self.branching = true;
+        let Decision { test, setup } = decision;
         self.charge(negated.unwrap_or(test.site));
         *self.transfers.entry(ungrouped.last).or_default() += 1;
         Ok(Form::Choose {
+            setup,
             test,
             negated,
             arms,
@@ -300,15 +388,26 @@ impl<'tcx> Reader<'_, 'tcx> {
             if l.ty.is_some() || selector == Selector::Rest {
                 return Err((If, at));
             }
-            let (input, count) = self.subject(l.init, (If, at))?;
+            let (input, count) =
+                self.subject(l.init, self.file.written(test.span)?.start, (If, at))?;
             if count == Some(1) {
                 return Err((If, at));
             }
-            (
-                input,
-                Label::Let { pattern, selector },
-                self.arm(l.init, l.pat, yes, Entrance::Conditional)?,
-            )
+            let yes = self.arm(
+                l.init,
+                l.pat,
+                yes,
+                Entrance::Conditional,
+                input.setup.as_deref(),
+            )?;
+            if input
+                .setup
+                .as_ref()
+                .is_some_and(|v| self.bindings[v.slot].scope.end != yes.site.end)
+            {
+                return Err((If, at));
+            }
+            (input, Label::Let { pattern, selector }, yes)
         } else {
             if has_let(test) {
                 return Err((If, at));
@@ -332,7 +431,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 negated.get_or_insert(whole);
                 operand = arg;
             }
-            (Box::new(self.expr(operand)?), Label::Then, self.expr(yes)?)
+            (
+                Decision {
+                    setup: None,
+                    test: Box::new(self.expr(operand)?),
+                },
+                Label::Then,
+                self.expr(yes)?,
+            )
         };
         let no = no.map(|e| self.expr(e)).transpose()?;
         self.choice(

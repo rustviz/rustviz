@@ -73,6 +73,7 @@ pub(in crate::steps::audit) fn expressions<'tcx>(
 struct Selections<'tcx> {
     patterns: Vec<patterns::Subject<'tcx>>,
     uses: Vec<&'tcx hir::Expr<'tcx>>,
+    references: Vec<&'tcx hir::Expr<'tcx>>,
     declarations: Vec<(&'tcx hir::Pat<'tcx>, Span)>,
     operands: std::collections::HashMap<hir::HirId, (Span, usize)>,
 }
@@ -120,10 +121,16 @@ impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
             match e.kind {
                 E::If(test, yes, _) => {
                     if let E::Let(l) = test.kind {
+                        if matches!(l.init.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+                            self.references.push(l.init);
+                        }
                         names(l.pat, l.init, yes, true)
                     }
                 }
                 E::Match(input, arms, hir::MatchSource::Normal) => {
+                    if matches!(input.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+                        self.references.push(input);
+                    }
                     for a in arms {
                         names(a.pat, input, a.body, false)
                     }
@@ -237,6 +244,7 @@ pub(super) fn layer<'tcx>(
 fn families<'tcx>(
     tcx: TyCtxt<'tcx>,
     record: &Record,
+    file: &File,
     observed: &Selections<'tcx>,
     locate: &impl Fn(Span) -> Option<Site>,
 ) -> Result<()> {
@@ -251,36 +259,75 @@ fn families<'tcx>(
             "ambiguous owner"
         );
     }
+    let mut refs = BTreeMap::new();
+    for &init in &observed.references {
+        let at = locate(init.span).context("missing borrow")?;
+        ensure!(
+            refs.insert(at.start, (at, init)).is_none(),
+            "ambiguous subject"
+        );
+    }
     let mut opened = std::collections::HashSet::new();
     for subject in &observed.patterns {
         let Some(init) = subject.base() else { continue };
-        if let E::Path(hir::QPath::Resolved(_, p)) = init.kind {
-            if let hir::def::Res::Local(id) = p.res {
-                subject.pat.walk_always(|pat| {
-                    if matches!(
-                        pat.kind,
-                        hir::PatKind::Struct(..) | hir::PatKind::TupleStruct(..)
-                    ) && types.pat_ty(pat).ty_adt_def().is_some_and(|d| d.is_enum())
-                    {
-                        pat.each_binding(|_, _, _, _| {
-                            opened.insert(id);
-                        });
-                    }
-                })
+        let id = match init.kind {
+            E::Path(hir::QPath::Resolved(_, p)) => {
+                let hir::def::Res::Local(id) = p.res else {
+                    continue;
+                };
+                id
             }
-        }
+            E::AddrOf(..) if subject.entry.is_some() => init.hir_id,
+            _ => continue,
+        };
+        subject.pat.walk_always(|pat| {
+            if matches!(
+                pat.kind,
+                hir::PatKind::Struct(..) | hir::PatKind::TupleStruct(..)
+            ) && types.pat_ty(pat).ty_adt_def().is_some_and(|d| d.is_enum())
+            {
+                pat.each_binding(|_, _, _, _| {
+                    opened.insert(id);
+                });
+            }
+        })
     }
     for b in &f.bindings {
-        let (at, pat) = declarations.remove(&b.token.start).context("no binding")?;
-        ensure!(at == b.token, "wrong binding");
+        let (id, ty) = if let Some(at) = b.subject {
+            let (operand, e) = refs
+                .remove(&at.start)
+                .context("missing subject reference")?;
+            let E::AddrOf(_, m, _) = e.kind else {
+                bail!("missing borrow")
+            };
+            let op = file
+                .ungrouped(e)
+                .map_err(|_| anyhow::anyhow!("subject token"))?;
+            ensure!(
+                operand == at
+                    && b.token.start == op.start
+                    && fragment(file, b.token) == Some("&")
+                    && b.name == "&"
+                    && b.ty.is_mutable_reference() == m.is_mut()
+                    && !b.mutable
+                    && b.declared == at
+                    && types.expr_adjustments(e).is_empty(),
+                "wrong subject reference"
+            );
+            (e.hir_id, types.expr_ty(e))
+        } else {
+            let (at, pat) = declarations.remove(&b.token.start).context("no binding")?;
+            ensure!(at == b.token, "wrong binding");
+            (pat.hir_id, types.pat_ty(pat))
+        };
         let mut expected = vec![];
         // Every declaration covers exactly the children of each
         // structurally exposed node. Walk the claimed preorder with
         // the compiler's list of outstanding obligations as a stack.
         let env = ty::TypingEnv::post_analysis(tcx, record.def);
-        let t = types.pat_ty(pat).peel_refs();
+        let t = ty.peel_refs();
         let mut pending = vec![];
-        if opened.contains(&pat.hir_id) {
+        if opened.contains(&id) {
             let d = t
                 .ty_adt_def()
                 .filter(|d| d.is_enum())
@@ -342,7 +389,10 @@ fn families<'tcx>(
         expected.sort_by(|a, b| a.path.cmp(&b.path));
         ensure!(expected == b.members, "wrong list of children");
     }
-    ensure!(declarations.is_empty(), "unaccounted declaration");
+    ensure!(
+        declarations.is_empty() && refs.is_empty(),
+        "unaccounted declaration"
+    );
     Ok(())
 }
 
@@ -357,7 +407,7 @@ fn selections(
 ) -> Result<()> {
     let mut observed = Selections::default();
     observed.visit_body(tcx.hir_body_owned_by(record.def));
-    families(tcx, record, &observed, locate)?;
+    families(tcx, record, file, &observed, locate)?;
     let implicit = patterns::verify(tcx, file, record, events, &observed, outside, locate)?;
     ensure!(
         unstarred.iter().all(|id| implicit.contains(id)),
@@ -807,6 +857,7 @@ struct PointerUse {
 // its closing brace. Check the complete occurrence before checking
 // any dates within it. An implicit else has no body at all.
 fn choice<'tcx>(
+    file: &File,
     e: &'tcx hir::Expr<'tcx>,
     types: &ty::TypeckResults<'tcx>,
     t: &history::Turn,
@@ -877,17 +928,28 @@ fn choice<'tcx>(
         _ => None,
     };
     if let Some((ptr, explicit)) = pointer {
-        let E::Path(hir::QPath::Resolved(None, path)) = ptr.kind else {
-            bail!("unnamed subject")
-        };
-        let [segment] = path.segments else {
-            bail!("qualified subject")
-        };
-        let id = locate(segment.ident.span).context("unlocated pointer")?;
-        let base = if explicit {
-            locate(ptr.span).context("missing pointer")?
+        let (id, base) = if matches!(ptr.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) && !explicit {
+            let start = file
+                .ungrouped(ptr)
+                .map_err(|_| anyhow::anyhow!("borrow range"))?
+                .start;
+            let id = file.range(start, start + 1).context("operator")?;
+            ensure!(fragment(file, id) == Some("&"), "subject without borrow");
+            (id, fork.test)
         } else {
-            id
+            let E::Path(hir::QPath::Resolved(None, path)) = ptr.kind else {
+                bail!("unnamed subject")
+            };
+            let [segment] = path.segments else {
+                bail!("qualified subject")
+            };
+            let id = locate(segment.ident.span).context("unlocated pointer")?;
+            let base = if explicit {
+                locate(ptr.span).context("missing pointer")?
+            } else {
+                id
+            };
+            (id, base)
         };
         let use_ = loads
             .get(&id.bounds())
@@ -1503,7 +1565,7 @@ fn visit<'tcx>(
                         }
                     }
                 }
-                choice(e, types, t, &mut loads, locate)?
+                choice(file, e, types, t, &mut loads, locate)?
             };
             if let Some((value, s)) = value {
                 // In a function returning a reference a choice can

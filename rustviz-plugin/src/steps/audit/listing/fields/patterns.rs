@@ -91,30 +91,45 @@ pub(super) fn verify<'tcx>(
                 "wrong pointer for pattern"
             );
         }
-        let E::Path(hir::QPath::Resolved(None, path)) = ptr.kind else {
-            bail!("missing subject")
-        };
-        let [segment] = path.segments else {
-            bail!("qualified subject")
-        };
-        let hir::def::Res::Local(root) = path.res else {
-            bail!("unnamed subject")
-        };
-        let hir::Node::Pat(hir::Pat {
-            kind: P::Binding(_, _, name, _),
-            ..
-        }) = tcx.hir_node(root)
-        else {
-            bail!("missing subject declaration")
-        };
-        let slot = f
-            .bindings
-            .iter()
-            .position(|b| locate(name.span) == Some(b.token))
-            .context("unresolved subject")?;
-        let owner = &f.bindings[slot];
-        let mut base = Place::named(slot, locate(segment.ident.span).context("absent subject")?);
         let mut rhs_site = locate(init.span).context("unlocated subject")?;
+        let mut base = if matches!(ptr.kind, E::AddrOf(hir::BorrowKind::Ref, ..))
+            && l.entry.is_some()
+            && !indirect
+        {
+            let (slot, b) = f
+                .bindings
+                .iter()
+                .enumerate()
+                .find(|(_, b)| b.subject == Some(rhs_site))
+                .context("unresolved reference")?;
+            Place::named(slot, b.token)
+        } else {
+            let E::Path(hir::QPath::Resolved(None, path)) = ptr.kind else {
+                bail!("missing subject")
+            };
+            let [segment] = path.segments else {
+                bail!("qualified subject")
+            };
+            let hir::def::Res::Local(root) = path.res else {
+                bail!("unnamed subject")
+            };
+            let hir::Node::Pat(hir::Pat {
+                kind: P::Binding(_, _, name, _),
+                ..
+            }) = tcx.hir_node(root)
+            else {
+                bail!("missing subject declaration")
+            };
+            let slot = f
+                .bindings
+                .iter()
+                .position(|b| locate(name.span) == Some(b.token))
+                .context("unresolved subject")?;
+
+            Place::named(slot, locate(segment.ident.span).context("absent subject")?)
+        };
+        let slot = base.slot;
+        let owner = &f.bindings[slot];
         let mut scope = None;
         if let Some((arm, conditional)) = l.entry {
             let body = locate(arm.span.source_callsite()).context("arm expression")?;
@@ -367,18 +382,18 @@ pub(in crate::steps::audit::listing) fn pattern_limit(
     let types = tcx.typeck(record.def);
     for entry in selections.patterns {
         let Some(init) = entry.base() else { continue };
-        let E::Path(hir::QPath::Resolved(None, path)) = init.kind else {
-            continue;
+        let (width, name) = match init.kind {
+            E::Path(hir::QPath::Resolved(None, path)) => {
+                let [segment] = path.segments else { continue };
+                let Some(base) = locate(segment.ident.span) else {
+                    continue;
+                };
+                (base.end - base.start, segment.ident.name.as_str().len())
+            }
+            E::AddrOf(hir::BorrowKind::Ref, _, _) if entry.entry.is_some() => (1, 1),
+            _ => continue,
         };
-        let [segment] = path.segments else { continue };
-        let Some(base) = locate(segment.ident.span) else {
-            continue;
-        };
-        let mut todo = vec![(
-            entry.pat,
-            types.expr_ty(init).peel_refs(),
-            base.end - base.start,
-        )];
+        let mut todo = vec![(entry.pat, types.expr_ty(init).peel_refs(), width)];
         while let Some((p, t, mut bytes)) = todo.pop() {
             let Some(at) = locate(p.span) else { continue };
             if at.start > site.start || site.end > at.end {
@@ -401,9 +416,7 @@ pub(in crate::steps::audit::listing) fn pattern_limit(
                         if at == site {
                             let mut has_name = false;
                             p.each_binding(|_, _, _, _| has_name = true);
-                            return Ok(has_name
-                                && charged_tree(tcx, t, segment.ident.name.as_str().len(), true)
-                                    == Some(n));
+                            return Ok(has_name && charged_tree(tcx, t, name, true) == Some(n));
                         }
                     }
                     case = Some(i);

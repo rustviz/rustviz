@@ -8,6 +8,9 @@ pub(in crate::steps::page) struct Labels {
     pub columns: Vec<ResultColumn>,
     pub places: BTreeMap<(usize, usize), ResultSlot>,
     pub tested: BTreeMap<(usize, usize), TestSlot>,
+    /// A temporary with no common departure. It needs an
+    /// upper ring only. Key by the subject, including groups.
+    pub spent: BTreeMap<usize, Slot>,
     // For a last use in an arm we need the visits with a later
     // mention of the name, including visits reading it after a join.
     reads: BTreeMap<Slot, BTreeMap<usize, Ways>>,
@@ -181,6 +184,17 @@ impl Labels {
 
         let mut number = 0;
         for fork in t.structure.forks.values() {
+            let syntax = t.fork(fork.split)?;
+            if matches!(syntax.arms[0].label, Label::Let { .. }) {
+                if let Some(s) = f
+                    .bindings
+                    .iter()
+                    .position(|b| b.subject == Some(syntax.test))
+                {
+                    result.spent.insert(syntax.test.start, s);
+                    continue;
+                }
+            }
             let test = t
                 .together(fork.split, |_, h, local| {
                     let Local::Split(i) = local else { return None };
@@ -229,6 +243,9 @@ impl Labels {
             );
             if !dropped {
                 continue;
+            }
+            if let (Some(s), Some(_)) = (slot, pattern) {
+                result.spent.insert(fork.test.start, s);
             }
             number += 1;
             let call = describe::path(file, path, f);

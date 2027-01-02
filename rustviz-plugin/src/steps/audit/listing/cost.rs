@@ -65,12 +65,16 @@ impl Rows {
                 self.term(body, false);
             }
             Form::Choose {
+                setup,
                 test,
                 negated,
                 arms,
                 ..
             } => {
                 self.add(negated.unwrap_or(test.site).first, 1);
+                if let Some(s) = setup {
+                    self.term(&s.input, false);
+                }
                 self.term(test, false);
                 for a in arms {
                     if let Some(b) = &a.body {
@@ -189,6 +193,7 @@ impl<'tcx> Visitor<'tcx> for Uses {
 fn machine(
     tcx: TyCtxt<'_>,
     record: &Record,
+    locate: &dyn Fn(Span) -> Option<Site>,
     program: Option<&Program>,
     ways: usize,
     inline: usize,
@@ -231,7 +236,7 @@ fn machine(
     let rows = text.split_terminator('\n').count();
     let locals = body.local_decls.len() - 1;
     let carriers = body.local_decls.iter().filter(|d| d.ty.is_ref()).count();
-    let bases = body
+    let mut bases = body
         .local_decls
         .iter()
         .skip(body.arg_count + 1)
@@ -340,13 +345,53 @@ fn machine(
         })
         .collect::<Vec<_>>();
     public.sort_by_key(|p| p.0);
-    ensure!(
-        public.len() == source.bindings.len(),
-        "wrong number of charged names"
-    );
+    // A tested anonymous reference is a base too. Count its
+    // declaration by the PlaceMention which has this span. There
+    // need be no debug entry for it, even if several arms use it.
+    let charges = source
+        .bindings
+        .iter()
+        .filter_map(|b| b.subject.map(|s| (s.start, s)))
+        .collect::<BTreeMap<_, _>>();
+    let mut subjects = BTreeMap::new();
+    for step in body.basic_blocks.iter().flat_map(|b| &b.statements) {
+        let mir::StatementKind::PlaceMention(p) = &step.kind else {
+            continue;
+        };
+        let Some(l) = p.as_local() else { continue };
+        if !temporary(l) {
+            continue;
+        }
+        let ty::Ref(_, _, m) = *body.local_decls[l].ty.kind() else {
+            continue;
+        };
+        let Some(at) = locate(step.source_info.span) else {
+            continue;
+        };
+        if charges.get(&at.start) == Some(&at) {
+            ensure!(
+                subjects.insert(at.start, (at, l)).is_none(),
+                "repeated subject"
+            );
+            if m.is_mut() {
+                bases = bases.saturating_add(1);
+            }
+        }
+    }
+    let mut public = public.into_iter();
     let mut fields = 0usize;
-    for ((_, local, name), root) in public.into_iter().zip(&source.bindings) {
-        ensure!(root.name == name.as_str(), "charged different name");
+    for root in &source.bindings {
+        let local = if let Some(site) = root.subject {
+            let (at, local) = subjects
+                .remove(&site.start)
+                .context("missing charged subject")?;
+            ensure!(at == site, "wrong subject extent");
+            local
+        } else {
+            let (_, local, name) = public.next().context("missing charged name")?;
+            ensure!(root.name == name.as_str(), "charged different name");
+            local
+        };
         let ty = body
             .local_decls
             .get(local)
@@ -376,6 +421,10 @@ fn machine(
         fields = fields.saturating_add(count);
     }
 
+    ensure!(
+        public.next().is_none() && subjects.is_empty(),
+        "extra charged name"
+    );
     let mut width = bases.saturating_add(middle).saturating_add(fields);
     for (local, decl) in body.local_decls.iter_enumerated() {
         if decl.ty.is_ref() {
@@ -662,7 +711,7 @@ pub(super) fn inspect(
                 extent.excess().is_none() && extent.ways == ways && ways > 1,
                 "unexpected early MIR bound"
             );
-            let exact = machine(tcx, r, None, ways, 0)?;
+            let exact = machine(tcx, r, locate, None, ways, 0)?;
             ensure!(
                 exact
                     == Decision::TooLarge {
@@ -716,7 +765,7 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, Some(chain), extent.ways, cost.inline)?
+                machine(tcx, r, locate, Some(chain), extent.ways, cost.inline)?
             }
         }
     };

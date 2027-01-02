@@ -247,7 +247,7 @@ pub(super) fn check(
             "unpaid storage ends"
         );
         item.text
-            .strip_prefix(&b.label)
+            .strip_prefix(crate::steps::audit::departing(b))
             .and_then(|s| s.strip_prefix(" goes out of scope."))
             .context("missing scope end")?
             .trim_start()

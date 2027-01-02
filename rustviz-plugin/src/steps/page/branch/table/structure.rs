@@ -10,7 +10,9 @@ pub(super) struct Structure {
     // Store departures in reverse declaration order, together
     // with the inverse for storage, losses and destruction.
     pub closes: BTreeMap<Date, Vec<Slot>>,
-    pub closing: BTreeMap<Slot, Date>,
+    // A lexical close can label two different legs, even at
+    // the same brace. Invert the relation separately per row.
+    pub closing: BTreeMap<Slot, On<Date>>,
     pub forks: BTreeMap<Span, Choice>,
     pub arms: BTreeMap<Leg, Vec<Date>>,
 }
@@ -22,6 +24,9 @@ pub(super) struct Choice {
 }
 
 impl Structure {
+    pub fn end(&self, row: Row, slot: Slot) -> Option<Date> {
+        self.closing.get(&slot)?.get(row).copied()
+    }
     pub fn collect(t: &Table<'_>) -> Result<Self> {
         use Operation::*;
         let mut s = Structure::default();
@@ -36,10 +41,10 @@ impl Structure {
                         })
                         .context("different departures at one close")?;
                     for &slot in &slots {
-                        ensure!(
-                            s.closing.insert(slot, date).is_none(),
-                            "ambiguous storage close"
-                        );
+                        let ends = s.closing.entry(slot).or_default();
+                        for (r, _) in c.visits.iter() {
+                            ends.put(r, date)?;
+                        }
                     }
                     s.closes.insert(date, slots);
                 }

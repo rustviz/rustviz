@@ -349,6 +349,17 @@ impl<'a> Inside<'a> {
                     Claim::Between(binding.label.clone(), Stretch::Waiting { name, keyword });
                 install
             }
+            Action::Write { target, rhs, .. } if binding.subject.is_some() => {
+                ensure!(
+                    binding.subject == Some(rhs) && binding.token == target.token,
+                    "wrong temporary receipt"
+                );
+                Sentence::at(
+                    Fact::Between(s, id),
+                    Claim::Between("The temporary".into(), full()),
+                    binding.token,
+                )
+            }
             Action::Write { target, .. } | Action::WriteField { target, .. } => {
                 let last = h
                     .closes

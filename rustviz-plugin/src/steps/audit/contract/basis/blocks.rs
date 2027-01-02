@@ -35,6 +35,7 @@ struct Scan<'a> {
     basis: &'a Basis<'a>,
     program: &'a declarations::Program,
     margins: Vec<(usize, usize)>,
+    exits: BTreeMap<(usize, std::cmp::Reverse<usize>), Close>,
     operations: std::iter::Enumerate<std::slice::Iter<'a, Event>>,
     front: Id,
     temporary: Option<Id>,
@@ -53,6 +54,7 @@ impl Basis<'_> {
             basis: self,
             program,
             margins: vec![],
+            exits: BTreeMap::new(),
             operations: self.events.iter().enumerate(),
             front: 0,
             temporary: None,
@@ -76,6 +78,7 @@ impl Basis<'_> {
             "extra choice in word"
         );
         scan.lines(file)?;
+        scan.result.closes = scan.exits.into_values().collect();
         for block in &scan.result.closes {
             for pair in block.statements.windows(2) {
                 let row = pair[0].last;
@@ -137,6 +140,38 @@ impl Scan<'_> {
             }
         }
         Ok(())
+    }
+
+    // A test introduces a frame before we visit the selected
+    // body. On success that frame ends after the nested blocks.
+    // On failure it ends before we even reach the other arm.
+    // Order the frames by their actual boundaries in the text.
+    fn close(&mut self, frame: Close) -> Result<()> {
+        let s = frame.block;
+        ensure!(
+            self.exits
+                .insert((s.end, std::cmp::Reverse(s.start)), frame)
+                .is_none(),
+            "repeated frame"
+        );
+        Ok(())
+    }
+
+    // One brace can close both the pattern and the temporary
+    // it inspected. Include the effects of inner frames only.
+    fn end_of_frame(&self, block: Site) -> Id {
+        let positions = self.basis.positions;
+        let mut i = positions.partition_point(|&p| p < block.end);
+        while positions.get(i) == Some(&block.end) {
+            if let Action::Retire { slot } = self.basis.events[i].action {
+                let outer = self.basis.f.bindings[slot].scope;
+                if outer.start < block.start && outer.end == block.end {
+                    break;
+                }
+            }
+            i += 1;
+        }
+        i
     }
 
     fn unpack(
@@ -305,14 +340,14 @@ impl Scan<'_> {
             "different declaration block"
         );
         let cut = self.basis.positions.partition_point(|&p| p < block.end);
-        self.result.closes.push(Close {
+        self.close(Close {
             arm: false,
             block,
             statements,
             cut,
             slots,
             outer,
-        });
+        })?;
         if let Some(Outgoing::Reborrow(step)) = scope.outgoing {
             // A function's final reborrow is part of delivering
             // the operand, before Return. In an inner block the
@@ -336,11 +371,50 @@ impl Scan<'_> {
         let value = match &e.form {
             Form::Block(b) => return self.scope(b, false, delay),
             Form::Choose {
+                setup,
                 test,
                 arms,
                 negated,
                 outgoing,
             } => {
+                if let Some(s) = setup {
+                    let b = &self.basis.f.bindings[s.slot];
+                    let token = written::Place::named(s.slot, b.token);
+                    ensure!(
+                        b.subject == Some(test.site)
+                            && b.declared == test.site
+                            && s.input.site == test.site
+                            && b.ty == s.input.ty
+                            && b.scope.start
+                                == match arms[0].label {
+                                    history::Label::Let { pattern, .. } =>
+                                        self.file
+                                            .keyword(e.ungrouped.start, pattern.start, "let")
+                                            .context("missing let")?
+                                            .start,
+                                    _ => e.site.start,
+                                }
+                            && !b.mutable
+                            && matches!(test.form,Form::Load{source,field:None} if source==token)
+                            && matches!(
+                                s.input.form,
+                                Form::Borrow { forward: None, .. } | Form::Share { .. }
+                            ),
+                        "wrong subject slot"
+                    );
+                    let supplied = self.expression(&s.input)?;
+                    let k = self.need(At::Write(token, s.input.site))?;
+                    self.deliver(supplied, k)?;
+                    let cut = self.end_of_frame(b.scope);
+                    self.close(Close {
+                        arm: true,
+                        outer: false,
+                        block: b.scope,
+                        slots: vec![s.slot],
+                        cut,
+                        statements: vec![],
+                    })?;
+                }
                 return self.select(
                     e,
                     test,
@@ -348,7 +422,7 @@ impl Scan<'_> {
                     arms,
                     *outgoing,
                     delay,
-                )
+                );
             }
             Form::Arm { plan, scope, body } => {
                 ensure!(
@@ -358,15 +432,15 @@ impl Scan<'_> {
                 let slots = self.unpack(plan, plan.subject.arrival.unwrap_or(*scope), *scope)?;
                 let result = self.delivered(body, delay)?;
                 if !slots.is_empty() {
-                    let cut = self.basis.positions.partition_point(|&p| p <= scope.end);
-                    self.result.closes.push(Close {
+                    let cut = self.end_of_frame(*scope);
+                    self.close(Close {
                         block: *scope,
                         statements: vec![],
                         cut,
                         slots,
                         outer: false,
                         arm: true,
-                    });
+                    })?;
                 }
                 return Ok(result);
             }

@@ -91,6 +91,7 @@ pub(super) fn check<'tcx>(
     p: Place<'tcx>,
     loc: mir::Location,
     receivers: &mut BTreeMap<mir::Local, Receiver>,
+    subjects: &Subjects,
 ) -> Check<()> {
     let at = b.source_info(loc).span;
     let mode = access(kind, p, at)?;
@@ -106,7 +107,12 @@ pub(super) fn check<'tcx>(
         let ty::Ref(_, inner, pointer) = *decl.ty.kind() else {
             return Err((Projection, at));
         };
-        let selected = if p.projection.len() == 1 {
+        let selected = if subjects.contains_key(&p.local) {
+            if !b.local_decls[dst].is_user_variable() {
+                return Err((Projection, at));
+            }
+            subject_field(tcx, b, p, subjects).ok_or((Projection, at))?
+        } else if p.projection.len() == 1 {
             inner
         } else {
             member(tcx, b, p).ok_or((Projection, at))?.2

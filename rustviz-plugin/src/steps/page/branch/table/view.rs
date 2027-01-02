@@ -39,7 +39,7 @@ impl<'a> View<'a> {
     // A declaration is entered on exactly the visits owing its
     // lexical close, even when it never receives a value.
     pub fn declared_on(self, slot: Slot) -> Ways {
-        self.table.crossing(self.table.structure.closing[&slot])
+        self.table.structure.closing[&slot].ways
     }
 
     pub fn movement(self, id: Id, line: usize) -> Movement {
@@ -255,7 +255,7 @@ impl<'a> View<'a> {
     }
 
     pub fn exit(self, slot: Slot) -> Option<Id> {
-        let &d = self.table.structure.closing.get(&slot)?;
+        let d = self.table.structure.end(self.row, slot)?;
         self.table
             .payments
             .destroyed
@@ -275,9 +275,9 @@ impl<'a> View<'a> {
     // Storage and the names which survive it share one dot.
     // The number of actual expiries still belongs to this row.
     pub fn storage(self, f: &Function, slot: Slot) -> Option<super::super::Word> {
-        let at = self.table.structure.closing[&slot];
+        let at = self.table.structure.end(self.row, slot)?;
         let runs = self.table.consequences.storage.get(&(at, slot))?;
-        let mut words = runs.words(self.table, f, slot, Some(self.row));
+        let mut words = runs.words(self.table, f, slot, at, Some(self.row));
         assert!(words.len() <= 1);
         words.pop()
     }

@@ -245,7 +245,14 @@ impl Question<'_> {
         let mut loan = false;
         let mut moved = BTreeSet::new();
         let mut collision = false;
-        let mut additional = BTreeMap::<usize, BTreeSet<usize>>::new();
+        let mut additional = BTreeMap::<(usize, usize), BTreeSet<usize>>::new();
+        let mut cycle = BTreeSet::new();
+        // If the explanation has no first loss, an *additional* error
+        // can still cite an actual receipt. Require the same exclusion
+        // control as for an issue which only reaches the declaration.
+        let otherwise = self.invalid.is_empty()
+            && (self.self_conflict.is_some() || self.may_be_empty || self.awaiting)
+            && !self.path.is_empty();
         let mut connected = BTreeMap::new();
         // The original obstacle can be earlier than the proposed
         // use even for a conflict outside the actual receipt chain.
@@ -273,7 +280,10 @@ impl Question<'_> {
                     .iter()
                     .any(|(site, kind)| *kind == exclusive && secondary(site))
             };
-            if (!self.invalid.is_empty() || self.moved_pointer || !self.demanded.is_empty())
+            if (!self.invalid.is_empty()
+                || self.moved_pointer
+                || !self.demanded.is_empty()
+                || otherwise)
                 && !on_edit
                 && matches!(
                     code,
@@ -346,22 +356,25 @@ impl Question<'_> {
                     // The edited use can need a lifetime beyond
                     // the actual chain. Such an error must be extra,
                     // uniquely identified and separately reproducible.
-                    let issued = if let Some(site) = original {
+                    let issued = if let Some(site) = original.filter(|_| !otherwise) {
                         site
                     } else {
-                        assert!(!self.extension && later, "{}", context());
+                        assert!((!self.extension || otherwise) && later, "{}", context());
                         let mut found = self
                             .demanded
                             .iter()
-                            .enumerate()
-                            .filter(|(_, s)| matches_issue(s));
-                        let (j, issue) = found.next().unwrap_or_else(|| panic!("{}", context()));
+                            .chain(self.path.iter().filter(|_| otherwise))
+                            .filter(|s| matches_issue(s));
+                        let issue = found.next().unwrap_or_else(|| panic!("{}", context()));
                         assert!(
                             found.next().is_none() && issue.end <= offset,
                             "{}",
                             context()
                         );
-                        additional.entry(j).or_default().insert(index);
+                        additional
+                            .entry((issue.start, issue.end))
+                            .or_default()
+                            .insert(index);
                         issue
                     };
                     let mut obstacles = spans.iter().filter(|s| {
@@ -416,6 +429,24 @@ impl Question<'_> {
                             source, site, offset, &stmt, &inserted, &errors,
                         );
                     }
+                }
+                // The last use and the obstacle may be the very
+                // same insertion. Require both labels on that use.
+                if !self.cycles.is_empty()
+                    && self.cycles.iter().any(secondary)
+                    && spans.iter().any(|s| {
+                        s["is_primary"] == true
+                            && covers(s, &inserted)
+                            && s["label"]
+                                .as_str()
+                                .is_some_and(|l| l.contains("later used"))
+                    })
+                {
+                    assert!(!self.read && annotation.is_none() && !self.invalid.is_empty());
+                    assert_eq!(self.cycles.iter().filter(|site| secondary(site)).count(), 1);
+                    assert_eq!(code, if mutable { "E0499" } else { "E0502" });
+                    assert!(cycle.insert(index));
+                    continue;
                 }
                 if self.self_conflict.as_ref().is_some_and(secondary)
                     && matches!(code, "E0499" | "E0502" | "E0503")
@@ -494,9 +525,14 @@ impl Question<'_> {
             inserted: &inserted,
             errors: &errors,
         };
-        for (i, reported) in additional {
-            let at = &self.demanded[i];
-            original.additional(&(shift(at.start)..shift(at.end)), &reported);
+        for ((start, end), reported) in additional {
+            original.additional(&[&(shift(start)..shift(end))], &reported);
+        }
+        if !cycle.is_empty() {
+            // Suppress all the competing issuing sites. Removing
+            // just the first may make another take its place.
+            let masked: Vec<_> = self.cycles.iter().filter(|s| s.end <= offset).collect();
+            original.additional(&masked, &cycle);
         }
         let control;
         let original = if connected.is_empty() {

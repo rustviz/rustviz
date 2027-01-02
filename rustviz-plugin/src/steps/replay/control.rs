@@ -188,14 +188,21 @@ impl<'tcx> Machine<'_, 'tcx> {
         else {
             return Err(Error::Operand);
         };
-        let (source, base) = if explicit {
+        let var = &self.outline.vars[slot];
+        let temporary = var.subject;
+        let (source, base) = if let Some(subject) = temporary {
+            if explicit || site(self.file, span)? != subject {
+                return Err(Error::Operand);
+            }
+            (Place::named(slot, var.token), subject)
+        } else if explicit {
             self.written_pointer(local, span)?
         } else {
             let at = token(self.file, span, false)?;
             (Place::named(slot, at), at)
         };
         Ok(self.record(
-            source.token.end,
+            temporary.map_or(source.token.end, |at| at.end),
             base.last,
             Load {
                 source,

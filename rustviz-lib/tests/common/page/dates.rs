@@ -11,6 +11,11 @@ pub(super) struct Ends {
     subscripts: BTreeMap<usize, (Bytes, usize)>,
     entries: BTreeMap<usize, usize>,
     frames: BTreeMap<usize, Bytes>,
+    // Containing temporary scope of the next match. In 2024
+    // a block tail has a scope of its own. A failed if let
+    // already leaves its temporary at the first closing brace.
+    scope: Option<Bytes>,
+    subjects: BTreeMap<usize, (Bytes, bool, usize)>,
     assignments: BTreeMap<usize, Assignment>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
@@ -170,6 +175,24 @@ fn supplied(e: &Expr) -> usize {
 }
 
 impl Ends {
+    fn subject(&mut self, test: &Expr, end: Option<Bytes>) {
+        if let Expr::Reference(p) = ungroup(test) {
+            let Some(scope) = end else { return };
+            self.add(p.and_token, test);
+            let key = p.and_token.span.byte_range().start;
+            assert!(self
+                .subjects
+                .insert(
+                    key,
+                    (
+                        scope,
+                        p.mutability.is_some(),
+                        test.span().byte_range().start
+                    )
+                )
+                .is_none());
+        }
+    }
     fn add(&mut self, token: impl Spanned, value: impl Spanned) {
         self.operations
             .insert(token.span().byte_range().start, value.span().end().line);
@@ -216,6 +239,17 @@ impl Ends {
 }
 
 impl<'a> Visit<'a> for Ends {
+    fn visit_stmt(&mut self, stmt: &'a syn::Stmt) {
+        let enclosing = self.scope.replace(stmt.span().byte_range());
+        syn::visit::visit_stmt(self, stmt);
+        self.scope = enclosing;
+    }
+    fn visit_arm(&mut self, arm: &'a syn::Arm) {
+        let enclosing = self.scope.replace(arm.body.span().byte_range());
+        syn::visit::visit_arm(self, arm);
+        self.scope = enclosing;
+    }
+
     fn visit_use_rename(&mut self, rename: &'a syn::UseRename) {
         self.patterns.rename(rename)
     }
@@ -311,6 +345,7 @@ impl<'a> Visit<'a> for Ends {
                 // A release on entry links to the arm label. On a
                 // bypass the label is the if and only the test ran.
                 if let Expr::Let(test) = choice.cond.as_ref() {
+                    self.subject(&test.expr, Some(choice.then_branch.span().byte_range()));
                     self.arm(
                         &test.pat,
                         &test.expr,
@@ -333,6 +368,7 @@ impl<'a> Visit<'a> for Ends {
                 }
             }
             Expr::Match(choice) => {
+                self.subject(&choice.expr, self.scope.clone());
                 self.add(e, e);
                 self.choices.push((
                     choice.expr.span().byte_range(),
@@ -574,6 +610,128 @@ pub(super) fn completion(source: &Source<'_>, byte: usize) -> usize {
         .unwrap_or_else(|| source.file_line(byte))
 }
 
+// Recognize this heading only at a reference expression used
+// as a scrutinee. Neither the caption nor the operator alone
+// establishes such a column.
+pub(super) fn reference<'a>(
+    source: &Source<'_>,
+    decl: [usize; 3],
+    name: &str,
+    d: &'a Details,
+) -> Option<&'a str> {
+    if source.token(decl) != "&" {
+        return None;
+    }
+    let (prefix, ends) = index(source);
+    let &(ref scope, mutable, _test) = ends
+        .subjects
+        .get(&(source.bytes(decl).start - prefix))
+        .expect("temporary without a decision");
+    assert!(scope.end + prefix > source.bytes(decl).end);
+    assert_eq!(d.items.len(), 1);
+    assert_eq!(d.pieces, [vec![decl]]);
+    let index = name.strip_prefix('&').unwrap();
+    assert!(
+        !index.is_empty()
+            && !index.starts_with('₀')
+            && index.chars().all(|c| ('₀'..='₉').contains(&c))
+    );
+    let ty = d.items[0]
+        .text
+        .strip_prefix(name)
+        .unwrap()
+        .strip_prefix(" is a temporary reference of type ")
+        .unwrap()
+        .strip_suffix(".")
+        .unwrap();
+    assert!(ty.starts_with('&'));
+    assert_eq!(ty.starts_with("&mut "), mutable);
+    Some(ty)
+}
+
+// The same temporary can close at two different ends of
+// the same brace. Count its receipts, tests and closures from
+// the painted dots on each way.
+pub(super) struct CheckedSubject {
+    test: usize,
+    operator: usize,
+    conditional: bool,
+    ring: Option<(u64, usize)>,
+    dots: Vec<(u64, usize)>,
+    read: Option<(u64, usize)>,
+    exits: Vec<(u64, usize)>,
+}
+impl CheckedSubject {
+    pub(super) fn new(source: &Source<'_>, decl: [usize; 3]) -> Self {
+        let (prefix, ends) = index(source);
+        let operator = source.bytes(decl).start;
+        let test = prefix + ends.subjects[&(operator - prefix)].2;
+        Self {
+            test,
+            operator,
+            conditional: !arm(source, test, 0).1,
+            ring: None,
+            dots: vec![],
+            read: None,
+            exits: vec![],
+        }
+    }
+    pub(super) fn upper(&mut self, site: usize, ways: u64, y: usize, count: usize) -> bool {
+        if !self.conditional || site != self.test {
+            return false;
+        }
+        assert_eq!(count, 1);
+        assert!(self.ring.replace((ways, y)).is_none());
+        true
+    }
+    pub(super) fn record(&mut self, details: &Details, ways: u64, y: usize) {
+        self.dots.push((ways, y));
+        let fact = &details.items[0].fact;
+        if fact["At"][0].as_u64() == Some(self.operator as u64) && fact["At"][2] == "Load" {
+            assert!(self.read.replace((ways, y)).is_none())
+        } else if fact["End"].is_number() {
+            assert!(details.items[0]
+                .text
+                .starts_with("The temporary goes out of scope."));
+            self.exits.push((ways, y));
+        }
+    }
+    pub(super) fn verify(
+        self,
+        joins: &[(usize, &str, u64, usize, usize)],
+        paths: &BTreeMap<usize, Vec<u64>>,
+    ) {
+        let legs = &paths[&self.test];
+        let all = legs.iter().fold(0, |m, &bit| m | bit);
+        let &(first, received) = self.dots.iter().min_by_key(|p| p.1).unwrap();
+        let (present, at) = self.read.expect("untested reference");
+        assert_eq!((first, present), (all, all));
+        assert!(received < at);
+        let mut bottoms = joins.iter().filter(|v| v.0 == self.test).map(|v| v.3);
+        let bottom = bottoms.next().unwrap();
+        assert!(bottoms.all(|b| b == bottom));
+        assert!(at < bottom);
+        if self.conditional {
+            let (ways, top) = self.ring.expect("missing upper ring");
+            assert_eq!(ways, all);
+            assert!(at <= top && top < bottom);
+            assert_eq!(self.exits.len(), 2);
+            for &leg in legs {
+                assert!(self
+                    .exits
+                    .iter()
+                    .any(|&(on, y)| on == leg && top < y && y < bottom));
+            }
+        } else {
+            let [(ways, end)] = self.exits[..] else {
+                panic!("match needs a common end")
+            };
+            assert_eq!(ways, all);
+            assert!(end > bottom);
+        }
+    }
+}
+
 // Every part of a charge to storage has the date of this
 // particular close. Its other links can be much earlier.
 fn close(
@@ -589,7 +747,12 @@ fn close(
     let links = links(source, d, &d.items[at]);
     let brace = links[0];
     let (prefix, ends) = index(source);
-    if let Some(range) = ends.frames.get(&(source.bytes(declared).start - prefix)) {
+    let start = source.bytes(declared).start - prefix;
+    if let Some(range) = ends
+        .frames
+        .get(&start)
+        .or_else(|| ends.subjects.get(&start).map(|s| &s.0))
+    {
         // Take the closing delimiter of a group, or the complete
         // final token of a bare expression, including a long name.
         let a = prefix + range.start;

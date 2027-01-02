@@ -841,10 +841,14 @@ pub(super) fn body(
         let label = var.label.clone();
         let mut heading = vec![Word::new(
             Fact::Heading(slot),
-            Claim::Heading(label.clone(), var.ty.clone()),
+            if var.subject.is_some() {
+                Claim::SubjectReference(label.clone(), var.ty.clone())
+            } else {
+                Claim::Heading(label.clone(), var.ty.clone())
+            },
             var.token,
         )];
-        if !var.mutable {
+        if !var.mutable && var.subject.is_none() {
             heading.push(Word::new(
                 Fact::Fixed(slot),
                 if var.ty.is_mutable_reference() {
@@ -858,7 +862,8 @@ pub(super) fn body(
         // Only the previously selected column changes visibility.
         // Within one frame the older name never comes back.
         if let Some(old) = f.bindings[..slot].iter().rposition(|v| {
-            v.name == var.name
+            var.subject.is_none()
+                && v.name == var.name
                 && v.declared.end <= var.declared.start
                 && var.declared.start < v.scope.end
         }) {
@@ -875,15 +880,18 @@ pub(super) fn body(
                 .hidden
                 .push((var.declared, restore, view.declared_on(slot)));
         }
-        let scope = (slot >= f.parameters && var.declared.first < var.declared.last).then(|| {
-            let word = Word::new(
-                Fact::Scope(slot),
-                Claim::Scope(label.clone(), var.declared.last),
-                var.token,
-            )
-            .also(last_byte(var.declared));
-            (var.declared, word)
-        });
+        let scope = (var.subject.is_none()
+            && slot >= f.parameters
+            && var.declared.first < var.declared.last)
+            .then(|| {
+                let word = Word::new(
+                    Fact::Scope(slot),
+                    Claim::Scope(label.clone(), var.declared.last),
+                    var.token,
+                )
+                .also(last_byte(var.declared));
+                (var.declared, word)
+            });
         b.columns.push(Column {
             inside: Inside::default(),
             label,
@@ -1863,7 +1871,11 @@ impl Book<'_> {
                             _ => Exit::Plain,
                         };
                         let claim = Claim::Leaves(
-                            f.bindings[slot].label.clone(),
+                            if f.bindings[slot].subject.is_some() {
+                                "The temporary".into()
+                            } else {
+                                f.bindings[slot].label.clone()
+                            },
                             f.bindings[slot].ty.clone(),
                             reason,
                         );

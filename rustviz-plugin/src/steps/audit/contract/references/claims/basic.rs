@@ -226,7 +226,7 @@ impl Application<'_> {
                     _ => false,
                 };
                 ensure!(
-                    valid && *x == b.label && *ty == b.ty,
+                    valid && x == crate::steps::audit::departing(b) && *ty == b.ty,
                     "wrong departure at scope end"
                 );
             }

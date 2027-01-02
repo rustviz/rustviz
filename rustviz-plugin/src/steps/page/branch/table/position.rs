@@ -119,7 +119,9 @@ impl Arrival<'_> {
         let mut sequence = vec![];
         // At a cut the syntax orders empty interiors and nested
         // exits. Close the inner choice first even in an else-if
-        // with the very same final byte.
+        // with the very same final byte. A join and the end of
+        // its own temporary can have the same key. Insert joins
+        // first and preserve that order under the stable sort.
         for (i, t) in h.turns.iter().enumerate() {
             if t.start < self.first {
                 continue;

@@ -124,11 +124,9 @@ impl Table<'_> {
             for (n, e) in self.payments.ends.get(&d).into_iter().flatten().enumerate() {
                 let anchor = if let Reason::Storage(slot) = e.reason {
                     Departure(
-                        *self
-                            .structure
-                            .closing
-                            .get(&slot)
-                            .context("storage without departure")?,
+                        e.debts
+                            .unanimous(|r, _| self.structure.end(r, slot))
+                            .context("storage without one departure")?,
                         slot,
                     )
                 } else if let Some(x) = self.packing.returns.get(&(d, n)) {

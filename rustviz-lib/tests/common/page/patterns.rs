@@ -102,7 +102,10 @@ impl Patterns {
                 _ => break,
             }
         }
-        if let syn::Expr::Path(v) = subject {
+        if let syn::Expr::Reference(r) = subject {
+            assert!(!starred);
+            self.walk(p, &r.and_token.span.byte_range(), &mut vec![]);
+        } else if let syn::Expr::Path(v) = subject {
             if let Some(id) = v.path.get_ident() {
                 self.walk(p, &id.span().byte_range(), &mut vec![])
             }

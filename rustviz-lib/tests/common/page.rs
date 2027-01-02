@@ -1326,6 +1326,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     let mut bounds = BTreeMap::new();
     let mut joins = Vec::new();
     let mut tested = BTreeMap::<&str, Tested>::new();
+    let mut subjects = BTreeMap::<&str, dates::CheckedSubject>::new();
     let mut dots = BTreeMap::<&str, Vec<(u64, usize)>>::new();
     for mark in group.children().filter(|c| c.has_tag_name("g")) {
         let kind = mark.attribute("data-rv-kind").unwrap();
@@ -1358,7 +1359,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             if let Some(t) = tested.get_mut(slot) {
                 assert!(t.split && circles.len() == 1);
                 assert!(t.ring.replace((site, ways, y)).is_none());
-            } else {
+            } else if !subjects
+                .get_mut(slot)
+                .is_some_and(|s| s.upper(site, ways, y, circles.len()))
+            {
                 joins.push((site, slot, ways, y, circles.len()));
             }
             let arms = forks.remove(&(slot, site)).expect("rings without legs");
@@ -1593,6 +1597,17 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let [token] = details.pieces[0][..] else {
                     panic!("declaration on several rows")
                 };
+                if let Some(ty) = dates::reference(source, token, name, &details) {
+                    assert!(!places.fields.contains_key(slot));
+                    assert!(subjects
+                        .insert(slot, dates::CheckedSubject::new(source, token))
+                        .is_none());
+                    assert!(loans.types.insert(slot, ty.to_owned()).is_none());
+                    assert!(headers
+                        .insert(slot, (a, name, token, true, ty.starts_with("&mut "), true))
+                        .is_none());
+                    continue;
+                }
                 let reference = details.items[0].text.starts_with(&format!("{name}: &"));
                 let pointer = details.items[0].text.starts_with(&format!("{name}: &mut "));
                 if !places.fields.contains_key(slot) {
@@ -1695,6 +1710,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .children()
                     .any(|n| n.attribute("class") == Some("possible"));
                 assert_eq!(hollow, mark.attribute("data-rv-drop") == Some("may"));
+                if let Some(s) = subjects.get_mut(slot) {
+                    assert!(!hollow && !triangle);
+                    s.record(&details, mask(mark, "data-rv-ways"), y);
+                }
                 if let Some(t) = tested.get_mut(slot) {
                     assert!(!hollow && details.items.len() == 1);
                     t.dot(
@@ -1830,6 +1849,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     headers.get(slot).expect("stroke with no binding");
                 let field = places.fields.get(slot);
                 let mut spelling = source.token(token);
+                assert_ne!(spelling, "&", "no edit names an anonymous subject");
                 if let Some(part) = field {
                     assert_eq!(details.pieces[1], [part.base]);
                     assert_eq!(details.pieces[2], part.member);
@@ -1987,6 +2007,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     assert!(forks.is_empty());
     assert!(paths.values().all(|v| v.len() >= 2));
+    for s in subjects.into_values() {
+        s.verify(&joins, &paths)
+    }
     for test in tested.into_values() {
         test.verify(&bounds, &paths);
     }

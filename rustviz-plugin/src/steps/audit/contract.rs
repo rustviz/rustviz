@@ -1168,17 +1168,20 @@ impl Contract {
             // The listing reader has checked this spelling against
             // the compiler symbol, edition and declaration token.
             let mut label = b.spelling.clone();
-            if same.clone().count() > 1 {
+            if b.subject.is_some() || same.clone().count() > 1 {
                 let rank = same.filter(|v| v.token.start <= b.token.start).count();
                 label.push_str(&speech::number(rank));
             }
             ensure!(label == b.label, "wrong declaration number");
             let mut title = vec![Sentence::at(
                 Fact::Heading(slot),
-                Claim::Heading(label.clone(), b.ty.clone()),
+                match b.subject {
+                    Some(_) => Claim::SubjectReference(label.clone(), b.ty.clone()),
+                    None => Claim::Heading(label.clone(), b.ty.clone()),
+                },
                 b.token,
             )];
-            if !b.mutable {
+            if b.subject.is_none() && !b.mutable {
                 title.push(Sentence::at(
                     Fact::Fixed(slot),
                     if matches!(b.ty, Kind::Mutable(_)) {
@@ -1198,6 +1201,7 @@ impl Contract {
                 .zip(&present)
                 .filter(|(v, here)| {
                     **here
+                        && b.subject.is_none()
                         && v.name == b.name
                         && b.declared.end <= v.declared.start
                         && v.declared.end < b.scope.end
@@ -1206,7 +1210,10 @@ impl Contract {
                 .collect();
             // The two compiler walks have agreed on the end of this
             // declaration. Require the actual terminator on the page.
-            let scope = if slot < f.parameters || b.declared.last == b.declared.first {
+            let scope = if b.subject.is_some()
+                || slot < f.parameters
+                || b.declared.last == b.declared.first
+            {
                 None
             } else {
                 let last = end_token(file, b.declared, ";")?;
@@ -2306,7 +2313,7 @@ impl Contract {
                 };
                 let word = Sentence::at(
                     Fact::End(s),
-                    Claim::Leaves(b.label.clone(), b.ty.clone(), why),
+                    Claim::Leaves(crate::steps::audit::departing(b).into(), b.ty.clone(), why),
                     brace,
                 );
                 let words = std::iter::once(word).chain(survivors.remove(&s)).collect();

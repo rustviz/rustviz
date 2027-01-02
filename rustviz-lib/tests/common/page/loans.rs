@@ -477,6 +477,9 @@ pub(super) struct Question<'a> {
     // Excluded from the evidence for a past loss. Only an
     // additional diagnostic on the edited program may use one.
     demanded: Vec<Bytes>,
+    // Mutable loans made *through* this same name and reaching its
+    // declaration again. A demand can conflict with one at the edit.
+    cycles: Vec<Bytes>,
     actual: Actual,
     extension: bool,
     self_conflict: Option<Bytes>,
@@ -1445,6 +1448,21 @@ impl<'a> Loans<'a> {
             );
         }
         demanded.retain(|p| !path.contains(p));
+        let mut cycles = Vec::new();
+        if pointer && !invalid.is_empty() && !extension {
+            for &issue in self.issues.get(root).into_iter().flatten() {
+                if self.exclusive.contains(&issue) {
+                    let site = source.issue_span(issue);
+                    if (path.contains(&site) || demanded.contains(&site))
+                        && self.arms.intersect(site.start, extension::arrivals(mark)) != 0
+                        && !cycles.contains(&site)
+                    {
+                        cycles.push(site);
+                    }
+                }
+            }
+            cycles.sort_unstable_by_key(|s| s.start);
+        }
         Question {
             loans: self,
             headers,
@@ -1466,6 +1484,7 @@ impl<'a> Loans<'a> {
             ways: extension::arrivals(mark),
             path,
             demanded,
+            cycles,
             actual: origins.actual,
             extension,
             self_conflict,

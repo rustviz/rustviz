@@ -119,6 +119,10 @@ impl Scope {
 #[derive(Serialize)]
 pub(super) struct Binding {
     pub name: String,
+    /// This slot holds the unnamed subject of a decision. Its token
+    /// is the address operator, never an identifier available at a gap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<Site>,
     #[serde(skip)]
     pub label: String,
     #[serde(skip)]
@@ -204,8 +208,12 @@ impl Expr {
                     && b.return_end().is_none()
                     && b.tail.as_ref().is_some_and(supplies)
             }
-            Form::Choose { test, arms, .. } => {
-                test.test_only() && arms.iter().all(|a| a.body.as_ref().is_some_and(supplies))
+            Form::Choose {
+                setup, test, arms, ..
+            } => {
+                setup.is_none()
+                    && test.test_only()
+                    && arms.iter().all(|a| a.body.as_ref().is_some_and(supplies))
             }
             Form::Borrow { source, access, .. } => {
                 access.through
@@ -391,6 +399,8 @@ pub(super) enum Form {
         /// written ! operators. Retain the complete condition too.
         #[serde(skip_serializing_if = "Option::is_none")]
         negated: Option<Site>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        setup: Option<Box<patterns::Installation>>,
         test: Box<Expr>,
         arms: Vec<Alternative>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -970,6 +980,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         self.suppliers.push(Supplier::Direct);
         self.bindings.push(Binding {
+            subject: None,
             name,
             declared,
             scope,
@@ -2317,7 +2328,11 @@ pub(super) fn at_positions(
     for (i, var) in r.bindings.iter().enumerate() {
         by_name.entry(var.name.clone()).or_default().push(i);
     }
-    for slots in by_name.into_values().filter(|v| v.len() > 1) {
+    // Even a sole temporary gets a number so “&₁” can stand alone.
+    for slots in by_name.into_values() {
+        if slots.len() == 1 && r.bindings[slots[0]].subject.is_none() {
+            continue;
+        }
         for (rank, i) in slots.into_iter().enumerate() {
             r.bindings[i]
                 .label

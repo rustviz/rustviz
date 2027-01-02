@@ -305,6 +305,7 @@ fn read_line<'a>(
 // a path. A single spelling can have several module instantiations.
 #[derive(Default)]
 struct Links {
+    subjects: BTreeSet<usize>,
     selectors: BTreeMap<(usize, usize), Vec<Site>>,
     by_start: BTreeMap<usize, Vec<(u32, Subject, usize)>>,
 }
@@ -327,6 +328,9 @@ impl Links {
                 }
             };
             for (i, b) in m.f.bindings.iter().enumerate() {
+                if b.subject.is_some() {
+                    links.subjects.insert(b.token.start);
+                }
                 add(b.token.start, Subject::Slot(i));
             }
             // Establish independently which operands are *inside*
@@ -473,6 +477,18 @@ fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_
         let raw = &file.text[offset..end];
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
+            K::And if subjects.is_some() => {
+                ensure!(
+                    links.subjects.contains(&offset)
+                        && subjects
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .all(|entry| matches!(entry.1, Subject::Slot(_))),
+                    "ampersand without a subject"
+                );
+                "var"
+            }
             K::OpenBracket | K::CloseBracket if subjects.is_some() => {
                 ensure!(
                     matches!(subjects.as_ref().unwrap()[0].1, Subject::Call(_)),

@@ -114,6 +114,9 @@ impl Book<'_> {
                         word(&label, Stretch::Full(ty()))
                     }
                     Empty { .. } => word(&b.label, Stretch::Empty),
+                    Write { .. } if b.subject.is_some() => {
+                        word("The temporary", Stretch::Full(ty()))
+                    }
                     Write { .. } | WriteField { .. } => {
                         let whole = selection.is_none()
                             || member.map_or_else(

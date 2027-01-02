@@ -1399,6 +1399,7 @@ pub enum Claim {
     OldParts(Fields),
     OldCases(Disposals),
     Heading(String, Kind),
+    SubjectReference(String, Kind),
     ReferencedField(String, Kind, String),
     Fixed(String),
     FixedField(String, String),
@@ -2482,6 +2483,7 @@ impl Claim {
                 }
             }
             ReferencedField(x,ty,owner)=> format!("{x}: {}. You can’t move it out through {owner}.",ty.spelling()),
+            SubjectReference(label,ty)=>format!("{label} is a temporary reference of type {}.",ty.spelling()),
             Heading(x, ty) => {
                 let action = if ty.moves() { "moved" } else { "copied" };
                 let mut title = format!("{x}: {}, which can be {action}.", ty.spelling());

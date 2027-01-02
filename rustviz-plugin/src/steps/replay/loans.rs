@@ -1009,7 +1009,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 .ok_or(bad(i, "unnamed field"))?;
             let members = &self.outline.vars[slot].members;
             let (path, definition, _) =
-                crate::steps::lowered::member(tcx, b, *place).ok_or(bad(i, "field owner"))?;
+                crate::steps::lowered::component(tcx, b, *place).ok_or(bad(i, "field owner"))?;
             let index = if members.is_empty() && path.len() == 1 {
                 path[0]
             } else {
@@ -2483,9 +2483,37 @@ impl<'tcx> Walk<'_, 'tcx> {
                     through.write = a.read && a.demands.is_empty();
                 }
             }
-            if !holders.is_empty() {
-                return Err(bad(lo, "owner is out of scope"));
+            // These restrictions apply to *the subject* during
+            // pattern execution. There is no spelling for an edit.
+            // Still require a live dereference of that very root.
+            for (&slot, group) in &mut holders {
+                let v = self
+                    .outline
+                    .vars
+                    .get(slot)
+                    .filter(|v| v.entered && v.subject.is_some())
+                    .ok_or(bad(lo, "owner is out of scope"))?;
+                for d in group.iter() {
+                    let index = self.evidence.issues[&d.issue].index;
+                    let (_, loan) = self
+                        .facts
+                        .borrow_set
+                        .location_map()
+                        .get_index(index)
+                        .ok_or(bad(lo, "missing subject loan"))?;
+                    let p = loan.borrowed_place();
+                    let path = projections(p).ok_or(bad(lo, "subject projection"))?;
+                    if v.local != p.local
+                        || !p.is_indirect()
+                        || !path.is_empty() && v.members.index_of(&path).is_none()
+                        || self.evidence.activations.contains_key(&index)
+                    {
+                        return Err(bad(lo, "wrong subject at insertion"));
+                    }
+                }
+                group.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
             }
+            g.subjects = holders;
         }
         Ok(())
     }

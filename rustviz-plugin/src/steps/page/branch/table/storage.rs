@@ -214,8 +214,14 @@ impl Retirement {
 
     /// Only names present on every visit with a surviving need
     /// can share its verb. Each proper subset gets its own reason.
-    pub fn words(&self, t: &Table<'_>, f: &Function, slot: Slot, local: Option<Row>) -> Vec<Word> {
-        let at = t.structure.closing[&slot];
+    pub fn words(
+        &self,
+        t: &Table<'_>,
+        f: &Function,
+        slot: Slot,
+        at: Date,
+        local: Option<Row>,
+    ) -> Vec<Word> {
         let crossing = local.map_or_else(|| t.crossing(at), Row::bit);
         let Some(payment) = self.payment(t, slot, local, crossing) else {
             return vec![];

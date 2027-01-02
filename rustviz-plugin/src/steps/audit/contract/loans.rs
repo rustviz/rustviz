@@ -1146,6 +1146,15 @@ impl Loans<'_> {
                     word,
                 });
             }
+            // A private pointer can be reborrowed even though
+            // none of the lexical questions can name it.
+            for (&slot, demands) in &gap.subjects {
+                ensure!(
+                    f.bindings[slot].subject.is_some()
+                        && open.remove(&slot) == Some(demands.iter().map(|d| d.issue).collect()),
+                    "incomplete private loan set"
+                );
+            }
             ensure!(open.is_empty(), "loan without a live owner");
         }
         Ok(())

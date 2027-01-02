@@ -481,7 +481,11 @@ pub(super) fn finish(
             let mut active = Vec::new();
             let mut lookup = std::collections::HashMap::new();
             for (slot, var) in outline.vars.iter().enumerate() {
-                if var.entered && var.declared.end <= point && point < var.scope.end {
+                if var.subject.is_none()
+                    && var.entered
+                    && var.declared.end <= point
+                    && point < var.scope.end
+                {
                     active.push(slot);
                     lookup.insert(&var.name, slot);
                 }
@@ -559,6 +563,7 @@ pub(super) fn finish(
                 });
             }
             gaps.push(Gap {
+                subjects: Default::default(),
                 inline,
                 first,
                 last,
@@ -612,6 +617,21 @@ pub(super) fn finish(
             }
         }
         c.slots.sort_by_key(|&s| revisions[s][0].at);
+    }
+    // Several arm frames can finish on the same byte. An
+    // enclosing frame's retirements follow the inner one's last
+    // operation, including its own retirements.
+    for c in by_end.values_mut().filter(|c| c.arm) {
+        while let Some(i) = c.cut.checked_sub(1).filter(|&i| parts[i] == c.block.end) {
+            let Action::Retire { slot } = events[i].action else {
+                break;
+            };
+            let enclosing = outline.vars[slot].scope;
+            if key(enclosing) <= key(c.block) {
+                break;
+            }
+            c.cut = i;
+        }
     }
     let closes: Vec<_> = by_end.into_values().collect();
     silent_reads(outline, &events, &revisions)?;

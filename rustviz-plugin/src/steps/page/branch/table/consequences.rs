@@ -200,8 +200,8 @@ impl Consequences {
                     q.readers.entry((at, slot)).or_default().put(r, demands)?;
                 }
             }
-            for (&s, &at) in &t.structure.closing {
-                if t.crossing(at) & r.bit() != 0 {
+            for (&s, dates) in &t.structure.closing {
+                if let Some(&at) = dates.get(r) {
                     q.leaving.entry((at, s)).or_default().put(r, h.exit[s])?;
                 }
             }
@@ -237,10 +237,9 @@ impl Consequences {
                             ..
                         } => later(t.date(r, Local::Event(u.after))?, slot),
                         Holder::Storage { slot, .. } => {
-                            let date = *t
+                            let date = t
                                 .structure
-                                .closing
-                                .get(&slot)
+                                .end(r, slot)
                                 .context("no closing name for storage end")?;
                             retired
                                 .entry((date, slot, u.after))
@@ -258,7 +257,7 @@ impl Consequences {
                 let Action::Retire { slot } = h.events[id].action else {
                     bail!("no retirement")
                 };
-                let at = *t.structure.closing.get(&slot).context("no closing name")?;
+                let at = t.structure.end(r, slot).context("no closing name")?;
                 let issues = retired.remove(&(at, slot, id)).unwrap_or_default();
                 q.storage
                     .entry((at, slot))

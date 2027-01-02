@@ -99,7 +99,7 @@ impl Table<'_> {
         };
         let all = self.rows().fold(0, |v, (r, _)| v | r.bit());
         let mut root = page.trail(&self.structure.main, all, file)?;
-        root.control(&self.labels, b.columns.len(), false);
+        root.control(b.columns.len(), false);
         ensure!(
             page.drafts.points.is_empty(),
             "extra marks after the last position"
@@ -207,7 +207,7 @@ impl Page<'_, '_> {
                         );
                         for (&s, &width) in &arm.widths {
                             let before = if let Some(b) = f.bindings.get(t.groups.place(s).slot) {
-                                b.token.start < fork.extent.start
+                                b.token.start < fork.extent.start || b.subject == Some(fork.test)
                             } else {
                                 // A discarded result is received after its
                                 // operands, and ends in the same statement.
@@ -234,6 +234,16 @@ impl Page<'_, '_> {
                         *width = (*width).max(sum);
                     }
                     out.stages.push(Stage::Split {
+                        spent: t.labels.spent.get(&fork.test.start).map(|&s| {
+                            (
+                                s,
+                                if s < f.bindings.len() {
+                                    Brush::Double
+                                } else {
+                                    Brush::Waiting
+                                },
+                            )
+                        }),
                         fork,
                         slots: split.into_iter().collect(),
                         arms,

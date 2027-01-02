@@ -270,7 +270,7 @@ impl Page<'_, '_> {
                     "unpaid storage"
                 );
             }
-            words.extend(items.words(t, self.f, slot, None));
+            words.extend(items.words(t, self.f, slot, at, None));
         } else {
             ensure!(
                 ds.iter().all(|(_, d)| d.words.len() == 1),

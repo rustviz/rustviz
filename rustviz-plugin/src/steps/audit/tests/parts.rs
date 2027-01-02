@@ -990,3 +990,70 @@ fn every_short_caption_still_identifies_the_field_and_the_action() {
         });
     }
 }
+
+#[test]
+fn storage_and_a_loan_through_a_subject_are_separate_obligations() {
+    for change in [
+        (|h: &mut History| {
+            assert!(h.gaps[1].subjects.remove(&1).is_some());
+        }) as fn(&mut History),
+        |h| h.closes.swap(1, 2),
+        |h| h.closes[1].cut += 1,
+    ] {
+        with_compiler("137/by_address", |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let r = records
+                .iter_mut()
+                .find(|r| r.name == "conditional")
+                .unwrap();
+            facts(tcx, &file, r).unwrap();
+            let a = r
+                .values
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .values_mut()
+                .next()
+                .unwrap();
+            let b = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .values_mut()
+                .next()
+                .unwrap()
+                .observed;
+            change(a);
+            change(b);
+            assert_eq!(a, b);
+            assert!(facts(tcx, &file, r).is_err());
+        });
+    }
+}
+
+#[test]
+fn temporary_references_need_their_own_number_type_and_ending() {
+    with_compiler("137/by_address", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for (from, to) in [
+            (
+                " is a temporary reference of type ",
+                " has a temporary borrow of type ",
+            ),
+            ("&amp;₁", "&amp;₂"),
+            ("The temporary", "The result"),
+        ] {
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(from), "{from}");
+            p.timeline_panel = p.timeline_panel.replace(from, to);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
+        }
+    });
+}

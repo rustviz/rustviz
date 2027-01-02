@@ -730,6 +730,7 @@ fn retirements(
 // when its pointer disappears before a child receives the address.
 fn gaps(
     file: &File,
+    f: &Function,
     h: &History,
     held: &[Holding],
     last: &BTreeMap<Id, &Holding>,
@@ -771,7 +772,17 @@ fn gaps(
             expected.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
             ensure!(expected == a.demands, "wrong holders at gap");
         }
-        ensure!(due.is_empty(), "holder without an owner at this gap");
+        // The owner of a reborrow can be a private subject.
+        // Such an issue is still owed at the gap. It gives no
+        // name that could be used in an edit.
+        for (&s, expected) in &mut due {
+            ensure!(
+                f.bindings.get(s).is_some_and(|b| b.subject.is_some()),
+                "holder without an owner at this gap"
+            );
+            expected.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
+        }
+        ensure!(due == g.subjects, "wrong holders on a private subject");
     }
     Ok(())
 }
@@ -1282,5 +1293,5 @@ pub(super) fn verify(
     let replaced = replacements(h)?;
     let last = connected(h, &held)?;
     ends(file, proof, &last, &retired, &replaced)?;
-    gaps(file, h, &held, &last, &retired, &replaced)
+    gaps(file, f, h, &held, &last, &retired, &replaced)
 }
