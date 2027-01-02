@@ -471,10 +471,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return Err(Error::Destination);
             }
             if let Some(install) = self.install.take() {
+                // A built-in update stores the result of the operation.
+                // Recover its right operand before comparing receipts.
+                let supplied = match value.input {
+                    Input::Computed(k) => match &self.events[k].action {
+                        Compute { args, .. } if args.len() == 2 => &args[1],
+                        _ => return Err(Error::Destination),
+                    },
+                    _ => &value.input,
+                };
                 if self.open.contains(&install.turn)
                     || store.target != install.target
                     || self.path.last() != Some(&install.point)
-                    || value.input != Input::From(install.value)
+                    || *supplied != Input::From(install.value)
                 {
                     return Err(Error::Destination);
                 }

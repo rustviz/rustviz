@@ -1821,3 +1821,118 @@ fn a_shared_borrow_cannot_explain_a_refused_read() {
         ],
     );
 }
+
+#[test]
+fn the_update_reads_the_target_after_the_selected_arm() {
+    refused(
+        "80/new_total",
+        "start_again",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let past = h
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, Action::Enter { slot: 0 }))
+                    .unwrap();
+                let read = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        Action::Read {
+                            mode: history::Mode::Update,
+                            receipt,
+                            ..
+                        } => Some(receipt),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(*read > past);
+                *read = past;
+            }
+            None
+        },
+        "wrong reaching receipt",
+    );
+    refused(
+        "80/change_pencil",
+        "write",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let old = h
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, Action::Write { .. }))
+                    .unwrap();
+                for event in &mut h.events {
+                    if let Action::Load {
+                        receipt,
+                        implicit: true,
+                        ..
+                    }
+                    | Action::Store { receipt, .. } = &mut event.action
+                    {
+                        assert!(*receipt > old);
+                        *receipt = old;
+                    }
+                }
+            }
+            None
+        },
+        "wrong reaching receipt",
+    );
+}
+
+#[test]
+fn a_selected_number_supplies_the_second_operand_of_the_written_operation() {
+    refused(
+        "80/new_total",
+        "discount",
+        |_, h| {
+            for event in &mut h.events {
+                if let Action::Compute { args, .. } = &mut event.action {
+                    args.swap(0, 1);
+                }
+            }
+            None
+        },
+        "wrong update operands",
+    );
+    refused(
+        "80/dues",
+        "add_fee",
+        |_, h| {
+            for event in &mut h.events {
+                if let Action::Compute { operator, .. } = &mut event.action {
+                    *operator = history::Operator::Sub;
+                }
+            }
+            None
+        },
+        "wrong update operands",
+    );
+    refused(
+        "80/new_total",
+        "start_again",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let previous = h
+                    .events
+                    .iter()
+                    .find_map(|e| match e.action {
+                        Action::Write { rhs, .. } => Some(rhs),
+                        _ => None,
+                    })
+                    .unwrap();
+                let saved = h
+                    .events
+                    .iter_mut()
+                    .find(|e| matches!(e.action, Action::Save { .. }))
+                    .unwrap();
+                assert_ne!(saved.arm_value, Some(previous));
+                saved.arm_value = Some(previous);
+            }
+            None
+        },
+        "wrong selected tail",
+    );
+}

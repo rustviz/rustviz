@@ -351,6 +351,43 @@ fn supply<'h>(
     }
 }
 
+// Only the right operand of a built-in update can be a saved
+// choice here. It is ready before the target read after the join.
+// The caller checks the actual input to the operation.
+pub(super) fn update(
+    c: &Contract,
+    h: &Facts<'_>,
+    saved: Id,
+    read: Id,
+    kind: &Kind,
+    seen: &mut BTreeSet<Id>,
+) -> Result<Option<Id>> {
+    let Action::Save { choice, .. } = h.events[saved].action else {
+        bail!("missing update operand")
+    };
+    let turn = h
+        .turns
+        .iter()
+        .find(|t| t.fork.extent == choice)
+        .context("no choice for update")?;
+    let arm = turn.fork.arms[turn.arm]
+        .body
+        .context("missing update arm")?;
+    let (ty, leaf, source) = supply(c, h, saved, seen)?;
+    ensure!(
+        ty == kind
+            && scalar(ty)
+            && turn.start <= saved
+            && saved < turn.end
+            && turn.end <= read
+            && seen.insert(saved)
+            && arm.start <= leaf.start
+            && leaf.end <= arm.end,
+        "wrong selected update operand"
+    );
+    Ok(source)
+}
+
 pub(super) fn argument(
     c: &mut Contract,
     h: &Facts<'_>,

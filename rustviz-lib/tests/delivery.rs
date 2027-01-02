@@ -4069,6 +4069,21 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "dues",
+            include_str!("../../rustviz-plugin/steps/80/dues.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "new_total",
+            include_str!("../../rustviz-plugin/steps/80/new_total.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "change_pencil",
+            include_str!("../../rustviz-plugin/steps/80/change_pencil.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

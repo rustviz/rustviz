@@ -1319,7 +1319,33 @@ impl Contract {
                             Input::Constant => continue,
                             Input::Computed(k) => Self::calculated(h, k, i, &mut seen)?.0,
                             Input::From(k) => {
-                                ensure!(k < i && seen.insert(k), "operator used an operand twice");
+                                ensure!(k < i, "late arithmetic input");
+                                let k = if matches!(h.events[k].action, Save { .. }) {
+                                    let [Input::From(read), _] = args.as_slice() else {
+                                        bail!("missing target of update")
+                                    };
+                                    ensure!(
+                                        pos == 1
+                                            && *read == i - 1
+                                            && matches!(
+                                                h.events[*read].action,
+                                                Read {
+                                                    mode: Mode::Update,
+                                                    ..
+                                                } | Load { implicit: true, .. }
+                                            ),
+                                        "choice outside a built-in update"
+                                    );
+                                    let Some(source) =
+                                        results::update(&c, h, k, *read, kind, &mut seen)?
+                                    else {
+                                        continue;
+                                    };
+                                    source
+                                } else {
+                                    k
+                                };
+                                ensure!(seen.insert(k), "operator used an operand twice");
                                 match h.events[k].action {
                                     Read {
                                         source,
@@ -1446,7 +1472,7 @@ impl Contract {
                 }
                 Build { .. } => c.fields(h, i, &mut seen)?,
                 Save { choice, .. } => {
-                    // Argument operands are checked when the call
+                    // Other operands are checked when the call or update
                     // consumes them. No unconsumed Save is permitted.
                     if let Some(place) = results::find(places, *choice) {
                         place.receive(&mut c, h, i, &mut seen)?;

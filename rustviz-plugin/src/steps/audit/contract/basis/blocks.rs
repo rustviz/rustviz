@@ -372,9 +372,9 @@ impl Scan<'_> {
                 self.need(At::Compute(e.site))?
             }
             Form::Call { .. } => self.application(e)?,
-            Form::Update { target, value, .. } => {
+            Form::Update { target, value, op } => {
                 ensure!(value.site.end == e.ungrouped.end, "incomplete update");
-                self.expression(value)?;
+                let right = self.operand(value)?;
                 let read = self.need(if target.through {
                     At::Load(target.place)
                 } else {
@@ -384,8 +384,20 @@ impl Scan<'_> {
                     self.basis.events[read].row == value.site.last,
                     "early read of update target"
                 );
-                self.need(At::Compute(e.site))?;
-                self.store(*target, value.site)?;
+                let operation = self.need(At::Compute(e.site))?;
+                let installed = self.store(*target, value.site)?;
+                ensure!(
+                    matches!(&self.basis.events[operation].action,
+                    Action::Compute { operator, args, .. }
+                    if operator == op && args.as_slice() == [Input::From(read), self.input(right)]),
+                    "wrong update operands"
+                );
+                ensure!(
+                    matches!(&self.basis.events[installed].action,
+                    Action::Write { input, .. } | Action::Store { input, .. }
+                    if *input == Input::Computed(operation)),
+                    "wrong update result"
+                );
                 return Ok(None);
             }
             Form::Assign { target, value, rhs } => {

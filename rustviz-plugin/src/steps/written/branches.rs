@@ -406,9 +406,14 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         Form::FieldAddress { .. } | Form::Element(_) | Form::BorrowTemporary(_) => {
             Err((Branch, e.site))
         }
-        // Both an ordinary assignment and a write through a
-        // reference finish the right side before selecting the
-        // place. Neither has a saved address across this choice.
+        // The whole right side runs before selecting the place.
+        // A built-in update also reads the current contents after
+        // this choice. Neither operation carries an address over it.
+        Form::Update { value, .. }
+            if position == Position::Unit && matches!(value.form, Form::Choose { .. }) =>
+        {
+            expression(value, Position::Result)
+        }
         Form::Assign { value, .. }
             if position == Position::Unit
                 && matches!(value.form, Form::Choose { .. } | Form::Call { .. })

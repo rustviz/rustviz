@@ -136,12 +136,41 @@ impl Scan<'_> {
         }
     }
 
-    // An immediate value argument or assignment can require
+    // A constant has no event of its own. Follow the selected
+    // tails to distinguish it from an earlier literal in the
+    // same arm, even when both share a line.
+    fn selected_tail(&self, mut e: &Expr) -> Result<Site> {
+        loop {
+            e = match &e.form {
+                Form::Block(b) => b.tail.as_ref().context("missing tail of selected block")?,
+                Form::Mention { body, .. } => body,
+                Form::Choose { arms, .. } => {
+                    let turn = self
+                        .result
+                        .turns
+                        .iter()
+                        .find(|t| t.fork.extent == e.site)
+                        .context("missing visit to result choice")?;
+                    arms[turn.arm]
+                        .body
+                        .as_ref()
+                        .context("missing result on selected arm")?
+                }
+                _ => return Ok(e.site),
+            };
+        }
+    }
+
+    // An immediate argument, update or assignment can require
     // a visible temporary. A reference has its own private chain.
     pub(super) fn operand(&mut self, value: &Expr) -> Result<Option<Id>> {
         let producer = self.expression(value)?;
         if matches!(value.form, Form::Choose { .. }) && !reference(&value.ty) {
             let saved = self.need(At::Save(value.site))?;
+            ensure!(
+                self.basis.events[saved].arm_value == Some(self.selected_tail(value)?),
+                "wrong selected tail"
+            );
             ensure!(
                 matches!(&self.basis.events[saved].action, Action::Save { input, result, .. }
     if *input == self.input(producer) && *result == value.ty),

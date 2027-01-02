@@ -164,6 +164,13 @@ impl Deliveries {
                         for arg in args {
                             if let Input::From(k) = *arg {
                                 to[k] = Use::Calculation;
+                                if let Save {
+                                    input: Input::From(p),
+                                    ..
+                                } = h.events[k].action
+                                {
+                                    to[p] = Use::Calculation;
+                                }
                             }
                         }
                     }

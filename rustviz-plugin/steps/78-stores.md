@@ -30,6 +30,6 @@ value inside the choice. The same two writes are possible.
 
 This covers an assignment statement with one dereference of a named
 mutable reference. A whole choice or a [call taking that choice](75/through_a_star.rs)
-can supply its value. Compound updates, additional projections and a
+can supply its value. [Compound updates](80-updates.md), additional projections and a
 choice of references follow their own rules. The paths here describe
 ordinary completion.

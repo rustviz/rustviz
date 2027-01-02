@@ -13,9 +13,16 @@ impl Index<'_, '_> {
             {
                 self.add(TestChoice, site)
             }
-            E::AssignOp(..) | E::Binary(..) | E::Unary(hir::UnOp::Neg, _) => {
+            E::AssignOp(_, _, v)
+                if !matches!(
+                    v.kind,
+                    E::If(..)
+                        | E::Match(_, _, hir::MatchSource::Normal | hir::MatchSource::Postfix)
+                ) =>
+            {
                 self.add(CalculationChoice, site)
             }
+            E::Binary(..) | E::Unary(hir::UnOp::Neg, _) => self.add(CalculationChoice, site),
             E::Struct(_, fields, _) if fields.iter().any(|f| f.hir_id == child) => {
                 self.add(FieldChoice, site)
             }

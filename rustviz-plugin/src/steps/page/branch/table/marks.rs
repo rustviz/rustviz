@@ -212,6 +212,9 @@ impl Marks {
                 input,
                 result,
             } => {
+                if matches!(usage, Use::Calculation) {
+                    return silent;
+                }
                 if let Use::Call(j) = usage {
                     if let Input::From(k) = *input {
                         if matches!(h.events[k].action, Read { .. }) || result.marked_result() {

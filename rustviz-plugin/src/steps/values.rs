@@ -349,7 +349,7 @@ impl Frame<'_> {
     }
 
     // An immediate choice fills the operand before closing the arm.
-    // Its consumer can be an assignment or a later call.
+    // Its consumer can be an assignment, a built-in update or a call.
     fn operand(&mut self, e: &Expr) -> Check<Pending> {
         if let Form::Choose { .. } = &e.form {
             self.branch(e, e.site, Delivery::direct(Destination::Temporary(e.site)))?
@@ -391,7 +391,7 @@ impl Frame<'_> {
     ) -> Check<Pending> {
         // A builtin compound assignment evaluates its right operand
         // before reading the current value of the target.
-        let right = self.eval(value)?.input;
+        let right = self.operand(value)?.input;
         let row = value.site.last;
         let left = if target.through {
             self.load(target.place, value.ty.clone(), row, true)?

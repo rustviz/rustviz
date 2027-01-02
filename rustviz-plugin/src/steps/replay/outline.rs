@@ -1019,41 +1019,40 @@ impl Outline {
                     (target, site(file, left.span)?, site(file, e.span)?),
                 );
             }
-            if let E::Assign(_, rhs, _) = e.kind {
-                if route.selected.contains_key(&rhs.hir_id) {
-                    let slot = target.place.slot;
-                    if !target.through && vars[slot].kind.is_reference() {
-                        // Even for a replacement the RHS crosses
-                        // the join in its own private operand. Check
-                        // its whole transfer chain at this store.
-                        stores.push(address(
-                            file,
-                            types,
-                            &route,
-                            target,
-                            rhs,
-                            Some(site(file, e.span)?),
-                        )?);
-                        continue;
-                    }
-                    // A drop uses just the place span. Ask about the
-                    // type of *p here, not the pointer in p's slot.
-                    let env = rustc_middle::ty::TypingEnv::post_analysis(tcx, def.to_def_id());
-                    choices.push(Assignment {
-                        local: vars[slot].local,
+            if route.selected.contains_key(&rhs.hir_id) {
+                let slot = target.place.slot;
+                if !target.through && vars[slot].kind.is_reference() {
+                    // Even for a replacement the RHS crosses
+                    // the join in its own private operand. Check
+                    // its whole transfer chain at this store.
+                    stores.push(address(
+                        file,
+                        types,
+                        &route,
                         target,
-                        install: site(
-                            file,
-                            if types.expr_ty(left).needs_drop(tcx, env) {
-                                left.span
-                            } else {
-                                e.span
-                            },
-                        )?,
-                        choice: site(file, rhs.span)?,
-                        supply: receipt(file, &route, rhs, false, None)?,
-                    });
+                        rhs,
+                        Some(site(file, e.span)?),
+                    )?);
+                    continue;
                 }
+                // A drop uses just the place span. Ask about the
+                // type of *p here, not the pointer in p's slot.
+                let env = rustc_middle::ty::TypingEnv::post_analysis(tcx, def.to_def_id());
+                choices.push(Assignment {
+                    local: vars[slot].local,
+                    update: matches!(e.kind, E::AssignOp(..)),
+                    target,
+                    install: site(
+                        file,
+                        if types.expr_ty(left).needs_drop(tcx, env) {
+                            left.span
+                        } else {
+                            e.span
+                        },
+                    )?,
+                    choice: site(file, rhs.span)?,
+                    supply: receipt(file, &route, rhs, false, None)?,
+                });
             }
             let mut operand = rhs.span.source_callsite();
             if rhs.span.from_expansion() {
@@ -1333,6 +1332,7 @@ impl Outline {
 
 struct Assignment {
     local: Local,
+    update: bool,
     target: Target,
     install: Site,
     choice: Site,
@@ -1395,10 +1395,37 @@ fn stages(
             let Some(a) = sites.get(&(dst, at.start, at.end)) else {
                 continue;
             };
-            let Rvalue::Use(Operand::Move(p)) = &pair.1 else {
-                return Err(Error::Destination);
+            let consume = Location {
+                block,
+                statement_index,
             };
-            let src = p.as_local().ok_or(Error::Destination)?;
+            let src = if a.update {
+                // Overflow checks can put the operands in a different
+                // statement. Follow the checked operation from the store
+                // to its second input, even if the first is a dereference.
+                use crate::steps::arithmetic::Step;
+                let Some(Step::Compute { source, .. }) = program.arithmetic.steps.get(&consume)
+                else {
+                    return Err(Error::Destination);
+                };
+                let StatementKind::Assign(op) =
+                    &b[source.block].statements[source.statement_index].kind
+                else {
+                    return Err(Error::Destination);
+                };
+                let Rvalue::BinaryOp(_, args) = &op.1 else {
+                    return Err(Error::Destination);
+                };
+                if !matches!(args.0, Operand::Copy(p) if p == pair.0) {
+                    return Err(Error::Destination);
+                }
+                args.1.place().and_then(|p| p.as_local())
+            } else if let Rvalue::Use(Operand::Move(p)) = &pair.1 {
+                p.as_local()
+            } else {
+                None
+            }
+            .ok_or(Error::Destination)?;
             if slots[src.index()].is_some()
                 || src == rustc_middle::mir::RETURN_PLACE
                 || a.target.through != !pair.0.projection.is_empty()
@@ -1411,10 +1438,7 @@ fn stages(
                 receiver: Receiver::Assignment(a.target),
                 choice: a.choice,
                 supply: a.supply,
-                consume: Location {
-                    block,
-                    statement_index,
-                },
+                consume,
             };
             if stages.insert(src, stage).is_some() {
                 return Err(Error::Destination);

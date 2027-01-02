@@ -89,7 +89,15 @@ impl Search<'_, '_> {
                 }
             }
             E::Assign(_, rhs, _) | E::AssignOp(_, _, rhs) => {
-                if matches!(e.kind, E::AssignOp(..)) {
+                // In a compound update the whole right operand can
+                // supply its chosen number before the target read.
+                if matches!(e.kind, E::AssignOp(..))
+                    && !matches!(
+                        rhs.kind,
+                        E::If(..)
+                            | E::Match(_, _, hir::MatchSource::Normal | hir::MatchSource::Postfix)
+                    )
+                {
                     self.nesting.enter(CalculationChoice)
                 }
                 if let E::Block(b, None) = rhs.kind {

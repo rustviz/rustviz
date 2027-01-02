@@ -1758,6 +1758,7 @@ impl Book<'_> {
                     self.finish_build(id);
                     continue;
                 }
+                Save { .. } if matches!(self.to[id], Destination::Calculation) => continue,
                 Save { result, .. } if matches!(self.to[id], Destination::Argument(_)) => {
                     let Destination::Argument(call) = self.to[id] else {
                         unreachable!()
