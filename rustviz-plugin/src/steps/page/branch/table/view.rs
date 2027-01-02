@@ -58,14 +58,9 @@ impl<'a> View<'a> {
         self.table.payments.ends[&at][n].arrows & self.row.bit() != 0
     }
 
-    pub fn arguments(self, id: Id) -> Vec<usize> {
+    pub fn arguments(self, id: Id) -> Option<crate::steps::words::CallInputs> {
         let key = &self.table.payments.placement[self.row.0][&id];
-        self.table
-            .packing
-            .arguments
-            .get(key)
-            .cloned()
-            .unwrap_or_default()
+        self.table.packing.arguments.get(key).cloned()
     }
 
     pub fn direct(self, id: Id) -> Option<(Id, Id)> {

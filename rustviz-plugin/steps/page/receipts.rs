@@ -96,6 +96,30 @@ fn two_borrows_on_one_line_can_supply_different_arguments() {
 }
 
 #[test]
+fn the_returns_from_formatting_identify_the_names_used() {
+    let page = draw("69/same_return");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, names) in [
+        ("3", ["p", "q"]),
+        ("10", ["p and r", "q"]),
+        ("12", ["p", "q"]),
+    ] {
+        let texts = marks(&d, "dot")
+            .filter(|&m| at(m, row, "a"))
+            .map(|m| m.attribute("data-tooltip-text").unwrap())
+            .collect::<Vec<_>>();
+        for name in names {
+            let part = format!("used to format {name} ends here");
+            assert_eq!(
+                texts.iter().filter(|s| s.contains(&part)).count(),
+                1,
+                "{row} {texts:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_promise_identifies_the_next_receipt_even_when_the_operand_is_earlier() {
     let page = draw("69/later_receipt");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

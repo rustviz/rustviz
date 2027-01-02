@@ -886,6 +886,14 @@ fn qualifier(here: Option<Alternative>) -> &'static str {
     }
 }
 
+/// A format string can refer to the same input repeatedly
+/// and can interleave captures with explicit arguments.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum CallInputs {
+    Positions(Vec<usize>),
+    Formatted(Vec<String>),
+}
+
 /// A lifetime can keep a borrow until a call returns without
 /// the actual address ever being supplied to that call.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1010,7 +1018,7 @@ pub enum Claim {
     Release {
         /// The same written arguments carry this loan on
         /// every paying visit, even if the issue varies.
-        arguments: Vec<usize>,
+        arguments: Option<CallInputs>,
         access: Borrowing,
         owner: String,
         why: EndCause,
@@ -1165,7 +1173,7 @@ fn end_of_borrow(
     why: &EndCause,
     still: Option<Remaining>,
     issued: &[usize],
-    arguments: &[usize],
+    arguments: &Option<CallInputs>,
 ) -> String {
     let target = access.target(owner);
     let kind = if access.kind == BorrowKind::Shared {
@@ -1197,7 +1205,7 @@ fn end_of_borrow(
             );
         }
     };
-    let article = match (issued.is_empty() && arguments.is_empty(), reason.is_empty()) {
+    let article = match (issued.is_empty() && arguments.is_none(), reason.is_empty()) {
         (true, true) => "This",
         (true, false) => "this",
         (false, true) => "The",
@@ -1209,13 +1217,20 @@ fn end_of_borrow(
         end.push_str(&dates(issued));
     }
     match arguments {
-        [] => {}
-        [n] => end.push_str(&format!(" used for argument {n}")),
-        many => {
-            end.push_str(" used for arguments ");
+        None => {}
+        Some(CallInputs::Positions(numbers)) => {
+            end.push_str(if numbers.len() == 1 {
+                " used for argument "
+            } else {
+                " used for arguments "
+            });
             end.push_str(&conjunction(
-                &many.iter().map(usize::to_string).collect::<Vec<_>>(),
+                &numbers.iter().map(usize::to_string).collect::<Vec<_>>(),
             ));
+        }
+        Some(CallInputs::Formatted(names)) => {
+            end.push_str(" used to format ");
+            end.push_str(&conjunction(names));
         }
     }
     end.push_str(" ends here");
@@ -2133,7 +2148,7 @@ mod tests {
         assert_eq!(reserve(Some(Readers::Present { lifetime:false, holders: vec!["r".into(),"q".into()], loans: 2 })),"push reserves a mutable borrow of v. That’s allowed while r and q borrow v, because both immutable borrows end before push uses its mutable borrow.");
         assert_eq!(
             Release {
-                arguments: vec![],
+                arguments: None,
                 access: Borrowing::SHARED,
                 why: EndCause::Call("see".into()),
                 issued: vec![],
@@ -2189,7 +2204,7 @@ mod tests {
         );
         assert_eq!(
             Release {
-                arguments: vec![],
+                arguments: None,
                 why:EndCause::Last{next:NextValue::None,here:None,names:vec![r()],line:Some(7)},
                 issued:vec![],
                 access: Borrowing::SHARED,

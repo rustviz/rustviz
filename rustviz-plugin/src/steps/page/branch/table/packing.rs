@@ -2,6 +2,7 @@
 //! Keep the original dates and footprints. Unpacking a gesture
 //! never has to guess when a particular fact became true.
 use super::*;
+use crate::steps::words::CallInputs;
 use history::{Access, BorrowKind, Element, Holder, Input, Origin};
 use marks::{Port, Shape};
 
@@ -16,7 +17,7 @@ pub(super) struct Packing {
     pub products: BTreeMap<Date, Date>,
     pub chains: BTreeSet<Date>,
     pub returns: BTreeMap<(Date, usize), Direct>,
-    pub arguments: BTreeMap<(Date, usize), Vec<usize>>,
+    pub arguments: BTreeMap<(Date, usize), CallInputs>,
     // Multiple visible returns with the same owner and mode
     // at one position need the line of the issuing borrow.
     pub identify: BTreeSet<(Date, usize)>,
@@ -27,10 +28,10 @@ pub(super) struct Packing {
 impl Table<'_> {
     // Distinguish two returns to one place at this call.
     // Include every argument which carried the loan.
-    fn arguments(&self, row: Row, id: Id) -> Option<Vec<usize>> {
+    fn arguments(&self, f: &Function, row: Row, id: Id) -> Option<CallInputs> {
         let h = self.history(row);
         let e = &h.shared.ends[id];
-        let Holder::Argument { call, .. } = e.last()?.by else {
+        let Holder::Argument { call, operand } = e.last()?.by else {
             return None;
         };
         let Action::Borrow { source, access, .. } = h.events[e.issue].action else {
@@ -38,16 +39,20 @@ impl Table<'_> {
         };
         let Action::Call {
             ref args,
-            format: None,
+            ref format,
             ..
         } = h.events[call].action
         else {
             return None;
         };
-        if args.len() < 2 || access.kind != BorrowKind::Shared {
+        if args.len() < 2
+            || access.kind != BorrowKind::Shared
+            || (format.is_some() && operand == e.issue)
+        {
             return None;
         }
         let mut positions = vec![];
+        let mut names = vec![];
         let mut other = false;
         for (pos, input) in args.iter().enumerate() {
             let Input::From(k) = *input else { continue };
@@ -56,8 +61,18 @@ impl Table<'_> {
             };
             for i in h.shared.kept(*w) {
                 if i == e.issue {
-                    positions.push(pos + 1);
-                } else if !other {
+                    if format.is_some() {
+                        let Action::Borrow { source, .. } = h.events[k].action else {
+                            return None;
+                        };
+                        let name = &f.bindings[source.slot].label;
+                        if !names.contains(name) {
+                            names.push(name.clone());
+                        }
+                    } else {
+                        positions.push(pos + 1);
+                    }
+                } else if !other && (format.is_none() || i != k) {
                     let end = &h.shared.ends[self.payments.until[row.0][&i]];
                     other = matches!(end.last().map(|l| l.by),
                         Some(Holder::Argument { operand: arg, call: c }) if c == call && arg == k)
@@ -66,7 +81,14 @@ impl Table<'_> {
                 }
             }
         }
-        (other && !positions.is_empty()).then_some(positions)
+        if !other {
+            return None;
+        }
+        if format.is_some() {
+            Some(CallInputs::Formatted(names))
+        } else {
+            Some(CallInputs::Positions(positions))
+        }
     }
 
     fn attach(&self, at: Date) -> Option<Date> {
@@ -259,7 +281,7 @@ impl Table<'_> {
 }
 
 impl Packing {
-    pub fn select(t: &Table<'_>) -> Result<Self> {
+    pub fn select(t: &Table<'_>, f: &Function) -> Result<Self> {
         let mut p = Self {
             stem: t.stem(),
             chains: t.chains(),
@@ -280,7 +302,7 @@ impl Packing {
                     );
                     p.returns.insert((date, rank), direct);
                 } else if !matches!(end.reason, payments::Reason::Storage(_)) {
-                    if let Some(pos) = end.debts.unanimous(|r, &id| t.arguments(r, id)) {
+                    if let Some(pos) = end.debts.unanimous(|r, &id| t.arguments(f, r, id)) {
                         p.arguments.insert((date, rank), pos);
                     }
                     let mode = end

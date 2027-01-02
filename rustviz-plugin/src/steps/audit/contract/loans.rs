@@ -7,8 +7,8 @@ mod order;
 mod storage;
 use super::*;
 use crate::steps::words::{
-    Alternative, BorrowedPlace, Coverage, EndCause, Keeper, KeptBy, Line, Need, NextValue, Readers,
-    Remaining, Survival,
+    Alternative, BorrowedPlace, CallInputs, Coverage, EndCause, Keeper, KeptBy, Line, Need,
+    NextValue, Readers, Remaining, Survival,
 };
 pub(in crate::steps::audit) use order::corresponding;
 pub(in crate::steps::audit) use storage::After;
@@ -826,38 +826,58 @@ impl Loans<'_> {
     // Work backwards from the two loans ending at this call.
     // The list contains exactly the saved operands. A lifetime
     // constraint alone does not identify an argument.
-    fn arguments(&self, end: &history::LoanEnd) -> Vec<usize> {
+    fn arguments(&self, end: &history::LoanEnd) -> Option<CallInputs> {
         let h = self.h;
-        let Some(Holder::Argument { call, .. }) = end.last().map(|u| u.by) else {
-            return vec![];
+        let Holder::Argument { call, operand } = end.last()?.by else {
+            return None;
         };
         let Action::Call {
-            format: None,
+            ref format,
             ref args,
             ..
         } = h.events[call].action
         else {
-            return vec![];
+            return None;
         };
         let Action::Borrow { source, access, .. } = h.events[end.issue].action else {
-            return vec![];
+            return None;
         };
-        if access.kind != BorrowKind::Shared || args.len() < 2 {
-            return vec![];
+        if access.kind != BorrowKind::Shared
+            || args.len() < 2
+            || (format.is_some() && end.issue == operand)
+        {
+            return None;
         }
         let repeated = h.shared.ends.iter().any(|other| {
             other.issue != end.issue && matches!(other.last().map(|u|u.by),
-                Some(Holder::Argument { call: c, .. }) if c == call)
+                Some(Holder::Argument { call: c, operand: k }) if c == call && (format.is_none() || k!=other.issue))
                 && matches!(h.events[other.issue].action,
                     Action::Borrow { source: p, access: a, .. } if a == access && p.slot == source.slot)
         });
         if !repeated {
-            return vec![];
+            return None;
         }
-        h.held[&(call, end.issue)]
-            .iter()
-            .map(|(id, _)| args.iter().position(|a| *a == Input::From(*id)).unwrap() + 1)
-            .collect()
+        let saved = &h.held[&(call, end.issue)];
+        if format.is_some() {
+            let mut seen = BTreeSet::new();
+            let mut names = vec![];
+            for &(id, _) in saved {
+                let Action::Borrow { source, .. } = h.events[id].action else {
+                    return None;
+                };
+                if seen.insert(source.slot) {
+                    names.push(self.f.bindings[source.slot].label.clone());
+                }
+            }
+            Some(CallInputs::Formatted(names))
+        } else {
+            Some(CallInputs::Positions(
+                saved
+                    .iter()
+                    .map(|(id, _)| args.iter().position(|a| *a == Input::From(*id)).unwrap() + 1)
+                    .collect(),
+            ))
+        }
     }
 
     // Separate trace identity for each release, even when the final

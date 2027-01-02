@@ -968,6 +968,14 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
 #[test]
 fn the_argument_number_belongs_to_the_address() {
     refuse_phrases(
+        "69/same_return",
+        &[
+            ("used to format p and r", "used to format q and r"),
+            ("used to format p ends", "used to format q ends"),
+            ("used to format q ends", "used to format p ends"),
+        ],
+    );
+    refuse_phrases(
         "69/two_inputs",
         &[
             ("used for argument 1", "used for argument 2"),

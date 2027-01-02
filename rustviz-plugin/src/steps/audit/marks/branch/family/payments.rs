@@ -121,15 +121,15 @@ impl Ends {
         {
             // A narrower arrow still describes the same payment.
             // Check the claim about the argument on all its dots.
-            let mut numbers = BTreeSet::new();
+            let mut inputs = BTreeSet::new();
             for (_, part) in self.parts.values() {
                 let Claim::Release { arguments, .. } = &part.claim else {
                     bail!("release without a reason")
                 };
-                numbers.insert(arguments);
+                inputs.insert(arguments);
             }
-            if numbers.len() == 1 {
-                *arguments = numbers.pop_first().unwrap().clone();
+            if inputs.len() == 1 {
+                *arguments = inputs.pop_first().unwrap().clone();
             }
             if identify || matches!(why, EndCause::Reassigned(None)) {
                 *issued = lines.into_iter().collect();
@@ -174,7 +174,7 @@ impl Family<'_> {
                             ..
                         } => {
                             issued.clear();
-                            arguments.clear();
+                            *arguments = None;
                             (*access, still.take())
                         }
                         _ => bail!("wrong payment"),

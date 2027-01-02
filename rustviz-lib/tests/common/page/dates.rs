@@ -565,6 +565,44 @@ pub(super) fn links(source: &Source<'_>, d: &Details, i: &Item) -> Vec<[usize; 3
     sites
 }
 
+// A format string can repeat a capture or use explicit names
+// in a different order. The linked sites are the actual inputs.
+fn formatted(source: &Source<'_>, d: &Details, item: &Item) {
+    let Some((_, rest)) = item.text.split_once(" used to format ") else {
+        return;
+    };
+    let printed = rest.split_once(" ends here").unwrap().0;
+    let parts = &item.pieces;
+    for links in parts[1..].split(|p| *p == parts[0]) {
+        let mut names = vec![];
+        for &k in &links[1..] {
+            let input = source.token(d.pieces[k - 1][0]);
+            let input = input.trim_start_matches("r#").to_owned();
+            if !names.contains(&input) {
+                names.push(input);
+            }
+        }
+        assert!(!names.is_empty());
+        let mut rest = printed;
+        for (i, name) in names.iter().enumerate() {
+            if i > 0 {
+                if names.len() > 2 {
+                    rest = rest.strip_prefix(',').unwrap();
+                }
+                if i + 1 == names.len() {
+                    rest = rest.strip_prefix(" and").unwrap();
+                }
+                rest = rest.strip_prefix(' ').unwrap();
+            }
+            let Some(after) = rest.trim_start_matches("r#").strip_prefix(name) else {
+                panic!("wrong formatting input in {}", item.text)
+            };
+            rest = after.trim_start_matches(|c| ('₀'..='₉').contains(&c));
+        }
+        assert!(rest.is_empty());
+    }
+}
+
 // The number is a position in this particular invocation.
 // On each visit read every saved operand, in order. A direct
 // loan needs only one token for both the issue and the input.
@@ -628,6 +666,7 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
     // a payment with different issues on different visits.
     for item in &d.items {
         numbered(source, d, item);
+        formatted(source, d, item);
         let fact = &item.fact;
         if fact["Release"].is_number()
             || fact["ReleaseAt"].is_array()

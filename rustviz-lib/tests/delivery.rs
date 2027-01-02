@@ -3147,6 +3147,11 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "same_return",
+            include_str!("../../rustviz-plugin/steps/69/same_return.rs"),
+            (4, 0, 0),
+        ),
+        (
             "two_inputs",
             include_str!("../../rustviz-plugin/steps/69/two_inputs.rs"),
             (9, 0, 0),
@@ -3342,6 +3347,19 @@ fn the_receipt_must_belong_to_this_program() {
             );
         }
     }
+}
+
+#[test]
+fn the_formatter_uses_the_named_reference() {
+    let source = include_str!("../../rustviz-plugin/steps/69/same_return.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 4);
+    let timeline = page.timeline_panel_string();
+    let changed = timeline.replace("used to format p and r", "used to format q and r");
+    assert_ne!(changed, timeline);
+    assert!(
+        std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false)).is_err()
+    );
 }
 
 #[test]

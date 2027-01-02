@@ -197,10 +197,21 @@ the positions of constants. There are two questions.
   operands disallows the list even if the last operand is
   always the same.
 
-Both rules concern ordinary calls. The specialized methods
-have at most one shared input. A format operation has its
-own numbering conventions and is excluded. On each visit
-the [table](../src/steps/page/branch/table/packing.rs)
+The specialized methods have at most one shared input.
+A format string has its own numbering conventions. Two
+earlier loans can be needed even for `println!("{p}{q}")`.
+Describe these [returns](69/same_return.rs) by the names
+being formatted. Read them in order of argument evaluation,
+counting each declaration once. All operands are whole
+variables in the admitted formatting language. Between
+them no reassignment can intervene. Thus every occurrence
+of a particular declaration in that invocation needs
+the same earlier loans. This justifies collapsing repeated
+names even when a placeholder is repeated or reordered.
+The formatter's direct loan of each variable is a separate
+operation with its own link.
+
+On each visit the [table](../src/steps/page/branch/table/packing.rs)
 follows the actual address of each saved operand back
 through its loans. The [checker](../src/steps/audit/contract/loans.rs)
 starts with the ending loan, locates every operand charged
@@ -211,8 +222,10 @@ inclusion cannot supply a position. A copy can give two
 positions for one loan. A written input appears only once
 in argument order. Thus the printed numbers identify exactly
 the linked inputs. The [installed check](../../rustviz-lib/tests/common/page/dates.rs)
-also finds each link in the corresponding argument expression
-of the parsed program.
+finds each link in the corresponding argument expression of
+the parsed program. For formatting it checks the spellings
+of the linked names against the list. The plugin also
+checks their declaration indices.
 
 ## E · An action on the other arm
 

@@ -4,9 +4,9 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Coverage, Delivery,
-    EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Need, NextValue, Pointee, Product, ReadFor,
-    Referent, Remaining, Restriction, Supply, Survival, To, WriteFrom,
+    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, CallInputs, Change, Coverage,
+    Delivery, EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Need, NextValue, Pointee,
+    Product, ReadFor, Referent, Remaining, Restriction, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -244,14 +244,11 @@ impl Reader<'_> {
         why: &EndCause,
         issued: &[usize],
         still: Option<Remaining>,
-        arguments: &[usize],
+        arguments: &Option<CallInputs>,
     ) -> Result<()> {
-        if !arguments.is_empty() {
+        if arguments.is_some() {
             ensure!(
-                arguments[0] > 0
-                    && arguments.windows(2).all(|a| a[0] < a[1])
-                    && matches!(why, EndCause::Call(_))
-                    && access.kind == BorrowKind::Shared,
+                matches!(why, EndCause::Call(_)) && access.kind == BorrowKind::Shared,
                 "unrelated argument"
             );
         }
@@ -307,7 +304,7 @@ impl Reader<'_> {
         } else {
             "th"
         })?;
-        self.take(if issued.is_empty() && arguments.is_empty() {
+        self.take(if issued.is_empty() && arguments.is_none() {
             "is "
         } else {
             "e "
@@ -321,10 +318,22 @@ impl Reader<'_> {
         if !issued.is_empty() {
             self.dates(issued)?;
         }
-        if !arguments.is_empty() {
-            self.take(" used for argument")?;
-            self.take(if arguments.len() == 1 { " " } else { "s " })?;
-            self.list(&arguments.iter().map(usize::to_string).collect::<Vec<_>>())?;
+        match arguments {
+            None => {}
+            Some(CallInputs::Positions(numbers)) => {
+                ensure!(
+                    numbers.first().is_some_and(|&n| n > 0)
+                        && numbers.windows(2).all(|a| a[0] < a[1]),
+                    "unknown position"
+                );
+                self.take(" used for argument")?;
+                self.take(if numbers.len() == 1 { " " } else { "s " })?;
+                self.list(&numbers.iter().map(usize::to_string).collect::<Vec<_>>())?;
+            }
+            Some(CallInputs::Formatted(names)) => {
+                self.take(" used to format ")?;
+                self.list(names)?;
+            }
         }
         self.take(" ends here")?;
         if let Some(place) = still {
