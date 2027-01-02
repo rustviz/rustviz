@@ -61,7 +61,8 @@ impl<T> On<T> {
     /// just one of them can still carry a categorical claim.
     pub fn supporting(&self, mut holds: impl FnMut(Row, &T) -> bool) -> Ways {
         self.iter()
-            .filter_map(|(r, v)| holds(r, v).then(|| r.bit()))
+            .filter(|&(r, v)| holds(r, v))
+            .map(|(r, _)| r.bit())
             .fold(0, |a, b| a | b)
     }
 

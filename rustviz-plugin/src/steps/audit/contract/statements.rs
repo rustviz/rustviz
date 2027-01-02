@@ -284,17 +284,10 @@ impl Interval {
                     && a.invalid.is_none()
                     && *several == many
                     && if last == (h.events.len(), usize::MAX) {
-                        // A write or storage end retires the pointer,
-                        // even if the requirement on its object reaches
-                        // a later visit. Check each maximal witness.
-                        until.is_empty() && h.to.is_some()
+                        until.is_empty()
+                            && h.to.is_some()
                             && a.demands.iter().all(|d| {
-                                h.through_use[&(d.issue,d.by)]!=last
-                                    || h.shared.suspended.contains_key(&d.issue)
-                                    || h.shared.ends.iter().any(|end| end.issue==d.issue
-                                        && matches!(end.last().map(|u|u.by),
-                                            Some(Holder::Replaced{last,..}|Holder::Storage{last,..})
-                                                if last==history::Requirement::Across{cut:h.events.len()}))
+                                h.through_use[&(d.issue, d.by)] != last || later_use(h, d.issue)
                             })
                     } else {
                         *until == [h.date(last)?.0]
@@ -304,4 +297,23 @@ impl Interval {
         ensure!(valid, "sentence contradicts the answer");
         Ok(())
     }
+}
+
+// A replacement or storage end retires a pointer even if the
+// requirement on its object extends to a later visit.
+fn later_use(h: &Facts<'_>, issue: Id) -> bool {
+    if h.shared.suspended.contains_key(&issue) {
+        return true;
+    }
+    let expected = history::Requirement::Across {
+        cut: h.events.len(),
+    };
+    h.shared.ends.iter().any(|end| {
+        end.issue == issue
+            && matches!(
+                end.last().map(|u| u.by),
+                Some(Holder::Replaced { last, .. } | Holder::Storage { last, .. })
+                    if last == expected
+            )
+    })
 }

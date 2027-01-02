@@ -2,6 +2,8 @@
 //! change the receipts and the number of leaves it leads to.
 //! Neither endpoint borrows the mask of the other.
 use super::*;
+#[cfg(test)]
+mod tests;
 use crate::steps::page::describe::construction::{fresh, Mount};
 
 impl<'h> Table<'h> {

@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod incidence;
 mod position;
+mod sequence;
+pub(super) use sequence::Sequence;
 mod structure;
 mod visits;
 use incidence::{align, On, Row};
@@ -93,6 +95,7 @@ impl<'h> Table<'h> {
         };
         table.structure = Structure::collect(&table)?;
         table.check_entries(f)?;
+        table.destructions()?;
         Ok(table)
     }
 

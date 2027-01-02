@@ -107,3 +107,64 @@ including the refusal of a write through q before the replacement.
 The compiler history gives a local replacement and a later need
 for the same issue. Testing only membership of the restrictions
 which cross the edge discarded that need.
+
+## One order for operations and controls
+
+A mark on a row must have a position on that row. Use the
+table's inverse to order the marks and the controls together.
+A release at entry belongs to the entrance of that arm. A release
+at a use follows the operation paying for it. With the date fixed,
+retain the order within the operation, including the layers of
+dependent releases. A literal supplied in an arm has its own date,
+even if the actual binding waits for the join. A named destruction
+belongs to the next write or to its close. Those occurrences have
+a common position and each retains its own role.
+
+No other order derived from byte offsets is needed after building
+the table. In particular, a paid event cannot be silently placed at
+the corresponding source byte on an earlier row. The inverse must
+succeed on this row. Restricting the table order to a row preserves
+its consecutive pairs by construction. Different arms can be
+interleaved in the table but the translated trail puts them on
+parallel tracks, as before. The reader still compares the original
+compiler operands, positions and the dates it measures on the page.
+
+## Reading the same text twice
+
+On L12 in [Moving a mutable reference](86/move_an_address.rs)
+one occurrence can issue the loan and another occurrence of
+exactly that expression can conflict with it. Both roles must
+be recoverable. The page has one list of distinct source ranges
+and a list of indices **with multiplicity** for each claim. At
+this mark the latter ends in two references to range 3. Deleting
+either reference is a different page. The pointer aid has only
+one place to underline. It compares the sets when deciding if
+numbers help associate ranges with different claims.
+
+The controls in [positions](../src/steps/loops/tests/positions.rs)
+start with an accepted page. They change the serialized roles,
+certainty, state at a stroke and the requirement beyond a
+replacement separately. The compiler reader must still find the
+owner, issuing receipt and competing access on the appropriate
+row. For a two-phase borrow the reader follows the argument
+relation to its receiver and checks the completion directly
+before the call. Only if the call is in the current piece can
+it require payment of its end there. The painter reaches the
+receiver through the call's operands. Neither infers the source
+of a conflict by dissecting the final sentence.
+
+## Boundary of this change
+
+[The table](../src/steps/page/branch/table.rs) uses the positions,
+incidences and structure of 68-table at 835f05ec6. Each publication
+uses that part for ordinary and returning histories alike. It gives
+the controls, the packing decision for each assembly and the order
+of all paid operations. [The projection test](../src/steps/page/branch/table/visits/tests.rs)
+follows each arrival separately. Plan and Member from 68-receipts
+still handle transfers and their consequences. The full switch of
+those transfers in the joined painter is separate work. In
+particular, this branch does not require an at_retirement field
+in History. The edge substitution and the independent reconstruction
+of earlier suppliers and later uses remain those of
+[86-while](86-while.md), [86-uses](86-uses.md) and
+[86-cuts](86-cuts.md).

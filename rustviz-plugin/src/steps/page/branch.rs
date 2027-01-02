@@ -123,12 +123,13 @@ struct Visit<'a> {
 // End of a block precedes the next instruction. Several empty
 // scopes and choices can all share the same instruction cut.
 fn steps(
-    h: &History,
+    order: table::Sequence<'_, '_>,
     moments: Vec<Moment>,
     columns: &[Column],
     lost: &mut BTreeMap<Fact, BTreeSet<Slot>>,
     states: &mut repeat::Holdings,
-) -> VecDeque<Next> {
+) -> anyhow::Result<VecDeque<Next>> {
+    let h = order.history();
     let mut cuts = BTreeMap::<Fact, Vec<Slot>>::new();
     for (s, c) in columns.iter().enumerate() {
         for &at in c.invalid.values() {
@@ -136,16 +137,18 @@ fn steps(
         }
     }
     let mut sequence = vec![];
-    for turn in &h.turns {
+    for (i, turn) in h.turns.iter().enumerate() {
         sequence.push((
-            (turn.start, turn.fork.test.end, 1),
+            (order.split(i)?, false),
             Next::Open(turn.fork.clone(), turn.arm),
         ));
+        sequence.push(((order.join(i)?, false), Next::Join));
     }
-    for turn in h.turns.iter().rev() {
-        sequence.push(((turn.end, turn.fork.extent.end, 2), Next::Join));
-    }
-    let mut closes = h.departures();
+    let mut closes = h
+        .closes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| (!c.slots.is_empty()).then_some(i));
     for mut m in moments {
         let fact = if let Some(a) = &m.arrow {
             a.word.fact
@@ -154,58 +157,8 @@ fn steps(
         } else {
             m.signs[0].words[0].fact
         };
-        let index = match fact {
-            Fact::End(_) => {
-                let c = closes.next().unwrap();
-                (c.cut, c.block.end, 0)
-            }
-            Fact::TestEnd(..) => (m.dots[0].drop.expect("end of a temporary"), usize::MAX, 0),
-            Fact::Element(id, n) => {
-                let Action::Build { fields, .. } = &h.events[id].action else {
-                    unreachable!()
-                };
-                let part = &fields[n];
-                let history::Element::Constant { cut, .. } = part.element else {
-                    unreachable!()
-                };
-                (cut, part.field.expression.end, 1)
-            }
-            // A literal has no producer event. Put it before the
-            // first intervening close or join, like a named supply.
-            Fact::Event(k)
-                if h.events[k].arm_value.is_some()
-                    && h.shared.references.contains_key(&k)
-                    && matches!(
-                        h.events[k].action,
-                        Action::Write {
-                            input: history::Input::Constant,
-                            ..
-                        }
-                    ) =>
-            {
-                let leaf = h.events[k].arm_value.unwrap();
-                let contains = |s: Site| s.start <= leaf.start && leaf.end <= s.end;
-                let cut = h
-                    .closes
-                    .iter()
-                    .filter(|c| contains(c.block))
-                    .map(|c| c.cut)
-                    .chain(
-                        h.turns
-                            .iter()
-                            .filter(|t| contains(t.fork.extent))
-                            .map(|t| t.end),
-                    )
-                    .fold(k, usize::min);
-                (cut, leaf.end, 1)
-            }
-            Fact::Event(k) | Fact::Direct(k, _) => (k, usize::MAX, 0),
-            Fact::Release(r) => {
-                let (k, byte) = h.shared.ends[r].at(&h.turns);
-                (k, byte, 2)
-            }
-            _ => unreachable!("no other producers in a branch"),
-        };
+        let (at, after) = order.payment(fact, &m, &mut closes)?;
+        let index = (at, matches!(fact, Fact::Release(_)));
         let mut word = |w: &mut Word| {
             let at = w.pieces[0].start;
             w.fact = match w.fact {
@@ -277,14 +230,9 @@ fn steps(
                     expired.extend(stale);
                 }
             }
-            let position = d.install.unwrap_or(index.0);
             d.words.iter_mut().for_each(&mut word);
             if h.piece.is_some() && d.after.is_some() {
-                let cut = if d.install.is_some() || index.1 == usize::MAX {
-                    position + 1
-                } else {
-                    position
-                };
+                let cut = d.install.map_or(after, |k| k + 1);
                 if d.slot < h.exit.len() {
                     states.after(h, d, cut);
                 }
@@ -299,9 +247,12 @@ fn steps(
         }
         sequence.push((index, Next::Mark(m)));
     }
-    debug_assert!(closes.next().is_none() && cuts.is_empty());
+    anyhow::ensure!(
+        closes.next().is_none() && cuts.is_empty(),
+        "unpaid close or invalidation"
+    );
     sequence.sort_by_key(|(at, _)| *at);
-    sequence.into_iter().map(|(_, e)| e).collect()
+    Ok(sequence.into_iter().map(|(_, e)| e).collect())
 }
 
 fn port(h: &History, port: Port) -> Port {
@@ -1100,12 +1051,12 @@ pub(super) fn describe(
         fold.intervals(i, std::mem::take(&mut b.intervals));
         let mut losses = BTreeMap::new();
         let sequence = steps(
-            h,
+            table.sequence(i),
             std::mem::take(&mut b.moments),
             &b.columns,
             &mut losses,
             &mut states,
-        );
+        )?;
         for (&fact, slots) in &losses {
             fold.lost.entry(fact).or_default().extend(slots);
         }
