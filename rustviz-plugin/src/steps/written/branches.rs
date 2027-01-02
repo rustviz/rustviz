@@ -391,7 +391,9 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             let mut cost = Cost::ONE;
             for arg in args {
                 if let FormatInput::Produced(value) = arg {
-                    cost.then(expression(value, position.operand())?);
+                    // The expansion gives each expression its own
+                    // destination before lending it to the formatter.
+                    cost.then(expression(value, Position::Result)?);
                 }
             }
             Ok(cost)

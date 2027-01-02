@@ -41,6 +41,8 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/score_sheet", 6),
         lesson!("84/chosen_title", 5),
         lesson!("84/printing_a_test", 14),
+        lesson!("84/printing_calls", 18),
+        lesson!("84/printing_sums", 13),
         lesson!("84/decisions_on_lists", 16),
         lesson!("84/choosing_a_title", 10),
         lesson!("84/labels_on_books", 8),
