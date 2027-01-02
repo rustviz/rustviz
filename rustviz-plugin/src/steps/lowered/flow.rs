@@ -160,6 +160,7 @@ impl Switch {
 }
 
 pub(super) struct Routes {
+    pub gates: BTreeMap<BasicBlock, (assertions::Gate, Site)>,
     pub controls: BTreeSet<mir::Location>,
     pub paths: Paths<Vec<usize>>,
     pub switches: BTreeMap<BasicBlock, Switch>,
@@ -178,6 +179,7 @@ pub(super) fn walks<'tcx>(
     // Count suffixes per *edge*. In particular, a repeated successor
     // cannot erase the second choice. Do no unfolding above the bound.
     let mut switches = BTreeMap::new();
+    let mut gates = BTreeMap::new();
     let mut markers = cases::Markers::default();
     let mut suffix = vec![0usize; b.basic_blocks.len()];
     let mut next = vec![None; b.basic_blocks.len()];
@@ -203,14 +205,21 @@ pub(super) fn walks<'tcx>(
             }
             T::SwitchInt { targets, .. } => {
                 let mut switch = markers.switch(tcx, file, b, bb, counts)?;
-                conditions.apply(at, &mut switch)?;
-                let mut ways = 0usize;
-                for c in switch.edges() {
-                    let target = switch.target(targets, c).ok_or((Branch, at))?;
-                    ways = ways.saturating_add(suffix[target.index()]);
+                let gate = assertions.boolean.gates.get(&bb).copied();
+                conditions.apply(at, &mut switch, gate)?;
+                if let Some(gate) = gate {
+                    gates.insert(bb, (gate, switch.test));
+                    next[n] = Some(gate.success);
+                    suffix[gate.success.index()]
+                } else {
+                    let mut ways = 0usize;
+                    for c in switch.edges() {
+                        let target = switch.target(targets, c).ok_or((Branch, at))?;
+                        ways = ways.saturating_add(suffix[target.index()]);
+                    }
+                    switches.insert(bb, switch);
+                    ways
                 }
-                switches.insert(bb, switch);
-                ways
             }
             _ => {
                 let mut successors = term.successors().filter(|&target| !b[target].is_cleanup);
@@ -224,7 +233,11 @@ pub(super) fn walks<'tcx>(
         };
     }
     let ways = suffix[mir::START_BLOCK.index()];
-    if ways == 0 || !markers.pending.is_empty() || !conditions.complete() {
+    if gates.len() != assertions.boolean.gates.len()
+        || ways == 0
+        || !markers.pending.is_empty()
+        || !conditions.complete()
+    {
         return Err((Branch, b.span));
     }
     let controls = markers.statements;
@@ -242,6 +255,7 @@ pub(super) fn walks<'tcx>(
     }
     if switches.is_empty() {
         return Ok(Routes {
+            gates,
             controls,
             paths: Paths::straight(normal.to_vec()),
             switches,
@@ -325,6 +339,7 @@ pub(super) fn walks<'tcx>(
     }
     let paths = Paths::try_from(paths).map_err(|()| (Branch, b.span))?;
     Ok(Routes {
+        gates,
         paths,
         switches,
         controls,

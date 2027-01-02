@@ -1410,6 +1410,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return match Invocation::read(self.cx, e.span)? {
                 Invocation::Format(inv) => self.format(e, inv),
                 Invocation::Comparison(inv) => self.comparison(e, inv),
+                Invocation::Check(span) => self.assertion(e, span),
                 Invocation::Vector(inv) => self.vector(e, inv),
             };
         }

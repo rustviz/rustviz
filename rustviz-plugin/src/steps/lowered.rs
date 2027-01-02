@@ -84,6 +84,10 @@ pub(super) struct Program {
     #[serde(skip)]
     pub assertions: BTreeMap<mir::BasicBlock, assertions::Test>,
     #[serde(skip)]
+    pub gates: BTreeMap<mir::BasicBlock, (assertions::Gate, Site)>,
+    #[serde(skip)]
+    pub passed: BTreeMap<mir::Location, Site>,
+    #[serde(skip)]
     pub switches: BTreeMap<mir::BasicBlock, flow::Switch>,
     #[serde(skip)]
     pub controls: BTreeSet<mir::Location>,
@@ -100,7 +104,9 @@ impl Program {
     // readers own disjoint locations, checked by same_visits.
     // Storage markers never serve as actions.
     pub(super) fn invocation(&self, loc: mir::Location) -> Option<Site> {
-        if let Some(&(id, _)) = self.formats.steps.get(&loc) {
+        if let Some(&at) = self.passed.get(&loc) {
+            Some(at)
+        } else if let Some(&(id, _)) = self.formats.steps.get(&loc) {
             Some(self.formats.calls[id].site)
         } else {
             self.vectors
@@ -630,6 +636,7 @@ fn instructions<'tcx>(
     temps: &temporaries::Program,
     controls: &BTreeSet<mir::Location>,
     bounds: &bounds::Bounds,
+    assertions: &assertions::Boolean,
 ) -> Check<Interfaces> {
     let mut interfaces = Interfaces::new();
     let mut receivers = BTreeMap::new();
@@ -648,7 +655,8 @@ fn instructions<'tcx>(
                 block: bb,
                 statement_index,
             };
-            let support = temps.support.contains(&loc)
+            let support = assertions.support.contains(&loc)
+                || temps.support.contains(&loc)
                 || forms.steps.contains_key(&loc)
                 || forms.support.contains(&loc)
                 || vectors.support.contains(&loc)
@@ -708,7 +716,8 @@ fn instructions<'tcx>(
             }
         }
         let last = b.terminator_loc(bb);
-        if temps.views.calls.contains_key(&last)
+        if assertions.support.contains(&last)
+            || temps.views.calls.contains_key(&last)
             || temps.support.contains(&last)
             || forms.steps.contains_key(&last)
             || forms.support.contains(&last)
@@ -872,7 +881,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         return Err((Header, b.span));
     }
 
-    let assertions = assertions::Checks::read(tcx, b)?;
+    let mut assertions = assertions::Checks::read(tcx, file, b)?;
     let (normal, cleanup) = blocks(b, &assertions)?;
     let conditions = flow::conditions::Conditions::read(tcx, id, file, &mut bangs)?;
     let (mut size, counts) = size(tcx, facts, snippet.lines().count(), &assertions)?;
@@ -887,6 +896,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &assertions,
     )?;
     let bounds = bounds::read(tcx, b, &normal, &counts, &routes.paths)?;
+    assertions.boolean.complete(b, &normal, &bounds)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &routes.paths, &mut bangs)?;
     let (formats, mut temporaries) = Formats::read(
         tcx,
@@ -977,6 +987,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             continue;
         }
         if at.from_expansion()
+            && !assertions.boolean.units.contains(&l)
             && !formats.results.contains(&l)
             && !vectors.scratch.contains(&l)
             && !temporaries.pointers.contains(&l)
@@ -1058,6 +1069,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &temporaries,
         &routes.controls,
         &arithmetic.bounds,
+        &assertions.boolean,
     )?;
     interfaces.insert(id.local_def_index.as_u32(), own);
     let definitions = transfers::read(b, &routes.paths, &formats)?;
@@ -1070,6 +1082,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         normal: routes.paths,
         definitions,
         assertions: assertions.tests,
+        gates: routes.gates,
+        passed: assertions.boolean.outputs,
         switches: routes.switches,
         controls: routes.controls,
         cleanup,
@@ -1288,6 +1302,7 @@ mod tests {
                     &temporaries::Program::default(),
                     &BTreeSet::new(),
                     &bounds::Bounds::default(),
+                    &Default::default(),
                 )
                 .is_ok()
                     && arithmetic::read(

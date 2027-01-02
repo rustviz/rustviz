@@ -39,6 +39,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/looking_for_a_number", 16),
         lesson!("84/waiting_for_a_number", 16),
         lesson!("84/checking_two_titles", 15),
+        lesson!("84/testing_the_condition", 36),
         lesson!("84/choosing_scores", 13),
         lesson!("84/choosing_the_ending", 10),
         lesson!("84/the_third_name", 12),
@@ -130,6 +131,28 @@ fn short_circuit_expressions_reach_the_library() {
             assert!(rv.notes().is_empty());
         }
         match path {
+            "84/testing_the_condition" => {
+                let panel = rv.timeline_panel_string();
+                assert!(panel.contains("ticket may have moved on L150, so you can’t use ticket."));
+                assert!(panel.contains("check is assigned a unit value."));
+                assert!(gap(r, "stamp", 27));
+                assert!(!gap(r, "ticket", 27));
+                assert!(!gap(r, "ticket", 150));
+                for (row, exclusive) in [(155, false), (156, true)] {
+                    assert_eq!(
+                        r.gaps
+                            .iter()
+                            .find(|g| g.row == row && g.name == "title")
+                            .unwrap()
+                            .exclusive,
+                        exclusive,
+                    );
+                }
+                assert!(r
+                    .gaps
+                    .iter()
+                    .any(|g| g.row == 85 && g.name == "b" && g.inline.is_some()));
+            }
             "84/checking_two_titles" => {
                 let panel = rv.timeline_panel_string();
                 assert!(panel.contains("assert_eq! borrows title immutably until it returns."));

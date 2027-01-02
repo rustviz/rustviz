@@ -100,6 +100,10 @@ pub(super) struct Proof {
     /// Span of the actual constant installed in the return place.
     #[serde(skip)]
     pub(super) literal: Option<Site>,
+    /// Assertion, switched operand and the successful Boolean at
+    /// switches which can instead lead to the panic routine.
+    #[serde(skip)]
+    pub(super) checks: Vec<(Site, Site, bool)>,
     /// The independent listing reader pairs each constant body with
     /// a written expression before accounting for its inner operations.
     #[serde(skip)]
@@ -1451,6 +1455,9 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.end_temporary(loc, owner, end)?;
             return Ok(());
         }
+        if let Some(&site) = self.program.passed.get(&loc) {
+            return self.checked_unit(site, s);
+        }
         if self.program.controls.contains(&loc) {
             return self.control(s);
         }
@@ -1850,7 +1857,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         if !self.retained.is_empty() || self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
         }
-        if !self.outline.boolean.stored.is_empty()
+        if !self.outline.boolean.passed_by_skip.is_empty()
+            || !self.booleans.accepted.is_empty()
+            || !self.outline.boolean.stored.is_empty()
             || !self.outline.boolean.inputs.is_empty()
             || !self.outline.tests.is_empty()
             || !self.outline.mentions.is_empty()
@@ -2113,6 +2122,18 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             string_view: self
                 .tcx
                 .get_diagnostic_item(rustc_span::Symbol::intern("string_as_str")),
+            checks: self
+                .path
+                .iter()
+                .filter_map(|loc| {
+                    let &(gate, _) = self.program.gates.get(&loc.block)?;
+                    (*loc == self.body.terminator_loc(loc.block)).then_some((
+                        gate.assertion,
+                        gate.operand,
+                        gate.truth,
+                    ))
+                })
+                .collect(),
             addresses: self
                 .path
                 .iter()

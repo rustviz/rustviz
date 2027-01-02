@@ -240,6 +240,10 @@ pub(super) enum Operator {
     /// Read the entire element through the private address returned by Index.
     CopyElement,
     Logical(Logical),
+    /// Both sides of this occurrence are necessary for normal completion.
+    Both(Logical, Site),
+    /// Successful evaluation of the single written Boolean argument.
+    Assert,
     Not,
     Neg,
     Add,

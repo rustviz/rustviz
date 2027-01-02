@@ -61,7 +61,12 @@ pub(in crate::steps) enum Source {
 }
 
 impl Walk<'_, '_> {
-    pub(super) fn instructions(&self, raw: &PoloniusInput, parts: &[usize]) -> Check<Instructions> {
+    pub(super) fn instructions(
+        &self,
+        raw: &PoloniusInput,
+        parts: &[usize],
+        program: &crate::steps::lowered::Program,
+    ) -> Check<Instructions> {
         let b = &self.facts.body;
         if !b.local_decls.iter().any(|d| d.ty.is_ref()) {
             return Ok(Instructions::default());
@@ -179,9 +184,7 @@ impl Walk<'_, '_> {
                     }
                 };
                 keep(a.0.local, i + 1, from);
-            } else if matches!(block.terminator().kind, T::SwitchInt { .. })
-                && !self.formats.steps.contains_key(&loc)
-            {
+            } else if program.switches.contains_key(&loc.block) {
                 let next = self.path.get(i + 1).ok_or(bad(i, "missing arm"))?;
                 let candidate = b[next.block].statements.is_empty()
                     && matches!(b[next.block].terminator().kind, T::FalseEdge { .. });

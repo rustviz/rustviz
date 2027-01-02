@@ -55,7 +55,10 @@ impl Extent {
                 } else {
                     Self::test(l, yes, right.ways)
                 };
-                left.lanes = left.lanes.max(right.lanes.saturating_add(1));
+                let bypass = if op.node == And { no } else { yes };
+                left.lanes = left
+                    .lanes
+                    .max(right.lanes.saturating_add(usize::from(bypass > 0)));
                 left
             }
             _ => {
@@ -71,6 +74,12 @@ impl<'tcx> Visitor<'tcx> for Extent {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         // Only the written inputs of a checked expansion can branch.
         if e.span.from_expansion() {
+            if let Some(input) = crate::steps::expansion::assertion_input(e) {
+                let passed = Self::test(input, 1, 0);
+                self.ways = self.ways.saturating_mul(passed.ways);
+                self.lanes = self.lanes.max(passed.lanes);
+                return;
+            }
             crate::steps::expansion::visit_written_inputs(e, self);
             return;
         }

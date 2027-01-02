@@ -608,6 +608,10 @@ fn each_kind_has_its_own_visible_explanation() {
                 "let b = &a; a = *b;: first the copy, then the borrow ends, then the write."
             ),
             "Numbers, bool, char and () that go straight from one call into another.",
+            concat!(
+                "What happens when the program panics. To get past assert!(a && b) Rust must check both sides. ",
+                "For assert!(a || b) either way can continue."
+            ),
             "A call that neither takes nor gives back anything the drawing shows, such as hello().",
         ]
     );

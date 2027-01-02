@@ -167,6 +167,15 @@ impl<'tcx> Machine<'_, 'tcx> {
         discr: &Operand<'tcx>,
         targets: &mir::SwitchTargets,
     ) -> Check<mir::Location> {
+        if let Some(&(gate, test)) = self.program.gates.get(&bb) {
+            let mut next = mir::Location {
+                block: gate.success,
+                statement_index: 0,
+            };
+            let operand = self.operand(discr, self.body[bb].terminator().source_info.span)?;
+            self.accept(test, Some(operand), Some(&mut next))?;
+            return Ok(next);
+        }
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
         if edge.determined {
             return Err(Error::Choices);
@@ -206,6 +215,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                 .find(|s| s.test == edge.test)
                 .ok_or(Error::Choices)?;
             self.enter(edge, fork, input, start, consumer.join, first);
+        }
+        let last = self.turns.last().ok_or(Error::Choices)?;
+        if let Some(test) = self.outline.boolean.passed_by_skip.remove(&last.fork.test) {
+            if last.arm != 1 {
+                return Err(Error::Choices);
+            }
+            self.accept(test, None, None)?;
         }
         Ok(next)
     }

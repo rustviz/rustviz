@@ -784,7 +784,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.intervals(m.tcx, h, &first)?;
     walk.losses(h, &first)?;
     walk.questions(m, h)?;
-    walk.evidence.instructions = walk.instructions(input, &m.parts)?;
+    walk.evidence.instructions = walk.instructions(input, &m.parts, m.program)?;
     walk.evidence
         .departures
         .index(m, h, &walk.live, &walk.observations)?;

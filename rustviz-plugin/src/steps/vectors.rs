@@ -31,7 +31,10 @@ pub(super) fn written_parent(tcx: TyCtxt<'_>, mut id: ExpnId) -> bool {
                     && match tcx.crate_name(d.krate).as_str() {
                         "alloc" => tcx.is_diagnostic_item(Symbol::intern("vec_macro"), d),
                         "core" => tcx.get_diagnostic_name(d).is_some_and(|s| {
-                            matches!(s.as_str(), "assert_eq_macro" | "assert_ne_macro")
+                            matches!(
+                                s.as_str(),
+                                "assert_macro" | "assert_eq_macro" | "assert_ne_macro"
+                            )
                         }),
                         _ => false,
                     }

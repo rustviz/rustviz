@@ -4,12 +4,15 @@
 //! diagnoses this very test and cannot return. The error routine
 //! receives the two bound references in order, reborrowed privately.
 use super::*;
+mod boolean;
+pub(in crate::steps) use boolean::{Checks as Boolean, Gate};
 use mir::{BasicBlock, Local};
 use rustc_span::{Symbol, SyntaxContext};
 
 #[derive(Default)]
 pub(in crate::steps) struct Checks {
     pub tests: BTreeMap<BasicBlock, Test>,
+    pub boolean: Boolean,
     pub failures: BTreeSet<BasicBlock>,
     pub private: BTreeSet<Local>,
 }
@@ -62,7 +65,7 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Uses<'_> {
 }
 
 impl Checks {
-    pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<Self> {
+    pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, file: &File, b: &Body<'tcx>) -> Check<Self> {
         let mut checks = Self::default();
         for (failed, block) in b.basic_blocks.iter_enumerated() {
             if block.is_cleanup {
@@ -99,6 +102,18 @@ impl Checks {
                 || !b.local_decls[destination.local].ty.is_never()
             {
                 return Err(bad);
+            }
+            if tcx.is_diagnostic_item(Symbol::intern("assert_macro"), definition) {
+                checks.panic(
+                    tcx,
+                    file,
+                    b,
+                    failed,
+                    panic,
+                    args,
+                    destination.as_local().ok_or(bad)?,
+                )?;
+                continue;
             }
             let equal = if Some(definition)
                 == tcx.get_diagnostic_item(Symbol::intern("assert_eq_macro"))

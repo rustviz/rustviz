@@ -240,7 +240,11 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
         // The generated bindings belong to the instruction reader.
         // Keep the invocation and its original call operands.
         if e.span.from_expansion() {
-            self.calls.push(e);
+            if crate::steps::expansion::assertion_input(e).is_some() {
+                self.branches.push(e);
+            } else {
+                self.calls.push(e);
+            }
             crate::steps::expansion::visit_written_inputs(e, self);
             return;
         }
@@ -364,6 +368,14 @@ impl<'tcx> Route<'tcx> {
     ) -> Check<Self> {
         let mut route = Self::default();
         let mut choices = via.iter();
+        let gates = program
+            .gates
+            .values()
+            .map(|&(gate, test)| (test, gate))
+            .collect::<BTreeMap<_, _>>();
+        if gates.len() != program.gates.len() {
+            return Err(Error::Choices);
+        }
         // Ordering by the end of the tested expression places a
         // decision in an operand before the enclosing decision.
         syntax.branches.sort_by_key(|e| boolean::order(e));
@@ -374,6 +386,32 @@ impl<'tcx> Route<'tcx> {
             // One candidate with no test has no switch. Recover the
             // binding independently, then require a PlaceMention of
             // precisely that local on this path, in written order.
+            let required = match e.kind {
+                E::Binary(op, left, _) => {
+                    Some((site(file, op.span)?, left, op.node == hir::BinOpKind::And))
+                }
+                E::If(..) if e.span.from_expansion() => Some((
+                    site(file, e.span.source_callsite())?,
+                    crate::steps::expansion::assertion_input(e).ok_or(Error::Choices)?,
+                    true,
+                )),
+                _ => None,
+            };
+            if let Some((test, input, first)) = required {
+                if let Some(gate) = gates.get(&test) {
+                    route.boolean.test(
+                        file,
+                        types,
+                        input,
+                        boolean::Goal::Pass(test),
+                        first,
+                        false,
+                        via,
+                        Some(gate.truth),
+                    )?;
+                    continue;
+                }
+            }
             if let E::Match(input, [arm], hir::MatchSource::Normal) = e.kind {
                 let E::Path(ref q) = input.kind else {
                     return Err(Error::Choices);
@@ -416,7 +454,7 @@ impl<'tcx> Route<'tcx> {
                         file,
                         types,
                         left,
-                        c,
+                        boolean::Goal::Choice(c),
                         operator == Logical::And,
                         false,
                         via,
@@ -441,7 +479,7 @@ impl<'tcx> Route<'tcx> {
                                 file,
                                 types,
                                 cond,
-                                c,
+                                boolean::Goal::Choice(c),
                                 true,
                                 true,
                                 via,

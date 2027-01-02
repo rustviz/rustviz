@@ -837,13 +837,21 @@ impl Program {
             }
             program.calls.push(expansion);
         }
-        let temps =
-            lowered::temporaries::Program::read(tcx, file, facts, &path, &mut program, vectors)?;
+        let temps = lowered::temporaries::Program::read(
+            tcx,
+            file,
+            facts,
+            &path,
+            &mut program,
+            vectors,
+            &assertions.boolean,
+        )?;
         if !program.calls.is_empty() {
             let other = vectors
                 .support
                 .union(&temps.support)
                 .chain(&bounds.support)
+                .chain(&assertions.boolean.support)
                 .copied()
                 .collect();
             program.storage(file, b, &path, &other)?;

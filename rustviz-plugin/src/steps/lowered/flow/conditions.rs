@@ -13,6 +13,7 @@ use rustc_span::BytePos;
 
 struct Consumer {
     test: Site,
+    assertion: Option<Site>,
     first: bool,
 }
 
@@ -29,6 +30,9 @@ struct Syntax<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
 impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if e.span.from_expansion() {
+            if crate::steps::expansion::assertion_input(e).is_some() {
+                self.0.push(e);
+            }
             crate::steps::expansion::visit_written_inputs(e, self);
             return;
         }
@@ -52,8 +56,26 @@ impl Conditions {
         let mut terms = Syntax::default();
         terms.visit_body(tcx.hir_body_owned_by(id));
         let mut out = Self::default();
+        // Visit a consumer before the operators inside its test.
+        // Demanding the bypass value leaves both alternatives open.
+        let mut required = BTreeMap::new();
         for e in terms.0 {
             let (test, mut operand, mut first) = match e.kind {
+                E::If(..) if e.span.from_expansion() => {
+                    let span = crate::steps::expansion::assertion(tcx, e.span)
+                        .ok_or((Expansion, e.span))?;
+                    let token = crate::steps::expansion::Tokens::read(file, span)?;
+                    if !bangs.remove(&token.bang) {
+                        return Err((Expansion, span));
+                    }
+                    let at = file.written(span)?;
+                    required.insert(at, at);
+                    (
+                        at,
+                        crate::steps::expansion::assertion_input(e).ok_or((Expansion, span))?,
+                        true,
+                    )
+                }
                 E::If(c, ..) if !matches!(c.kind, E::Let(_)) => (file.written(c.span)?, c, true),
                 E::Binary(op, l, _) if matches!(op.node, And | Or) => {
                     (file.written(op.span)?, l, op.node == And)
@@ -82,6 +104,7 @@ impl Conditions {
                 }
                 _ => continue,
             };
+            let assertion = required.remove(&test);
             loop {
                 match operand.kind {
                     E::Unary(hir::UnOp::Not, arg) => {
@@ -97,7 +120,11 @@ impl Conditions {
                             determined: true,
                         };
                         let key = file.written(op.span)?;
-                        if out.consequence.insert(key, edge).is_some() {
+                        if let Some(at) = assertion {
+                            if skip != first && required.insert(key, at).is_some() {
+                                return Err((Branch, op.span));
+                            }
+                        } else if out.consequence.insert(key, edge).is_some() {
                             return Err((Branch, op.span));
                         }
                         operand = right;
@@ -108,21 +135,42 @@ impl Conditions {
             let operand = file.written(operand.span)?;
             if out
                 .consumers
-                .insert(operand, Consumer { test, first })
+                .insert(
+                    operand,
+                    Consumer {
+                        test,
+                        first,
+                        assertion,
+                    },
+                )
                 .is_some()
             {
                 return Err((Branch, e.span));
             }
         }
+        if !required.is_empty() {
+            return Err((Branch, tcx.def_span(id)));
+        }
         Ok(out)
     }
 
-    pub(super) fn apply(&mut self, at: Span, switch: &mut Switch) -> Check<()> {
+    pub(super) fn apply(
+        &mut self,
+        at: Span,
+        switch: &mut Switch,
+        gate: Option<assertions::Gate>,
+    ) -> Check<()> {
         if switch.matching.is_some() {
+            if gate.is_some() {
+                return Err((Branch, at));
+            }
             return Ok(());
         }
         let c = self.consumers.remove(&switch.test).ok_or((Branch, at))?;
-        if switch.then_value() != Some(true) {
+        if switch.then_value() != Some(true)
+            || gate.map(|g| g.assertion) != c.assertion
+            || gate.is_some_and(|g| g.truth != c.first || g.operand != switch.test)
+        {
             return Err((Branch, at));
         }
         switch.test = c.test;

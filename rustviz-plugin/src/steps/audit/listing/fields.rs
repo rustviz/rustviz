@@ -1,6 +1,7 @@
 //! A producer and its consumer can agree on a truncated source
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
+mod checks;
 mod constants;
 mod temporaries;
 mod views;
@@ -696,6 +697,7 @@ fn visit<'tcx>(
             "duplicate choice"
         );
     }
+    let checked = checks::Checks::read(tcx, syntax, proof, locate)?;
     let promoted = constants::account(tcx, file, types, syntax, proof, locate)?;
     let mut inversions = std::collections::HashSet::new();
     let mut mentions = events.iter().filter_map(|e| match e.action {
@@ -797,6 +799,18 @@ fn visit<'tcx>(
         // The inventory is common to the function, but each call,
         // load and producer belongs only to the visits executing it.
         if !super::entered(h, at) {
+            continue;
+        }
+        if e.span.from_expansion() && checked.assertions.contains(&at) {
+            let (site, event) = wanted.remove(&at.bounds()).context("missing assertion")?;
+            ensure!(
+                site == at
+                    && event.row == at.last
+                    && types.expr_ty(e).is_unit()
+                    && matches!(&event.action,Action::Compute{operator:Operator::Assert,kind,args,result,..}
+                    if *kind==Kind::Value(crate::steps::words::Ground::Bool) && *result==Kind::UNIT && args.len()==1),
+                "wrong assertion or completion"
+            );
             continue;
         }
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {
@@ -925,7 +939,9 @@ fn visit<'tcx>(
                 test = arg;
             }
         }
-        if matches!(e.kind, E::If(..) | E::Match(..)) || logical.is_some() {
+        if matches!(e.kind, E::If(..) | E::Match(..))
+            || logical.is_some() && !checked.both.contains_key(&at)
+        {
             if let E::Match(input, [a], hir::MatchSource::Normal) = e.kind {
                 let (place, pattern) = mentions.next().context("missing wildcard mention")?;
                 let subject = locate(input.span).context("missing mentioned place")?;
@@ -966,12 +982,17 @@ fn visit<'tcx>(
                 );
             }
         }
-        let boolean = logical.map(Operator::Logical).or_else(|| {
-            (matches!(e.kind, E::Unary(hir::UnOp::Not, _))
-                && !inversions.contains(&e.hir_id)
-                && !promoted.contains(&e.hir_id))
-            .then_some(Operator::Not)
-        });
+        let boolean = checked
+            .both
+            .get(&at)
+            .copied()
+            .or_else(|| logical.map(Operator::Logical))
+            .or_else(|| {
+                (matches!(e.kind, E::Unary(hir::UnOp::Not, _))
+                    && !inversions.contains(&e.hir_id)
+                    && !promoted.contains(&e.hir_id))
+                .then_some(Operator::Not)
+            });
         if let Some(op) = boolean {
             ensure!(
                 matches!(wanted.get(&(at.start, at.end)).map(|(_, e)| &e.action), Some(Action::Compute {operator, ..}) if *operator == op)

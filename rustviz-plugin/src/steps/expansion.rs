@@ -19,6 +19,10 @@ pub(super) fn visit_written_inputs<'tcx>(
     outer: &'tcx hir::Expr<'tcx>,
     visitor: &mut impl Visitor<'tcx, Result = ()>,
 ) {
+    if let Some(input) = assertion_input(outer) {
+        visitor.visit_expr(input);
+        return;
+    }
     if let E::Call(_, args) = outer.kind {
         let inputs = match args {
             [hir::Expr {
@@ -112,7 +116,34 @@ impl Comparison {
     }
 }
 
+// The compiler supplies the negation and the failure arm. Give
+// lexical visitors the original condition, including any written !.
+pub(super) fn assertion_input<'tcx>(outer: &hir::Expr<'tcx>) -> Option<&'tcx hir::Expr<'tcx>> {
+    let E::If(test, _, None) = outer.kind else {
+        return None;
+    };
+    let E::Unary(hir::UnOp::Not, input) = test.kind else {
+        return None;
+    };
+    (outer.span.from_expansion()
+        && test.span.ctxt() == outer.span.ctxt()
+        && !input.span.from_expansion())
+    .then_some(input)
+}
+
+pub(super) fn assertion(tcx: TyCtxt<'_>, span: Span) -> Option<Span> {
+    let data = span.ctxt().outer_expn_data();
+    let def = data.macro_def_id?;
+    (!def.is_local()
+        && tcx.crate_name(def.krate).as_str() == "core"
+        && tcx.is_diagnostic_item(rustc_span::Symbol::intern("assert_macro"), def)
+        && !data.call_site.from_expansion()
+        && vectors::written_parent(tcx, data.parent))
+    .then_some(data.call_site)
+}
+
 pub(super) enum Invocation {
+    Check(Span),
     Comparison(Comparison),
     Format(formatting::Invocation),
     Vector(vectors::Invocation),
@@ -120,7 +151,9 @@ pub(super) enum Invocation {
 
 impl Invocation {
     pub fn read(tcx: TyCtxt<'_>, span: Span) -> Check<Self> {
-        if let Some(c) = Comparison::read(tcx, span) {
+        if let Some(site) = assertion(tcx, span) {
+            Ok(Self::Check(site))
+        } else if let Some(c) = Comparison::read(tcx, span) {
             Ok(Self::Comparison(c))
         } else if let Some(v) = vectors::Invocation::read(tcx, span)? {
             Ok(Self::Vector(v))
@@ -132,6 +165,7 @@ impl Invocation {
     pub fn span(&self) -> Span {
         match self {
             Self::Comparison(c) => c.span,
+            Self::Check(span) => *span,
             Self::Format(f) => f.span,
             Self::Vector(v) => v.span,
         }

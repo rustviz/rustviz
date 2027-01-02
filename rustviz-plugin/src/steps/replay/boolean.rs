@@ -13,6 +13,7 @@ struct Pending {
 #[derive(Default)]
 pub(super) struct Results {
     active: BTreeMap<usize, Pending>,
+    pub(super) accepted: BTreeMap<Site, Input>,
     pub(super) writes: BTreeMap<Id, usize>,
 }
 
@@ -137,6 +138,34 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                     self.finish_boolean(key, value)?
                 }
+                Finish::Both {
+                    left,
+                    op,
+                    whole,
+                    row,
+                } => {
+                    if let Some(next) = edge.take() {
+                        self.finish_operand(next)?;
+                    }
+                    let a = self.booleans.accepted.remove(&left).ok_or(Error::Choices)?;
+                    let b = value.ok_or(Error::Operand)?.input;
+                    let id = self.record(
+                        whole.end,
+                        row,
+                        Compute {
+                            site: whole,
+                            operator: Operator::Both(op, left),
+                            args: vec![a, b],
+                            kind: Kind::Value(Ground::Bool),
+                            result: Kind::Value(Ground::Bool),
+                        },
+                    );
+                    Value {
+                        input: Input::Computed(id),
+                        row: Some(row),
+                        constant: None,
+                    }
+                }
                 Finish::Not(site, last) => {
                     let arg = value.ok_or(Error::Operand)?;
                     let row = last.or(arg.row).ok_or(Error::Operand)?;
@@ -148,6 +177,48 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.finish_operand(next)?;
         }
         Ok(value.ok_or(Error::Operand)?.input)
+    }
+
+    // A real success and a bypass which already established that
+    // result pay the same outstanding test, exactly once.
+    pub(super) fn accept(
+        &mut self,
+        test: Site,
+        value: Option<Value>,
+        next: Option<&mut mir::Location>,
+    ) -> Check<()> {
+        let input = self.tested_boolean(test, value, next)?;
+        if self.booleans.accepted.insert(test, input).is_some() {
+            return Err(Error::Choices);
+        }
+        Ok(())
+    }
+
+    pub(super) fn checked_unit(&mut self, site: Site, s: &mir::Statement<'tcx>) -> Check<()> {
+        let S::Assign(a) = &s.kind else {
+            return Err(Error::Order);
+        };
+        let value = self.booleans.accepted.remove(&site).ok_or(Error::Choices)?;
+        let id = self.record(
+            site.end,
+            site.last,
+            Compute {
+                site,
+                operator: Operator::Assert,
+                args: vec![value],
+                kind: Kind::Value(Ground::Bool),
+                result: Kind::UNIT,
+            },
+        );
+        self.store(
+            a.0,
+            Value {
+                input: Input::Computed(id),
+                row: Some(site.last),
+                constant: None,
+            },
+            s.source_info.span.source_callsite(),
+        )
     }
 
     pub(super) fn store(&mut self, p: mir::Place<'tcx>, value: Value, span: Span) -> Check<()> {

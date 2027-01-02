@@ -119,10 +119,30 @@ impl Rows {
                 }
                 self.term(value, matches!(e.form, Form::Update { .. }));
             }
-            Form::Calculate { args, .. } => {
-                for arg in args {
-                    self.term(arg, true);
+            Form::Calculate { op, args } => {
+                use crate::steps::history::Operator;
+                let outer = self.logical_input;
+                if let Operator::Both(_, dispatch) = op {
+                    self.logical_input = true;
+                    self.add(dispatch.first, 1);
+                    self.add(e.ungrouped.last, 1);
                 }
+                for mut arg in args {
+                    if matches!(op, Operator::Assert) {
+                        // Leading Boolean negations keep a condition
+                        // in test position in the typed tree.
+                        while let Form::Calculate {
+                            op: Operator::Not,
+                            args: inner,
+                        } = &arg.form
+                        {
+                            let [x] = inner.as_slice() else { break };
+                            arg = x;
+                        }
+                    }
+                    self.term(arg, !matches!(op, Operator::Both(..) | Operator::Assert));
+                }
+                self.logical_input = outer;
             }
             Form::Build { fields, .. } => {
                 for f in fields {

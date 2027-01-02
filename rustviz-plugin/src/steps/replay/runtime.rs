@@ -140,6 +140,8 @@ impl<'tcx> Runtime<'tcx> {
                         // The pass rewrites block numbers. Use the successful
                         // bit, read from the original switch and checked above.
                         targets.target_for_value(u128::from(test.equal))
+                    } else if let Some((gate, _)) = program.gates.get(&source) {
+                        targets.target_for_value(u128::from(gate.truth))
                     } else if let Some(switch) = program.switches.get(&source) {
                         let edge = *choices.next().ok_or(Error::RuntimePath)?;
                         switch.target(targets, edge).ok_or(Error::RuntimePath)?

@@ -397,21 +397,17 @@ impl<'a> Visit<'a> for Ends {
             return;
         };
         let list = name.ident == "vec";
-        if !list
-            && !matches!(
-                name.ident.to_string().as_str(),
-                "print"
-                    | "eprint"
-                    | "println"
-                    | "eprintln"
-                    | "format"
-                    | "format_args"
-                    | "assert_eq"
-                    | "assert_ne"
-            )
-        {
-            return;
-        }
+        let borrowed = matches!(
+            name.ident.to_string().as_str(),
+            "print"
+                | "eprint"
+                | "println"
+                | "eprintln"
+                | "format"
+                | "format_args"
+                | "assert_eq"
+                | "assert_ne"
+        );
         // Keep the original token spans, including nested statements.
         type Arguments = syn::punctuated::Punctuated<Expr, syn::Token![,]>;
         let mut repetition = false;
@@ -430,6 +426,14 @@ impl<'a> Visit<'a> for Ends {
         } else {
             return;
         };
+        if !list && !borrowed {
+            // A plain assert! tests its expression by value. Visit
+            // written operands at their own ends, also under an alias.
+            for arg in &args {
+                self.visit_expr(arg);
+            }
+            return;
+        }
         if list {
             self.chosen(m, &args, repetition);
             self.fields.insert(

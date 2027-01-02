@@ -141,6 +141,7 @@ impl Program {
         path: &[Location],
         forms: &mut Formats,
         vectors: &Vectors,
+        checks: &super::assertions::Boolean,
     ) -> Check<Self> {
         let b = &facts.body;
         let mut out = Self::default();
@@ -301,8 +302,10 @@ impl Program {
                 }
                 let span = b.source_info(close).span;
                 let end = if span.from_expansion() {
-                    let inv = invocation::Invocation::read(tcx, span)?;
-                    let extent = file.written(inv.span)?;
+                    let extent = match checks.by_context.get(&span.ctxt()) {
+                        Some(&at) => at,
+                        None => file.written(invocation::Invocation::read(tcx, span)?.span)?,
+                    };
                     if site.start < extent.start || site.end > extent.end {
                         return Err(bad);
                     }

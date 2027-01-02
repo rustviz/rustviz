@@ -379,7 +379,13 @@ impl Frame<'_> {
         let row = e.ungrouped.last;
         let mut inputs = Vec::new();
         for arg in args {
+            let base = self.temporaries.len();
             inputs.push(self.eval(arg)?.input);
+            match operator {
+                Operator::Assert => self.finish_temporaries(base, e.site),
+                Operator::Both(..) => self.finish_temporaries(base, arg.site),
+                _ => (),
+            }
         }
         let id = self.emit(
             row,

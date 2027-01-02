@@ -43,7 +43,11 @@ pub(super) fn needed(t: &Turn, h: &Facts<'_>, c: &Contract) -> bool {
     c.columns.iter().any(|col| {
         col.intervals.iter().any(|g| {
             h.closes.iter().any(|scope| {
-                within(t, scope.block) && scope.block.first < g.first && g.last <= scope.block.last
+                within(t, scope.block)
+                    && match g.inline {
+                        Some(byte) => scope.block.start < byte && byte < scope.block.end,
+                        None => scope.block.first < g.first && g.last <= scope.block.last,
+                    }
             })
         }) || col.changes.iter().any(|d| match d.words[0].fact {
             Fact::Release(k) => match h.shared.ends[k].point {

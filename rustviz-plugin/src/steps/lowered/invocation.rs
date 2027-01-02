@@ -38,6 +38,7 @@ fn written(tcx: TyCtxt<'_>, mut parent: ExpnId) -> bool {
         if !data.call_site.ctxt().is_root()
             || !data.macro_def_id.is_some_and(|d| {
                 standard(tcx, d, "alloc", "vec_macro")
+                    || standard(tcx, d, "core", "assert_macro")
                     || standard(tcx, d, "core", "assert_eq_macro")
                     || standard(tcx, d, "core", "assert_ne_macro")
             })

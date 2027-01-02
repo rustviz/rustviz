@@ -59,3 +59,89 @@ fn each_address_has_its_own_place_in_the_comparison() {
         }
     });
 }
+
+#[test]
+fn each_successful_check_has_its_own_test_and_polarity() {
+    with_compiler("84/testing_the_condition", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let i = records
+            .iter()
+            .position(|r| r.name == "both_checks")
+            .unwrap();
+        let expected = records[i]
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .checks
+            .clone();
+        assert_eq!(expected.len(), 2);
+        assert!(expected.iter().all(|(_, _, keep)| *keep));
+        for change in 0..3 {
+            let observed = &mut records[i]
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .checks;
+            observed.clone_from(&expected);
+            match change {
+                0 => observed[1].2 = false,
+                1 => observed.swap(0, 1),
+                _ => {
+                    observed.pop();
+                }
+            }
+            // The success witness is checked against HIR in the listing pass,
+            // independently of the properties of the visible events.
+            let err = publish(tcx, &file, &records, page::render(&file, &records))
+                .err()
+                .expect("accepted a different success");
+            assert!(
+                format!("{err:#}").contains("wrong operand or continuation at assertion"),
+                "{err:#}"
+            );
+        }
+    });
+}
+
+#[test]
+fn both_inputs_must_arrive_in_order() {
+    paths::refused(
+        "84/testing_the_condition",
+        "both_checks",
+        |_, h| {
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Compute {
+                        operator: history::Operator::Both(..),
+                        args,
+                        ..
+                    } => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            assert_ne!(args[0], args[1]);
+            args.swap(0, 1);
+            None
+        },
+        "wrong calculation input",
+    );
+}
+
+#[test]
+fn a_moved_ticket_on_one_way_cannot_be_offered_after_the_check() {
+    reject_word_change(
+        "84/testing_the_condition",
+        "ticket may have moved on L150, so you can’t use ticket.",
+        "ticket owns a String.",
+    );
+}
