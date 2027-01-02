@@ -78,6 +78,14 @@ pub(in crate::steps::audit) struct Facts<'a> {
 }
 
 impl<'a> Facts<'a> {
+    // The reservation itself is visible. A later use of its result
+    // keeps an active mutable loan, including for an immutable result.
+    pub(super) fn phase(&self, mut access: history::Access, issue: Id, cut: Id) -> history::Access {
+        if access.kind == BorrowKind::Reserved && self.shared.arguments[&issue].call < cut {
+            access.kind = BorrowKind::Mutable;
+        }
+        access
+    }
     pub(super) fn issues<'b>(&'b self, origin: &'b Origin) -> Result<&'b [Id]> {
         Ok(match origin {
             Origin::Issue(id) => std::slice::from_ref(id),
@@ -464,7 +472,9 @@ impl<'a> Basis<'a> {
         } = self.coverage(&sources, &turns, &later, &all, &positions, &recipients)?;
         let (enclosed, blocked) =
             self.obstructions(&sources, &turns, &ends, positions, &barriers, &closes)?;
-        let gaps = self.gaps(file, &breaks, &closes, &sources, &keepers, &blocked)?;
+        let gaps = self.gaps(
+            file, &breaks, &closes, &sources, &keepers, &blocked, &arguments,
+        )?;
         let at_reservation =
             self.reservations(&sources, &turns, &ends, &arguments, &enclosed, &keepers)?;
         let at_retirement = self.retirements(&sources, &turns, &ends, &keepers)?;

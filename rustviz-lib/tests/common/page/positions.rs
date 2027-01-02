@@ -79,6 +79,7 @@ struct Transfer<'a> {
 struct Loss {
     act: [usize; 3],
     extension: Option<[usize; 3]>,
+    activation: Option<[usize; 3]>,
 }
 
 impl Loss {
@@ -114,7 +115,13 @@ struct Column {
     strokes: BTreeMap<usize, (usize, Option<Loss>)>,
 }
 impl Column {
-    fn check(self, slot: &str, causes: &BTreeSet<(usize, [usize; 3])>, transfers: &[Transfer<'_>]) {
+    fn check(
+        self,
+        slot: &str,
+        causes: &BTreeSet<(usize, [usize; 3])>,
+        transfers: &[Transfer<'_>],
+        starts: &BTreeMap<(usize, [usize; 3]), String>,
+    ) {
         let mut here = *self.dots.first().unwrap();
         let mut empty = false;
         for (from, (to, loss)) in self.strokes {
@@ -123,8 +130,18 @@ impl Column {
             if !empty && !self.dots.contains(&from) {
                 if let Some(reason) = &loss {
                     let at = reason.act;
+                    let starts_here = reason.activation.is_some_and(|issue| {
+                        let Some(call) = starts.get(&(from, issue)) else {
+                            return false;
+                        };
+                        transfers.iter().any(|a| {
+                            a.from == slot && a.to == call && a.site == issue && a.y < from
+                        })
+                    });
                     assert!(
-                        causes.contains(&(from, at)) || reason.extended(slot, from, transfers),
+                        starts_here
+                            || causes.contains(&(from, at))
+                            || reason.extended(slot, from, transfers),
                         "missing cause at {from} for {at:?}"
                     );
                 }
@@ -145,6 +162,7 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) -> dates::Transfer
     let mut transfers = dates::Transfers::default();
     let mut columns = BTreeMap::<_, Column>::new();
     let mut causes = BTreeSet::new();
+    let mut starts = BTreeMap::new();
     let mut actions = Vec::new();
     let mut required = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -171,6 +189,9 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) -> dates::Transfer
                 let item = &d.items[0];
                 let links = dates::links(source, &d, item);
                 Loss {
+                    activation: (item.text.starts_with("This mutable borrow of ")
+                        || item.text.contains("borrow stays active through the return"))
+                    .then_some(links[0]),
                     act: if item.text.contains(" would make the ") {
                         links[3]
                     } else {
@@ -211,6 +232,15 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) -> dates::Transfer
             source.tracks[&row].contains(&y),
             "{slot} {kind} on L{row} at {y}"
         );
+        if kind == "fn"
+            && d.items
+                .iter()
+                .any(|i| i.text.starts_with("The call to ") && i.text.ends_with(" starts here."))
+        {
+            for loan in &d.pieces[1..] {
+                starts.insert((y, loan[0]), slot.to_owned());
+            }
+        }
         for link in &d.pieces {
             if transfers.end(source, link[0]) == row {
                 causes.insert((y, link[0]));
@@ -265,7 +295,7 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) -> dates::Transfer
     );
     assert!(required.is_subset(&seen), "arrow without an endpoint");
     for (slot, column) in columns {
-        column.check(slot, &causes, &actions);
+        column.check(slot, &causes, &actions, &starts);
     }
     transfers
 }

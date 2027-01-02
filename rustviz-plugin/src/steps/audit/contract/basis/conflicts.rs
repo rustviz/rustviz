@@ -67,7 +67,7 @@ impl Basis<'_> {
                             .filter(|_| !access.through)
                             .map(|at| (at, Loss::Close(x)))
                     });
-                    if let Some((time, why)) = hit {
+                    if let Some((time, why)) = hit.filter(|_| access.kind != BorrowKind::Reserved) {
                         first.insert(i, (time, i, why));
                     }
                     match access.kind {
@@ -121,8 +121,22 @@ impl Basis<'_> {
                     };
                     for arg in args {
                         if let Input::From(k) = *arg.address(self.events) {
-                            if let Borrow { source, access, .. } = self.events[k].action {
+                            if let Borrow {
+                                source,
+                                access,
+                                receipt,
+                            } = self.events[k].action
+                            {
                                 if access.kind == BorrowKind::Reserved {
+                                    // Read the future of the very receipt
+                                    // that supplied the first argument.
+                                    let changes = &s.changes[source.slot];
+                                    let count = changes.partition_point(|(at, _)| *at < call);
+                                    if count > 0 && changes[count - 1].1 == State::Full(receipt) {
+                                        if let Some((time, why)) = next[source.slot].exclusive {
+                                            first.insert(k, (time, k, why));
+                                        }
+                                    }
                                     next[source.slot].write(call, Loss::Activation(call));
                                 }
                             }

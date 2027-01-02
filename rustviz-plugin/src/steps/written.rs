@@ -668,15 +668,6 @@ enum Use {
     Arithmetic,
 }
 
-// Keep track of an outstanding reborrow through a mutable pointer
-// across copies, slice adjustments and block exits. Reading a shared
-// result does not require a choice among its possible input places.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Supplier {
-    Direct,
-    ThroughMutable,
-}
-
 impl Reader<'_, '_> {
     // Admit a shared result through &mut only for a direct standard
     // operation. Its receiver has a fresh shared loan, and any bounds
@@ -698,10 +689,14 @@ impl Reader<'_, '_> {
         let Some((receiver, bounds)) = args.split_first() else {
             return false;
         };
+        let receiver = if let Form::Slice(base) = &receiver.form {
+            base.as_ref()
+        } else {
+            receiver
+        };
         operation
             && selected == &[0]
-            && self.shared_input(receiver)
-            && self.supplier(receiver) == Supplier::ThroughMutable
+            && matches!(receiver.form, Form::Borrow {access, ..} if access.through && access.kind==BorrowKind::Shared)
             && self
                 .bindings
                 .iter()
@@ -710,52 +705,11 @@ impl Reader<'_, '_> {
                 .iter()
                 .all(|e| matches!(e.form, Form::Read(_) | Form::Literal(_)))
     }
-
-    // A fresh shared issue has a dated edge of its own to the
-    // formal input. The place can be reached through a mutable
-    // reference. This is different from passing a mutable borrow.
-    fn shared_input(&self, e: &Expr) -> bool {
-        if self.supplier(e) == Supplier::Direct {
-            return true;
-        }
-        let base = match &e.form {
-            Form::Slice(inner) => inner,
-            _ => e,
-        };
-        matches!(&base.form, Form::Borrow { source, access, forward: None }
-            if access.through && access.kind == BorrowKind::Shared
-                && self.bindings[source.slot].ty.is_mutable_reference()
-                && matches!(base.ty, Kind::Shared(_)))
-    }
-
-    fn supplier(&self, mut e: &Expr) -> Supplier {
-        while e.ty.is_reference() {
-            if e.ty.is_mutable_reference() {
-                return Supplier::ThroughMutable;
-            }
-            match &e.form {
-                Form::Block(block) => match block.tail.as_ref() {
-                    Some(tail) => e = tail,
-                    None => break,
-                },
-                Form::Slice(inner) => e = inner,
-                Form::Read(p) | Form::Share(p) => return self.suppliers[p.slot],
-                Form::Borrow {
-                    access, forward, ..
-                } if access.through || forward.is_some() || access.kind != BorrowKind::Shared => {
-                    return Supplier::ThroughMutable;
-                }
-                _ => break,
-            }
-        }
-        Supplier::Direct
-    }
 }
 
 struct Reader<'a, 'tcx> {
     positions: &'a super::roles::Positions,
     parameters: usize,
-    suppliers: Vec<Supplier>,
     interfaces: Interfaces,
     dot_calls: BTreeSet<(usize, usize)>,
     bangs: BTreeSet<BytePos>,
@@ -806,7 +760,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Name, p.span));
         }
         self.changes.push(0);
-        self.suppliers.push(Supplier::Direct);
         self.bindings.push(Binding {
             name,
             declared: self.file.written(declared)?,
@@ -1091,9 +1044,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                                 l.init.ok_or((Expression, stmt.span))?.span,
                             ));
                         }
-                    }
-                    if let Some(e) = &value {
-                        self.suppliers[slot] = self.supplier(e);
                     }
                     self.activate(slot);
                     Action::Let { slot, value }
@@ -1547,10 +1497,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 let value = Box::new(self.expr(right)?);
                 let target = self.destination(left)?;
-                if !target.through {
-                    let slot = target.place.slot;
-                    self.suppliers[slot] = self.supplier(&value);
-                }
                 let rhs = self
                     .file
                     .right_operand(ungrouped, value.site)
@@ -1617,19 +1563,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         // An opaque mutable call can have changed an owner even
         // though rustc records no installation in the caller's slot.
         if let Form::Call { args, selected, .. } = &form {
-            if ty.is_mutable_reference() {
-                // Each selected input supplies a fresh loan of a local.
-                // The call can require them all without choosing a
-                // named target for a write through the result.
-                if selected.is_empty()
-                    || selected.iter().any(|&i| {
-                        !matches!(&args[i].form, Form::Borrow { access, .. }
-                        if access.kind == BorrowKind::Mutable && !access.through)
-                    })
-                {
-                    return Err((MutableSupplier, e.span));
-                }
-            } else if selected.iter().any(|&i| !self.shared_input(&args[i])) {
+            // Determine the input permission at the call boundary.
+            // Earlier loans behind this receipt are obligations, not
+            // candidates for the direct type of the argument.
+            if ty.is_mutable_reference()
+                && (selected.is_empty()
+                    || selected.iter().any(|&i| !args[i].ty.is_mutable_reference()))
+            {
                 return Err((MutableSupplier, e.span));
             }
             // An index checks its own inputs, including when used
@@ -1707,7 +1647,6 @@ pub(super) fn at_positions(
         transfers: BTreeMap::new(),
         inline: 0,
         changes: vec![],
-        suppliers: vec![],
         exposed: BTreeSet::new(),
         logical_input: false,
         pending: vec![],
@@ -1721,9 +1660,6 @@ pub(super) fn at_positions(
     let site = file.written(block.span)?;
     for param in body.params {
         let slot = r.bind(param.pat, param.span, site)?;
-        if r.bindings[slot].ty.is_mutable_reference() {
-            r.suppliers[slot] = Supplier::ThroughMutable;
-        }
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }

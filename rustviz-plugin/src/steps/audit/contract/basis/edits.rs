@@ -107,7 +107,7 @@ impl Extra {
                     continue;
                 }
                 ensure!(
-                    access.through && access.kind == BorrowKind::Mutable && birth == receipt,
+                    access.through && access.kind != BorrowKind::Shared && birth == receipt,
                     "wrong loan at proposed operation"
                 );
                 None

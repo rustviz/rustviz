@@ -170,7 +170,6 @@ pub(super) fn signature(
         _ => return Err((FunctionItem, span)),
     };
     source(tcx, id, span)?;
-    let definition = root.is_some();
     if let Some(bangs) = root {
         syntax(tcx, site, bangs)?;
     }
@@ -221,9 +220,6 @@ pub(super) fn signature(
         .inputs()
         .iter()
         .any(|t| matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)));
-    if !definition && mutable && matches!(result, Kind::Shared(_)) {
-        return Err((Call, sig.span));
-    }
     if result.is_mutable_reference() || (mutable && result.is_reference()) {
         if !matches!(output, Some(Name::Parameter(_)))
             || !lifetimes.outlives.is_empty()

@@ -27,7 +27,7 @@ pub(in crate::steps::page) fn activation(h: &History, slot: Slot, call: Id) -> (
             && access.kind == BorrowKind::Reserved
             && h.shared.arguments[&end.issue].call == call
         {
-            if matches!(end.last().unwrap().by, Holder::Argument { .. }) {
+            if matches!(end.last().map(|u|u.by), Some(Holder::Argument{call:c,..}) if c==call) {
                 return (Fact::Release(n), source.token, access.through);
             }
             // A return on the former base would be false. Give

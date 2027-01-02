@@ -13,6 +13,7 @@ impl Basis<'_> {
         s: &Sources,
         keepers: &[Need],
         blocked: &BTreeMap<Id, history::Barrier>,
+        arguments: &BTreeMap<Id, Waiting>,
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
         for &blocks::Break {
@@ -113,7 +114,17 @@ impl Basis<'_> {
                         Some(receipt) == full && invalid.is_none(),
                         "loan on an unavailable value"
                     );
-                    blocked |= access.kind == BorrowKind::Mutable;
+                    blocked |= match access.kind {
+                        BorrowKind::Shared => false,
+                        BorrowKind::Mutable => true,
+                        BorrowKind::Reserved => {
+                            arguments
+                                .get(&d.issue)
+                                .context("missing activating call")?
+                                .call
+                                < cut
+                        }
+                    };
                     direct |= !access.through;
                 }
                 let read = visible && full.is_some() && invalid.is_none() && !blocked;

@@ -142,7 +142,7 @@ impl Checks {
                 {
                     continue;
                 }
-                if !access.through || access.kind != BorrowKind::Mutable || receipt >= issue {
+                if !access.through || access.kind == BorrowKind::Shared || receipt >= issue {
                     return Err(Error::Carrier);
                 }
             }

@@ -1192,7 +1192,15 @@ impl<'tcx> Walk<'_, 'tcx> {
                 .iter()
                 .filter_map(|idx| self.issued.get(idx).copied());
             match c.origin {
-                Some(Origin::Result(_)) => public.collect(),
+                // A result trail includes the ancestors of each input.
+                // Only its heads are immediate parents. Check the entire
+                // trail against their union, even when there is one head.
+                Some(origin @ Origin::Result(call)) => {
+                    if public.collect::<BTreeSet<_>>() != h.shared.obligations(origin) {
+                        return Err(bad(i, "incomplete result ancestry"));
+                    }
+                    h.shared.results[&call].clone()
+                }
                 Some(Origin::Issue(k)) if public.next_back() == Some(k) => vec![k],
                 Some(Origin::Parameter(_)) if public.next().is_none() => vec![],
                 _ => return Err(bad(i, "wrong reborrow base")),
@@ -2634,16 +2642,27 @@ impl<'tcx> Walk<'_, 'tcx> {
                             a.assign = false;
                         }
                         if matches!(loan.kind(), mir::BorrowKind::Mut { .. }) {
-                            // Even immediately before the call, a reservation
-                            // has not activated yet.
+                            // Look up the activating call by its own issue.
+                            // A later holder may itself be another call.
                             if let Some(at) = self.evidence.activations.get(&index) {
-                                let Holder::Argument { call, .. } = demand.by else {
-                                    return Err(bad(lo, "reservation holder"));
-                                };
-                                if *at != position(self.path[self.points[call] - 1])
-                                    || hi >= self.points[call]
-                                {
-                                    return Err(bad(lo, "reservation past call"));
+                                let saved = h
+                                    .shared
+                                    .arguments
+                                    .get(&demand.issue)
+                                    .ok_or(bad(lo, "reservation without argument"))?;
+                                let boundary = self.points[saved.call];
+                                if *at != position(self.path[boundary - 1]) {
+                                    return Err(bad(lo, "wrong activating call"));
+                                }
+                                if hi < boundary {
+                                    if !matches!(demand.by,Holder::Argument {call,..} if call==saved.call)
+                                    {
+                                        return Err(bad(lo, "reservation holder"));
+                                    }
+                                } else if lo >= boundary {
+                                    a.read = false;
+                                } else {
+                                    return Err(bad(lo, "activation inside gap"));
                                 }
                             } else {
                                 a.read = false;

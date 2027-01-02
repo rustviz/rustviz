@@ -24,6 +24,7 @@ pub(super) struct Inside<'a> {
     slot: Slot,
     revisions: BTreeMap<Px, Id>,
     loans: Vec<(Px, Px, Id)>,
+    reservations: BTreeMap<Id, (Px, Sentence)>,
 }
 
 impl<'a> Inside<'a> {
@@ -75,7 +76,26 @@ impl<'a> Inside<'a> {
                 loans.push((from, to, end.issue));
             }
         }
+        let mut reservations = BTreeMap::new();
+        for (issue, _, at) in h.activations().filter(|&(_, s, _)| s == slot) {
+            let Action::Borrow { source, access, .. } = h.events[issue].action else {
+                bail!("missing reservation")
+            };
+            let (call, path) = &c.calls[&(at + 1)];
+            let claim = Claim::Between(
+                col.label.clone(),
+                Stretch::Reserved {
+                    through: access.through,
+                    call: call.clone(),
+                    continues: true,
+                },
+            );
+            let word =
+                Sentence::at(Fact::Between(slot, issue), claim, source.token).to(Some(*path));
+            reservations.insert(issue, (geo.event_height(at)?, word));
+        }
         Ok(Self {
+            reservations,
             h,
             f,
             c,
@@ -184,6 +204,12 @@ impl<'a> Inside<'a> {
         // A temporary can itself be borrowed until the call.
         let borrowed = || -> Result<Sentence> {
             let (_, issue) = loan.context("missing loan")?;
+            if let Some((at, w)) = self.reservations.get(&issue) {
+                if b <= *at {
+                    return Ok(w.clone());
+                }
+                ensure!(a >= *at, "activation in the middle of a line");
+            }
             c.loans_inside
                 .get(&issue)
                 .cloned()

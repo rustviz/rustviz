@@ -95,6 +95,7 @@ pub(super) struct Revision {
 }
 
 pub(super) struct Loan {
+    pub reserved: Option<(Fact, Word)>,
     pub issue: Id,
     pub end: Fact,
     pub word: Word,

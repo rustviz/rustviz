@@ -37,6 +37,26 @@ impl Book<'_> {
         }
     }
 
+    fn reservation(&self, k: Id, owner: &str) -> Option<(Fact, Word)> {
+        let h = self.h;
+        h.activation(k)?;
+        let Borrow { source, access, .. } = h.events[k].action else {
+            unreachable!()
+        };
+        let (call, path) = &self.body.calls[&h.shared.arguments[&k].call];
+        let before = Stretch::Reserved {
+            through: access.through,
+            call: call.clone(),
+            continues: true,
+        };
+        let word = Word::new(
+            Fact::Between(source.slot, k),
+            Claim::Between(owner.to_owned(), before),
+            source.token,
+        )
+        .also(*path);
+        Some((Fact::At(path.start, path.end, history::Op::Complete), word))
+    }
     pub(super) fn stretches(&mut self) {
         let (h, f) = (self.h, self.f);
         for (id, e) in h.events.iter().enumerate() {
@@ -143,11 +163,13 @@ impl Book<'_> {
                     (at, at.first, None)
                 }
             };
+            let access = h.shared.at_cut(access, k, end.at(&h.turns).0);
             let what = if access.kind == BorrowKind::Reserved {
                 let Destination::Argument(call) = self.to[k] else {
                     unreachable!()
                 };
                 Stretch::Reserved {
+                    continues: false,
                     through: access.through,
                     call: self.body.calls[&call].0.clone(),
                 }
@@ -164,7 +186,9 @@ impl Book<'_> {
             )
             .also(last);
             let word = finish.into_iter().fold(word, Word::also);
+            let reserved = self.reservation(k, &self.body.columns[s].label);
             self.body.columns[s].inside.loans.push(Loan {
+                reserved,
                 issue: k,
                 end: match end.last().map(|u| u.by) {
                     Some(Holder::Storage { slot, .. }) => Fact::End(slot),
@@ -183,7 +207,9 @@ impl Book<'_> {
             let s = source.slot;
             let mutable = access.kind == BorrowKind::Mutable;
             let claim = Claim::Between(f.bindings[s].label.clone(), Stretch::ForCaller { mutable });
+            let reserved = self.reservation(issue, &self.body.columns[s].label);
             self.body.columns[s].inside.loans.push(Loan {
+                reserved,
                 issue,
                 end: Fact::End(s),
                 priority: mutable,

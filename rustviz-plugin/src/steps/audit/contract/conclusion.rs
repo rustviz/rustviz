@@ -313,8 +313,7 @@ impl JointEvidence {
                     );
                     if let Some(call) = via {
                         ensure!(
-                            call.owners
-                                .contains(&crate::steps::audit::borrowed_name(owner, *through)),
+                            crate::steps::audit::names_binding(&call.owners, owner),
                             "unrelated owner of a result"
                         );
                         if let Some(common) = &a.via {

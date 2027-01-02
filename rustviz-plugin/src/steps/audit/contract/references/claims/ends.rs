@@ -142,6 +142,7 @@ impl Application<'_> {
         else {
             bail!("no borrow behind end")
         };
+        let kind = h.phase(kind, end.issue, end.at(&h.turns).0);
         let label = &self.columns[source.slot].label;
         let mut detached = false;
         if let history::End::Entry { departed, .. } = &end.point {

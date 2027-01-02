@@ -909,6 +909,17 @@ fn body(
     let mut losses = geo.losses(h, &contract.omitted)?;
     for (slot, mut states, paths) in lines {
         geo.joined_loans(slot, &mut states)?;
+        for (_, s, at) in h.activations().filter(|&(_, s, _)| s == slot) {
+            let y = geo.event_height(at)?;
+            ensure!(
+                states
+                    .range(..y)
+                    .next_back()
+                    .is_some_and(|(_, a)| *a == Some(Access::Read))
+                    && states.insert(y, Some(Access::None)).is_none(),
+                "mutable activation without a preceding reservation on column {s}"
+            );
+        }
         let invalid = losses.remove(&slot).unwrap_or_default();
         let extra = extended
             .range((slot, (0, None))..=(slot, (usize::MAX, Some(usize::MAX))))

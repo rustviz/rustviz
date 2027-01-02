@@ -739,7 +739,7 @@ fn unsettled(
         // An exclusive reborrow stops even a shared use of the
         // pointer, whether or not that pointer can be reassigned.
         let exclusive = matches!(h.events[end.issue].action,
-            Borrow { access, .. } if access.kind == BorrowKind::Mutable);
+            Borrow { access, .. } if h.shared.at_cut(access,end.issue,last.after).kind == BorrowKind::Mutable);
         if f.bindings
             .get(owner)
             .is_some_and(|b| exclusive || b.mutable)
@@ -955,7 +955,7 @@ pub(super) fn body(
     for (i, gap) in h.gaps.iter().enumerate() {
         for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
             let word = book.explanation(i, slot, answer);
-            let brush = if answer.invalid.is_some() || answer.demands.iter().any(|d| matches!(h.events[d.issue].action, Borrow { access, .. } if access.kind==BorrowKind::Mutable)) {
+            let brush = if answer.invalid.is_some() || answer.demands.iter().any(|d| matches!(h.events[d.issue].action, Borrow { access, .. } if h.shared.at_cut(access,d.issue,gap.cut).kind==BorrowKind::Mutable)) {
                 Brush::Missing
             } else if answer.hidden_by.is_some() && matches!(answer.state, State::Full(_)) {
                 Brush::Hidden
@@ -1144,7 +1144,7 @@ impl Book<'_> {
                 let Borrow { access, .. } = self.h.events[end.issue].action else {
                     unreachable!()
                 };
-                if access.kind == BorrowKind::Mutable {
+                if self.h.shared.at_cut(access, end.issue, point.0).kind == BorrowKind::Mutable {
                     return Brush::Missing;
                 }
                 brush = Brush::Double;
@@ -1224,6 +1224,7 @@ impl Book<'_> {
         let Borrow { source, access, .. } = self.h.events[issue].action else {
             unreachable!()
         };
+        let access = self.h.shared.at_cut(access, issue, point.0);
         let release = |why| Claim::Release {
             arguments: self.view.arguments(id),
             access,

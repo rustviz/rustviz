@@ -17,6 +17,7 @@ pub(super) struct Payments {
     pub placement: Vec<BTreeMap<Id, (Date, usize)>>,
     pub until: Vec<BTreeMap<Id, Id>>,
     pub ends: BTreeMap<Date, Vec<Expiry>>,
+    pub active: BTreeMap<(Date, Slot), Ways>,
     pub starts: BTreeSet<Date>,
     pub obstacles: BTreeMap<(Row, Id), Date>,
 }
@@ -236,6 +237,14 @@ impl Table<'_> {
                     .put(row, id)?;
             }
 
+            for &issue in h.shared.arguments.keys() {
+                if let Some(id) = h.activation(issue).filter(|&id| id >= a.first) {
+                    let at = self.date(row, Local::Event(id))?;
+                    self.payments.starts.insert(at);
+                    let slot = h.shared.loans[&issue].owner;
+                    *self.payments.active.entry((at, slot)).or_default() |= row.bit();
+                }
+            }
             let mut losses = BTreeMap::<_, Vec<Id>>::new();
             for (receipt, b) in loss::obstructions(h) {
                 let loss = b.bridge.map_or(b.cause, Loss::Replace);

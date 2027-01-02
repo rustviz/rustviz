@@ -68,7 +68,7 @@ fn borrowing_and_control_flow_have_separate_boundaries() {
         ledger(&rows),
         [
             ("shared", "Inside"),
-            ("from_mutable", "Outside"),
+            ("from_mutable", "Inside"),
             ("escapes", "Outside"),
             ("together", "Outside"),
             ("read", "Inside"),
@@ -76,7 +76,7 @@ fn borrowing_and_control_flow_have_separate_boundaries() {
             ("ends_here", "Inside")
         ]
     );
-    for (n, reason) in [(1, "Call"), (2, "Type"), (3, "Generic")] {
+    for (n, reason) in [(2, "Type"), (3, "Generic")] {
         assert_eq!(rows[n]["written"]["Err"]["reason"], reason);
     }
     // The call keeps the issue on the first path. Entering the
@@ -179,15 +179,19 @@ fn distinct(p: &mut String, name: String) {
             ("first", "Inside"),
             ("saved", "Inside"),
             ("forward", "Inside"),
-            ("through", "Outside"),
+            ("through", "Inside"),
             ("direct", "Inside"),
             ("distinct", "Inside"),
         ]
     );
     let page = output("page", "choose", &file);
     assert_eq!(page["inventory"][1]["drawn"], true);
-    assert_eq!(rows[4]["written"]["Err"]["reason"], "MutableSupplier");
-    assert_eq!(page["inventory"][4]["notice"], "MutableSupplier");
+    let required = &rows[4]["values"]["Ok"]["shared"]["results"];
+    assert_eq!(
+        required.as_object().unwrap().values().next(),
+        Some(&json!([1]))
+    );
+    assert_eq!(page["inventory"][4]["drawn"], true);
 }
 
 #[test]

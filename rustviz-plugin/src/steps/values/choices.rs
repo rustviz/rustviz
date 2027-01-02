@@ -658,9 +658,9 @@ pub(super) fn resolve(
                 if let Some(t) = &mut a.take {
                     *t = false
                 }
-                a.read &= demands
-                    .iter()
-                    .all(|d| access(d).kind != BorrowKind::Mutable);
+                a.read &= demands.iter().all(|d| {
+                    h.shared.at_cut(access(d), d.issue, g.cut).kind != BorrowKind::Mutable
+                });
                 a.assign &= demands.iter().all(|d| access(d).through);
                 if let Some(t) = &mut a.through {
                     t.read = a.read;

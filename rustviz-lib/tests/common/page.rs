@@ -1179,7 +1179,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert!(within.next().is_none());
                     let arrow = inputs.remove(index);
                     let base = arrow.attribute("data-rv-var").unwrap();
-                    names.push(arrow.attribute("data-rv-label").unwrap());
+                    let label = arrow.attribute("data-rv-label").unwrap();
+                    names.push(if pointers.contains(base) {
+                        assert!(types[base].starts_with("&mut "));
+                        format!("what {label} points to")
+                    } else {
+                        label.to_owned()
+                    });
                     let input = caption(arrow, source);
                     let site = input.pieces[0][0];
                     assert!(exclusive_issues.contains(&site));
@@ -1189,7 +1195,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 }
                 assert!(inputs.is_empty());
                 let expected = match names.as_slice() {
-                    [x] => (*x).to_owned(),
+                    [x] => x.clone(),
                     [a, b] => format!("{a} and {b}"),
                     [xs @ .., last] => format!("{}, and {last}", xs.join(", ")),
                     [] => unreachable!(),

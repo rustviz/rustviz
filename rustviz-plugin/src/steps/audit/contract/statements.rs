@@ -238,6 +238,7 @@ impl Interval {
                     let Action::Borrow { access, .. } = h.events[d.issue].action else {
                         bail!("missing issue")
                     };
+                    let access = h.phase(access, d.issue, cut);
                     ensure!(
                         *through.get_or_insert(access.through) == access.through,
                         "mixed places"

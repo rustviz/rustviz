@@ -230,6 +230,7 @@ pub(super) struct Contract {
     // exactly one local event, even if captions happen to be equal.
     pub printed: BTreeMap<Fact, Id>,
     pub(super) fresh: BTreeMap<Id, (Id, written::Place)>,
+    reader_sites: BTreeMap<Id, Vec<Site>>,
     extended: BTreeMap<Id, Sentence>,
     results: BTreeMap<Id, Sentence>,
     unused: BTreeSet<Id>,
@@ -1644,7 +1645,7 @@ impl Contract {
                     );
                 }
                 Call { args, path, .. } => {
-                    if member.starts.contains(&path.start) {
+                    if member.starts.contains(&path.bounds()) {
                         c.start_sign(h, i)?;
                     }
                     let mut previous = None;

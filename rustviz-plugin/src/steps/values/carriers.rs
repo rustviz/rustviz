@@ -155,11 +155,14 @@ pub(super) fn predict(
                     } = events[operand].action
                     {
                         if access.kind == BorrowKind::Reserved {
-                            pending[source.slot].access(
-                                &mut losses,
-                                *call,
-                                Loss::Activation(*call),
-                            );
+                            let conflicts = &mut pending[source.slot];
+                            conflicts.access(&mut losses, *call, Loss::Activation(*call));
+                            // From activation this same issue restricts
+                            // even a read. A new value of the source slot
+                            // cannot conflict with its former pointee.
+                            if latest[source.slot] == Some(receipt) {
+                                conflicts.exclusive.push(operand);
+                            }
                         }
                         if !access.through
                             && f.bindings

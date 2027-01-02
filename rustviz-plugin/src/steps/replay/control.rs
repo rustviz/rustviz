@@ -751,7 +751,7 @@ impl Saved {
 }
 
 impl Witnesses {
-    fn holds(&mut self, h: &History, a: &Answer, prefix: &[usize]) -> Check<()> {
+    fn holds(&mut self, h: &History, a: &Answer, prefix: &[usize], cut: Id) -> Check<()> {
         self.invalid |= a.invalid.is_some();
         let mut all = Vec::new();
         for d in &a.demands {
@@ -849,7 +849,7 @@ impl Witnesses {
             }
             let holder = Held {
                 issue: source.token,
-                access,
+                access: h.shared.at_cut(access, d.issue, cut),
                 by,
             };
             all.push(holder);
@@ -918,7 +918,7 @@ pub(super) fn join(
                 // For a full, unborrowed value only a future use
                 // prevents a take. The waiting inputs are checked
                 // separately and themselves prevent a take.
-                w.holds(h, a, &prefix)?;
+                w.holds(h, a, &prefix, g.cut)?;
                 w.used |= matches!(a.state, State::Full(_))
                     && a.demands.is_empty()
                     && a.take == Some(false);

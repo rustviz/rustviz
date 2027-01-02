@@ -448,18 +448,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err((Type, at));
         }
-        // This caller would need the lifetime of the callee's mutable
-        // argument. A fresh shared receiver loan does not suffice.
-        if matches!(result, Kind::Shared(_))
-            && rest.iter().any(|arg| {
-                matches!(
-                    self.types.expr_ty(arg).kind(),
-                    ty::Ref(_, _, hir::Mutability::Mut)
-                )
-            })
-        {
-            return Err((Call, at));
-        }
         let selected = interface.selected.clone();
         self.interfaces
             .insert(local.local_def_index.as_u32(), interface);

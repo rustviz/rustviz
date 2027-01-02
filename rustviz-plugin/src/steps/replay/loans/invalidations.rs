@@ -80,8 +80,24 @@ impl<'tcx> Walk<'_, 'tcx> {
             // definition through which the address was taken.
             // A later definition kills this restriction. Uses of
             // the pointer after its replacement are unrelated.
+            // A result extending a two-phase argument can first
+            // conflict as an exclusive loan *after* activation.
+            // The saved argument is checked through the call by
+            // activations(), including the actual activating place.
+            let active = match data.activation_location() {
+                TwoPhaseActivation::ActivatedAt(loc) => {
+                    let here = *steps
+                        .get(&table.start_index(loc))
+                        .ok_or(bad(start, "missing activation"))?;
+                    if here <= start {
+                        return Err(bad(start, "early activation"));
+                    }
+                    here
+                }
+                _ => start,
+            };
             let mut after = points
-                .range(start + 1..)
+                .range(active + 1..)
                 .take_while(|&(&step, _)| self.alive(index, step));
             let Some(&issue) = self.issued.get(&index) else {
                 // A private base used in a coercion is never accessed
@@ -113,7 +129,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                 mir::BorrowKind::Mut {
                     kind: mir::MutBorrowKind::Default,
                 } => true,
-                _ => return Err(bad(issue, "reservation in a named reference")),
+                mir::BorrowKind::Mut {
+                    kind: mir::MutBorrowKind::TwoPhaseBorrow,
+                } if active > start => true,
+                _ => return Err(bad(issue, "unactivated reservation in a named reference")),
             };
             // Active mutable loans conflict even at reservations.
             // The default checker permits only shared loans past

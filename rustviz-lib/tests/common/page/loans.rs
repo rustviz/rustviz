@@ -786,69 +786,37 @@ impl<'a> Loans<'a> {
             && (via_pointer || sentence.contains(&format!(" {effect} {name} borrowed mutably")));
         if requires_result {
             let via = details.pieces[2 + usize::from(other.is_some())][0];
-            let (call, owner) = &self.returns.calls[&via];
-            if let Some(inputs) = self.returns.mutable.get(&via) {
-                let issue = &inputs[slot];
-                assert_eq!(headers[slot].1, name);
-                assert!(self.exclusive.contains(issue) && self.issues[slot].contains(issue));
-                // A mutable result moves the address into the receiver.
-                // Follow the particular receipt still there at this gap.
-                let holder = details.pieces[1 + usize::from(other.is_some())][0];
-                let (&binding, _) = headers
-                    .iter()
-                    .find(|(_, h)| h.2 == holder && h.3)
-                    .expect("missing receiver of the mutable result");
-                let at = track(mark.first_element_child().unwrap()).next().unwrap();
-                let visits_with_input = visits
-                    .iter()
-                    .filter(|&&v| {
-                        let current = self.actual(source, binding, std::iter::once(v), headers, at);
-                        current.calls.contains(&via) && current.path.contains(&source.bytes(*issue))
-                    })
-                    .count();
-                assert_ne!(visits_with_input, 0, "{sentence}");
-                assert!(
-                    !possible_result || visits_with_input < visits.len(),
-                    "{sentence}"
-                );
-            } else if via_pointer || owner.as_deref() != Some(name) {
-                // The result can be a view through a mutable reference.
-                // Follow the required input and its own borrowing arrows
-                // on this visit all the way to the protected owner.
-                let through = owner
-                    .as_deref()
-                    .and_then(|s| s.strip_prefix("what "))
-                    .and_then(|s| s.strip_suffix(" points to"))
-                    .expect("missing immediate owner");
-                let protected = self.issues[slot]
-                    .iter()
-                    .filter(|&loan| self.exclusive.contains(loan))
-                    .map(|loan| source.bytes(*loan))
-                    .collect::<Vec<_>>();
-                let reaches = |v| {
-                    for (input, issue, at) in self.returns.borrowed_inputs(via, v) {
-                        if self.exclusive.contains(&issue)
-                            || !self
-                                .issues
-                                .get(input)
-                                .is_some_and(|sites| sites.contains(&issue))
-                            || !headers.get(input).is_some_and(|h| h.1 == through && h.4)
-                        {
-                            continue;
-                        }
-                        let origin = self.actual(source, input, std::iter::once(v), headers, at);
-                        if origin.path.iter().any(|site| protected.contains(site)) {
-                            return true;
-                        }
-                    }
-                    false
-                };
-                assert!(
-                    visits.iter().copied().any(reaches),
-                    "missing chain to {name} in {sentence}"
-                );
-                assert_eq!(via_pointer, pointer);
-            }
+            let (call, _) = &self.returns.calls[&via];
+            let holder = details.pieces[1 + usize::from(other.is_some())][0];
+            let (&binding, _) = headers
+                .iter()
+                .find(|(_, h)| h.2 == holder && h.3)
+                .expect("missing recipient of the result");
+            assert_eq!(headers[slot].1, name);
+            assert_eq!(via_pointer, pointer);
+            let at = track(mark.first_element_child().unwrap()).next().unwrap();
+            // The strength of an input survives even if the result
+            // is shared. Walk the incoming transfers through earlier
+            // receipts, using the actual loan at each input track.
+            let visits_with_input = visits
+                .iter()
+                .filter(|&&v| {
+                    let current = self.actual(source, binding, std::iter::once(v), headers, at);
+                    current.calls.contains(&via)
+                        && self.issues[slot].iter().any(|issue| {
+                            self.exclusive.contains(issue)
+                                && current.path.contains(&source.bytes(*issue))
+                        })
+                })
+                .count();
+            assert_ne!(
+                visits_with_input, 0,
+                "missing chain to {name} in {sentence}"
+            );
+            assert!(
+                !possible_result || visits_with_input < visits.len(),
+                "{sentence}"
+            );
             if source.token(via).starts_with('[') {
                 assert!(sentence.contains(&format!(" from {call} {effect} ")));
             } else {
@@ -1367,7 +1335,7 @@ impl<'a> Loans<'a> {
                     assert!(inputs
                         .values()
                         .all(|&site| path.contains(&source.bytes(site))));
-                    if !branching {
+                    if !branching && inputs.keys().all(|b| !headers[b].3) {
                         let base = &path[path.len() - inputs.len()..];
                         assert!(inputs
                             .values()
@@ -1385,7 +1353,7 @@ impl<'a> Loans<'a> {
                                 .values()
                                 .all(|&site| path.contains(&source.bytes(site)))
                     );
-                    if !branching {
+                    if !branching && inputs.keys().all(|b| !headers[b].3) {
                         assert_eq!(path.len(), inputs.len());
                     }
                     format!("{name} holds the mutable reference returned by {call}. You can read or write through {name}.")

@@ -195,6 +195,11 @@ impl Schedule {
             let level = levels.get_mut(&root).unwrap();
             level.columns.entry(Port::Binding(slot)).or_default().lost |= on.ways;
         }
+        for (&(date, slot), &ways) in &t.payments.active {
+            let root = carrier[&Ordinary(date)];
+            let level = levels.get_mut(&root).unwrap();
+            level.columns.entry(Port::Binding(slot)).or_default().lost |= ways;
+        }
         for (&(date, n), direct) in &t.packing.returns {
             let end = &t.payments.ends[&date][n];
             let root = carrier[&Ordinary(direct.final_input)];

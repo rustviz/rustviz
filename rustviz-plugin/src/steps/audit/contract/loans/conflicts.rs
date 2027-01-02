@@ -107,6 +107,7 @@ fn obstacle(
     else {
         bail!("invalid issue")
     };
+    let initial = h.phase(initial, issue, h.events.len());
     // An event at k is beyond a gap of cut k. A block can
     // have closed at just this cut. Resolve this order by its brace.
     let mut at = usize::MAX;
@@ -312,6 +313,7 @@ pub(in crate::steps::audit) fn extension(
         x.owner == source.slot && x.through == access.through && h.events[x.issue].row == x.from,
         "wrong proposed extension"
     );
+    let access = h.phase(access, x.issue, h.events.len());
     let issue = occurrences.cite(
         &f.bindings[x.owner],
         access.through,

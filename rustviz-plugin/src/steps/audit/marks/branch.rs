@@ -762,6 +762,12 @@ pub(super) fn read(
     let mut losses = BTreeMap::<(Slot, Px), Ways>::new();
     for (i, v) in family.visits.iter_mut().enumerate() {
         v.losses = v.geo.losses(&v.history, &v.c.omitted)?;
+        for (_, s, at) in v.history.activations() {
+            if !v.c.omitted.contains(&s) {
+                let y = v.geo.event_height(at)?;
+                *losses.entry((s, y)).or_default() |= 1 << i;
+            }
+        }
         for (&s, spans) in &v.losses {
             for &y in spans.keys() {
                 *losses.entry((s, y)).or_default() |= 1 << i;

@@ -47,6 +47,15 @@ type Px = i64;
 
 // A shared view through a mutable name keeps the referent
 // borrowed. The pointer variable and the referent are distinct.
+// A read or move of p can block a later use of a loan through
+// p. The premise independently checks the precise original access.
+// A conclusion or the wording can only check the identity of p.
+fn names_binding(required: &[String], owner: &str) -> bool {
+    [false, true]
+        .into_iter()
+        .any(|through| required.contains(&borrowed_name(owner, through)))
+}
+
 fn borrowed_name(label: &str, through: bool) -> String {
     if through {
         format!("what {label} points to")
@@ -128,7 +137,7 @@ struct Member<'a> {
     // Exact written operand and binding required by at least
     // one first conflict or intervening change.
     required_reads: BTreeMap<(usize, usize), Slot>,
-    starts: BTreeSet<usize>,
+    starts: BTreeSet<(usize, usize)>,
     contracts: Vec<Contract>,
     occurrences: Occurrences,
     forks: BTreeMap<usize, marks::Fork>,

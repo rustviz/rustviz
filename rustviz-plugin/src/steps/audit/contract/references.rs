@@ -117,10 +117,13 @@ impl Contract {
                 };
                 if mutable {
                     ensure!(
-                        matches!(h.events[k].action, Action::Borrow { access, .. }
-                          if access.kind == BorrowKind::Mutable && !access.through)
-                            && !shared.weakens(k),
-                        "mutable result needs a direct mutable borrow"
+                        match &h.events[k].action {
+                            Action::Borrow { access, .. } =>
+                                access.kind != BorrowKind::Shared && !shared.weakens(k),
+                            Action::Call { result, .. } => result.is_mutable_reference(),
+                            _ => false,
+                        },
+                        "mutable result needs a mutable input"
                     );
                 }
                 let (origin, token) = match h.events[k].action {
@@ -141,11 +144,8 @@ impl Contract {
                     } if reference(result) => (Origin::Result(k), path),
                     Action::Borrow { source, access, .. } => {
                         ensure!(
-                            mutable
-                                || (access.kind == BorrowKind::Shared
-                                    && (!access.through
-                                        || f.bindings[source.slot].ty.is_mutable_reference())),
-                            "result needs a shared loan of the selected place"
+                            !access.through || f.bindings[source.slot].ty.is_mutable_reference(),
+                            "reborrow of a place without a mutable reference"
                         );
                         let end = shared.ends.iter().find(|end| end.issue == k);
                         let (until, mark, finish) = if shared.returned == Some(k) {

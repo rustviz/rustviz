@@ -327,6 +327,9 @@ impl Geometry {
                     matches!(h.events[*id].action,history::Action::Borrow {source,access,..}
                         if source.slot==owner && access.kind==history::BorrowKind::Reserved))
                     .context("no activating argument")?;
+                if h.activations().any(|(k, _, _)| k == id) {
+                    return self.event_height(call - 1);
+                }
                 let end = h
                     .shared
                     .ends

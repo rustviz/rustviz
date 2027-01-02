@@ -16,6 +16,7 @@ struct Application<'a> {
     builds: &'a BTreeMap<Id, Diamond>,
     columns: &'a [Column],
     transfers: &'a BTreeMap<Id, Transfer>,
+    reader_sites: &'a BTreeMap<Id, Vec<Site>>,
     reads_through: &'a [Vec<usize>],
     peers: &'a [Facts<'a>],
     stores: BTreeMap<Id, Id>,
@@ -343,6 +344,15 @@ impl Application<'_> {
         }
         if let Some(c) = result {
             let to = self.target(saved.call, &c.to)?;
+            let mut links = vec![source.token, path];
+            let complete = |mut links: Vec<Site>| {
+                for &site in self.reader_sites.get(&k).into_iter().flatten() {
+                    if !links.contains(&site) {
+                        links.push(site);
+                    }
+                }
+                links
+            };
             if matches!(c.to, Receipt::Caller) {
                 ensure!(
                     to.is_none()
@@ -350,7 +360,7 @@ impl Application<'_> {
                         && !joined
                         && h.shared.returned == Some(k)
                         && c.until == BorrowDate::Return
-                        && word.sites == [source.token, path],
+                        && word.sites == complete(links),
                     "wrong evidence of a returned loan"
                 );
                 return Ok(());
@@ -415,7 +425,6 @@ impl Application<'_> {
                 c.slice_result == h.shared.slices.contains(&saved.call) && c.until == expected,
                 "wrong adjustment or date through result"
             );
-            let mut links = vec![source.token, path];
             links.extend(to);
             let finish = finish.filter(|end| end.end != path.end);
             for site in [Some(last), finish].into_iter().flatten() {
@@ -424,7 +433,7 @@ impl Application<'_> {
                 }
             }
             ensure!(
-                word.sites == links,
+                word.sites == complete(links),
                 "wrong evidence of last use through result"
             );
         }
@@ -473,13 +482,9 @@ impl Application<'_> {
             ensure!(
                 match result {
                     Kind::Shared(_) =>
-                        access.kind == BorrowKind::Shared
-                            && (!access.through
-                                || self.f.bindings[source.slot].ty.is_mutable_reference()),
+                        !access.through || self.f.bindings[source.slot].ty.is_mutable_reference(),
                     Kind::Mutable(_) =>
-                        access.kind == BorrowKind::Mutable
-                            && !access.through
-                            && !h.shared.weakens(issue),
+                        access.kind != BorrowKind::Shared && !h.shared.weakens(issue),
                     _ => false,
                 },
                 "wrong borrow for discarded reference"
@@ -526,7 +531,7 @@ impl Application<'_> {
                     .columns
                     .get(source.slot)
                     .is_some_and(|b| *owner == b.label)
-                && *access == kind,
+                && *access == h.phase(kind, end.issue, after),
             "wrong release by call"
         );
         ensure!(
@@ -555,6 +560,7 @@ impl Contract {
             builds: &self.builds,
             columns: &self.columns,
             transfers: &self.transfers,
+            reader_sites: &self.reader_sites,
             reads_through,
             peers,
             stores: h

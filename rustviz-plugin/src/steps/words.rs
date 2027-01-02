@@ -958,6 +958,7 @@ pub enum Stretch {
         until: Vec<usize>,
     },
     Reserved {
+        continues: bool,
         through: bool,
         call: String,
     },
@@ -994,7 +995,7 @@ impl Stretch {
                     dates(until)
                 )
             }
-            Self::Reserved { through, call } => {
+            Self::Reserved { through, call, .. } => {
                 let what = if *through {
                     format!("what {x} points to")
                 } else {
@@ -1049,13 +1050,21 @@ impl Stretch {
                     dates(until)
                 )
             }
-            Self::Reserved { through, call } => {
+            Self::Reserved {
+                through,
+                call,
+                continues,
+            } => {
                 let what = if *through {
                     format!("what {x} points to")
                 } else {
                     x.to_owned()
                 };
-                format!("{call} reserves a mutable borrow of {what}. That borrow ends when {call} returns.")
+                if *continues {
+                    format!("{call} reserves a mutable borrow of {what}. Reads are still allowed until the call starts.")
+                } else {
+                    format!("{call} reserves a mutable borrow of {what}. That borrow ends when {call} returns.")
+                }
             }
             Self::Conflict(facts) => format!(
                 "{}. A borrow needed to use {x} can’t extend this far.",
@@ -2401,6 +2410,15 @@ impl Claim {
                     Some(CallInput::OnlyArgument) => " for its argument".into(),
                     Some(CallInput::Number(n)) => format!(" for argument {n}"),
                 };
+                let reserved = access.kind == BorrowKind::Reserved && !joined;
+                let target = access.target(owner);
+                let reservation = || {
+                    let reason = match readers {
+                        None => "The reservation still allows reads.".to_owned(),
+                        Some(earlier) => earlier.explain(&target, call),
+                    };
+                    format!("{call} reserves a mutable borrow of {target}. {reason}")
+                };
                 if let Some(Continuation {
                     to,
                     until,
@@ -2444,6 +2462,8 @@ impl Claim {
                     Receipt::Part => "becomes part of the new value".into(),
                         Receipt::Binding(name) => format!("goes to {name}"),
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
+                        Receipt::Unused if reserved => return format!("{} Its mutable borrow lasts for the call. The result isn’t used.", reservation()),
+                        Receipt::Caller if reserved => return format!("{} When {call} begins, the mutable borrow starts. It stays active through the return.",reservation()),
                         Receipt::Unused if *joined => {
                             return format!(
                         "{call} {}{how}{position}. {}", access.action(owner),
@@ -2466,6 +2486,9 @@ impl Claim {
                     BorrowDate::AtChoice { line } => format!(". The borrow is still active at the test on L{line}"),
                     BorrowDate::Return => unreachable!("returned result handled above"),
                     };
+                    if reserved {
+                        return format!("{} The mutable borrow starts when {call} begins. {what} {sent}{date}.", reservation());
+                    }
                     if access.kind == BorrowKind::Mutable {
                         return format!("{} is borrowed mutably by {call}. {what} {sent}{date}.",subject(owner,access.through));
                     }
@@ -2476,7 +2499,6 @@ impl Claim {
                     let target = access.target(owner);
                     return format!("{what_is_borrowed} is borrowed immutably{how} by {call}{position}. {what} {sent}{date}. While it’s borrowed, you can only read {target} or borrow it immutably.");
                 }
-                let target = access.target(owner);
                 if *weakened {
                     let from = subject(owner, access.through);
                     if *separate_end {
@@ -2487,13 +2509,7 @@ impl Claim {
                 if *separate_end {
                     return format!("{call} {}.", access.action(owner));
                 }
-                if access.kind == BorrowKind::Reserved && !joined {
-                    let reason = match readers {
-                        None => "The reservation still allows reads.".to_owned(),
-                        Some(earlier) => earlier.explain(&target, call),
-                    };
-                    return format!("{call} reserves a mutable borrow of {target}. {reason}");
-                }
+                if reserved { return reservation(); }
                 let mut text = format!("{call} {}{how}{position} until it returns.", access.action(owner));
                 if let Some(place) = still {
                     text.push_str(&format!(" After that, {}.", place.explain(owner)));

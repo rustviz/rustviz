@@ -89,9 +89,8 @@ impl Table<'_> {
             declaration: owner.token.start,
             through: access.through,
             change: match access.kind {
-                BorrowKind::Mutable => Change::Borrow,
+                BorrowKind::Reserved | BorrowKind::Mutable => Change::Borrow,
                 BorrowKind::Shared => Change::SharedBorrow,
-                BorrowKind::Reserved => bail!("cannot extend a reservation"),
             },
             site: source.token.start,
             line: x.from,

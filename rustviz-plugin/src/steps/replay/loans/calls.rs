@@ -796,24 +796,27 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if let Input::From(k) = *inputs[position].address(&h.events) {
                         leaves.extend(h.shared.contributors(k));
                     }
-                    if result.is_mutable_reference() {
-                        let Origin::Issue(issue) = origin else {
-                            return Err(bad(i, "missing mutable result input"));
+                    let ty::Ref(_, _, permission) = *sig.inputs()[position].kind() else {
+                        return Err(bad(i, "expected reference parameter"));
+                    };
+                    let heads = origin.issues(&h.shared.results);
+                    if result.is_mutable_reference() && (!permission.is_mut() || heads.is_empty()) {
+                        return Err(bad(i, "missing mutable result input"));
+                    }
+                    for &issue in heads {
+                        // The region of a shared address can depend on
+                        // an exclusive loan. A mutable address still
+                        // needs exclusive permission at its source.
+                        let Borrow { access, .. } = h.events[issue].action else {
+                            return Err(bad(i, "missing result loan"));
                         };
-                        if !matches!(h.events[issue].action,
-                            Borrow { access, .. } if !access.through && access.kind==BorrowKind::Mutable)
-                            || h.shared.weakens(issue)
-                            || !needs.insert(issue)
+                        if permission.is_mut()
+                            && (access.kind == BorrowKind::Shared || h.shared.weakens(issue))
                         {
-                            return Err(bad(i, "expected a fresh mutable argument"));
+                            return Err(bad(i, "expected a mutable argument"));
                         }
-                    } else {
-                        for &issue in origin.issues(&h.shared.results) {
-                            if !matches!(h.events[issue].action, Borrow { access, .. } if access.kind == BorrowKind::Shared)
-                            {
-                                return Err(bad(i, "expected shared result input"));
-                            }
-                            needs.insert(issue);
+                        if !needs.insert(issue) && permission.is_mut() {
+                            return Err(bad(i, "two mutable inputs from one loan"));
                         }
                     }
                 }

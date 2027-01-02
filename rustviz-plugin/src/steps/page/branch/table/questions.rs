@@ -70,6 +70,7 @@ fn keeper(
         };
         Ok(KeptBy::Call(path.start))
     };
+    let access = h.shared.at_cut(access, d.issue, gap.cut);
     let mutable = access.kind == BorrowKind::Mutable;
     let (by, need) = match d.by {
         Holder::Parameter { slot } => (KeptBy::Name(slot), Need::Input),

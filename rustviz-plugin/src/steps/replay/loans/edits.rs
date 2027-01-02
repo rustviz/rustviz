@@ -228,7 +228,7 @@ pub(in crate::steps::replay) fn check(
                 };
                 let mut refused_here = connected;
                 if source.slot == slot {
-                    if !access.through || access.kind != BorrowKind::Mutable {
+                    if !access.through || access.kind == BorrowKind::Shared {
                         return Err(bad(issue, "nonexclusive cycle"));
                     }
                     for (k, (line, cuts)) in group.iter().enumerate() {

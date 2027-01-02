@@ -739,6 +739,12 @@ impl Inside {
             .filter(|l| dates[&Fact::Event(l.issue)] <= start && end <= dates[&l.end])
             .max_by_key(|l| (l.priority, l.issue))
         {
+            if let Some((at, w)) = &l.reserved {
+                if end <= dates[at] {
+                    return w.clone();
+                }
+                debug_assert!(dates[at] <= start);
+            }
             return l.word.clone();
         }
         if i == 0 {
@@ -892,6 +898,20 @@ impl Figure {
         let mut hidden = vec![false; self.x.len()];
         // A loss does not affect a later value of the same
         // binding. Restart the search at each installation.
+        // The call-start sign can also change the permission
+        // along the stem of an argument, until its next dot.
+        let activations: Vec<std::collections::BTreeSet<usize>> = self
+            .body
+            .columns
+            .iter()
+            .map(|col| {
+                col.inside
+                    .loans
+                    .iter()
+                    .filter_map(|l| l.reserved.as_ref().map(|(at, _)| dates[at]))
+                    .collect()
+            })
+            .collect();
         let mut invalid = vec![usize::MAX; self.x.len()];
         let mut cursor: Vec<Option<(usize, Brush)>> = vec![None; self.x.len()];
         for dot in &self.dots {
@@ -904,7 +924,12 @@ impl Figure {
                     .copied();
                 // A loss changes this line at a dot in a different
                 // column. Its row bounds the two spans as well.
-                let invalid = invalid[slot];
+                let invalid = activations[slot]
+                    .range((Excluded(start), Excluded(dot.y)))
+                    .next()
+                    .copied()
+                    .unwrap_or(usize::MAX)
+                    .min(invalid[slot]);
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {

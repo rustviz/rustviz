@@ -18,10 +18,44 @@ pub(super) fn reservations<'a>(
     })
 }
 
+impl Facts<'_> {
+    // Reconstruct where a reservation ceases to permit reads,
+    // independently of the decision to place a sign.
+    pub(in crate::steps::audit) fn activations(&self) -> impl Iterator<Item = (Id, Slot, Id)> + '_ {
+        self.events.iter().enumerate().filter_map(|(k, e)| {
+            let Action::Borrow { source, access, .. } = e.action else {
+                return None;
+            };
+            if access.kind != BorrowKind::Reserved {
+                return None;
+            }
+            let call = self.shared.arguments[&k].call;
+            if self
+                .shared
+                .ends
+                .iter()
+                .find(|end| end.issue == k)
+                .is_some_and(|end| end.at(&self.turns).0 <= call)
+            {
+                return None;
+            }
+            Some((k, source.slot, call - 1))
+        })
+    }
+}
+
 impl Contract {
-    pub(in crate::steps::audit) fn starts(visits: &[Facts<'_>]) -> Result<BTreeSet<usize>> {
+    pub(in crate::steps::audit) fn starts(
+        visits: &[Facts<'_>],
+    ) -> Result<BTreeSet<(usize, usize)>> {
         let mut required = BTreeSet::new();
         for h in visits {
+            for (_, _, at) in h.activations() {
+                let Action::Call { path, .. } = h.events[at + 1].action else {
+                    bail!("missing activated call")
+                };
+                required.insert(path.bounds());
+            }
             for r in h.shared.references.values() {
                 let Some(Loss::Activation(call)) = r.lost else {
                     continue;
@@ -47,7 +81,7 @@ impl Contract {
                     let Action::Call { path, .. } = h.events[call].action else {
                         bail!("missing call")
                     };
-                    required.insert(path.start);
+                    required.insert(path.bounds());
                 }
             }
         }

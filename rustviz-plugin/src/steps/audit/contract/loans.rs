@@ -590,6 +590,7 @@ impl Loans<'_> {
                 carried,
             };
             self.suppliers(&demands, &mut links)?;
+            c.reader_sites.insert(id, links.clone());
             let tr = c.transfers.get_mut(&id).context("missing reservation")?;
             let dot = c.columns[loan.owner]
                 .changes
@@ -639,6 +640,7 @@ impl Loans<'_> {
                     ((site, None), site.first)
                 }
             };
+            let access = h.phase(access, i, end.at(&h.turns).0);
             let detail = match access.kind {
                 BorrowKind::Shared | BorrowKind::Mutable => Stretch::Borrow {
                     access,
@@ -652,6 +654,7 @@ impl Loans<'_> {
                         .context("reservation without a call")?;
                     let (call, _) = c.calls.get(&saved.call).context("unknown reservation")?;
                     Stretch::Reserved {
+                        continues: false,
                         through: access.through,
                         call: call.clone(),
                     }
@@ -782,10 +785,16 @@ impl Loans<'_> {
                             else {
                                 bail!("invalid call")
                             };
+                            // Check the target of the earlier loan. The
+                            // obstruction can name p even when that loan
+                            // began through p, as in a print of p itself.
+                            let Action::Borrow { access, .. } = h.events[o.issue].action else {
+                                bail!("missing loan")
+                            };
                             ensure!(
                                 owners.contains(&crate::steps::audit::borrowed_name(
                                     &f.bindings[o.owner].label,
-                                    o.through
+                                    access.through
                                 )),
                                 "missing invalidated owner"
                             );
@@ -836,6 +845,7 @@ impl Loans<'_> {
                         let Action::Borrow { access, .. } = h.events[d.issue].action else {
                             bail!("not a loan")
                         };
+                        let access = h.phase(access, d.issue, gap.cut);
                         ensure!(
                             *through.get_or_insert(access.through) == access.through,
                             "mixed targets"
@@ -1039,14 +1049,13 @@ impl Loans<'_> {
                                     && access.through
                                     && access.kind == BorrowKind::Mutable
                                 {
-                                    // An input to a shared result may derive from
-                                    // this exclusive issue. A mutable result in
-                                    // this class takes only a direct borrow.
+                                    // Either a direct requirement of the call or
+                                    // an earlier loan holding up an actual input.
                                     ensure!(
                                         matches!(source, Origin::Result(_))
-                                            && h.issues(&source)?.iter().any(|&head| {
-                                                head != d.issue && self.keeps(head, d.issue)
-                                            }),
+                                            && h.issues(&source)?
+                                                .iter()
+                                                .any(|&head| { self.keeps(head, d.issue) }),
                                         "missing ancestor of result input"
                                     );
                                 }
@@ -1247,6 +1256,7 @@ impl Loans<'_> {
             let Action::Borrow { source, access, .. } = h.events[k].action else {
                 bail!("issue")
             };
+            let access = h.phase(access, k, point.0);
             ensure!(source.slot == owner, "wrong release owner");
             let label = c.columns[owner].label.clone();
             let payment = |why: EndCause| {
@@ -1668,7 +1678,7 @@ impl Loans<'_> {
                         "move during a borrow"
                     );
                     mark.after = Some(
-                        if matches!(h.events[k].action,Action::Borrow {access,..} if access.kind==BorrowKind::Mutable)
+                        if matches!(h.events[k].action,Action::Borrow {access,..} if h.phase(access,k,point.0).kind==BorrowKind::Mutable)
                         {
                             Access::None
                         } else {

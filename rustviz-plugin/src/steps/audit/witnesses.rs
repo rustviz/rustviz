@@ -259,6 +259,14 @@ fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
                     };
                     if let Borrow { source, access, .. } = h.events[k].action {
                         if access.kind == BorrowKind::Reserved {
+                            if !h.events[k + 1..i].iter().any(|e| {
+                                matches!(
+                                e.action, Write {target,..} if target.slot==source.slot)
+                            }) {
+                                if let Some(&later) = any.get(&source.slot) {
+                                    conflicts.insert(k, later);
+                                }
+                            }
                             any.insert(source.slot, (i, Loss::Activation(i)));
                             writes.insert(source.slot, (i, Loss::Activation(i)));
                         }

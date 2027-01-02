@@ -283,7 +283,24 @@ fn read_conflicts(
                         .collect::<BTreeSet<_>>()
                 });
                 let mut found = Vec::new();
-                for point in &d.path[start..end] {
+                let (_, loan) = facts
+                    .borrow_set
+                    .location_map()
+                    .get_index(index)
+                    .context("missing loan at read")?;
+                let from = match loan.activation_location() {
+                    rustc_borrowck::consumers::TwoPhaseActivation::ActivatedAt(activation) => {
+                        let pos = d.path[start..end]
+                            .iter()
+                            .position(|&site| {
+                                site == [activation.block.index(), activation.statement_index]
+                            })
+                            .context("activation missing before conflict")?;
+                        start + pos + 1
+                    }
+                    _ => start,
+                };
+                for point in &d.path[from..end] {
                     let loc = location(*point)?;
                     if hits.contains(&(index, table.start_index(loc))) {
                         found.push(loc);

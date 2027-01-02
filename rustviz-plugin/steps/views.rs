@@ -35,7 +35,7 @@ fn returning_a_view_preserves_the_loan_of_the_parameter() {
 }
 
 #[test]
-fn returning_a_view_does_not_allow_a_mutable_call_or_a_second_lifetime() {
+fn a_shared_result_can_still_require_a_mutable_argument() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let path = dir.path().join("from_mut.rs");
     std::fs::write(
@@ -59,7 +59,7 @@ fn nested(p:&mut String)->&str { p[..1].trim() }
         ledger(&rows),
         [
             ("first", "Inside"),
-            ("call", "Outside"),
+            ("call", "Inside"),
             ("saved", "Outside"),
             ("shorter", "Outside"),
             ("two", "Outside"),
@@ -67,8 +67,13 @@ fn nested(p:&mut String)->&str { p[..1].trim() }
             ("nested", "Outside")
         ]
     );
-    assert_eq!(rows[1]["written"]["Err"]["reason"], "Call");
-    assert_eq!(rows[1]["lowered"]["Err"]["reason"], "Call");
+    let call = &rows[1]["values"]["Ok"];
+    assert_eq!(call["events"][1]["access"]["kind"], "Mutable");
+    assert_eq!(call["shared"]["results"]["3"], json!([1]));
+    assert_eq!(
+        output("page", "from_mut", &path)["inventory"][1]["drawn"],
+        true
+    );
 }
 
 #[test]
@@ -188,12 +193,19 @@ fn together(mut x: i32) {
             ("ignored", "Outside"),
             ("read", "Inside"),
             ("pass", "Inside"),
-            ("later", "Outside"),
+            ("later", "Inside"),
             ("either", "Inside"),
             ("together", "Inside")
         ]
     );
-    assert_eq!(rows[6]["written"]["Err"]["reason"], "MutableSupplier");
+    assert_eq!(
+        rows[6]["values"]["Ok"]["shared"]["results"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next(),
+        Some(&json!([1]))
+    );
     // Both positions require a shared loan of their own but the
     // parent can have just one first conflict.
     let g = &rows[8]["values"]["Ok"]["shared"];
@@ -220,6 +232,6 @@ fn together(mut x: i32) {
             .iter()
             .filter(|r| r["drawn"] == true)
             .count(),
-        7
+        8
     );
 }

@@ -134,6 +134,25 @@ pub(super) struct Example {
 }
 
 impl History {
+    /// The call starts while the argument still requires the same
+    /// receipt. A loan ending at this call has its ordinary end mark.
+    pub fn activation(&self, issue: Id) -> Option<Id> {
+        let Action::Borrow { access, .. } = self.events[issue].action else {
+            return None;
+        };
+        if access.kind != BorrowKind::Reserved {
+            return None;
+        }
+        let call = self.shared.arguments[&issue].call;
+        (self.shared.returned == Some(issue)
+            || self
+                .shared
+                .ends
+                .iter()
+                .any(|l| l.issue == issue && l.at(&self.turns).0 > call))
+        .then_some(call - 1)
+    }
+
     pub fn shared_input(&self, call: Id, operand: Id) -> bool {
         self.shared.weakens(operand) || self.events[call].action.saved_pointer(operand)
     }
@@ -853,6 +872,21 @@ pub(super) struct Contents {
 }
 
 impl Shared {
+    /// A cut is just before event cut. A call activates its reservations.
+    /// Keep the spelling and the issue, including when a returned address
+    /// requires the same loan long after the end of the call.
+    pub fn at_cut(&self, mut access: Access, issue: Id, cut: Id) -> Access {
+        if access.kind == BorrowKind::Reserved
+            && self
+                .arguments
+                .get(&issue)
+                .is_some_and(|input| input.call < cut)
+        {
+            access.kind = BorrowKind::Mutable;
+        }
+        access
+    }
+
     // A named address may also keep a product's contents alive.
     // Both demands belong to the same installed value.
     pub fn holder_slot(&self, receipt: Id) -> Slot {

@@ -350,3 +350,48 @@ fn a_printed_place_needs_the_whole_occurrence() {
         );
     }
 }
+
+#[test]
+fn reading_through_a_call() {
+    let files = [(
+        "84/borrowing_a_title".to_owned(),
+        include_str!("../../../rustviz-plugin/steps/84/borrowing_a_title.rs").to_owned(),
+        39,
+    )];
+    common::run(
+        "a returned borrow",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!(r.drawn, count, "{path}");
+            assert_eq!(r.bodies, count);
+            assert!(rv.notes().is_empty());
+            match path {
+                "84/borrowing_a_title" => {
+                    let panel = rv.timeline_panel_string();
+                    assert!(panel.contains(
+                        "By first’s signature, using q keeps what p points to borrowed mutably."
+                    ));
+                    assert!(panel.contains("The call to stamped starts here."));
+                    for (name, row, read) in [
+                        ("p", 34, false),
+                        ("p", 46, true),
+                        ("p", 52, false),
+                        ("title", 59, false),
+                        ("p", 86, true),
+                        ("p", 89, false),
+                    ] {
+                        let here = r
+                            .gaps
+                            .iter()
+                            .find(|g| g.name == name && g.row == row)
+                            .unwrap();
+                        assert_eq!(here.full, read, "{name} after L{row}");
+                        assert!(!here.exclusive);
+                    }
+                }
+                _ => unreachable!(),
+            }
+        },
+    );
+}

@@ -102,7 +102,6 @@ impl Book<'_> {
     pub(super) fn sent(&self, issue: Id, source: Place, call: Id) -> Word {
         let (name, path) = &self.body.calls[&call];
         let mut links = vec![];
-        self.reader_links(issue, call, &mut links);
         let readers = self.view.readers(issue);
         let release = self
             .view
@@ -154,6 +153,7 @@ impl Book<'_> {
         let Borrow { access, .. } = self.h.events[issue].action else {
             unreachable!()
         };
+        self.reader_links(issue, call, &mut links);
         let claim = Claim::CallBorrow {
             argument: self.view.borrow_input(issue),
             access,

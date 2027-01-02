@@ -7,8 +7,8 @@ use crate::steps::words::{
     Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, BranchName, CallInput,
     CallInputs, Change, Continuation, Coverage, Delivery, ElementRead, ElementUse, EndCause, Exit,
     Ground, Hidden, Join, KeptBy, Line, Movement, Need, NextValue, Pointee, Product, ReadFor,
-    Receipt, Referent, Remaining, Repetition, Restriction, ResultForm, Supply, Survival, To,
-    WriteFrom,
+    Readers, Receipt, Referent, Remaining, Repetition, Restriction, ResultForm, Supply, Survival,
+    To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -1595,6 +1595,102 @@ impl Reader<'_> {
         }
     }
 
+    fn reservation(
+        &mut self,
+        owner: &str,
+        access: Borrowing,
+        call: &str,
+        readers: &Option<Readers>,
+    ) -> Result<()> {
+        self.take(" reserves a mutable borrow of ")?;
+        self.target(owner, access.through)?;
+        if let Some(Readers::Across { groups }) = readers {
+            let mut certain = None;
+            let mut possible = Vec::new();
+            let mut masks = BTreeSet::new();
+            for (coverage, holders) in groups {
+                ensure!(
+                    !holders.is_empty()
+                        && coverage.arrivals == groups[0].0.arrivals
+                        && masks.insert(coverage.on),
+                    "inconsistent reservation readers"
+                );
+                if partial(*coverage)? {
+                    possible.push(holders);
+                } else {
+                    certain = Some(holders);
+                }
+            }
+            ensure!(!masks.is_empty(), "no reader");
+            if let Some(names) = certain {
+                self.take(". Rust still needs ")?;
+                self.target(owner, access.through)?;
+                self.take(" for ")?;
+                self.list(names)?;
+            }
+            for (i, group) in possible.iter().enumerate() {
+                if i == 0 && certain.is_some() {
+                    self.take(", and may also need it for ")?;
+                } else {
+                    self.take(". Rust may still need ")?;
+                    self.target(owner, access.through)?;
+                    self.take(" for ")?;
+                }
+                self.list(group)?;
+            }
+            self.take(if possible.is_empty() {
+                ". Each immutable borrow ends before "
+            } else {
+                ". Any such borrow ends before "
+            })?;
+            self.take(call)?;
+            self.take(" uses its mutable borrow")?;
+        } else if let Some(Readers::Present {
+            holders,
+            lifetime,
+            carried,
+            loans,
+        }) = readers
+        {
+            if *lifetime {
+                self.take(". Rust still needs ")?;
+                self.target(owner, access.through)?;
+                self.take(" for ")?;
+                self.list(holders)?;
+                self.take(", but ")?;
+            } else {
+                self.take(". That’s allowed while ")?;
+                if *carried {
+                    self.kept(holders, owner, access.through)?;
+                } else {
+                    self.list(holders)?;
+                    self.take(if holders.len() == 1 {
+                        " borrows "
+                    } else {
+                        " borrow "
+                    })?;
+                    self.target(owner, access.through)?;
+                }
+                self.take(", because ")?;
+            }
+            // Application::readers counts the intervals covering
+            // this reservation. Copies can share one loan, and
+            // one result can require several loans.
+            ensure!(!holders.is_empty() && *loans > 0, "loan count");
+            match *loans {
+                1 => self.take("this immutable borrow ends")?,
+                2 => self.take("both immutable borrows end")?,
+                count => self.take(format!("all {count} immutable borrows end"))?,
+            }
+            self.take(" before ")?;
+            self.take(call)?;
+            self.take(" uses its mutable borrow")?;
+        } else {
+            self.take(". The reservation still allows reads")?;
+        }
+        Ok(())
+    }
+
     fn continuing(
         &mut self,
         c: &Continuation,
@@ -1605,7 +1701,13 @@ impl Reader<'_> {
         argument: Option<CallInput>,
         joined: bool,
         still: Option<Remaining>,
+        readers: &Option<Readers>,
     ) -> Result<()> {
+        let reserved = access.kind == BorrowKind::Reserved && !joined;
+        if reserved {
+            self.take(call)?;
+            self.reservation(owner, access, call, readers)?;
+        }
         match &c.to {
             Receipt::Element(copy) => {
                 ensure!(
@@ -1644,7 +1746,6 @@ impl Reader<'_> {
                 matches!(c.to, Receipt::Caller)
                     && c.until == BorrowDate::Return
                     && access.through
-                    && access.kind == BorrowKind::Shared
                     && !joined
                     && still.is_none()
                     && !c.slice_result,
@@ -1707,28 +1808,24 @@ impl Reader<'_> {
             Receipt::Element(_) => bail!("unexpected element copy"),
             Receipt::Binding(_) | Receipt::Argument(_) | Receipt::Part => {
                 ensure!(!joined && still.is_none(), "borrow still required");
-                self.subject(owner, access.through)?;
-                if access.kind == BorrowKind::Mutable {
-                    ensure!(
-                        !slice
-                            && !c.slice_result
-                            && matches!(c.to, Receipt::Binding(_) | Receipt::Part),
-                        "unexpected mutable result use"
-                    );
-                    self.take(format!(" is borrowed mutably by {call}. Its result"))?;
+                if reserved {
+                    self.take(format!(". The mutable borrow starts when {call} begins"))?;
                 } else {
-                    self.take(" is borrowed immutably")?;
-                    if slice {
-                        self.take(" as a string slice")?;
-                    }
-                    self.take(format!(" by {call}"))?;
-                    self.position(argument)?;
-                    self.take(". ")?;
-                    if c.slice_result {
-                        self.take("Rust takes a slice through the returned reference. That slice")?;
+                    self.subject(owner,access.through)?;
+                    if access.kind==BorrowKind::Mutable {
+                        self.take(format!(" is borrowed mutably by {call}"))?;
                     } else {
-                        self.take("Its result")?;
+                        self.take(" is borrowed immutably")?;
+                        if slice { self.take(" as a string slice")?; }
+                        self.take(format!(" by {call}"))?;
+                        self.position(argument)?;
                     }
+                }
+                self.take(". ")?;
+                if c.slice_result {
+                    self.take("Rust takes a slice through the returned reference. That slice")?;
+                } else {
+                    self.take("Its result")?;
                 }
                 match &c.to {
                     Receipt::Part => self.take(" becomes part of the new value")?,
@@ -1741,13 +1838,15 @@ impl Reader<'_> {
                     return self.take(format!(". From the assignment on L{assignment}, this borrow no longer restricts {owner}"));
                 }
                 self.borrow_date(c.until)?;
-                if access.kind == BorrowKind::Mutable {
+                if access.kind != BorrowKind::Shared {
                     return Ok(());
                 }
                 self.take(". While it’s borrowed, you can only read ")?;
                 self.target(owner, access.through)?;
                 self.take(" or borrow it immutably")
             }
+            Receipt::Unused if reserved => self.take(". Its mutable borrow lasts for the call. The result isn’t used"),
+            Receipt::Caller if reserved => self.take(format!(". When {call} begins, the mutable borrow starts. It stays active through the return")),
             Receipt::Unused => {
                 self.take(call)?;
                 self.take(" ")?;
@@ -2023,8 +2122,7 @@ impl Reader<'_> {
                 }
                 if let Some(why) = via {
                     ensure!(
-                        why.owners
-                            .contains(&crate::steps::audit::borrowed_name(owner, *through)),
+                        crate::steps::audit::names_binding(&why.owners, owner),
                         "result does not require this place"
                     );
                     self.would_keep(why, name, old)?;
@@ -2081,10 +2179,18 @@ impl Reader<'_> {
                 self.take(" ends")?;
                 self.dates(until)
             }
-            Reserved { through, call } => {
+            Reserved {
+                through,
+                call,
+                continues,
+            } => {
                 self.take(format!("{call} reserves a mutable borrow of "))?;
                 self.target(x, *through)?;
-                self.take(format!(". That borrow ends when {call} returns"))
+                if *continues {
+                    self.take(". Reads are still allowed until the call starts")
+                } else {
+                    self.take(format!(". That borrow ends when {call} returns"))
+                }
             }
             Conflict(facts) => {
                 self.conflicts(facts, false)?;
@@ -2139,7 +2245,7 @@ impl Reader<'_> {
                         self.take(" ends")?;
                         self.dates(until)?;
                     }
-                    Stretch::Reserved { through, call } => {
+                    Stretch::Reserved { through, call, .. } => {
                         self.take(format!("{call} may have reserved a mutable borrow of "))?;
                         self.target(name, *through)?;
                     }
@@ -2560,7 +2666,6 @@ impl Reader<'_> {
                 still,
                 weakened,
             } => {
-                use crate::steps::words::Readers;
                 ensure!(*joined || still.is_none(), "missing possible restriction");
                 if let Some(n) = argument {
                     ensure!(
@@ -2575,20 +2680,6 @@ impl Reader<'_> {
                     !as_slice || access.kind == BorrowKind::Shared || *weakened,
                     "invalid slice operand"
                 );
-                if let Some(c) = result {
-                    ensure!(
-                        (!access.through || access.kind == BorrowKind::Shared)
-                            && access.kind != BorrowKind::Reserved
-                            && !separate_end
-                            && !weakened
-                            && readers.is_none(),
-                        "unexpected result loan"
-                    );
-                    self.continuing(
-                        c, owner, *access, call, *as_slice, *argument, *joined, *still,
-                    )?;
-                    return self.take(".");
-                }
                 if readers.is_some() {
                     ensure!(
                         access.kind == BorrowKind::Reserved
@@ -2598,6 +2689,13 @@ impl Reader<'_> {
                             && still.is_none(),
                         "coexistence requires a distinct reservation"
                     );
+                }
+                if let Some(c) = result {
+                    ensure!(!separate_end && !weakened, "unexpected result loan");
+                    self.continuing(
+                        c, owner, *access, call, *as_slice, *argument, *joined, *still, readers,
+                    )?;
+                    return self.take(".");
                 }
                 self.take(call)?;
                 if *weakened {
@@ -2611,93 +2709,7 @@ impl Reader<'_> {
                     self.take(" ")?;
                     self.borrowing(owner, *access)?;
                 } else if matches!(access.kind, BorrowKind::Reserved) && !joined {
-                    self.take(" reserves a mutable borrow of ")?;
-                    self.target(owner, access.through)?;
-                    ensure!(still.is_none(), "reservation after return");
-                    if let Some(Readers::Across { groups }) = readers {
-                        let mut certain = None;
-                        let mut possible = Vec::new();
-                        let mut masks = BTreeSet::new();
-                        for (coverage, holders) in groups {
-                            ensure!(
-                                !holders.is_empty()
-                                    && coverage.arrivals == groups[0].0.arrivals
-                                    && masks.insert(coverage.on),
-                                "inconsistent reservation readers"
-                            );
-                            if partial(*coverage)? {
-                                possible.push(holders);
-                            } else {
-                                certain = Some(holders);
-                            }
-                        }
-                        ensure!(!masks.is_empty(), "no reader");
-                        if let Some(names) = certain {
-                            self.take(". Rust still needs ")?;
-                            self.target(owner, access.through)?;
-                            self.take(" for ")?;
-                            self.list(names)?;
-                        }
-                        for (i, group) in possible.iter().enumerate() {
-                            if i == 0 && certain.is_some() {
-                                self.take(", and may also need it for ")?;
-                            } else {
-                                self.take(". Rust may still need ")?;
-                                self.target(owner, access.through)?;
-                                self.take(" for ")?;
-                            }
-                            self.list(group)?;
-                        }
-                        self.take(if possible.is_empty() {
-                            ". Each immutable borrow ends before "
-                        } else {
-                            ". Any such borrow ends before "
-                        })?;
-                        self.take(call)?;
-                        self.take(" uses its mutable borrow")?;
-                    } else if let Some(Readers::Present {
-                        holders,
-                        lifetime,
-                        carried,
-                        loans,
-                    }) = readers
-                    {
-                        if *lifetime {
-                            self.take(". Rust still needs ")?;
-                            self.target(owner, access.through)?;
-                            self.take(" for ")?;
-                            self.list(holders)?;
-                            self.take(", but ")?;
-                        } else {
-                            self.take(". That’s allowed while ")?;
-                            if *carried {
-                                self.kept(holders, owner, access.through)?;
-                            } else {
-                                self.list(holders)?;
-                                self.take(if holders.len() == 1 {
-                                    " borrows "
-                                } else {
-                                    " borrow "
-                                })?;
-                                self.target(owner, access.through)?;
-                            }
-                            self.take(", because ")?;
-                        }
-                        // Application::readers counts the intervals covering
-                        // this reservation. Copies can share one loan, and
-                        // one result can require several loans.
-                        ensure!(!holders.is_empty() && *loans > 0, "loan count");
-                        match *loans {
-                            1 => self.take("this immutable borrow ends")?,
-                            2 => self.take("both immutable borrows end")?,
-                            count => self.take(format!("all {count} immutable borrows end"))?,
-                        }
-                        self.take(" before ")?;
-                        self.take(call)?;
-                        self.take(" uses its mutable borrow")?;
-                    } else {
-                        self.take(". The reservation still allows reads")?;
-                    }
+                    self.reservation(owner, *access, call, readers)?;
                 } else {
                     self.take(" ")?;
                     self.borrowing(owner, *access)?;
