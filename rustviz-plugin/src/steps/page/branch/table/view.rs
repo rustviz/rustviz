@@ -190,8 +190,8 @@ impl<'a> View<'a> {
                 Use::Call(i) => Destination::Argument(i),
                 Use::Selected(i) => Destination::ChosenArgument(i),
                 Use::Build(i, n) => Destination::Field(i, n),
-                Use::Save(s) => Destination::Saving(labels.places[&s.0]),
-                Use::Test(s) => match labels.tested.get(&s.0) {
+                Use::Save(s) => Destination::Saving(labels.places[&(s.0, s.1)]),
+                Use::Test(s) => match labels.tested.get(&(s.0, s.1)) {
                     Some(&place) => Destination::Testing(place),
                     None => Destination::Test,
                 },

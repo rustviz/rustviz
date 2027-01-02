@@ -172,11 +172,19 @@ its hover explains the declaration. It carries the visit mask
 of the corresponding stroke. Rings, bare control paths and
 thin grey result paths keep their ordinary ink.
 
-`At(offset)` and `Prior(offset)` distinguish a marked occurrence
-and a prior destruction. `Calculated([start,end])` names a transfer
-linked to the entire expression of a calculation. The end is exclusive.
-In `r.len() + 1` the transfer and the receiver `At` start at the
-same byte. `Function` and the call subject key use
+A [branching occurrence](../steps/115-occurrences.md) has an
+`At([start,end,op])` fact. The first two fields give the **entire**
+first link of this item in normalized UTF-8 bytes, end exclusive.
+Read its piece number from the item even when another sentence
+comes first. The last field is the `op` of the local event. Each bit
+in the support resolves the triple in its own visit. For instance,
+if `r.len()` starts at byte 40, a copy of `r` has `At([40,41,"Read"])`
+and a selected argument supplied by the call has
+`At([40,47,"Save"])`. Calculations use the same rule. This replaces
+both the numeric `At` and the `Calculated` pair through step 114.
+
+`Prior(offset)` identifies the destruction before a replacement.
+`Function` and the call subject key use
 the start byte of the path. `Gap` uses the first physical row for
 insertion and the slot. These keys locate obligations in each selected
 entry. `data-rv-drop-ways` gives the exact subset owing a destruction

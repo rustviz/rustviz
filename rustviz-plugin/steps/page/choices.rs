@@ -11,6 +11,42 @@ fn change(src: &str, line: usize, replacement: &str, errors: &[(&str, u64, u64)]
 }
 
 #[test]
+fn a_receiver_and_a_whole_call_start_together() {
+    let source = include_str!("../115/receiver.rs");
+    let p = draw("115/receiver");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (expr, receiver, target) in [
+        ("text.len()", "text", "show"),
+        ("word.len()", "word", "pair"),
+        ("piece\n            .len()", "piece", "push"),
+    ] {
+        let start = source.find(expr).unwrap();
+        let key = |len: usize, op| json!({"At": [start, start + len, op]});
+        let one = |kind, name, expected| {
+            let mut matching = marks(&d, kind).filter(|&m| {
+                m.attribute("data-rv-label") == Some(name)
+                    && details(m)["items"][0]["fact"] == expected
+            });
+            let mark = matching.next().unwrap();
+            assert!(matching.next().is_none());
+            let links = details(mark);
+            assert_eq!(links["items"][0]["pieces"], json!([1, 2]));
+            (mark.attribute("data-rv-ways").unwrap(), links)
+        };
+        let read = key(receiver.len(), "Read");
+        let (domain, operand) = one("arrow", receiver, read.clone());
+        let (also, dot) = one("dot", receiver, read);
+        assert_eq!((domain, &operand), (also, &dot));
+        let (used, result) = one("fn", target, key(expr.len(), "Save"));
+        assert_eq!(used, domain);
+        assert_eq!(result["pieces"][0][0][0], operand["pieces"][0][0][0]);
+        assert_eq!(result["pieces"][0][0][1], operand["pieces"][0][0][1]);
+        assert_ne!(result["pieces"][0], operand["pieces"][0]);
+        assert_ne!(result["pieces"][1], operand["pieces"][1]);
+    }
+}
+
+#[test]
 fn one_receiving_sign_for_an_arm_copying_through_a_pointer() {
     let page = draw("110/from_pointer");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

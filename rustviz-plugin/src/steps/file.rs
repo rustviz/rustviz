@@ -30,6 +30,14 @@ pub(super) struct Site {
     pub end: usize,
 }
 
+impl Site {
+    /// Half-open byte interval in the normalized source. Keep
+    /// written order when two linked ranges share their start.
+    pub fn bounds(self) -> (usize, usize) {
+        (self.start, self.end)
+    }
+}
+
 // XML 1.0 forbids some code points. The listing puts one
 // visible character in their place. Such a listing cannot be
 // the source of an ownership explanation.

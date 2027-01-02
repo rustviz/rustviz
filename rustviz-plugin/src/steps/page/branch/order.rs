@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Issue {
     Earlier(usize, Id),
-    Here(usize),
+    Here((usize, usize)),
 }
 
 #[derive(Clone, Copy)]
@@ -28,7 +28,7 @@ impl Row<'_> {
         let Action::Borrow { source, .. } = self.h.events[i].action else {
             unreachable!()
         };
-        Issue::Here(source.token.start)
+        Issue::Here(source.token.bounds())
     }
 
     fn pays(&self, e: &history::LoanEnd) -> bool {

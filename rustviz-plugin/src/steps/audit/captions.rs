@@ -11,10 +11,10 @@ pub(super) enum Fact {
     Fixed(Slot),
     Scope(Slot),
     Event(Id),
-    /// A branching page identifies the marked occurrence in each
-    /// participating visit, never a receipt taken from another visit.
-    At(usize),
-    Calculated(usize, usize),
+    /// A local instruction on each participating visit. Keep
+    /// the entire first linked occurrence and the action kind,
+    /// even for an operand, a literal or a single identifier.
+    At(usize, usize, history::Op),
     StoreAt(usize),
     /// The borrow occurrence, with its return on the same mark.
     DirectAt(usize),
@@ -64,33 +64,11 @@ impl Sentence {
     // On a forked page the event at this mark is resolved separately
     // in each specified visit. These keys occur only in the SVG.
     pub fn printed(&self, h: &Facts<'_>) -> Self {
-        use history::{Action, Input};
-        // A transfer of the calculation has a different identity
-        // from the receiver (or any other operand) at its start.
-        let calculation = |id: Id| {
-            let result = match h.events[id].action {
-                Action::Return {
-                    input: Input::Computed(k),
-                }
-                | Action::Save {
-                    input: Input::Computed(k),
-                    ..
-                }
-                | Action::Write {
-                    input: Input::Computed(k),
-                    ..
-                } => k,
-                _ => id,
-            };
-            matches!(h.events[result].action, Action::Compute { site, .. } if site == self.sites[0])
-        };
+        use history::Action;
         let mut w = self.clone();
         w.fact = match self.fact {
             Fact::Event(_) if matches!(self.claim, Claim::Replaced(..)) => {
                 Fact::Prior(self.sites[0].start)
-            }
-            Fact::Event(k) if calculation(k) => {
-                Fact::Calculated(self.sites[0].start, self.sites[0].end)
             }
             Fact::Event(id) => match h.events[id].action {
                 Action::Store { target, .. } => Fact::StoreAt(target.token.start),
@@ -105,7 +83,7 @@ impl Sentence {
                 {
                     Fact::StoreAt(target.token.start)
                 }
-                _ => Fact::At(self.sites[0].start),
+                ref action => Fact::At(self.sites[0].start, self.sites[0].end, action.op()),
             },
             Fact::Direct(..) => Fact::DirectAt(self.sites[0].start),
             // The first link is the return. The next one identifies

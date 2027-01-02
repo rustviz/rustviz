@@ -120,7 +120,7 @@ impl Scan<'_> {
         let site = self
             .program
             .calls
-            .get(&path.start)
+            .get(&path.bounds())
             .context("unresolved call occurrence")?;
         ensure!(
             site.path == *path && site.name == *definition,
@@ -268,7 +268,7 @@ impl Scan<'_> {
         let (slot, base, member) = self
             .program
             .fields
-            .get(&field.token.start)
+            .get(&field.token.bounds())
             .context("no such field occurrence")?;
         ensure!(
             source.slot == *slot

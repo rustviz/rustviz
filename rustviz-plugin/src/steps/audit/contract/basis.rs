@@ -163,7 +163,7 @@ impl<'a> Facts<'a> {
                 bail!("wrong dispatch, selected body or control cut");
             }
             for pair in &facts.discards {
-                if let Some(previous) = discarded.insert(pair.0.end, pair) {
+                if let Some(previous) = discarded.insert((pair.0.end, pair.0.start), pair) {
                     ensure!(previous == pair, "different results at one semicolon");
                 }
             }

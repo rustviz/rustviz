@@ -439,6 +439,58 @@ pub(super) enum Action {
     },
 }
 
+/// The discriminant of a checked instruction. When visit-local
+/// numbers cannot be printed, keep this part of the identity too.
+/// The spelling agrees with the history's `op` field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+pub(super) enum Op {
+    Enter,
+    Empty,
+    Mention,
+    Read,
+    Load,
+    DropThrough,
+    Store,
+    Borrow,
+    Inspect,
+    Retire,
+    Compute,
+    Complete,
+    Call,
+    Build,
+    Save,
+    Write,
+    Unused,
+    Drop,
+    Return,
+}
+
+impl Action {
+    pub fn op(&self) -> Op {
+        match self {
+            Self::Enter { .. } => Op::Enter,
+            Self::Empty { .. } => Op::Empty,
+            Self::Mention { .. } => Op::Mention,
+            Self::Read { .. } => Op::Read,
+            Self::Load { .. } => Op::Load,
+            Self::DropThrough { .. } => Op::DropThrough,
+            Self::Store { .. } => Op::Store,
+            Self::Borrow { .. } => Op::Borrow,
+            Self::Inspect { .. } => Op::Inspect,
+            Self::Retire { .. } => Op::Retire,
+            Self::Compute { .. } => Op::Compute,
+            Self::Complete { .. } => Op::Complete,
+            Self::Call { .. } => Op::Call,
+            Self::Build { .. } => Op::Build,
+            Self::Save { .. } => Op::Save,
+            Self::Write { .. } => Op::Write,
+            Self::Unused { .. } => Op::Unused,
+            Self::Drop { .. } => Op::Drop,
+            Self::Return { .. } => Op::Return,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Mode {
     /// The implicit copy after the right operand of a compound store.

@@ -642,7 +642,8 @@ impl Geometry {
                 ensure!(
                     id == source
                         && id < target
-                        && (t.word.fact == Fact::Event(id) || matches!(t.word.fact, Fact::At(_)))
+                        && (t.word.fact == Fact::Event(id)
+                            || matches!(t.word.fact, Fact::At(_, _, history::Op::Call)))
                         && v == y
                         && u - x == 24,
                     "short, reversed or misplaced call transfer"

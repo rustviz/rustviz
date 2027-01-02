@@ -13,11 +13,10 @@ pub(super) enum Fact {
     Fixed(Slot),
     Scope(Slot),
     Event(Id),
-    /// A branching page identifies the marked occurrence in each
-    /// participating visit, never a receipt taken from another visit.
-    At(usize),
-    /// The delivered calculation can start at its first operand.
-    Calculated(usize, usize),
+    /// A local instruction on each participating visit. Keep
+    /// the entire first linked occurrence and the action kind,
+    /// even for an operand, a literal or a single identifier.
+    At(usize, usize, history::Op),
     /// Installation after a saved copy or through a pointer.
     /// A compound update has two actions on its one written name.
     StoreAt(usize),

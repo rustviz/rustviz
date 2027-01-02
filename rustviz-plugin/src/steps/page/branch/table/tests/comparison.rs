@@ -19,12 +19,12 @@ pub(super) fn check(file: &File, record: &Record, t: &Table<'_>, f: &Function) {
             let extent = turn.fork.extent;
             if let Some(place) = plan
                 .places
-                .get(&extent.start)
+                .get(&extent.bounds())
                 .filter(|p| p.slot >= f.bindings.len())
             {
                 ports.insert(place.slot, Port::Saved(extent.into()));
             }
-            if let Some(s) = plan.tested.get(&extent.start).and_then(|p| p.slot) {
+            if let Some(s) = plan.tested.get(&extent.bounds()).and_then(|p| p.slot) {
                 ports.insert(s, Port::Tested(extent.into()));
             }
         }

@@ -69,7 +69,7 @@ pub(super) struct Address {
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub consumers: Vec<Vec<Use>>,
-    pub objects: BTreeMap<Date, BTreeMap<(Slot, Option<usize>), Address>>,
+    pub objects: BTreeMap<Date, BTreeMap<(Slot, Option<Span>), Address>>,
     pub results: BTreeMap<Span, Waiting>,
     // A horizontal arrow commits both columns at one height.
     // A split needs one dot for each of the two acts.
@@ -178,7 +178,7 @@ impl Deliveries {
                     d.objects
                         .entry(at)
                         .or_default()
-                        .entry((object.root, call.map(|s| s.start)))
+                        .entry((object.root, call.map(Span::from)))
                         .or_insert_with(|| Address {
                             call,
                             since: On::default(),

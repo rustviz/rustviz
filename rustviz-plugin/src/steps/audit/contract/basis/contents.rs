@@ -294,10 +294,10 @@ pub(super) fn joint(file: &File, f: &Function, visits: &mut [Facts<'_>]) -> Resu
                 } else {
                     None
                 };
-                owners
-                    .entry(key(source))
-                    .or_default()
-                    .insert((root, result.as_ref().map(|(path, _)| path.start)), result);
+                owners.entry(key(source)).or_default().insert(
+                    (root, result.as_ref().map(|(path, _)| path.bounds())),
+                    result,
+                );
             }
             if let Store {
                 target,

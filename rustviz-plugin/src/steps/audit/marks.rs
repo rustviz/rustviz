@@ -563,9 +563,8 @@ fn arrows(
     for mut mark in arrows {
         let id = match mark.caption()?.items[0].fact {
             Fact::Event(i) | Fact::Direct(i, _) => i,
-            fact @ (Fact::At(_)
+            fact @ (Fact::At(..)
             | Fact::StoreAt(_)
-            | Fact::Calculated(..)
             | Fact::DirectAt(_)
             | Fact::ReleaseAt(..)
             | Fact::ReleaseOn(..)) => *c.printed.get(&fact).context("unknown occurrence")?,
@@ -701,7 +700,7 @@ fn diamond(
             let k = *c.printed.get(&key).context("unknown product mark")?;
             match key {
                 Fact::Element(_, i) => Fact::Element(k, i),
-                Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..) => Fact::Event(k),
+                Fact::At(..) | Fact::StoreAt(_) => Fact::Event(k),
                 _ => bail!("wrong product mark"),
             }
         };
@@ -793,7 +792,7 @@ fn signs(
             let caption = mark.caption()?;
             let event = match caption.items[0].fact {
                 Fact::Event(k) if c.printed.is_empty() => k,
-                fact @ (Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..)) => {
+                fact @ (Fact::At(..) | Fact::StoreAt(_)) => {
                     *c.printed.get(&fact).context("sign on another path")?
                 }
                 _ => bail!("no evidence for free sign"),

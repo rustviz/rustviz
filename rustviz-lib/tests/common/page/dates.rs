@@ -163,7 +163,12 @@ impl<'a> Visit<'a> for Ends {
             return;
         }
         let inner = ungroup(e);
-        if matches!(inner, Expr::Binary(_) | Expr::Unary(_) | Expr::Lit(_)) {
+        // A whole call can deliver a number on another line
+        // than its receiver. Look it up with both endpoints.
+        if matches!(
+            inner,
+            Expr::Binary(_) | Expr::Unary(_) | Expr::Lit(_) | Expr::Call(_) | Expr::MethodCall(_)
+        ) {
             let bytes = e.span().byte_range();
             let row = if scalar(inner) {
                 inner.span().start().line
@@ -513,10 +518,7 @@ impl Transfers {
             let at = first[0];
             let fact = &item.fact;
             let event = fact["Event"].as_u64();
-            let expected = if event.is_some()
-                || fact["At"].is_number()
-                || fact["Calculated"].is_array()
-            {
+            let expected = if event.is_some() || fact["At"].is_array() {
                 let start = key(at);
                 let stop = source.bytes(*first.last().unwrap()).end - prefix;
                 let mut date = ends
@@ -746,7 +748,7 @@ fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
         assert!(
             fact["Direct"].is_array()
                 || fact["DirectAt"].is_number()
-                || fact["At"].is_number()
+                || fact["At"].is_array()
                 || fact["Event"].is_number()
         );
         assert!(

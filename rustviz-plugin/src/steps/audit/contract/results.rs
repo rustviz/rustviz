@@ -24,7 +24,7 @@ pub(in crate::steps::audit) fn results(
 ) -> Result<Vec<ResultPlace>> {
     let mut places = BTreeMap::new();
     let mut initial = BTreeSet::new();
-    let mut inside = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
+    let mut inside = BTreeMap::<_, BTreeMap<_, Site>>::new();
     for h in visits {
         let mut used = BTreeSet::new();
         for (i, e) in h.events.iter().enumerate() {
@@ -59,7 +59,7 @@ pub(in crate::steps::audit) fn results(
                     && target.token.end <= choice.start
                     && e.row == choice.last
                     && e.arm_value.is_none()
-                    && used.insert(choice.start),
+                    && used.insert(choice.bounds()),
                 "result outside assignment"
             );
             let through = h.indirect.contains_key(&i);
@@ -99,9 +99,9 @@ pub(in crate::steps::audit) fn results(
                                     "write outside choice"
                                 );
                                 inside
-                                    .entry(choice.start)
+                                    .entry(choice.bounds())
                                     .or_default()
-                                    .insert(p.token.start, p.token);
+                                    .insert(p.token.bounds(), p.token);
                             }
                         }
                         Action::Read {
@@ -115,7 +115,7 @@ pub(in crate::steps::audit) fn results(
                     }
                 }
                 if occupied {
-                    initial.insert(choice.start);
+                    initial.insert(choice.bounds());
                 }
             }
             let expected = ResultPlace {
@@ -128,22 +128,22 @@ pub(in crate::steps::audit) fn results(
                 through,
                 inner: vec![],
             };
-            if let Some(prior) = places.get(&choice.start) {
+            if let Some(prior) = places.get(&choice.bounds()) {
                 ensure!(prior == &expected, "different results on one occurrence");
             } else {
-                places.insert(choice.start, expected);
+                places.insert(choice.bounds(), expected);
             }
         }
     }
     let mut next = f.bindings.len();
     for place in places.values_mut() {
-        let start = place.choice.start;
-        if !initial.contains(&start) {
-            if let Some(writes) = inside.remove(&start) {
+        let key = place.choice.bounds();
+        if !initial.contains(&key) {
+            if let Some(writes) = inside.remove(&key) {
                 place.inner.extend(writes.into_values());
             }
         }
-        if place.through || initial.contains(&start) || !place.inner.is_empty() {
+        if place.through || initial.contains(&key) || !place.inner.is_empty() {
             place.slot = next;
             next += 1;
         }
@@ -153,7 +153,7 @@ pub(in crate::steps::audit) fn results(
 
 pub(super) fn find(places: &[ResultPlace], choice: Site) -> Option<&ResultPlace> {
     places
-        .binary_search_by_key(&choice.start, |r| r.choice.start)
+        .binary_search_by_key(&choice.bounds(), |r| r.choice.bounds())
         .ok()
         .map(|i| &places[i])
         .filter(|r| r.choice == choice)

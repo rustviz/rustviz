@@ -287,7 +287,7 @@ impl Arrivals<'_> {
                         let Action::Borrow { source, .. } = h.events[i].action else {
                             bail!("missing source")
                         };
-                        heads.insert(source.token.start, source.token);
+                        heads.insert(source.token.bounds(), source.token);
                     }
                 }
             }
@@ -306,7 +306,7 @@ impl Arrivals<'_> {
                         let Action::Borrow { source, .. } = h.events[d.issue].action else {
                             bail!("missing demand")
                         };
-                        issues.insert(source.token.start, source.token);
+                        issues.insert(source.token.bounds(), source.token);
                     }
                     for r in restrictions {
                         atoms.extend(r.holders.iter().map(|k| (r.access, k, bit)));

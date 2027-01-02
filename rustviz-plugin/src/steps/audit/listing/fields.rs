@@ -592,7 +592,7 @@ fn visit<'tcx>(
     for (index, event) in events.iter().enumerate() {
         if let Some(s) = event.arm_value {
             ensure!(
-                suppliers.insert(s.start, s).is_none(),
+                suppliers.insert(s.bounds(), s).is_none(),
                 "two receipts for one arm value"
             );
         }
@@ -608,7 +608,7 @@ fn visit<'tcx>(
             } => {
                 ensure!(
                     loads
-                        .insert(source.token.start, (source.token, event.row))
+                        .insert(source.token.bounds(), (source.token, event.row))
                         .is_none(),
                     "two reads through one star"
                 );
@@ -617,7 +617,7 @@ fn visit<'tcx>(
             Action::Call { path, result, .. } if *result != Kind::UNIT => {
                 // Even a call with no loans must wait for its last
                 // argument. Complete, if present, has this same date.
-                if let Some(previous) = returns.insert(path.start, (*path, event.row, index)) {
+                if let Some(previous) = returns.insert(path.bounds(), (*path, event.row, index)) {
                     ensure!(
                         previous == (*path, event.row, index),
                         "wrong call completion"
@@ -632,7 +632,7 @@ fn visit<'tcx>(
                 };
                 ensure!(
                     returns
-                        .insert(path.start, (path, event.row, *call))
+                        .insert(path.bounds(), (path, event.row, *call))
                         .is_none(),
                     "two returns from one call"
                 );
@@ -653,13 +653,13 @@ fn visit<'tcx>(
         };
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {
             if let Some(ptr) = locate(base.span) {
-                if let Some((_, &(name, row))) = loads.range(ptr.start..ptr.end).next() {
+                if let Some((_, &(name, row))) = loads.range((ptr.start, 0)..(ptr.end, 0)).next() {
                     let (head, op) = leading(file, at)?;
                     ensure!(
                         op == "*" && name.end <= ptr.end && end_row(file, at, head)? == row,
                         "wrong date of copy through a pointer"
                     );
-                    loads.remove(&name.start);
+                    loads.remove(&name.bounds());
                 }
             }
         }
@@ -667,7 +667,7 @@ fn visit<'tcx>(
         // opening bracket through the closing bracket.
         if let E::Index(_, _, brackets) = e.kind {
             let site = locate(brackets).context("subscript without brackets")?;
-            if let Some((path, row, call)) = returns.remove(&site.start) {
+            if let Some((path, row, call)) = returns.remove(&site.bounds()) {
                 ensure!(
                     path == site
                         && row == site.last
@@ -687,12 +687,13 @@ fn visit<'tcx>(
             _ => None,
         };
         if let Some(head) = callee {
-            if let Some((_, &(path, row, _))) = returns.range(head.start..head.end).next() {
+            if let Some((_, &(path, row, _))) = returns.range((head.start, 0)..(head.end, 0)).next()
+            {
                 ensure!(
                     path.end <= head.end && end_row(file, at, path.start)? == row,
                     "wrong call completion"
                 );
-                returns.remove(&path.start);
+                returns.remove(&path.bounds());
             }
         }
         if e.span.from_expansion() {
@@ -736,7 +737,7 @@ fn visit<'tcx>(
                     }
                 }
                 ensure!(
-                    suppliers.remove(&s.start) == Some(s),
+                    suppliers.remove(&s.bounds()) == Some(s),
                     "incomplete arm value"
                 );
             }

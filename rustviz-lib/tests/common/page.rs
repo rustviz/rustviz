@@ -464,6 +464,29 @@ fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
     let mut used = BTreeSet::new();
     for item in &d.items {
         assert!(!item.text.is_empty() && item.fact.is_object());
+        if let Some(at) = item.fact.get("At") {
+            assert!(mark.has_attribute("data-rv-ways"));
+            let span = &d.pieces[item.pieces[0] - 1];
+            assert_eq!(at.as_array().unwrap().len(), 3);
+            assert_eq!(at[0], source.bytes(span[0]).start);
+            assert_eq!(at[1], source.bytes(*span.last().unwrap()).end);
+            assert!(matches!(
+                at[2].as_str().unwrap(),
+                "Enter"
+                    | "Empty"
+                    | "Mention"
+                    | "Read"
+                    | "Load"
+                    | "Borrow"
+                    | "Compute"
+                    | "Call"
+                    | "Build"
+                    | "Save"
+                    | "Write"
+                    | "Drop"
+                    | "Return"
+            ));
+        }
         for &piece in &item.pieces {
             assert!((1..=d.pieces.len()).contains(&piece));
             used.insert(piece);
@@ -537,9 +560,14 @@ fn projected_signs<'a>(
     let d = caption(result, source);
     let path = &d.pieces[0];
     let start = source.bytes(path[0]).start as u64;
-    let separate = d.items[0].fact["At"].is_number();
-    let role = if separate { "At" } else { "Function" };
-    assert_eq!(d.items[0].fact[role].as_u64(), Some(start));
+    let fact = &d.items[0].fact;
+    let separate = fact["At"].is_array();
+    let at = if separate {
+        &fact["At"][0]
+    } else {
+        &fact["Function"]
+    };
+    assert_eq!(at.as_u64(), Some(start));
     let position = |n: Node<'_, '_>| {
         let hit = n.first_element_child().unwrap();
         (number(hit, "x") + 10, number(hit, "y") + 13)
@@ -642,7 +670,7 @@ fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a st
         let at_call = endpoints.remove(id).unwrap_or_default();
         if projected {
             projected_signs(group, sign, source, &at_call);
-            if d.items[0].fact["At"].is_number() {
+            if d.items[0].fact["At"].is_array() {
                 continue;
             }
         }
@@ -662,7 +690,7 @@ fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a st
                     let start = source.bytes(details.pieces[0][0]).start as u64;
                     assert_eq!(mask(sign, "data-rv-ways"), mask(arrow, "data-rv-ways"));
                     assert_eq!(
-                        fact["At"].as_u64().or_else(|| fact["DirectAt"].as_u64()),
+                        fact["At"][0].as_u64().or_else(|| fact["DirectAt"].as_u64()),
                         Some(start)
                     );
                     start
@@ -752,7 +780,8 @@ impl Tested {
             assert_eq!(self.split, leg.is_some());
             assert!(self.endings.insert(leg, (site, ways, y)).is_none());
         } else {
-            let site = fact["At"].as_u64().unwrap() as usize;
+            assert_eq!(fact["At"][2], "Call");
+            let site = fact["At"][0].as_u64().unwrap() as usize;
             assert!(self.receipt.replace((site, ways, y)).is_none());
         }
     }
@@ -814,12 +843,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // A transfer ending at a star delivers a value through
     // the pointer. Match the actual receiving dot by occurrence,
     // even on a row with several transfers to the same name.
-    let occurrence = |d: &Details| {
-        let fact = &d.items[0].fact;
-        ["Event", "At", "StoreAt"]
-            .into_iter()
-            .find_map(|kind| fact[kind].as_u64().map(|id| (kind, id)))
-    };
+    #[derive(serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+    enum Operation {
+        Event(usize),
+        At(usize, usize, String),
+        StoreAt(usize),
+    }
+    let occurrence =
+        |d: &Details| serde_json::from_value::<Operation>(d.items[0].fact.clone()).ok();
     let mut stars = BTreeSet::new();
     for dot in group.children().filter(|n| {
         n.attribute("data-rv-kind") == Some("dot") && n.children().any(|m| m.has_tag_name("path"))

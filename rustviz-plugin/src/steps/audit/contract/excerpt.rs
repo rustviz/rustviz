@@ -14,7 +14,7 @@ struct Obligations {
     visit: usize,
     edges: BTreeMap<Node, BTreeSet<Node>>,
     keep: BTreeSet<Node>,
-    heads: BTreeMap<usize, Node>,
+    heads: BTreeMap<(history::Op, (usize, usize)), Node>,
     names: BTreeMap<usize, Fact>,
 }
 
@@ -105,13 +105,17 @@ impl Obligations {
                 }
                 Action::Build { shape, .. } => {
                     let here = self.at(Event(id));
-                    if let Some(other) = self.heads.insert(shape.head.start, here) {
+                    if let Some(other) = self
+                        .heads
+                        .insert((history::Op::Build, shape.head.bounds()), here)
+                    {
                         self.link(other, here);
                     }
                 }
                 Action::Call { path, args, .. } => {
                     let here = self.at(Call(id));
-                    if let Some(other) = self.heads.insert(path.start, here) {
+                    if let Some(other) = self.heads.insert((history::Op::Call, path.bounds()), here)
+                    {
                         self.link(here, other);
                     }
                     for arg in args {

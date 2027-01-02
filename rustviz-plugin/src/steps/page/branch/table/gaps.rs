@@ -425,7 +425,7 @@ impl Table<'_> {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             unreachable!()
                         };
-                        sources.insert(source.token.start, source.token);
+                        sources.insert(source.token.bounds(), source.token);
                     }
                 }
             }
@@ -489,7 +489,7 @@ impl Table<'_> {
                 }
                 let mut seen = BTreeSet::new();
                 for (_, links) in &losses {
-                    if seen.insert((links[1].start, links[2].start)) {
+                    if seen.insert((links[1].bounds(), links[2].bounds())) {
                         word.pieces.extend(links);
                     }
                 }
@@ -516,7 +516,7 @@ impl Table<'_> {
                         else {
                             unreachable!()
                         };
-                        sites.insert(source.token.start, source.token);
+                        sites.insert(source.token.bounds(), source.token);
                     }
                 }
             }

@@ -16,6 +16,16 @@ fn first(s: &mut String, old: &str, new: &str) {
     *s = s.replacen(old, new, 1);
 }
 
+// Both of these fixtures have one-byte target names. Replace a
+// specialized key by a well-formed ordinary action on that name.
+fn ordinary_action(text: &mut String, label: &str, op: &str) {
+    let tag = format!("&quot;{label}&quot;:");
+    let value = text.split_once(&tag).unwrap().1;
+    let at = value.split_once('}').unwrap().0.parse::<usize>().unwrap();
+    let wrong = format!("&quot;At&quot;:[{at},{},&quot;{op}&quot;]", at + 1);
+    first(text, &format!("{tag}{at}}}"), &format!("{wrong}}}"));
+}
+
 fn reject_word_change(case: &str, original: &str, changed: &str) {
     with_compiler(case, |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -2003,7 +2013,6 @@ fn masks_shapes_and_words_are_checked_even_when_the_paths_rejoin() {
             (r#"r="5""#, r#"r="0""#),
             (r#"data-rv-choice=""#, r#"data-rv-choice="2"#),
             ("&quot;Way&quot;:[", "&quot;Way&quot;:[1"),
-            ("&quot;Prior&quot;:", "&quot;At&quot;:"),
             ("s may have moved on L5", "s moved on L5"),
             ("c is read here.", "c moves here."),
             (
@@ -2013,6 +2022,9 @@ fn masks_shapes_and_words_are_checked_even_when_the_paths_rejoin() {
         ] {
             reject(a, &|text| *text = text.replace(a, b));
         }
+        reject("prior without a destruction", &|text| {
+            ordinary_action(text, "Prior", "Write")
+        });
         for kind in ["leg", "rail", "fork", "line", "arrow", "dot", "fn"] {
             reject(kind, &|text| {
                 let range = Document::parse(text)
@@ -2792,9 +2804,12 @@ fn every_issue_on_a_leg_has_its_own_return() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         publish(tcx, &file, &records, draft()).unwrap();
+        let mut p = draft();
+        ordinary_action(&mut p.timeline_panel, "DirectAt", "Borrow");
+        Document::parse(&p.timeline_panel).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
         for (before, after) in [
             ("&quot;ReleaseAt&quot;:", "&quot;DirectAt&quot;:"),
-            ("&quot;DirectAt&quot;:", "&quot;At&quot;:"),
             (
                 "mutably for the call. That borrow ends",
                 "mutably while waiting. That borrow ends",

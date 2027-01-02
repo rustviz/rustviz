@@ -29,9 +29,9 @@ pub(super) struct Occurrence {
 }
 
 pub(in crate::steps::audit) struct Program {
-    pub(super) calls: BTreeMap<usize, Occurrence>,
+    pub(super) calls: BTreeMap<(usize, usize), Occurrence>,
     pub(super) selected: BTreeMap<u32, Vec<usize>>,
-    pub(super) fields: BTreeMap<usize, (Slot, Site, history::ProjectedField)>,
+    pub(super) fields: BTreeMap<(usize, usize), (Slot, Site, history::ProjectedField)>,
 }
 
 // The arguments that an additional use of this return value needs.
@@ -202,7 +202,7 @@ impl Program {
                                 .ok()
                                 .context("unknown field parameter")?;
                             ensure!(
-                                fields.insert(token.start, (slot, base, field)).is_none(),
+                                fields.insert(token.bounds(), (slot, base, field)).is_none(),
                                 "duplicate field occurrence"
                             );
                         }
@@ -289,7 +289,7 @@ impl Program {
             ensure!(
                 calls
                     .insert(
-                        path.start,
+                        path.bounds(),
                         Occurrence {
                             path,
                             target,

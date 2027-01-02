@@ -3571,7 +3571,9 @@ fn the_inner_read_leaves_the_reservation_live_on_the_same_leg() {
     let fact = &details(end)["items"][0]["fact"];
     let release = fact["ReleaseAt"].as_array().unwrap();
     assert_eq!(release.len(), 2);
-    assert_eq!(details(dots[0])["items"][0]["fact"]["At"], release[0]);
+    let issue = &details(dots[0])["items"][0]["fact"]["At"];
+    assert_eq!(issue[0], release[0]);
+    assert_eq!(issue[2],"Borrow");
     let src = include_str!("25/reserved_in_arm.rs");
     assert_eq!(
         src.find("v.push").unwrap(),
@@ -4319,7 +4321,8 @@ fn a_grey_heading_explains_occupancy_while_a_triangle_tells_of_a_drop() {
         let items = words["items"].as_array().unwrap();
         assert_eq!(items.len(), 1 + usize::from(mask.is_some()));
         if let Some(mask) = mask {
-            assert_eq!(items[0]["fact"]["Prior"], items[1]["fact"]["At"]);
+            assert_eq!(items[0]["fact"]["Prior"], items[1]["fact"]["At"][0]);
+            assert_eq!(items[1]["fact"]["At"][2], "Write");
             assert_eq!(items[0]["pieces"], json!([1]));
             assert_eq!(items[1]["pieces"], json!([1, 2]));
             assert_eq!(

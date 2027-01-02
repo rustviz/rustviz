@@ -1877,7 +1877,7 @@ impl Book<'_> {
                     result,
                 } => {
                     let branch::ResultSlot { slot, token, .. } =
-                        self.view.names().places[&choice.start];
+                        self.view.names().places[&choice.bounds()];
                     let origin = e.arm_value.expect("selected supplier");
                     let word =
                         Word::new(fact, self.provides(origin, result, None), origin).also(token);
@@ -1899,7 +1899,7 @@ impl Book<'_> {
                     else {
                         unreachable!("installation without a choice")
                     };
-                    let r = self.view.names().places[&choice.start];
+                    let r = self.view.names().places[&choice.bounds()];
                     let s = r.slot;
                     let moved = result.moves();
                     let word = if matches!(e.action, Store { .. }) {
@@ -1965,7 +1965,7 @@ impl Book<'_> {
                     cause: Cause::Test { turn, completed },
                 } => {
                     let t = &h.turns[*turn];
-                    let p = self.view.names().tested[&t.fork.extent.start];
+                    let p = self.view.names().tested[&t.fork.extent.bounds()];
                     let (call, path) = &self.body.calls[value];
                     let arm =
                         matches!(t.fork.arms[0].label, history::Label::Let { .. }).then_some(t.arm);

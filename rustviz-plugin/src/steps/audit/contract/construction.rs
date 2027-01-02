@@ -47,7 +47,7 @@ impl Contract {
                 let Action::Build { shape, .. } = &e.action else {
                     continue;
                 };
-                let Some(&number) = numbers.get(&shape.head.start) else {
+                let Some(&number) = numbers.get(&shape.head.bounds()) else {
                     continue;
                 };
                 c.fresh.remove(&id);
@@ -74,7 +74,7 @@ impl Contract {
         file: &File,
         f: &Function,
         h: &Facts<'_>,
-        numbers: &mut BTreeMap<usize, usize>,
+        numbers: &mut BTreeMap<(usize, usize), usize>,
     ) -> Result<()> {
         let mut positions = BTreeSet::new();
         for (id, event) in h.events.iter().enumerate() {
@@ -104,7 +104,7 @@ impl Contract {
                 "wrong completion"
             );
             ensure!(
-                positions.insert(shape.head.start),
+                positions.insert(shape.head.bounds()),
                 "two constructions with one head"
             );
             self.groups.insert(Fact::Event(id), Fact::Event(id));
@@ -174,7 +174,7 @@ impl Contract {
                     }
                 }
             }
-            numbers.insert(shape.head.start, 0);
+            numbers.insert(shape.head.bounds(), 0);
         }
         Ok(())
     }

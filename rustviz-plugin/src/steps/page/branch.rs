@@ -71,7 +71,7 @@ impl Trail {
                 continue;
             };
             // A tested temporary can end on *both* outgoing legs.
-            let spent = plan.tested.get(&fork.extent.start).and_then(|t| t.slot);
+            let spent = plan.tested.get(&fork.extent.bounds()).and_then(|t| t.slot);
             let bare = slots.iter().all(|&s| Some(s) == spent);
             let mut parallel = 0;
             let mut widest = 0;

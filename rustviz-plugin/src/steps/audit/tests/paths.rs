@@ -890,28 +890,63 @@ fn a_qualified_activation_does_not_qualify_the_next_conflict() {
     });
 }
 
-#[test]
-fn the_result_cannot_use_the_first_operands_key() {
-    with_compiler("57/first_operand", |tcx, mut file| {
+fn check_occurrences(path: &'static str, cases: &'static [(&str, &str, &str)]) {
+    with_compiler(path, move |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let render = || page::render(&file, &records);
         publish(tcx, &file, &records, render()).unwrap();
-        for (at, s) in ["s.len() < 8", "s.len() + 1", "s.len() + 2"]
-            .into_iter()
-            .flat_map(|expression| file.text.match_indices(expression))
-        {
-            let mut p = render();
-            let end = at + s.len();
-            let result = format!("Calculated&quot;:[{at},{end}]");
-            let operand = format!("At&quot;:{at}}}");
-            assert!(p.timeline_panel.contains(&result));
-            assert!(p.timeline_panel.contains(&operand));
-            p.timeline_panel = p.timeline_panel.replace(&result, &format!("At&quot;:{at}"));
-            Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(tcx, &file, &records, p).is_err());
+        for &(expression, name, role) in cases {
+            let size = name.len();
+            assert!(expression.starts_with(name));
+            assert!(file.text.contains(expression));
+            for (at, _) in file.text.match_indices(expression) {
+                let key =
+                    |len: usize, op: &str| format!("At&quot;:[{at},{},&quot;{op}&quot;]", at + len);
+                let value = key(expression.len(), role);
+                let operand = key(size, "Read");
+                assert!(render().timeline_panel.contains(&operand));
+                // All four replacements parse. Having the right links
+                // or the right starting byte cannot pay for either event.
+                for (before, after) in [
+                    (&value, operand.clone()),
+                    (&value, key(size, role)),
+                    (&value, key(expression.len(), "Read")),
+                    (&operand, value.clone()),
+                ] {
+                    let mut p = render();
+                    assert!(p.timeline_panel.contains(before));
+                    p.timeline_panel = p.timeline_panel.replace(before, &after);
+                    Document::parse(&p.timeline_panel).unwrap();
+                    assert!(publish(tcx, &file, &records, p).is_err());
+                }
+            }
         }
     });
+}
+
+#[test]
+fn the_result_cannot_use_the_first_operands_key() {
+    check_occurrences(
+        "57/first_operand",
+        &[
+            ("s.len() < 8", "s", "Return"),
+            ("s.len() + 1", "s", "Save"),
+            ("s.len() + 2", "s", "Write"),
+        ],
+    );
+}
+
+#[test]
+fn the_receiver_and_the_delivered_call_have_different_evidence() {
+    check_occurrences(
+        "115/receiver",
+        &[
+            ("text.len()", "text", "Save"),
+            ("word.len()", "word", "Save"),
+            ("piece\n            .len()", "piece", "Save"),
+        ],
+    );
 }
 
 #[test]

@@ -200,7 +200,7 @@ impl<'h> Table<'h> {
 struct States {
     full: bool,
     empty: bool,
-    losses: BTreeMap<usize, Site>,
+    losses: BTreeMap<(usize, usize), Site>,
     vacant: Ways,
     occurred: Ways,
 }
@@ -219,7 +219,7 @@ impl States {
                 else {
                     unreachable!()
                 };
-                self.losses.insert(source.token.start, source.token);
+                self.losses.insert(source.token.bounds(), source.token);
                 self.vacant |= r.bit();
                 self.occurred |= t.crossing(t.date(r, Local::Event(k))?);
             }

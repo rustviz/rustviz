@@ -4465,6 +4465,11 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "receiver",
+            include_str!("../../rustviz-plugin/steps/115/receiver.rs"),
+            (5, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

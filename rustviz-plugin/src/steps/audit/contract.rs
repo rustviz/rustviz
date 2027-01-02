@@ -1249,7 +1249,7 @@ impl Contract {
                 continue;
             }
             let n = temporary.len() + 1;
-            temporary.insert(at.end, (n, c.columns.len()));
+            temporary.insert(at.bounds(), (n, c.columns.len()));
             c.columns.push(Column {
                 kind: kind.clone(),
                 label: speech::temporary(kind, n),
@@ -1464,7 +1464,7 @@ impl Contract {
                     access,
                 } if source.slot >= f.bindings.len() => {
                     let (stmt, ty) = discards.peek().context("missing temporary statement")?;
-                    let &(_, s) = temporary.get(&stmt.end).context("missing temporary")?;
+                    let &(_, s) = temporary.get(&stmt.bounds()).context("missing temporary")?;
                     ensure!(
                         *ty == Kind::STRING && supply(f, h.events, *receipt)? == ty,
                         "wrong temporary type"
@@ -1695,7 +1695,7 @@ impl Contract {
                     }
                     Cause::Discard => {
                         let (stmt, ty) = discards.next().context("missing statement")?;
-                        let &(n, s) = temporary.get(&stmt.end).context("missing temporary")?;
+                        let &(n, s) = temporary.get(&stmt.bounds()).context("missing temporary")?;
                         let kind = supply(f, h.events, *value)?;
                         ensure!(kind == ty && drops(kind), "wrong temporary type");
                         if let Some(prior) = borrowed.take() {
