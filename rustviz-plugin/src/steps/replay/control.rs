@@ -535,18 +535,20 @@ impl<'tcx> Machine<'_, 'tcx> {
                 join = Some(join.map_or(visit.after, |j: usize| j.min(visit.after)));
             }
         }
-        // Only a gap inside an arm landing directly on the header
-        // can have its first point beyond the last instruction.
-        // Never let the wait for a preceding gap spill onto this edge.
-        if first != self.path.len()
-            || join != Some(first)
-            || !self.departure.is_some_and(|d| {
-                self.program
-                    .iteration
-                    .as_ref()
-                    .is_some_and(|p| p.syntax.continues.contains(&d.site))
+        // An arm or the gap immediately after its choice can reach
+        // the header without an intervening instruction. In that
+        // case use the actual incoming edge, as for a continue.
+        // A gap with an earlier point must stop before this edge.
+        let incoming = self.program.iteration.as_ref().is_some_and(|p| {
+            self.path.last().is_some_and(|loc| {
+                let t = self.body[loc.block].terminator();
+                *loc == self.body.terminator_loc(loc.block)
+                    && t.successors().any(|to| to == p.header())
             })
-        {
+        });
+        if first == self.path.len() && incoming {
+            join = Some(first);
+        } else {
             last = last.min(self.path.len().checked_sub(1).ok_or(Error::Order)?);
         }
         // Even a Copy local has a storage end, with no public

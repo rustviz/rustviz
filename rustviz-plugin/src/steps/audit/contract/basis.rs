@@ -55,6 +55,8 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub shared: Shared,
     pub gaps: Vec<Gap>,
     pub closes: Vec<Close>,
+    pub earlier: Vec<history::StorageEnd>,
+    pub leaving: Vec<history::StorageEnd>,
     pub discards: Vec<(Site, Kind)>,
     pub exit: Vec<State>,
     pub destruction: Vec<Option<Id>>,
@@ -415,7 +417,40 @@ impl<'a> Basis<'a> {
             writable,
             targets,
         } = self.objects(&sources, &forwarded)?;
-        let barriers = self.conflicts(&mut sources, &closes)?;
+        // Recover the token for each instance from the independently
+        // read blocks and the checked jump. Costs in a prefix remain
+        // evidence, never another payment by this visit.
+        let earlier: Vec<_> = parent
+            .into_iter()
+            .flat_map(|p| p.earlier.iter().chain(&p.leaving))
+            .copied()
+            .collect();
+        let mut leaving = Vec::new();
+        for c in &closes {
+            if c.slots.is_empty() {
+                continue;
+            }
+            let token = match departure {
+                Some(d)
+                    if c.block.start > d.target.start
+                        && c.block.start < d.site.start
+                        && c.block.end >= d.site.end =>
+                {
+                    ensure!(
+                        (d.first..=d.end).contains(&c.cut),
+                        "storage outside transfer"
+                    );
+                    d.site
+                }
+                _ => end_token(file, c.block, "}")?,
+            };
+            leaving.extend(c.slots.iter().map(|&slot| history::StorageEnd {
+                slot,
+                cut: c.cut,
+                token,
+            }));
+        }
+        let barriers = self.conflicts(&mut sources, &closes, &earlier)?;
         if let Some(p) = parent {
             for (&k, r) in sources.references.range_mut(..self.part.first) {
                 if self.f.bindings[r.slot].scope != self.f.body.block {
@@ -442,11 +477,11 @@ impl<'a> Basis<'a> {
             spans,
         } = self.coverage(&sources, &turns, &later, &all, &recipients, &future, parent)?;
         let suspended = self.crossing(&mut ends, &keepers, &turns, &future, parent)?;
-        let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
+        let gaps = self.gaps(file, &breaks, &sources, &keepers, &earlier)?;
         let (sites, extra): (Vec<_>, Vec<_>) = boundaries.into_iter().unzip();
         let boundaries = sites
             .into_iter()
-            .zip(self.gaps(file, &extra, &sources, &keepers)?)
+            .zip(self.gaps(file, &extra, &sources, &keepers, &earlier)?)
             .map(|(before, gap)| visits::Boundary {
                 before,
                 gap,
@@ -490,6 +525,8 @@ impl<'a> Basis<'a> {
                 gaps,
                 discards,
                 closes,
+                earlier,
+                leaving,
                 exit,
                 destruction,
                 paths,
@@ -528,5 +565,22 @@ impl<'a> Basis<'a> {
                 spans,
             },
         ))
+    }
+}
+
+impl Facts<'_> {
+    pub fn storage_end(&self, slot: Slot, issue: Id) -> Result<&history::StorageEnd> {
+        self.earlier
+            .iter()
+            .chain(&self.leaving)
+            .find(|e| e.slot == slot && issue < e.cut)
+            .context("unrecorded close")
+    }
+
+    pub fn prior_loss(&self, held: Id, cause: history::Loss) -> bool {
+        match cause {
+            history::Loss::Close(s) => self.earlier.iter().any(|e| e.slot == s && held < e.cut),
+            _ => cause.before(self.first),
+        }
     }
 }

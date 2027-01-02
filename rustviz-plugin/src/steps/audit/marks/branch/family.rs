@@ -118,6 +118,7 @@ impl Losses {
             "loss without the cited move"
         );
         Ok(Some(Movement {
+            earlier: false,
             lines: lines.into_iter().collect(),
             occurred: crate::steps::words::Coverage { arrivals, on },
             vacant: self.moved,

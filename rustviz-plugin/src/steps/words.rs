@@ -256,6 +256,8 @@ impl Coverage {
 /// refer to the same arrivals, and vacant is a subset of occurred.on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Movement {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub earlier: bool,
     pub lines: Vec<usize>,
     pub occurred: Coverage,
     pub vacant: u64,
@@ -265,6 +267,7 @@ impl Movement {
     pub fn local(line: usize) -> Self {
         Self {
             lines: vec![line],
+            earlier: false,
             occurred: Coverage::LOCAL,
             vacant: 1,
         }
@@ -283,6 +286,9 @@ impl Movement {
             "moved"
         };
         let mut clause = format!("{name} {start} {}", dates(&self.lines));
+        if self.earlier {
+            clause.push_str(" in an earlier iteration");
+        }
         if self.refill() {
             clause.push_str(" and may not have a new value");
         }
@@ -999,8 +1005,6 @@ pub enum Join {
         name: String,
         moves: Movement,
         empty: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        earlier: bool,
     },
 }
 
@@ -1870,16 +1874,8 @@ impl Join {
             Across(facts) => facts.say(allowed, hidden),
             MaybeEmpty(x) if hidden => format!("{x} may have no value yet."),
             MaybeEmpty(x) => format!("{x} may have no value yet, {}.", unavailable(x, allowed)),
-            Unavailable {
-                name,
-                moves,
-                empty,
-                earlier,
-            } => {
-                let mut reason = moves.explain(name, *empty);
-                if *earlier {
-                    reason.push_str(" in an earlier iteration");
-                }
+            Unavailable { name, moves, empty } => {
+                let reason = moves.explain(name, *empty);
                 if hidden {
                     format!("{reason}.")
                 } else {

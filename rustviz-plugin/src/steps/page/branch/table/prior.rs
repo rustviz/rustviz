@@ -27,7 +27,16 @@ impl Table<'_> {
             }
         };
         self.rows()
-            .filter(|(_, a)| a.history.events[..a.first].iter().any(found))
+            .filter(|(_, a)| {
+                if *change == Change::End {
+                    a.history
+                        .piece
+                        .as_ref()
+                        .is_some_and(|p| p.earlier.iter().any(|e| e.token == site))
+                } else {
+                    a.history.events[..a.first].iter().any(found)
+                }
+            })
             .fold(0, |ways, (r, _)| ways | r.bit())
     }
 }

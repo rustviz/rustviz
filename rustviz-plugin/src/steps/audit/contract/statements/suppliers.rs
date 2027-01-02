@@ -213,11 +213,11 @@ impl Wording<'_> {
 // before the corresponding write. A reservation is earlier than
 // its completion, possibly on another source line.
 impl Wording<'_> {
-    pub(super) fn loss(&self, loss: Loss, owner: Slot) -> Result<(Why, bool, usize)> {
+    pub(super) fn loss(&self, loss: Loss, owner: Slot, issue: Id) -> Result<(Why, bool, usize)> {
         let events = self.h.events;
         Ok(match loss {
             Loss::Move(i) => (Why::Move, false, events[i].row),
-            Loss::Close(s) => (Why::End, false, self.f.bindings[s].scope.last),
+            Loss::Close(s) => (Why::End, false, self.h.storage_end(s, issue)?.token.last),
             Loss::Read(i) => (
                 Why::Read,
                 matches!(events[i].action, Action::Load { .. }),

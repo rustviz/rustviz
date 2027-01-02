@@ -568,7 +568,7 @@ impl Ink<'_> {
                     .range(..h.first)
                     .rev()
                     .find(|(_, r)| r.slot == slot)
-                    .is_some_and(|(_, r)| r.lost.is_some_and(|l| l.before(h.first)))
+                    .is_some_and(|(&k, r)| r.lost.is_some_and(|l| h.prior_loss(k, l)))
                 {
                     access = Access::None;
                 }
@@ -659,19 +659,19 @@ pub(super) fn question(
         );
     }
     if let Some(earlier) = age {
-        let Claim::AtBreak(
-            crate::steps::words::Line::Joined(
-                crate::steps::words::Join::Unavailable {
-                    earlier: stated, ..
-                },
-                _,
-            ),
-            _,
-        ) = &mut word.claim
-        else {
+        use crate::steps::words::{Join, Line};
+        let Claim::AtBreak(Line::Joined(join, _), _) = &mut word.claim else {
             bail!("missing loss")
         };
-        *stated = earlier;
+        let movement = match join {
+            Join::Unavailable { moves, .. } => moves,
+            Join::Across(a) => a
+                .moves
+                .as_mut()
+                .context("move missing from received address")?,
+            _ => bail!("missing loss"),
+        };
+        movement.earlier = earlier;
         if earlier {
             word = word.to(Some(s.keyword));
         }

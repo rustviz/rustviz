@@ -256,6 +256,7 @@ impl States {
         let mut lines: Vec<_> = self.losses.values().map(|s| s.first).collect();
         lines.dedup();
         Some(Movement {
+            earlier: false,
             lines,
             occurred: Coverage {
                 arrivals,

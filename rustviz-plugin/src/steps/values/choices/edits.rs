@@ -97,7 +97,7 @@ pub(super) fn required(
             let close = exits.get(&owner).ok_or(Error::Carrier)?;
             (
                 (close.cut, close.block.last, close.block.end),
-                (Loss::Close(owner), close.block.last),
+                (Loss::Close(owner), h.closing_token(close.block).last),
             )
         } else {
             // Retirement of a pointer ends the restriction on

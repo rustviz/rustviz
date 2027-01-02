@@ -434,3 +434,36 @@ fn the_saved_address_still_needs_the_first_borrow() {
     let expected = BTreeMap::from([(0, ("keep_the_address".into(), Some("E0499")))]);
     check_batch(dir.path(), code, &expected);
 }
+
+#[test]
+fn the_book_does_not_survive_the_iteration() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut code = String::from("fn read(book: &String) {}\nfn change(book: &mut String) {}\n");
+    let mut answers = BTreeMap::new();
+    let text = include_str!("../121/local_book.rs");
+    for (name, row) in [
+        ("close_on_continue", 6),
+        ("replace_an_earlier_address", 18),
+        ("leave_the_book", 38),
+        ("two_ends", 44),
+    ] {
+        let start = text.find(&format!("fn {name}(")).unwrap();
+        let end = text[start..].find("\n}\n").unwrap() + start + 3;
+        let at = text
+            .split_inclusive('\n')
+            .take(row)
+            .map(str::len)
+            .sum::<usize>();
+        assert!(start < at && at < end);
+        answers.insert(code.len(), (name.to_owned(), Some("E0597")));
+        code.push_str(&text[start..at]);
+        code.push_str("    read(page);\n");
+        code.push_str(&text[at..end]);
+    }
+    let name = "assign_to_a_parameter";
+    answers.insert(code.len(), (name.to_owned(), Some("E0597")));
+    writeln!(code, "fn {name}(mut page: &String, open: bool) {{").unwrap();
+    code +=
+        "    while open {\n        let book = String::new();\n        page = &book;\n    }\n}\n";
+    check_batch(dir.path(), &code, &answers);
+}

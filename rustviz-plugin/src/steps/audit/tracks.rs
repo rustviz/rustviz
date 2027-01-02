@@ -277,7 +277,7 @@ impl Geometry {
                 {
                     continue;
                 }
-                if r.lost.is_some_and(|l| l.before(h.first)) {
+                if r.lost.is_some_and(|l| h.prior_loss(id, l)) {
                     let end = following.get(&s).map_or(Px::MAX, |&(_, n)| n);
                     result.entry(s).or_default().insert(Px::MIN, end);
                     continue;

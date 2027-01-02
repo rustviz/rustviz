@@ -171,7 +171,7 @@ impl Interval {
                 let Action::Borrow { access, .. } = h.events[issue].action else {
                     bail!("no borrowed place for invalid reference");
                 };
-                let (reason, indirect, date) = words.loss(loss, slot)?;
+                let (reason, indirect, date) = words.loss(loss, slot, issue)?;
                 name == label
                     && owner == &subject.label
                     && selected(hidden)

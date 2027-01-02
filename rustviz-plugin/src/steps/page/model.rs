@@ -108,7 +108,8 @@ pub(super) struct Inside {
     pub revisions: Vec<Revision>,
     pub initial: Option<Word>,
     pub loans: Vec<Loan>,
-    pub conflicts: BTreeMap<Id, (Fact, Word)>,
+    /// No local mark is owed for a loss on a previous visit.
+    pub conflicts: BTreeMap<Id, (Option<Fact>, Word)>,
     pub leaving: Option<(usize, Word)>,
 }
 

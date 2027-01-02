@@ -127,13 +127,18 @@ impl Occurrences {
                     .or_default()
                     .push((v, (i, usize::MAX)));
             }
-            for c in &h.closes {
-                let at = c.block.end - 1;
+            for end in &h.earlier {
+                *result
+                    .prefixes
+                    .entry((end.token.start, Change::End))
+                    .or_default() |= bit;
+            }
+            for end in &h.leaving {
                 result
                     .actions
-                    .entry(((at, c.block.end), Change::End))
+                    .entry((end.token.bounds(), Change::End))
                     .or_default()
-                    .push((v, (c.cut, at)));
+                    .push((v, (end.cut, end.token.start)));
             }
         }
         Ok(result)

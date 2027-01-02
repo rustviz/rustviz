@@ -13,7 +13,7 @@ fn received(h: &History, f: &Function, s: Slot) -> Brush {
             if h.shared
                 .references
                 .get(&k)
-                .is_some_and(|r| r.lost.is_some_and(|l| l.before(h.first()))) =>
+                .is_some_and(|r| r.lost.is_some_and(|l| h.earlier_loss(l, k))) =>
         {
             Brush::Missing
         }

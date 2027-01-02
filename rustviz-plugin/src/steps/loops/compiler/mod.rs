@@ -104,7 +104,11 @@ fn graph(
             if reached {
                 ensure!(
                     (matches!(t.kind,T::Goto{target} if target==head)
-                        && (at_loop(t.source_info.span) || syntax.has_jumps()))
+                        && (at_loop(t.source_info.span) || syntax.has_jumps()
+                            // A final arm can branch straight to the header.
+                            // The goto then names that arm or its last brace.
+                            || file.site(t.source_info.span).is_some_and(|s|
+                                syntax.body.start <= s.start && s.end <= syntax.body.end)))
                         || (!syntax.continues.is_empty()
                             && (matches!(t.kind, T::FalseEdge { .. } | T::SwitchInt { .. })
                                 || matches!(t.kind, T::FalseUnwind{real_target,..} if id == head && real_target == head))),

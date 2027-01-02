@@ -264,9 +264,10 @@ impl Book<'_> {
                     ),
                     b.token,
                 );
+                let local = (order != crate::steps::words::Relative::Earlier).then_some(at);
                 col.inside
                     .conflicts
-                    .insert(id, (at, sites.into_iter().fold(word, Word::also)));
+                    .insert(id, (local, sites.into_iter().fold(word, Word::also)));
             }
         }
         if let Some(end) = f.body.return_end() {

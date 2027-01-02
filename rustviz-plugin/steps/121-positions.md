@@ -119,3 +119,82 @@ at its instruction even on earlier visits. Looking among just
 the current visit's branch entries lost the evidence the second
 time through. No adjacency of producer and consumer follows
 from the length of either interval.
+
+### A local from a previous iteration
+
+A name can outlive its referent even in an accepted program.
+At the next header, an expired address can be replaced. Using
+it can be an error. Testing the source line of the closing brace
+placed it *after* a use on the next turn. The page would have
+permitted the use. MIR disagreed and blocked publication.
+Adding a read, a mutable use or a move made rustc report E0597.
+Assigning a fresh reference compiled.
+
+Keep the storage ends of the incoming witness beside its
+events. Each end names the binding, a cut and either a closing
+brace or the jump leaving the block. For the issue of a borrow,
+only the first close after that issue belongs to its owner.
+Declaring a fresh local at the same place never restores the
+old reference. Keep distinct closing tokens in the comparison
+at the top. Pay for the end on the closing visit only. If a
+later visit cites it, look back there for the explanation.
+
+The page check can walk the checked predecessor relation. Form
+the end dates from the enclosing blocks and actual departure
+of each predecessor. Going backwards through the owner uses,
+reset the list of obstructions at each declaration. Compare the
+first conflict with the actual end of that instance of storage.
+In particular, the incoming witness of an unused reference
+still needs this comparison. A move is unnecessary.
+
+### A last choice
+
+When [the last statement](121/last_choice.rs) is a match,
+rustc can emit a goto from each arm to the top of the loop.
+It can attach the range of the whole arm or its closing brace
+to that goto. Require an actual edge into the head. Compute
+postdominators on one visit with the header as a terminal.
+Following its outgoing edge again would cross into another
+visit. If the first possible insertion after the choice is
+already past the last instruction on this walk, it belongs
+on that incoming edge.
+
+One arm can replace an owner on one visit. Another can assign
+a fresh address to the handle on the next. Looking for the
+first assignment in the second arm's statements turned a
+one-line uncertainty into a faded stroke through the entire
+loop. A statement can only affect the opacity of its own visit.
+
+A move may arrive alongside an expired address. Date the move
+in the same way in the combined sentence as on its own.
+The path check at an insertion and the reader's independent
+census of empty arrivals must still agree on whether to say
+"in an earlier iteration".
+
+## One statement at a time
+
+[try_loop_edits.py](121/try_loop_edits.py) accepts the generated
+Rust file, the driver's checked JSON and its page JSON, in that
+order. Run both scripts from the pinned toolchain in this
+repository. Here the examples have no generics on the loop
+function, no name collisions with the script's helpers and no
+implicit conversions except those selected by their Rust types.
+
+Read the actual line and its ink in the timeline. Match both
+ordinary and inline insertions, down to the active visits.
+The checked answer tells us which uses the picture promises
+through its words and key. For ordinary reads and mutable
+borrows check those promises directly against the stroke.
+For the other answers this experiment relies on the page
+reader's check of the words and links. Compare with an extra
+Rust function containing exactly one added statement. Each
+batch includes the unchanged file and a known double move.
+An unchanged file that fails, a move that succeeds, or a
+diagnostic outside the expected families invalidates the batch.
+
+The first script confused the null move field of Copy values
+with refusal. Rustc accepted all 78 flagged copies. The field
+means the move question is absent. Copy a bool or shared
+reference using the read permission instead. The corrected
+script agreed with rustc on all 2,149 edits of the 13 examples
+in local_book, results_in_a_loop and move_before_a_loop.

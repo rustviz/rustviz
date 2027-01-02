@@ -960,6 +960,9 @@ impl Reader<'_> {
         }
         self.take(" moved")?;
         self.dates(&moves.lines)?;
+        if moves.earlier {
+            self.take(" in an earlier iteration")?;
+        }
         if refill(moves)? {
             self.take(" and may not have a new value")?;
         }
@@ -1272,17 +1275,9 @@ impl Reader<'_> {
                 ))?;
                 self.offer(" until you assign it a new value", allowed)?;
             }
-            Join::Unavailable {
-                name,
-                moves,
-                empty,
-                earlier,
-            } => {
+            Join::Unavailable { name, moves, empty } => {
                 self.take(name)?;
                 self.movement(moves, *empty)?;
-                if *earlier {
-                    self.take(" in an earlier iteration")?;
-                }
                 if !hidden {
                     self.take(format!(", so you can’t use {name}"))?;
                     self.offer(" until you assign it a new value", allowed)?;

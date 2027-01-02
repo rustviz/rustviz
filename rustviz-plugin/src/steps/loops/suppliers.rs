@@ -48,7 +48,7 @@ struct Link {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum LossSite {
-    Close(Slot),
+    Close(Slot, usize, usize),
     Access(SiteKey, SiteKey),
 }
 
@@ -148,7 +148,10 @@ impl Key {
             };
             let loss = match r.lost {
                 None => None,
-                Some(Loss::Close(s)) => Some(LossSite::Close(s)),
+                Some(Loss::Close(s)) => {
+                    let end = h.ended_at(s, r.obstacle()?)?;
+                    Some(LossSite::Close(s, end.start, end.end))
+                }
                 Some(
                     Loss::Move(i)
                     | Loss::Replace(i)

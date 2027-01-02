@@ -364,7 +364,7 @@ impl Table<'_> {
                         why.source.token,
                         why.site,
                     ];
-                    let (visits, order) = if loss.before(h.first()) {
+                    let (visits, order) = if h.earlier_loss(loss, receipt) {
                         (self.past(why.site, &why.cause), Relative::Earlier)
                     } else {
                         (visits, Relative::Before)
@@ -596,7 +596,6 @@ impl Table<'_> {
         } else if !available {
             let claim = if let Some(moves) = moves {
                 joined(Join::Unavailable {
-                    earlier: false,
                     name: name.clone(),
                     moves,
                     empty: states.empty,

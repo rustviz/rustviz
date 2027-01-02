@@ -129,13 +129,13 @@ impl Table<'_> {
     pub(super) fn conflict_date(&self, row: Row, loss: Loss, receipt: Id) -> Result<Option<Date>> {
         let a = self.arrivals[row.0];
         let id = match loss {
+            Loss::Close(_) if receipt < a.first => return Ok(None),
             Loss::Close(slot) => {
-                let close = self.structure.departure(row, slot);
-                ensure!(
-                    close.is_some() || receipt < a.first,
-                    "loss at a missing close"
-                );
-                return Ok(close);
+                return self
+                    .structure
+                    .departure(row, slot)
+                    .context("loss at a missing close")
+                    .map(Some);
             }
             Loss::Activation(call) => {
                 if call < a.first {

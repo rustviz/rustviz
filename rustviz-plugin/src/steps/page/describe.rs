@@ -668,6 +668,11 @@ fn unsettled(
     }
     for (&receipt, loss) in losses {
         let slot = h.shared.references[&receipt].slot;
+        // An old assignment can belong to an arm this visit does
+        // not enter. Its statement ended on the earlier visit.
+        if matches!(loss.dot, Fact::Event(k) if k < h.first()) {
+            continue;
+        }
         match (loss.dot, &loss.cause) {
             (Fact::Event(k), Change::Assignment | Change::Update) => {
                 rows[slot].push((h.events[k].row, finish(loss.site)));
@@ -1708,16 +1713,7 @@ impl Book<'_> {
                 }
                 branch::Item::Close(k) => {
                     let end = &h.closes[k];
-                    let token = h
-                        .piece
-                        .as_ref()
-                        .and_then(|p| p.departure)
-                        .filter(|d| {
-                            d.target.start < end.block.start
-                                && end.block.start <= d.site.start
-                                && d.site.end <= end.block.end
-                        })
-                        .map_or_else(|| last_byte(end.block), |d| d.site);
+                    let token = h.closing_token(end.block);
                     let mut dots = vec![];
                     for &slot in &end.slots {
                         let reason = match h.exit[slot] {

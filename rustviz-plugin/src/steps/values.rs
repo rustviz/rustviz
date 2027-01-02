@@ -1217,7 +1217,7 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         History {
             piece: None,
             turns: frame.turns,
-            gaps: answer(f, &frame.events, frame.cuts, &shared),
+            gaps: answer(f, &frame.events, frame.cuts, &shared, 0),
             shared,
             exit: frame.slots,
             closes: frame.closes,
@@ -1328,7 +1328,7 @@ fn meet(paths: &mut Paths<History>) {
 
 // Scan each suffix only as far as the following cut. A write erases
 // dependency on the old value. A later drop is never a demand for it.
-fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Vec<Gap> {
+fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared, start: Id) -> Vec<Gap> {
     #[derive(Clone, Copy, PartialEq)]
     enum Next {
         Demand,
@@ -1394,11 +1394,11 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                     | Loss::Reservation(k)
                     | Loss::Update(k) => k < cut.at,
                     Loss::Close(owner) => {
-                        let scope = f.bindings[owner].scope;
-                        match inline {
-                            Some(byte) => scope.end <= byte,
-                            None => scope.last < first,
-                        }
+                        // An outer handle can still hold an address of a
+                        // different instance of this declaration. Even a
+                        // new active local does not restore that address.
+                        matches!(state, State::Full(k) if k < start)
+                            || cut.active.binary_search(&owner).is_err()
                     }
                 });
                 let read = visible && matches!(state, State::Full(_)) && invalid.is_none();

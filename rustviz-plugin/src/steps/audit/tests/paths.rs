@@ -1416,12 +1416,12 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
                     Join::Unavailable {
                         name: b.label.clone(),
                         moves: crate::steps::words::Movement {
+                            earlier: false,
                             lines: vec![7],
                             occurred: crate::steps::words::Coverage { arrivals: 3, on },
                             vacant,
                         },
                         empty: false,
-                        earlier: false,
                     },
                     winner,
                 ),

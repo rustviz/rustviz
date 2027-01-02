@@ -380,6 +380,7 @@ pub(super) fn uses(f: &Function, facts: &mut [Facts<'_>], parts: &[Part]) -> Res
 pub(super) fn compare(h: &Facts<'_>, p: &history::Piece) -> Result<()> {
     use crate::steps::loops::{Demand, Leg};
     ensure!(h.departure == p.departure, "wrong departure or payment");
+    ensure!(h.earlier == p.earlier, "wrong earlier storage end");
     ensure!(h.boundaries.len() == p.cuts.len(), "missing structural cut");
     for (b, claimed) in h.boundaries.iter().zip(&p.cuts) {
         ensure!(
@@ -624,5 +625,30 @@ fn an_extra_read_in_the_next_iteration_or_after_the_loop() {
         assert_eq!(replies, 12);
         let page = page::render(&file, &records);
         audit::publish(tcx, &file, &records, page).unwrap();
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn an_earlier_close_must_come_from_the_checked_predecessor() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    with_compiler("121/local_book", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Checked);
+        let r = records.iter_mut().find(|r| r.name == "two_ends").unwrap();
+        let f = r.written.as_ref().ok().unwrap();
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+        Facts::check(tcx, r.def, &file, f, proof).unwrap();
+        let end = proof
+            .values_mut()
+            .flat_map(|p| &mut p.observed.piece.as_mut().unwrap().earlier)
+            .find(|e| e.token.first == 48)
+            .unwrap();
+        end.cut -= 1;
+        let why = Facts::check(tcx, r.def, &file, f, proof).err().unwrap();
+        assert!(
+            format!("{why:#}").contains("wrong earlier storage end"),
+            "{why:#}"
+        );
     });
 }

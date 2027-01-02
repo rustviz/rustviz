@@ -137,12 +137,12 @@ fn insertions(proofs: &Paths<Proof>, program: &lowered::Program) -> Check<Insert
 fn row(h: &History, hit: Loss) -> Check<usize> {
     Ok(match hit {
         Loss::Close(s) => {
-            h.closes
+            let c = h
+                .closes
                 .iter()
                 .find(|c| c.slots.contains(&s))
-                .ok_or(Error::Scope)?
-                .block
-                .last
+                .ok_or(Error::Scope)?;
+            crate::steps::replay::visits::storage_end(h, c).last
         }
         Loss::Activation(k)
         | Loss::SharedBorrow(k)

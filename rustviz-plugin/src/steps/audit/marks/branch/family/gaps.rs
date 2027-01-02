@@ -581,7 +581,6 @@ impl Arrivals<'_> {
                     name: name.clone(),
                     moves: moves.context("no move at vacancy")?,
                     empty: e != 0,
-                    earlier: false,
                 }),
             };
             output = Sentence::at(output.fact, claim, b.token)

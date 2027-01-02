@@ -78,6 +78,7 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
     fn leaf(
         &mut self,
         witness: &[&Path<Vec<usize>>],
+        earlier: &[StorageEnd],
         path: &Path<Vec<usize>>,
         dest: Option<usize>,
     ) -> Check<(Proof, Option<Arrival>)> {
@@ -153,6 +154,7 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
             back: witness.len() > 1,
             to: next.map(|_| cycle.syntax.keyword),
             departure: m.departure,
+            earlier: earlier.to_vec(),
             cuts: vec![],
         };
         let mut h = m.finish(Some(piece))?;
@@ -215,6 +217,27 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
     }
 }
 
+// Retain the original transfer on a close in its unwinding
+// interval. A completed block immediately before that interval can
+// have the same cut. Its extent stops short of the transfer.
+pub(super) fn storage_end(h: &History, c: &Close) -> Site {
+    let b = c.block;
+    let jump = h.piece.as_ref().and_then(|p| p.departure).filter(|d| {
+        (d.first..=d.end).contains(&c.cut)
+            && d.target.start < b.start
+            && b.start < d.site.start
+            && b.end >= d.site.end
+    });
+    jump.map_or(
+        Site {
+            first: b.last,
+            start: b.end - 1,
+            ..b
+        },
+        |d| d.site,
+    )
+}
+
 fn questions(
     h: &History,
     m: &Machine<'_, '_>,
@@ -272,18 +295,18 @@ pub(super) fn check(
         census: places::Census::new(tcx, b, program)?,
     };
     let code: Vec<_> = program.normal.entries().collect();
-    let mut work = VecDeque::from([(0, Vec::new())]);
+    let mut work = VecDeque::from([(0, Vec::new(), Vec::new())]);
     let mut states = BTreeMap::new();
     let mut trees = vec![];
     let mut paths = vec![];
-    while let Some((entry, prefix)) = work.pop_front() {
+    while let Some((entry, prefix, earlier)) = work.pop_front() {
         let &(tree, exits) = code.get(entry).ok_or(Error::Choices)?;
         let mut row = vec![];
         for (path, &to) in tree.iter().zip(exits) {
             if paths.len() >= MAX_WAYS {
                 return Err(Error::Visits);
             }
-            let (value, arrival) = reader.leaf(&prefix, path, to)?;
+            let (value, arrival) = reader.leaf(&prefix, &earlier, path, to)?;
             let dest = arrival
                 .map(|key| -> Check<_> {
                     let id = states.len() + 1;
@@ -293,7 +316,17 @@ pub(super) fn check(
                     Ok(*states.entry((key, roles)).or_insert_with(|| {
                         let mut next = prefix.clone();
                         next.push(path);
-                        work.push_back((entry, next));
+                        let mut paid = earlier.clone();
+                        let h = &value.observed;
+                        for c in &h.closes {
+                            let token = storage_end(h, c);
+                            paid.extend(c.slots.iter().map(|&slot| StorageEnd {
+                                slot,
+                                cut: c.cut,
+                                token,
+                            }));
+                        }
+                        work.push_back((entry, next, paid));
                         id
                     }))
                 })

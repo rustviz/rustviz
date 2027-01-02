@@ -328,6 +328,13 @@ pub(super) fn walks<'tcx>(
         rank[n] = i;
     }
     let mut post = next.clone();
+    if let Some(head) = header {
+        // All edges into this block leave the current tree. Two
+        // terminal match arms can have no earlier common successor.
+        // Never continue the intersection into the next visit.
+        rank[head.index()] = normal.len();
+        post[head.index()] = None;
+    }
     // A shared suffix of two breaks is outside the abandoned
     // choice. Intersect only paths which have not left that choice.
     let mut departures = BTreeSet::new();

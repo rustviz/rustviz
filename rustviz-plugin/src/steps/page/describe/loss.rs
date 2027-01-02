@@ -70,7 +70,7 @@ impl Obstruction {
             Loss::Borrow(i) => mark(i, Change::Borrow),
             Loss::Reservation(i) => mark(i, Change::Reservation),
             Loss::Close(s) => {
-                let end = last_byte(f.bindings[s].scope);
+                let end = h.ended_at(s, issue).expect("loss at an actual storage end");
                 (Fact::End(s), false, Change::End, end, end.last)
             }
             Loss::Replace(i) | Loss::Update(i) => {

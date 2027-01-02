@@ -27,7 +27,7 @@ struct Link {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Barrier {
-    Close(Slot),
+    Close(Slot, (usize, usize)),
     Access { issuer: At, conflict: At },
 }
 
@@ -84,7 +84,11 @@ impl Arriving {
             };
             if let Some(reason) = r.lost {
                 let barrier = match reason {
-                    Loss::Close(slot) => Barrier::Close(slot),
+                    Loss::Close(slot) => {
+                        let issue = r.obstacle().context("closed name without an issue")?;
+                        let end = h.storage_end(slot, issue)?;
+                        Barrier::Close(slot, end.token.bounds())
+                    }
                     Loss::Move(k)
                     | Loss::Replace(k)
                     | Loss::Borrow(k)

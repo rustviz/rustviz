@@ -267,3 +267,96 @@ fn a_returned_reference_can_keep_its_argument_through_the_test() {
         ],
     );
 }
+
+#[test]
+fn a_local_can_end_at_either_the_jump_or_the_brace() {
+    check_marks(
+        "121/local_book",
+        &[
+            ("line", "6", "page", "on L11", "on L12"),
+            ("line", "18", "page", "on L24", "on L25"),
+            ("line", "38", "page", "on L35", "on L36"),
+            ("line", "44", "page", "on L48 or L51", "on L48"),
+            ("line", "44", "page", "on L48 or L51", "on L51"),
+            (
+                "line",
+                "56",
+                "page",
+                "in an earlier iteration",
+                "in this iteration",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_arm_can_end_directly_at_the_header() {
+    check_marks(
+        "121/last_choice",
+        &[
+            (
+                "back",
+                "7",
+                "book",
+                "on L10 in the next iteration",
+                "on L10 after the loop",
+            ),
+            (
+                "rail",
+                "42",
+                "page",
+                "holds an immutable reference",
+                "may hold an immutable reference",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_fresh_walk_recovers_an_earlier_close_from_the_predecessor() {
+    with_compiler("121/local_book", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let original = records;
+        let picture = page::render(&file, &original);
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "two_ends").unwrap();
+        let paths = r.values.as_mut().unwrap().as_mut().unwrap();
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let brace = paths
+            .iter()
+            .flat_map(|p| &p.value.piece.as_ref().unwrap().earlier)
+            .find(|e| e.token.first == 51)
+            .unwrap()
+            .token;
+        let (a, b) = paths
+            .values_mut()
+            .zip(proof.values_mut())
+            .find(|(h, _)| {
+                h.piece
+                    .as_ref()
+                    .unwrap()
+                    .earlier
+                    .iter()
+                    .any(|e| e.token.first == 48)
+            })
+            .unwrap();
+        for h in [a, &mut b.observed] {
+            let end = h
+                .piece
+                .as_mut()
+                .unwrap()
+                .earlier
+                .iter_mut()
+                .find(|e| e.token.first == 48)
+                .unwrap();
+            end.token = brace;
+        }
+        let why = audit::publish(tcx, &file, &records, picture).unwrap_err();
+        assert!(
+            format!("{why:#}").contains("checking the loop in two_ends: inconsistent with rustc"),
+            "{why:#}"
+        );
+    });
+}

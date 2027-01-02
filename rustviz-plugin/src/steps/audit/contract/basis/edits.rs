@@ -108,14 +108,7 @@ impl Extra {
                 .filter(|(at, _)| self.reaches(issue, more, *at))
             {
                 let line = match cause {
-                    Loss::Close(x) => {
-                        h.closes
-                            .iter()
-                            .find(|c| c.slots.contains(&x))
-                            .context("missing conflict at exit")?
-                            .block
-                            .last
-                    }
+                    Loss::Close(x) => h.storage_end(x, issue)?.token.last,
                     Loss::Update(k) => h.events[k].row,
                     _ => h.events[at.0].row,
                 };

@@ -28,7 +28,12 @@ impl Next {
 }
 
 impl Basis<'_> {
-    pub(super) fn conflicts(&self, s: &mut Sources, closes: &[Close]) -> Result<edits::Barriers> {
+    pub(super) fn conflicts(
+        &self,
+        s: &mut Sources,
+        closes: &[Close],
+        earlier: &[history::StorageEnd],
+    ) -> Result<edits::Barriers> {
         let mut end = vec![None; self.f.bindings.len()];
         for c in closes {
             for &slot in &c.slots {
@@ -71,11 +76,21 @@ impl Basis<'_> {
                     } else {
                         n.shared
                     };
-                    let hit = later.or_else(|| {
-                        end[x]
-                            .filter(|_| !access.through)
-                            .map(|at| (at, Loss::Close(x)))
-                    });
+                    let close = earlier
+                        .iter()
+                        .find(|c| c.slot == x && c.cut > i)
+                        .map(|c| (c.cut, self.f.bindings[x].scope.end))
+                        .or(end[x]);
+                    // A later write can be the next declaration of
+                    // the very same local. The old storage ends first.
+                    let hit = later
+                        .into_iter()
+                        .chain(
+                            close
+                                .filter(|_| !access.through)
+                                .map(|at| (at, Loss::Close(x))),
+                        )
+                        .min_by_key(|&(time, _)| time);
                     if let Some((time, why)) = hit {
                         first.insert(i, (time, i, why));
                     }
@@ -138,8 +153,10 @@ impl Basis<'_> {
                         }
                     }
                 }
+                // Accesses on the next instance of this local
+                // cannot invalidate borrows from this instance.
+                Empty { slot } => next[slot] = Next::default(),
                 Enter { .. }
-                | Empty { .. }
                 | Mention { .. }
                 | Save { .. }
                 | Inspect { .. }
@@ -158,6 +175,7 @@ impl Basis<'_> {
 
         let barriers = first
             .iter()
+            .filter(|(_, (at, _, _))| at.0 >= self.part.first)
             .map(|(&i, &(at, _, cause))| (i, (at, cause)))
             .collect();
         for (&id, r) in &mut s.references {

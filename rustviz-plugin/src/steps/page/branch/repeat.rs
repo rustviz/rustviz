@@ -80,7 +80,13 @@ pub(super) fn qualify(
     let Some(witnesses) = b.failures.get(&slot) else {
         return word;
     };
-    if let Claim::AtBreak(Line::Joined(Join::Unavailable { earlier, .. }, _), _) = &mut word.claim {
+    let movement = match &mut word.claim {
+        Claim::AtBreak(Line::Joined(Join::Unavailable { moves, .. }, _), _) => Some(moves),
+        Claim::AtBreak(Line::Joined(Join::Across(a), _), _) => a.moves.as_mut(),
+        _ => None,
+    };
+    if let Some(moves) = movement {
+        let earlier = &mut moves.earlier;
         let incoming = witnesses
             .iter()
             .filter(|w| matches!(w.lost, Demand::Written(_)) && w.needed == Demand::Edit);

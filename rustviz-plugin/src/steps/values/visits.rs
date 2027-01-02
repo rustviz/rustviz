@@ -212,7 +212,7 @@ fn walk(
     let (bytes, cuts): (Vec<_>, Vec<_>) = stop.cuts.into_iter().unzip();
     let cuts = bytes
         .into_iter()
-        .zip(answer(f, &frame.events, cuts, &shared))
+        .zip(answer(f, &frame.events, cuts, &shared, stop.first))
         .map(|(before, gap)| Boundary {
             before,
             gap,
@@ -226,10 +226,11 @@ fn walk(
             back: stop.back,
             to: stop.to,
             departure: stop.departure,
+            earlier: seed.earlier.clone(),
             cuts,
         }),
         turns,
-        gaps: answer(f, &frame.events, frame.cuts, &shared),
+        gaps: answer(f, &frame.events, frame.cuts, &shared, stop.first),
         exit: frame.slots,
         shared,
         events: frame.events,
@@ -240,6 +241,7 @@ fn walk(
 
 #[derive(Default)]
 struct Seed {
+    earlier: Vec<StorageEnd>,
     parent: Option<usize>,
     headers: usize,
     prefix: Vec<usize>,
@@ -249,7 +251,20 @@ impl Seed {
     fn child(&self, row: &Path<History>, index: usize) -> Self {
         let mut prefix = self.prefix.clone();
         prefix.extend(row.via.iter().map(|c| c.arm));
+        let h = &row.value;
+        let mut earlier = self.earlier.clone();
+        for c in &h.closes {
+            let token = h.closing_token(c.block);
+            for &slot in &c.slots {
+                earlier.push(StorageEnd {
+                    slot,
+                    cut: c.cut,
+                    token,
+                });
+            }
+        }
         Self {
+            earlier,
             parent: Some(index),
             headers: self.headers + 1,
             prefix,
@@ -479,4 +494,49 @@ fn the_next_call_sees_the_new_supplier() {
             }
         }
     });
+}
+
+// Source side. Only the owner of a particular receipt can have
+// ended its storage. A second instance of this declaration may
+// already be in scope again.
+impl History {
+    pub(in crate::steps) fn closing_token(&self, block: Site) -> Site {
+        if let Some(d) = self.piece.as_ref().and_then(|p| p.departure) {
+            if d.target.start < block.start
+                && block.start <= d.site.start
+                && d.site.end <= block.end
+            {
+                return d.site;
+            }
+        }
+        Site {
+            first: block.last,
+            start: block.end - 1,
+            ..block
+        }
+    }
+
+    pub(in crate::steps) fn ended_at(&self, slot: Slot, issue: Id) -> Option<Site> {
+        if let Some(p) = &self.piece {
+            if issue < p.first {
+                return p
+                    .earlier
+                    .iter()
+                    .find(|e| e.slot == slot && e.cut > issue)
+                    .map(|e| e.token);
+            }
+        }
+        self.closes
+            .iter()
+            .find(|c| c.cut > issue && c.slots.contains(&slot))
+            .map(|c| self.closing_token(c.block))
+    }
+
+    pub(in crate::steps) fn earlier_loss(&self, loss: Loss, receipt: Id) -> bool {
+        if let Loss::Close(_) = loss {
+            receipt < self.first()
+        } else {
+            loss.before(self.first())
+        }
+    }
 }

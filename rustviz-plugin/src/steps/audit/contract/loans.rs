@@ -655,7 +655,7 @@ impl Loans<'_> {
                 loss.links[2],
                 loss.line,
                 None,
-                loss.lost.before(h.first),
+                h.prior_loss(loss.issue, loss.lost),
             )?;
             let word = Sentence::at(
                 Fact::Between(slot, receipt),
@@ -722,9 +722,9 @@ impl Loans<'_> {
                     "incomplete loan set"
                 );
                 let loss = match answer.state {
-                    State::Full(receipt) => {
-                        conflicts.get(&receipt).filter(|x| x.precedes(gap, file))
-                    }
+                    State::Full(receipt) => conflicts
+                        .get(&receipt)
+                        .filter(|x| h.prior_loss(x.issue, x.lost) || x.precedes(gap, file)),
                     _ => None,
                 };
                 ensure!(

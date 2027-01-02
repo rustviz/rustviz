@@ -43,7 +43,18 @@ pub(super) struct Piece {
     pub to: Option<Site>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub departure: Option<Departure>,
+    /// Previous instances of storage can obstruct a later use.
+    /// Their costs belong to the preceding parts of this witness.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<StorageEnd>,
     pub cuts: Vec<Boundary>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct StorageEnd {
+    pub slot: Slot,
+    pub cut: Id,
+    pub token: Site,
 }
 
 /// Close the intervening scopes on this visit between two cuts.

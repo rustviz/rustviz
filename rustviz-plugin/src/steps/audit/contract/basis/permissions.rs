@@ -11,6 +11,7 @@ impl Basis<'_> {
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
+        earlier: &[history::StorageEnd],
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
         for &blocks::Break {
@@ -83,7 +84,12 @@ impl Basis<'_> {
                         | Loss::SharedBorrow(i)
                         | Loss::Reservation(i)
                         | Loss::Update(i) => i < cut,
-                        Loss::Close(owner) => active.binary_search(&owner).is_err(),
+                        Loss::Close(owner) => {
+                            active.binary_search(&owner).is_err()
+                                || full.is_some_and(|k| {
+                                    earlier.iter().any(|c| c.slot == owner && k < c.cut)
+                                })
+                        }
                     });
 
                 // A deep access conflicts with either kind of place.

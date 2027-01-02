@@ -745,7 +745,7 @@ impl Inside {
             .checked_sub(1)
             .and_then(|n| self.conflicts.get(&self.revisions[n].event))
         {
-            if dates[cause] <= start {
+            if cause.is_none_or(|date| dates[&date] <= start) {
                 return word.clone();
             }
         }

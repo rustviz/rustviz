@@ -348,7 +348,9 @@ fn losses(f: &Function, proof: &Proof, future: &Continuations) -> Result<()> {
                 let owner = h.shared.loans[&issue].owner;
                 let end = closing(owner, issue);
                 let (order, loss) = match changes.get(&issue) {
-                    Some(&(i, reason)) if i < until => ((i, usize::MAX, Reverse(0)), reason),
+                    Some(&(i, reason)) if i < until && end.is_none_or(|(cut, _)| i < cut) => {
+                        ((i, usize::MAX, Reverse(0)), reason)
+                    }
                     _ => {
                         let Some(end) = end.filter(|c| {
                             !matches!(f.bindings[owner].ty, Kind::Mutable(_) | Kind::Shared(_))
@@ -370,7 +372,7 @@ fn losses(f: &Function, proof: &Proof, future: &Continuations) -> Result<()> {
         // Several selected operands can reborrow one mutable
         // pointer. Its original issue still has just one loss.
         conflicts.dedup();
-        ensure!(value.conflicts == conflicts, "wrong conflicts");
+        ensure!(value.conflicts == conflicts, "wrong conflicts at {id}");
         let parent = first.and_then(|(_, issue, _)| {
             matches!(value.origin, Origin::Issue(head) if head != issue).then_some(issue)
         });
@@ -387,9 +389,20 @@ fn losses(f: &Function, proof: &Proof, future: &Continuations) -> Result<()> {
             };
             let past = lost.filter(|loss| match *loss {
                 Loss::Close(owner) => {
-                    let block = closes[&owner].block;
-                    gap.inline
-                        .map_or(block.last < gap.first, |byte| block.end <= byte)
+                    let State::Full(id) = answer.state else {
+                        unreachable!()
+                    };
+                    let Some(issue) = h.shared.references[&id].obstacle() else {
+                        return false;
+                    };
+                    closing(owner, issue).is_some_and(|(cut, block)| {
+                        cut < gap.cut
+                            || cut == gap.cut
+                                && (issue < h.first()
+                                    || gap
+                                        .inline
+                                        .map_or(block.last < gap.first, |byte| block.end <= byte))
+                    })
                 }
                 Loss::Activation(k)
                 | Loss::Move(k)

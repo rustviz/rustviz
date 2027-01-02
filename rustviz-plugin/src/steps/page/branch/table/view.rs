@@ -49,6 +49,7 @@ impl<'a> View<'a> {
             self.table.crossing(self.date(id))
         };
         Movement {
+            earlier: false,
             lines: vec![line],
             occurred: Coverage { arrivals: on, on },
             vacant: on,
@@ -64,7 +65,7 @@ impl<'a> View<'a> {
         use crate::steps::words::Relative;
         if self.history().shared.references[&receipt]
             .lost
-            .is_some_and(|loss| loss.before(self.history().first()))
+            .is_some_and(|loss| self.history().earlier_loss(loss, receipt))
         {
             (self.table.past(site, change), Relative::Earlier)
         } else {

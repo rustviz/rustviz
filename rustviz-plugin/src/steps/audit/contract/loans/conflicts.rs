@@ -251,23 +251,10 @@ fn obstacle(
         }
         Loss::Close(s) => {
             ensure!(s == x, "wrong end of storage");
-            let close = h
-                .closes
-                .iter()
-                .find(|c| c.slots.contains(&s))
-                .context("unrecorded close")?;
-            ensure!(
-                close.block == owner.scope && !initial.through,
-                "wrong closing block"
-            );
-            at = close.block.end - 1;
-            (
-                close.cut,
-                Why::End,
-                false,
-                end_token(file, owner.scope, "}")?,
-                owner.scope.last,
-            )
+            let close = h.storage_end(s, issue)?;
+            ensure!(!initial.through, "address closed with its pointer");
+            at = close.token.start;
+            (close.cut, Why::End, false, close.token, close.token.last)
         }
     };
     ensure!(issue < cut, "the conflict must follow the issue");
@@ -333,7 +320,7 @@ pub(in crate::steps::audit) fn extension(
             w.links[2],
             w.line,
             Some(gap),
-            cause.before(h.first),
+            h.prior_loss(x.issue, cause),
         )?;
         (Some(act), Vec::from(w.links))
     } else {
