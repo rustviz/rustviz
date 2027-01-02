@@ -78,14 +78,14 @@ impl<'a> Headings<'a> {
 
 #[cfg(test)]
 pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
-    offer(file, records, &BTreeMap::new())
+    offer(file, records, &BTreeMap::new()).unwrap()
 }
 
 pub(super) fn offer<'a>(
     file: &File,
     records: &'a [Record],
     limits: &BTreeMap<u32, Decision>,
-) -> Page<'a> {
+) -> anyhow::Result<Page<'a>> {
     let headings = Headings::new(records);
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
@@ -117,7 +117,8 @@ pub(super) fn offer<'a>(
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
-                    let mut products = describe::construction::mounts(f, h);
+                    let table = branch::Table::for_paths(file, f, h)?;
+                    let mut products = table.mounts(f);
                     let body = match h.single() {
                         Some(path) => {
                             let mut b = describe::body(
@@ -170,12 +171,12 @@ pub(super) fn offer<'a>(
         .collect();
     let scene = layout::place(file, bodies);
     let (code_panel, timeline_panel, group_bytes) = svg::draw(file, &scene);
-    Page {
+    Ok(Page {
         code_panel,
         timeline_panel,
         group_bytes,
         height: scene.height,
         notes,
         inventory,
-    }
+    })
 }

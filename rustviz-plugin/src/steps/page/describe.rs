@@ -1858,7 +1858,9 @@ impl Book<'_> {
         let f = self.f;
         let h = self.h;
         let mut closes = h.departures().peekable();
-        let mut constants = construction::constants(h).into_iter().peekable();
+        let mut constants = construction::constants(h, &self.builds)
+            .into_iter()
+            .peekable();
         let mut ends = self.releases.iter().copied().enumerate().peekable();
         for id in h.first()..=h.events.len() {
             while let Some((rank, release)) =

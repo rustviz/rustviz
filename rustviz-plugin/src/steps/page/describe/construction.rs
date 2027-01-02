@@ -15,7 +15,7 @@ pub(in crate::steps::page) enum Mount {
 
 // A column can stand for an uninterrupted fresh construction only
 // if that is a complete account on *every* visit to this expression.
-fn fresh(
+pub(in crate::steps::page) fn fresh(
     f: &Function,
     h: &History,
     i: Id,
@@ -55,50 +55,15 @@ fn fresh(
     .then_some(Mount::Fresh(write, target))
 }
 
-pub(in crate::steps::page) fn mounts(
-    f: &Function,
-    paths: &crate::steps::paths::Paths<History>,
-) -> Vec<BTreeMap<Id, Mount>> {
-    let mut out = Vec::new();
-    let mut heads = BTreeMap::new();
-    for path in paths.iter() {
-        let h = &path.value;
-        let mut visit = BTreeMap::new();
-        for (i, e) in h.events.iter().enumerate() {
-            let Build {
-                site,
-                shape,
-                fields,
-                ..
-            } = &e.action
-            else {
-                continue;
-            };
-            let occurrences = heads.entry(shape.head.start).or_insert_with(Vec::new);
-            occurrences.push((out.len(), i));
-            if let Some(m) = fresh(f, h, i, *site, fields) {
-                visit.insert(i, m);
-            }
-        }
-        out.push(visit);
-    }
-    let mut n = 0;
-    for word in heads.into_values() {
-        if word.iter().any(|(v, id)| !out[*v].contains_key(id)) {
-            n += 1;
-            for (v, id) in word {
-                out[v].insert(id, Mount::Number(n));
-            }
-        }
-    }
-    out
-}
-
 // A constant at the end of a field follows any block it completes,
 // and precedes later closes at the very same event cut.
-pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
+pub(super) fn constants(
+    h: &History,
+    builds: &BTreeMap<Id, Mount>,
+) -> Vec<(usize, usize, Id, usize)> {
     let mut out = vec![];
-    for (id, e) in h.events.iter().enumerate() {
+    for &id in builds.keys() {
+        let e = &h.events[id];
         if let Build { fields, .. } = &e.action {
             for (n, part) in fields.iter().enumerate() {
                 if part.written_constant() {

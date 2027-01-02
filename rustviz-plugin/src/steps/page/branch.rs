@@ -9,7 +9,9 @@ mod order;
 mod qualifications;
 mod releases;
 mod repeat;
+mod table;
 pub(super) use repeat::Repeat;
+pub(super) use table::Table;
 
 use super::{model::*, *};
 use crate::steps::{

@@ -199,7 +199,7 @@ pub(in crate::steps) fn deliver(
     let limits = reserve(file, records, budget);
     verify_work(file, records, &limits, budget)?;
     let attempt = |limits: &Limits| {
-        let page = page::offer(file, records, limits);
+        let page = page::offer(file, records, limits)?;
         inspect(file, records, page, limits)
     };
     let full = attempt(&limits)?;
