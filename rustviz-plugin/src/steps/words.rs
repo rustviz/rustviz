@@ -2729,6 +2729,9 @@ pub enum Notice {
     MutableReceiver,
     Receiver,
     MutableSupplier,
+    // Reserved by the public inventory. An old omission can be
+    // presented to the checker but has no source witness.
+    #[cfg_attr(not(test), allow(dead_code))]
     DropCall,
     Repeated,
     Substitution,

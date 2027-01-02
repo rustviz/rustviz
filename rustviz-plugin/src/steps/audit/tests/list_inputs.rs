@@ -11,23 +11,23 @@ fn a_generated_parent_cannot_stand_for_its_written_child() {
             .inventory
             .iter()
             .map(|f| f.drawn)
-            .eq([true, true, false, false, true]));
+            .eq([true, true, true, false, true]));
         publish(tcx, &file, &records, p).unwrap();
 
-        let original = records[2].written.as_ref().err().unwrap();
-        assert_eq!(original.reason, Reason::DropCall);
+        let original = records[3].written.as_ref().err().unwrap();
+        assert_eq!(original.reason, Reason::PatternBinding);
         let test = original.site.unwrap();
-        let start = file.text[..test.start].rfind("println!").unwrap();
+        let start = file.text[..test.start].rfind("eprintln!").unwrap();
         let end = file.text[start..].find("});").unwrap() + start + 2;
         let outer = file.range(start, end).unwrap();
-        let other_body = records[3].written.as_ref().err().unwrap().site.unwrap();
+        let other_body = records[2].heading;
         for (reason, site) in [
-            (Reason::DropCall, outer),
+            (Reason::PatternBinding, outer),
             (Reason::IfArgument, test),
             (Reason::Match, test),
             (Reason::PatternBinding, other_body),
         ] {
-            let err = records[2].written.as_mut().err().unwrap();
+            let err = records[3].written.as_mut().err().unwrap();
             err.site = Some(site);
             err.reason = reason;
             let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();

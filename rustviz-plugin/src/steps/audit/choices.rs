@@ -12,31 +12,6 @@ use rustc_hir::{
 use rustc_middle::ty::{TyCtxt, TypeckResults};
 use rustc_span::Span;
 
-pub(super) fn drop_call(
-    tcx: TyCtxt<'_>,
-    types: &TypeckResults<'_>,
-    file: &File,
-    locate: &dyn Fn(Span) -> Option<Site>,
-    f: &hir::Expr<'_>,
-) -> bool {
-    let E::Path(hir::QPath::Resolved(_, path)) = f.kind else {
-        return false;
-    };
-    let Some(name) = path.segments.last().map(|s| s.ident) else {
-        return false;
-    };
-    let rustc_middle::ty::FnDef(id, _) = *types.expr_ty(f).kind() else {
-        return false;
-    };
-    !id.is_local()
-        && tcx.crate_name(id.krate).as_str() == "core"
-        && tcx.get_diagnostic_item(rustc_span::sym::mem_drop) == Some(id)
-        && matches!(
-            locate(name.span).and_then(|s| fragment(file, s)),
-            Some("drop" | "r#drop")
-        )
-}
-
 struct Scan<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     file: &'a File,
@@ -195,35 +170,25 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
             intravisit::walk_expr(self, e);
             return;
         }
-        if self.reason != Reason::DropCall {
-            if let Some(call) = super::application::Application::find(self.types, e) {
-                if matches!(call.head, super::application::Head::Function) {
-                    self.visit_expr(call.prefix);
-                }
-                let saved = (self.argument, self.direct);
-                for arg in call.operands() {
-                    self.argument = saved.0
-                        || !matches!(
-                            arg.kind,
-                            E::If(..)
-                                | E::Match(
-                                    _,
-                                    _,
-                                    hir::MatchSource::Normal | hir::MatchSource::Postfix
-                                )
-                        );
-                    self.direct = Some((arg.hir_id, call.restricted_position(self.types, arg)));
-                    self.visit_expr(arg);
-                }
-                (self.argument, self.direct) = saved;
-                return;
+        if let Some(call) = super::application::Application::find(self.types, e) {
+            if matches!(call.head, super::application::Head::Function) {
+                self.visit_expr(call.prefix);
             }
+            let saved = (self.argument, self.direct);
+            for arg in call.operands() {
+                self.argument = saved.0
+                    || !matches!(
+                        arg.kind,
+                        E::If(..)
+                            | E::Match(_, _, hir::MatchSource::Normal | hir::MatchSource::Postfix)
+                    );
+                self.direct = Some((arg.hir_id, call.restricted_position(self.types, arg)));
+                self.visit_expr(arg);
+            }
+            (self.argument, self.direct) = saved;
+            return;
         }
         match e.kind {
-            E::Call(f, _) if self.reason == Reason::DropCall => {
-                self.found =
-                    self.at(f.span) && drop_call(self.tcx, self.types, self.file, self.locate, f);
-            }
             E::Block(..) if self.reason == Reason::MutableBlock => {
                 self.found = self.braces(e)
                     && matches!(self.types.expr_ty(e).kind(), rustc_middle::ty::Ref(_,_,m) if m.is_mut());
@@ -268,7 +233,6 @@ pub(super) fn inspect(
         Reason::If
         | Reason::Match
         | Reason::MutableBlock
-        | Reason::DropCall
         | Reason::BlockAssignment
         | Reason::IfArgument
         | Reason::MatchArgument

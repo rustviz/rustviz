@@ -2022,10 +2022,7 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                     assert!(normalized[..f.heading.start].contains("impl"));
                     Some(Notice::Impl)
                 }
-                Some(Notice::DropCall) => {
-                    assert!(normalized[f.heading.end..].contains("drop"));
-                    Some(Notice::DropCall)
-                }
+                Some(Notice::DropCall) => panic!("drop has an ordinary function signature"),
                 Some(Notice::Substitution) => {
                     assert!(normalized.chars().any(|c|matches!(c,'\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}')));
                     Some(Notice::Substitution)

@@ -1,7 +1,6 @@
 //! Consumers come from HIR parents. Look through expansions only
 //! when a compiler identity relates them to the written envelope.
 use super::*;
-use crate::steps::audit::choices;
 use rustc_span::{ExpnId, Symbol};
 use Notice::*;
 
@@ -62,9 +61,6 @@ impl Index<'_, '_> {
                         self.add(BlockAssignment, v.span)
                     }
                 }
-            }
-            E::Call(f, _) if choices::drop_call(self.tcx, self.types, self.file, self.at, f) => {
-                self.add(DropCall, f.span)
             }
             _ => {}
         }

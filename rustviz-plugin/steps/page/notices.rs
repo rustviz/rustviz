@@ -238,7 +238,7 @@ fn the_same_operator_can_have_different_roles() {
 }
 
 #[test]
-fn lists_in_both_forms_leave_a_nearby_drop_notice_alone() {
+fn both_forms_of_lists_and_an_explicit_drop_are_ordinary() {
     examples(
         "50/zero_times",
         include_str!("../50/zero_times.rs"),
@@ -246,7 +246,7 @@ fn lists_in_both_forms_leave_a_nearby_drop_notice_alone() {
             ("nothing", "", ""),
             ("written", "", ""),
             ("zero", "", ""),
-            ("beside", "DropCall", "drop"),
+            ("beside", "", ""),
         ],
     );
 }

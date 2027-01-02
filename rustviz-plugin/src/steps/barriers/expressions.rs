@@ -1,7 +1,6 @@
 //! The enclosing tests, operands and standard invocations matter
 //! even when the membership walk stopped at a type further out.
 use super::*;
-use crate::steps::written;
 use rustc_span::{ExpnId, Symbol};
 use Notice::*;
 
@@ -82,15 +81,6 @@ impl Search<'_, '_> {
                         t.starts_with('{') && t.ends_with('}')
                     }) {
                         self.record(rhs.span, BlockAssignment)
-                    }
-                }
-            }
-            E::Call(f, _) => {
-                if let E::Path(ref q) = f.kind {
-                    if let Res::Def(DefKind::Fn, d) = self.types.qpath_res(q, f.hir_id) {
-                        if written::standard_drop(self.tcx, q, d) {
-                            self.record(f.span, DropCall)
-                        }
                     }
                 }
             }

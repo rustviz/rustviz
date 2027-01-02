@@ -56,7 +56,6 @@ pub(super) enum Reason {
     MutableReceiver,
     Receiver,
     MutableSupplier,
-    DropCall,
     Header,
     Generic,
     Expansion,
@@ -205,7 +204,6 @@ impl Record {
             Some(Reason::MutableReceiver) => Notice::MutableReceiver,
             Some(Reason::Receiver) => Notice::Receiver,
             Some(Reason::MutableSupplier) => Notice::MutableSupplier,
-            Some(Reason::DropCall) => Notice::DropCall,
             _ => Notice::Outside,
         };
         (kind, None)

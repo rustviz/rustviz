@@ -4470,11 +4470,12 @@ fn the_reservation_needs_the_other_readers_even_on_matching_histories() {
 
 #[test]
 fn an_omission_needs_the_actual_function() {
-    use crate::steps::{Exclusion, Reason::*};
-    for (lesson, name, token, reason) in [
-        ("19/which_calls", "return_ticket", "library::drop", DropCall),
-        ("19/which_calls", "empty", "vec![ /* later */ ]", DropCall),
-        ("15/which_vec", "repeat", "std::vec![s; 0]", DropCall),
+    use crate::steps::{Exclusion, Obstacle, Reason};
+    for (lesson, name, token) in [
+        ("19/which_calls", "finish", "drop"),
+        ("19/which_calls", "return_ticket", "library::drop"),
+        ("19/which_calls", "empty", "vec![ /* later */ ]"),
+        ("15/which_vec", "repeat", "std::vec![s; 0]"),
     ] {
         with_compiler(lesson, move |tcx, mut file| {
             let mut records = read(tcx, &mut file);
@@ -4485,15 +4486,19 @@ fn an_omission_needs_the_actual_function() {
             // Let the proposed classification, words and inventory
             // all agree. This occurrence still needs its own witness.
             let r = records.iter_mut().find(|r| r.name == name).unwrap();
-            r.written = Err(Exclusion { reason, site });
+            r.written = Err(Exclusion {
+                reason: Reason::Call,
+                site,
+            });
+            r.obstacle = Some(Obstacle {
+                site: site.unwrap(),
+                kind: Notice::DropCall,
+            });
             r.values = None;
             r.proof = None;
             r.decision = Decision::Outside;
             let result = publish(tcx, &file, &records, page::render(&file, &records));
-            assert!(result
-                .unwrap_err()
-                .to_string()
-                .contains("no source witness"));
+            assert!(result.unwrap_err().to_string().contains("wrong obstacle"));
         });
     }
 }

@@ -312,7 +312,6 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::MutableReceiver => Notice::MutableReceiver,
         Reason::Receiver => Notice::Receiver,
         Reason::MutableSupplier => Notice::MutableSupplier,
-        Reason::DropCall => Notice::DropCall,
         _ => Notice::Outside,
     })
 }

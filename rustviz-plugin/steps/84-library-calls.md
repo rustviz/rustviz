@@ -177,3 +177,22 @@ declaration. The former checks on local impls and trait
 methods still apply. A Where clause, explicit receiver
 type or pointer as Self can change which local declaration
 has to be read.
+
+## An explicit drop
+
+[Returning a book](84/returning_a_book.rs) applies this rule
+to drop. With the old omission removed there are 81 more
+drawings in the existing files. The old reason for omission
+remains readable in the inventory format and cannot be
+issued for any call. Test this by giving the page checker
+a consistent omission even at the real drop.
+
+In same_title the page says that drop copies title, and
+the loan lasts to the print. Rustc refuses a change to
+name between these calls. In once the very same arrow
+is the last use. A change after the call is accepted.
+In borrow_a_page, page has type &mut String. The function
+of type fn(T) takes that pointer by value. It moves.
+Adding another use of page after the call is rejected.
+In the_other_day only one route gives book to the call.
+Only the other one still owes a destruction at the brace.

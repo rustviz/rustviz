@@ -713,13 +713,6 @@ impl Reader<'_, '_> {
     }
 }
 
-pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> bool {
-    !id.is_local()
-        && tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
-        && matches!(q, hir::QPath::Resolved(_, p)
-                    if p.segments.last().is_some_and(|s| s.ident.name == rustc_span::sym::drop))
-}
-
 struct Reader<'a, 'tcx> {
     positions: &'a super::roles::Positions,
     parameters: usize,
@@ -962,9 +955,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Block, f.span));
         }
         self.charge(path);
-        if role == DefKind::Fn && standard_drop(self.cx, q, id) {
-            return Err((DropCall, f.span));
-        }
         match role {
             DefKind::Fn | DefKind::AssocFn if id.is_local() => {
                 // The formal regions at a direct call are fresh. An explicit

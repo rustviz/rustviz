@@ -222,3 +222,14 @@ fn a_pattern_has_its_own_loan_but_the_text_supplies_the_result() {
         assert!(slice_of.replace(0).is_none());
     });
 }
+
+#[test]
+fn a_call_to_drop_can_copy_or_move() {
+    for (before, after) in [
+        ("title is copied into drop.", "title moves into drop."),
+        ("page moves into drop.", "page is copied into drop."),
+        ("s moves into drop.", "s is dropped here."),
+    ] {
+        reject_word_change("84/returning_a_book", before, after);
+    }
+}

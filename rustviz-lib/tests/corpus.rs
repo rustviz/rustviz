@@ -362,9 +362,15 @@ fn same_line_definitions_are_distinct_in_the_root_and_a_selected_file() {
             assert_eq!(a.name, name);
             assert_eq!(b.name, format!("selected::{name}"));
             assert_eq!(a.heading, b.heading);
-            assert_eq!(a.decision, rustviz_lib::Decision::Outside);
+            let drawn = name == "left::take";
+            let expected = if drawn {
+                rustviz_lib::Decision::Inside
+            } else {
+                rustviz_lib::Decision::Outside
+            };
+            assert_eq!(a.decision, expected);
             assert_eq!(a.decision, b.decision);
-            assert!(!a.drawn && !b.drawn);
+            assert_eq!((a.drawn, b.drawn), (drawn, drawn));
         }
         if let [a, b] = &module[..] {
             assert_eq!(a.heading.first, b.heading.first);

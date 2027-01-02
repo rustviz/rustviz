@@ -5717,14 +5717,12 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
 #[test]
 fn standard_names_have_to_mean_the_standard_call() {
     let page = draw("19/which_calls");
-    assert_eq!(
-        page["notes"],
-        json!(["Not drawn, because it calls `drop`: `finish`."])
-    );
+    assert!(page.get("notes").is_none());
     let timeline = page["timeline_panel"].as_str().unwrap();
     assert!(timeline.contains("counts now owns a Vec&lt;i32&gt; with 2 elements."));
     assert!(timeline.contains("counts moves into other."));
     assert!(timeline.contains("ticket moves into library::drop."));
+    assert!(timeline.contains("book moves into drop."));
 }
 
 #[test]
@@ -5755,24 +5753,22 @@ fn every_standard_arm_is_drawn_and_a_namesake_still_has_a_notice() {
     let p = output("page", "standard_names", &path);
     let rows = p["inventory"].as_array().unwrap();
     assert_eq!(rows.len(), 11);
-    assert!(rows[4..9]
+    assert!(rows[..10]
         .iter()
         .all(|row| row["decision"] == "Inside" && row["drawn"] == true));
     let reasons: Vec<_> = rows
         .iter()
         .filter_map(|row| row["notice"].as_str())
         .collect();
-    assert_eq!(
-        reasons,
-        ["DropCall", "DropCall", "DropCall", "Outside", "DropCall", "Outside"]
-    );
+    assert_eq!(reasons, ["Outside"]);
     assert_eq!(
         p["notes"],
-        json!([
-        "Not drawn, because RustViz doesn't cover everything used here yet: `renamed`, `namesake`.",
-        "Not drawn, because each calls `drop`: `qualified`, `raw`, `grouped`, `guarded`.",
-    ])
+        json!(["Not drawn, because RustViz doesn't cover everything used here yet: `namesake`."])
     );
+    assert!(p["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("book moves into discard."));
 }
 
 #[test]

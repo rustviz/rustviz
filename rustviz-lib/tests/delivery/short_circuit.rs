@@ -33,7 +33,8 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/the_last_page", 8),
         lesson!("84/first_title", 6),
         lesson!("84/storing_a_slice", 7),
-        lesson!("84/written_in_macros", 3),
+        lesson!("84/written_in_macros", 4),
+        lesson!("84/returning_a_book", 15),
         lesson!("84/choosing_scores", 13),
         lesson!("84/choosing_the_ending", 10),
         lesson!("84/the_third_name", 12),
@@ -98,7 +99,8 @@ fn short_circuit_expressions_reach_the_library() {
             assert!(panel.contains(
                 "This value goes into vec! for ◇1, a new Vec&lt;i32&gt; (value to repeat)."
             ));
-            assert_eq!(inventory[2].notice, Some(rustviz_lib::Notice::DropCall));
+            assert!(inventory[2].drawn);
+            assert!(panel.contains("title moves into drop."));
             assert!(inventory[4].notice.is_none());
         } else if path == "84/replacing_a_receiver" {
             assert_eq!(r.bodies, 5);

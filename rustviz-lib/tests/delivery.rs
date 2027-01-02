@@ -28,7 +28,7 @@ fn accounting(
     );
     assert!(r.marks > 0);
     let expected: &[&str] = match name {
-        "zero_times" => &["nothing", "written", "zero"],
+        "zero_times" => &["nothing", "written", "zero", "beside"],
         "conditions" => &["reversed", "earlier", "string", "method", "number"],
         "print_length" => &["length", "together", "both", "text"],
         "method_limits" => &[
@@ -315,14 +315,10 @@ fn accounting(
             assert!(gap(r, "文字", 18));
         }
         "pointer_calls" => {
-            use rustviz_lib::Notice::DropCall;
-            let reasons: Vec<_> = rv
-                .inventory()
-                .iter()
-                .filter_map(|row| row.notice.as_ref())
-                .collect();
-            assert_eq!(reasons, [&DropCall]);
-            assert_eq!(rv.notes().len(), 1);
+            assert!(rv.notes().is_empty());
+            let panel = rv.timeline_panel_string();
+            assert!(panel.contains("book moves into drop."));
+            assert!(panel.contains("ticket moves into library::drop."));
         }
         "reasons" => {
             let rows = rv
@@ -2326,7 +2322,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "zero_times",
             include_str!("../../rustviz-plugin/steps/50/zero_times.rs"),
-            (3, 0, 1),
+            (4, 0, 0),
         ),
         (
             "conditions",
@@ -3201,7 +3197,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "pointer_calls",
             include_str!("../../rustviz-plugin/steps/19/which_calls.rs"),
-            (6, 0, 1),
+            (7, 0, 0),
         ),
         (
             "which_vec",
