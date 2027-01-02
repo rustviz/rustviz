@@ -274,7 +274,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.walk_pattern(child, place, slots, bindings)?;
             }
             P::Wild => {}
-            P::Expr(_) if place.base.arrival.is_some() && place.path.is_empty() => {}
+            P::Expr(_) | P::Range(..) if place.base.arrival.is_some() && place.path.is_empty() => {}
             _ => return Err((Pattern, p.span)),
         }
         Ok(())

@@ -2363,6 +2363,27 @@ impl Reader<'_> {
                 ensure!(*index > 0, "zero arm number");
                 self.take(format!("Arm {index}"))?;
             }
+            BothBounds(index) => {
+                if let Some(i) = index {
+                    ensure!(*i > 0, "missing range arm");
+                    self.take(format!("Arm {i}"))?;
+                } else {
+                    self.take("The if block")?;
+                }
+                self.take(". Rust checks both bounds, lower first")?;
+            }
+            JointTest(index, members) => {
+                ensure!(
+                    members.len() >= 2
+                        && members.contains(index)
+                        && members[0] > 0
+                        && members.windows(2).all(|p| p[0] < p[1]),
+                    "wrong test group"
+                );
+                self.take(format!("Arm {index}. Rust tests arms "))?;
+                self.list(&members.iter().map(|i| i.to_string()).collect::<Vec<_>>())?;
+                self.take(" together")?;
+            }
             Provides { branch, call, ty } => {
                 self.take(match branch {
                     BranchName::IfBlock => "The if block supplies ",
@@ -2998,7 +3019,9 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::IfWildcard => "this version doesn’t show `if let _`",
         Notice::Guard => "a `match` arm has a guard",
         Notice::PatternOr => "a pattern uses `|`",
-        Notice::PatternRange => "a pattern uses a range",
+        Notice::PatternRange => {
+            "a range pattern has a bound other than an integer or character literal"
+        }
         Notice::PatternConstant => "a pattern names a constant",
         Notice::CoveredArm => "earlier patterns already cover a `match` arm",
         Notice::WildSubject => "this version shows a lone `_` arm only when matching a variable",

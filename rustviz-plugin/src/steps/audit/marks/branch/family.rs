@@ -647,7 +647,61 @@ impl<'a> Family<'a> {
                 fork.columns.insert(neutral);
             }
             for (i, &ways) in fork.choices.iter().enumerate() {
-                let (claim, site) = arm_label(file, grid, &fork.syntax, i)?;
+                use history::{Label, Probe, Selector};
+                let (ordinary, site) = arm_label(file, grid, &fork.syntax, i)?;
+                let claim = match fork.syntax.arms[i].label {
+                    Label::Let {
+                        selector:
+                            Selector::Range {
+                                low: Some(_),
+                                high: Some(_),
+                                ..
+                            },
+                        ..
+                    } => Claim::BothBounds(None),
+                    Label::Case {
+                        selector:
+                            Selector::Range {
+                                low: Some(_),
+                                high: Some(_),
+                                ..
+                            },
+                        ..
+                    } => Claim::BothBounds(Some(i + 1)),
+                    Label::Case {
+                        selector: Selector::Bits(_),
+                        ..
+                    } => {
+                        // Read the membership of this key from all
+                        // visits through its table, failures too.
+                        let mut table = None;
+                        for t in family
+                            .visits
+                            .iter()
+                            .flat_map(|v| &v.history.turns)
+                            .filter(|t| t.fork.test.start == key)
+                        {
+                            let Some(trial) = &t.trial else { continue };
+                            for test in &trial.tests {
+                                if let Probe::Keys(group) = test {
+                                    if group.contains(&i) {
+                                        ensure!(
+                                            table.replace(group).is_none_or(|g| g == group),
+                                            "inconsistent key group"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        match table {
+                            Some(group) if group.len() > 1 => {
+                                Claim::JointTest(i + 1, group.iter().map(|x| x + 1).collect())
+                            }
+                            _ => ordinary,
+                        }
+                    }
+                    _ => ordinary,
+                };
                 let word = Sentence::at(Fact::Way(key, i), claim, site);
                 ensure!(
                     ways != 0 && family.arms.insert(ways, (key, word)).is_none(),

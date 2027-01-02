@@ -26,7 +26,8 @@ impl Continuations {
                 "missing dispatch or instruction date"
             );
             // The next use must precede the first installation after
-            // this switch. A mention of an empty name is a use, too.
+            // this decision. Repeated reads by the decision itself
+            // are inside it. A mention of an empty name is a use, too.
             for &[first, entry] in &d.switches {
                 ensure!(
                     0 < first && first <= entry && entry < d.path.len(),
@@ -36,7 +37,7 @@ impl Continuations {
                     let Some(dates) = d.uses.get(&local) else {
                         continue;
                     };
-                    if let Some(&use_at) = dates.get(dates.partition_point(|&at| at <= first)) {
+                    if let Some(&use_at) = dates.get(dates.partition_point(|&at| at <= entry)) {
                         if !d
                             .pointers
                             .iter()

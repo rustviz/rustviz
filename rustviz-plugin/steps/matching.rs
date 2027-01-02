@@ -162,7 +162,7 @@ fn through(k:u8){match k{0=>{},_=>{}}}
         [
             ("by_name", "Inside"),
             ("or", "Outside"),
-            ("interval", "Outside"),
+            ("interval", "Inside"),
             ("shadowed", "Outside"),
             ("through", "Inside")
         ]

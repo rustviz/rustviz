@@ -111,6 +111,45 @@ fn pattern_link(
         "wrong binding prefix"
     );
     let last = &last[peel(last)..];
+    // Only complete written endpoints count. The typed readers
+    // check the scalar type, bits, sign and effective interval.
+    let range = || {
+        let Some(left) = last.iter().position(|t| matches!(t.0, K::Dot)) else {
+            return false;
+        };
+        let Some(((K::Dot, _, _), rest)) = last[left + 1..].split_first() else {
+            return false;
+        };
+        let closed = matches!(rest.first(), Some((K::Eq, ..)));
+        let a = &last[..left];
+        let b = &rest[usize::from(closed)..];
+        let literal = |ts: &[(K, usize, usize)]| {
+            matches!(
+                ts,
+                [(K::Literal { .. }, ..)] | [(K::Minus, ..), (K::Literal { .. }, ..)]
+            )
+        };
+        match choice {
+            Selector::Range {
+                low,
+                high,
+                inclusive,
+            } => {
+                (if low.is_some() {
+                    literal(a)
+                } else {
+                    a.is_empty()
+                }) && (if high.is_some() {
+                    literal(b) && inclusive == closed
+                } else {
+                    b.is_empty() && !closed
+                })
+            }
+            // A closed, finite equality becomes a single key.
+            Selector::Bits(_) => closed && literal(a) && literal(b),
+            _ => false,
+        }
+    };
     let ok = match (choice, last) {
         (Selector::Rest, ts) if binding(ts) => true,
         (Selector::Variant(_), ts) => ts.iter().any(|t| matches!(t.0, K::Ident | K::RawIdent)),
@@ -120,7 +159,7 @@ fn pattern_link(
             Selector::Bits(_),
             [(K::Literal { .. }, ..)] | [(K::Minus, ..), (K::Literal { .. }, ..)],
         ) => true,
-        _ => false,
+        _ => range(),
     };
     ensure!(ok, "wrong pattern form");
     Ok(())

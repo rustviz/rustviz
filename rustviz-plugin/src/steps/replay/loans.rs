@@ -1723,7 +1723,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         let Some(last) = c.last.filter(|&end| i < end) else {
             return false;
         };
-        let Some(turn) = self.visits.iter().position(|v| v.first == i + 1) else {
+        let Some(turn) = self
+            .visits
+            .iter()
+            .position(|v| (v.first..=v.entry).contains(&(i + 1)))
+        else {
             return false;
         };
         let extent = h.turns[turn].fork.extent;
@@ -1965,16 +1969,31 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(0, "missing end"));
         }
-        // An instruction loses a SET of issues. In a switch the
+        // An instruction loses a SET of issues. In a decision the
         // last load and departure can share that transition. An
         // empty candidate's FalseEdge can split the same departure
         // in two. The public account puts the load first, then
         // the entrance, then breaks ties by issue. Apply that order
-        // only within one instruction (including its empty edge).
-        // The evidence above keeps every actual transition.
-        // Both indices are prefix lengths including that instruction.
+        // within a proven, effect-free chain. Retain every actual
+        // transition above even when the selected test ends later.
+        let dispatches = h
+            .turns
+            .iter()
+            .zip(self.visits)
+            .filter_map(|(t, v)| match t.input {
+                Input::From(k)
+                    if t.trial.is_some() && matches!(h.events[k].action, Load { .. }) =>
+                {
+                    Some((k, v.first))
+                }
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
         let step = |e: &LoanEnd| match e.point {
-            End::Use(u) => self.points[u.after],
+            End::Use(u) => dispatches
+                .get(&u.after)
+                .copied()
+                .unwrap_or(self.points[u.after]),
             End::Entry { turn, .. } => self.visits[turn].first,
         };
         if !h.shared.ends.iter().map(step).is_sorted() {
@@ -2104,13 +2123,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                 });
             }
             if departed.is_empty() {
-                // Scalar switches read their operand. A full tag
-                // switch can still demand the pointer read at the
-                // preceding assignment, via its impossible default.
+                // Demand for a comparison can outlive its first
+                // read, through another probe or a checking edge.
+                let anchor = self.live.inspection(self.path[switch]);
                 let read = switch
-                    .checked_sub(usize::from(self.live.full_tag(self.path[switch])))
+                    .checked_sub(usize::from(anchor != self.path[switch]))
                     .ok_or(Error::Choices)?;
-                if i == switch
+                if self.path[read] == anchor
+                    && (i == switch || h.turns[turn].trial.is_some())
                     && matches!(h.turns[turn].input, Input::From(k)
                         if self.events(read).contains(&k) && matches!(h.events[k].action, Load{..}))
                 {

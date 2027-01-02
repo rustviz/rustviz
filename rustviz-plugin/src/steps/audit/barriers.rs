@@ -167,7 +167,7 @@ enum Test {
     Constructor(DefId),
 }
 
-impl Index<'_, '_> {
+impl<'tcx> Index<'_, 'tcx> {
     fn add(&mut self, kind: Notice, at: Span) {
         if at.from_expansion() || at.is_empty() {
             return;
@@ -192,7 +192,18 @@ impl Index<'_, '_> {
             return p.and_then(|q| self.pattern(q));
         }
         match p.kind {
-            P::Range(..) => self.add(PatternRange, p.span),
+            P::Ref(inner, ..) => return self.pattern(inner),
+            P::Range(first, last, _) => {
+                use rustc_ast::LitKind as L;
+                for endpoint in first.into_iter().chain(last) {
+                    if let hir::PatExprKind::Lit { lit, .. } = endpoint.kind {
+                        if matches!(lit.node, L::Char(_) | L::Int(..) | L::Byte(_)) {
+                            continue;
+                        }
+                    }
+                    self.add(PatternRange, p.span);
+                }
+            }
             P::Or(..) => self.add(PatternOr, p.span),
             P::Expr(expr) => match expr.kind {
                 hir::PatExprKind::Path(q) => {
@@ -225,9 +236,17 @@ impl Index<'_, '_> {
         None
     }
 
-    fn dispatch(&mut self, whole: &hir::Expr<'_>, input: &hir::Expr<'_>, arms: &[hir::Arm<'_>]) {
+    fn dispatch(
+        &mut self,
+        whole: &hir::Expr<'tcx>,
+        input: &hir::Expr<'tcx>,
+        arms: &[hir::Arm<'tcx>],
+    ) {
         use Notice::*;
         let subject = self.types.expr_ty(input);
+        if let Some(i) = super::ranges::covered(self.tcx, self.types, subject, arms) {
+            self.add(CoveredArm, arms[i].pat.span);
+        }
         let mut earlier = HashSet::new();
         let mut covered = false;
         for a in arms {

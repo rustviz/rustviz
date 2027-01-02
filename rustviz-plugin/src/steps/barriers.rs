@@ -93,7 +93,7 @@ enum Case {
     Variant(DefId),
 }
 
-impl Search<'_, '_> {
+impl<'tcx> Search<'_, 'tcx> {
     fn record(&mut self, at: Span, kind: Notice) {
         if let Ok(site) = self.file.written(at) {
             if site.start >= site.end {
@@ -116,12 +116,16 @@ impl Search<'_, '_> {
     fn pattern(&mut self, pat: &hir::Pat<'_>) -> Option<Case> {
         use rustc_ast::LitKind::*;
         use Notice::*;
+        if let P::Ref(p, ..) = pat.kind {
+            return self.pattern(p);
+        }
         if let P::Binding(_, _, _, inner) = pat.kind {
             return inner.and_then(|p| self.pattern(p));
         }
         let reason = match pat.kind {
             P::Or(_) => PatternOr,
-            P::Range(..) => PatternRange,
+            P::Range(a,b,_) if [a,b].into_iter().flatten().any(|x|
+                !matches!(x.kind,hir::PatExprKind::Lit{lit,..} if matches!(lit.node, Int(..)|Byte(..)|Char(..)))) => PatternRange,
             P::Expr(p) => match p.kind {
                 hir::PatExprKind::Path(q) => match self.types.qpath_res(&q, p.hir_id) {
                     Res::Def(DefKind::Const { .. } | DefKind::AssocConst { .. }, _) => {
@@ -149,7 +153,7 @@ impl Search<'_, '_> {
         None
     }
 
-    fn cases(&mut self, e: &hir::Expr<'_>, input: &hir::Expr<'_>, arms: &[hir::Arm<'_>]) {
+    fn cases(&mut self, e: &hir::Expr<'tcx>, input: &hir::Expr<'tcx>, arms: &[hir::Arm<'tcx>]) {
         use Notice::*;
         if let [a] = arms {
             if a.guard.is_none() && matches!(a.pat.kind, P::Wild) {
@@ -161,6 +165,11 @@ impl Search<'_, '_> {
                     self.record(a.pat.span, WildValue);
                 }
             }
+        }
+        if let Some(span) =
+            super::written::covered(self.tcx, self.types, self.types.expr_ty(input), arms)
+        {
+            self.record(span, CoveredArm);
         }
         let domain = match self.types.expr_ty(input).kind() {
             ty::Bool => Some(2),

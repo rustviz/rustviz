@@ -3,6 +3,7 @@
 //! A refutable let has one candidate and an edge to failure.
 //! Prove that those extra arrivals carry the very same prefix as the
 //! direct switch edges before following just the real continuations.
+pub(super) mod ranges;
 use super::*;
 use crate::steps::history::{Label, Selector};
 
@@ -12,7 +13,7 @@ pub(in crate::steps) struct Match {
     pub through: Option<Inspection>,
     boolean: bool,
     // The switch on an if let is attributed to the one pattern.
-    predicate: Option<Site>,
+    pub(in crate::steps::lowered) predicate: Option<Site>,
     labels: Vec<(Option<Site>, Selector)>,
 }
 
@@ -103,6 +104,7 @@ impl Markers {
                 test: file.written(at)?,
                 join: mir::START_BLOCK,
                 cases: vec![None, Some(0)],
+                series: None,
                 matching: None,
             });
         }
@@ -334,6 +336,7 @@ impl Markers {
             test: file.written(span)?,
             join: mir::START_BLOCK,
             cases,
+            series: None,
             matching: Some(Match {
                 span,
                 tagged,

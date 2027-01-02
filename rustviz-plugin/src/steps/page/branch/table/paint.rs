@@ -200,7 +200,32 @@ impl Page<'_, '_> {
                         let arm =
                             self.trail(&t.structure.arms[&(span, i)], t.crossing(start), file)?;
                         self.body_rows(file, &fork.arms[i], arm.ways);
-                        let (claim, token) = entrance(file, &fork, i);
+                        let (ordinary, token) = entrance(file, &fork, i);
+                        let claim = t
+                            .together(start, |_, h, x| {
+                                use history::Probe::*;
+                                let Local::Entrance(n) = x else { return None };
+                                let Some(trial) = &h.turns[n].trial else {
+                                    return Some(ordinary.clone());
+                                };
+                                Some(match trial.tests.as_slice() {
+                                    [.., Low(a), High(b)] if *a == i && *b == i => {
+                                        Claim::BothBounds(match ordinary {
+                                            Claim::Arm(j) => Some(j),
+                                            Claim::Then => None,
+                                            _ => return None,
+                                        })
+                                    }
+                                    [.., Keys(group)] if group.len() > 1 && group.contains(&i) => {
+                                        Claim::JointTest(
+                                            i + 1,
+                                            group.iter().map(|j| j + 1).collect(),
+                                        )
+                                    }
+                                    _ => ordinary.clone(),
+                                })
+                            })
+                            .context("different tests for one leg")?;
                         self.legs.insert(
                             arm.ways,
                             Arm {

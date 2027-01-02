@@ -102,6 +102,34 @@ impl<'tcx> Machine<'_, 'tcx> {
             S::Assign(pair) => pair,
             _ => return Err(Error::Choices),
         };
+        if let Rvalue::BinaryOp(_, args) = &tag.1 {
+            let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
+            let test = switch
+                .matching
+                .as_ref()
+                .filter(|_| switch.series.is_some())
+                .ok_or(Error::Choices)?;
+            let operand = match (&args.0, &args.1) {
+                (constant, copy @ Operand::Copy(_)) | (copy @ Operand::Copy(_), constant)
+                    if matches!(constant, Operand::Constant(_)) =>
+                {
+                    copy
+                }
+                _ => return Err(Error::Choices),
+            };
+            let value = if let (Some(inspect), Operand::Copy(place)) = (&test.through, operand) {
+                let id =
+                    self.inspect_pointer(*place, inspect.pointer, test.span, inspect.explicit)?;
+                Value {
+                    input: Input::From(id),
+                    row: Some(self.events[id].row),
+                    constant: None,
+                }
+            } else {
+                self.operand(operand, test.span)?
+            };
+            return self.store(tag.0, value, test.span);
+        }
         let Rvalue::Discriminant(place) = tag.1 else {
             return Err(Error::Choices);
         };
@@ -224,7 +252,7 @@ impl<'tcx> Machine<'_, 'tcx> {
     ) -> Check<BasicBlock> {
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
-        let next = switch.target(targets, edge).ok_or(Error::Choices)?;
+        let (arm, trial) = switch.select(edge).ok_or(Error::Choices)?;
         let span = switch.matching.as_ref().map_or_else(
             || self.body[bb].terminator().source_info.span,
             |test| test.span,
@@ -232,7 +260,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let input = if let Some(inspect) = switch
             .matching
             .as_ref()
-            .filter(|test| !test.tagged)
+            .filter(|test| !test.tagged && matches!(discr, Operand::Copy(_)))
             .and_then(|test| test.through.as_ref())
         {
             let Operand::Copy(place) = discr else {
@@ -242,11 +270,27 @@ impl<'tcx> Machine<'_, 'tcx> {
         } else {
             self.operand(discr, span)?.input
         };
+        let first = self.path.len();
+        let body = self.body;
+        // Every interior block is an exact scalar switch or one
+        // private comparison with its switch. The ordered tests in
+        // this trial account for them. Keep their full CFG dates.
+        let next = switch
+            .cross(body, targets, edge, |n| {
+                self.path
+                    .extend(
+                        (0..=body[n].statements.len()).map(|statement_index| mir::Location {
+                            block: n,
+                            statement_index,
+                        }),
+                    );
+            })
+            .ok_or(Error::Choices)?;
         self.open.push(self.turns.len());
         let candidate = self.body[next].statements.is_empty()
             && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });
         self.visits.push(Visit {
-            first: self.path.len(),
+            first,
             entry: self.path.len() + usize::from(candidate),
             after: 0,
             join: switch.join,
@@ -254,7 +298,8 @@ impl<'tcx> Machine<'_, 'tcx> {
         self.turns.push(Turn {
             fork,
             input,
-            arm: edge.arm,
+            arm,
+            trial,
             start: self.events.len(),
             end: 0,
         });
@@ -341,7 +386,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 None
             };
             let mut witnessed = false;
-            for (j, &loc) in self.path[visit.first..visit.after].iter().enumerate() {
+            for (j, &loc) in self.path[visit.entry..visit.after].iter().enumerate() {
                 let block = &self.body[loc.block];
                 let span = if let Some(stmt) = block.statements.get(loc.statement_index) {
                     if !matches!(stmt.kind, S::Assign(_)) {
@@ -357,7 +402,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 };
                 // Even the unit write on an empty or implicit
                 // alternative must lie on the right side of the drop.
-                if boundary.is_some_and(|p| (visit.first + j < p) != (turn.arm == 0)) {
+                if boundary.is_some_and(|p| (visit.entry + j < p) != (turn.arm == 0)) {
                     return Err(Error::Order);
                 }
                 // A generated operation belongs to its written

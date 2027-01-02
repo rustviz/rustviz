@@ -4,6 +4,7 @@ mod application;
 pub(super) use application::Application;
 mod borrowing;
 mod branches;
+pub(super) use branches::covered;
 mod construction;
 mod format;
 mod indexing;
@@ -37,6 +38,26 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
 pub(super) use super::answer::Slot;
+
+// Pattern keys and scalar constructor inputs use the same
+// truncation and sign convention, including usize on this target.
+fn bits<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    owner: LocalDefId,
+    lit: rustc_ast::LitKind,
+    ty: Ty<'tcx>,
+    neg: bool,
+    at: Span,
+) -> Option<u128> {
+    let env = ty::TypingEnv::non_body_analysis(tcx, owner);
+    tcx.at(at)
+        .lit_to_const(ty::LitToConstInput {
+            lit,
+            ty: Some(ty),
+            neg,
+        })
+        .and_then(|n| n.try_to_bits(tcx, env))
+}
 
 #[derive(Serialize)]
 pub(super) struct Function {
@@ -389,10 +410,26 @@ pub(super) enum Outgoing {
     Shared,
 }
 
+// On a failed two-bound test the second comparison is optional.
+// This is a prefix of one decision chain, before route enumeration.
+#[derive(Clone, Serialize)]
+pub(super) struct Stage {
+    pub test: super::history::Probe,
+    pub optional: bool,
+}
+
 #[derive(Serialize)]
 pub(super) struct Alternative {
     pub label: super::history::Label,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<Stage>,
     pub body: Option<Expr>,
+}
+
+impl Alternative {
+    pub fn ways(&self) -> usize {
+        1 << self.checks.iter().filter(|s| s.optional).count()
+    }
 }
 
 // Only the first variant lends a named place to the formatter.
@@ -1875,19 +1912,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                 args: vec![self.expr(left)?, self.expr(right)?],
             })
         }
-    }
-
-    fn bits(&self, lit: rustc_ast::LitKind, ty: Ty<'tcx>, neg: bool, at: Span) -> Check<u128> {
-        let env = ty::TypingEnv::non_body_analysis(self.cx, self.types.hir_owner.def_id);
-        self.cx
-            .at(at)
-            .lit_to_const(ty::LitToConstInput {
-                lit,
-                ty: Some(ty),
-                neg,
-            })
-            .and_then(|n| n.try_to_bits(self.cx, env))
-            .ok_or((Expression, at))
     }
 
     fn expr(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {

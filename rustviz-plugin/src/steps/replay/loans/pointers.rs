@@ -16,8 +16,8 @@ pub(in crate::steps) struct Instructions {
     /// Margin and optional end of a complete preceding statement.
     pub intervals: Vec<(usize, usize, Option<usize>)>,
 
-    /// Prefix at each switch and index of the first instruction
-    /// in the selected arm, past any empty candidate.
+    /// Prefix through the first switch of each decision and index
+    /// of the first instruction past all tests and empty candidates.
     pub switches: Vec<[usize; 2]>,
     /// Named mutable pointers with a StorageDead on this path.
     pub storage: BTreeMap<Slot, (usize, rustc_span::Span)>,
@@ -108,7 +108,7 @@ impl Walk<'_, '_> {
         for l in b.args_iter().filter(|&l| b.local_decls[l].ty.is_ref()) {
             keep(l, 0, Source::Parameter);
         }
-        let mut switches = vec![];
+        let mut switches: Vec<[usize; 2]> = vec![];
         let mut storage = BTreeMap::new();
         let mut elements = BTreeMap::new();
         for (i, &loc) in self.path.iter().enumerate() {
@@ -165,10 +165,16 @@ impl Walk<'_, '_> {
                 };
                 keep(a.0.local, i + 1, from);
             } else if matches!(block.terminator().kind, T::SwitchInt { .. }) {
-                let next = self.path.get(i + 1).ok_or(bad(i, "missing arm"))?;
-                let candidate = b[next.block].statements.is_empty()
-                    && matches!(b[next.block].terminator().kind, T::FalseEdge { .. });
-                switches.push([i + 1, i + 1 + usize::from(candidate)]);
+                if switches.last().is_none_or(|&[_, end]| i >= end) {
+                    let v = self
+                        .visits
+                        .get(switches.len())
+                        .ok_or(bad(i, "missing dispatch"))?;
+                    if v.first != i + 1 || v.entry < v.first || v.entry >= self.path.len() {
+                        return Err(bad(i, "wrong decision dates"));
+                    }
+                    switches.push([v.first, v.entry]);
+                }
             } else if let T::Call {
                 call_source,
                 args,
@@ -197,6 +203,9 @@ impl Walk<'_, '_> {
                 };
                 keep(destination.local, i + 1, from);
             }
+        }
+        if switches.len() != self.visits.len() {
+            return Err(bad(0, "incomplete decision dates"));
         }
         // In an assignment to p, any use of p on the right belongs
         // to the previous value. Dates include the instruction itself.

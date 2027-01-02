@@ -1651,6 +1651,26 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "ranges",
+            include_str!("../../rustviz-plugin/steps/141/ranges.rs"),
+            (28, 0, 4),
+        ),
+        (
+            "intervals",
+            include_str!("../../rustviz-plugin/steps/141/intervals.rs"),
+            (22, 0, 1),
+        ),
+        (
+            "indexed",
+            include_str!("../../rustviz-plugin/steps/141/indexed.rs"),
+            (20, 0, 3),
+        ),
+        (
+            "edges",
+            include_str!("../../rustviz-plugin/steps/141/edges.rs"),
+            (21, 0, 9),
+        ),
+        (
             "lineage",
             include_str!("../../rustviz-plugin/steps/140/lineage.rs"),
             (24, 0, 1),
@@ -2503,7 +2523,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "arm",
             include_str!("../../rustviz-plugin/steps/48/arm.rs"),
-            (2, 0, 6),
+            (3, 0, 5),
         ),
         (
             "which_line",

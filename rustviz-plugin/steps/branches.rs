@@ -3,6 +3,49 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+// Read the serialized source list. Every optional comparison
+// contributes two distinct paths to its continuation.
+fn preparations<'a>(tree: &'a Value, test: &Value) -> Option<&'a [Value]> {
+    if tree
+        .get("Choose")
+        .is_some_and(|c| c["test"]["site"] == *test)
+    {
+        return tree["Choose"]["arms"].as_array().map(Vec::as_slice);
+    }
+    match tree {
+        Value::Object(m) => m.values().find_map(|v| preparations(v, test)),
+        Value::Array(a) => a.iter().find_map(|v| preparations(v, test)),
+        _ => None,
+    }
+}
+
+fn comparison_trials(r: &Value, t: &Value) -> Vec<(usize, Vec<Value>)> {
+    let alternatives = preparations(&r["written"]["Ok"], &t["fork"]["test"]).unwrap();
+    assert_eq!(
+        alternatives.len(),
+        t["fork"]["arms"].as_array().unwrap().len()
+    );
+    let mut out = vec![];
+    for (arm, a) in alternatives.iter().enumerate() {
+        assert_eq!(a["label"], t["fork"]["arms"][arm]["label"]);
+        let mut incoming = vec![vec![]];
+        for part in a["checks"].as_array().unwrap() {
+            let mut next = vec![];
+            for mut path in incoming {
+                if part["optional"].as_bool().unwrap() {
+                    next.push(path.clone());
+                }
+                path.push(part["test"].clone());
+                next.push(path);
+            }
+            assert!(next.len() <= 64);
+            incoming = next;
+        }
+        out.extend(incoming.into_iter().map(|p| (arm, p)));
+    }
+    out
+}
+
 pub(super) fn family(r: &Value) {
     let histories = r["values"]["Ok"].as_array().unwrap();
     let proofs = r["proof"]["Ok"].as_array().unwrap();
@@ -36,8 +79,18 @@ pub(super) fn family(r: &Value) {
         let mut prefix = vec![];
         for (edge, t) in key.iter().zip(turns) {
             assert_eq!(edge["test"], t["fork"]["test"]);
-            assert_eq!(edge["arm"], t["arm"]);
-            let arity = t["fork"]["arms"].as_array().unwrap().len();
+            let arms = t["fork"]["arms"].as_array().unwrap();
+            let arity = if t["trial"].is_null() {
+                assert_eq!(edge["arm"], t["arm"]);
+                arms.len()
+            } else {
+                let options = comparison_trials(r, t);
+                let (arm, tests) = &options[edge["arm"].as_u64().unwrap() as usize];
+                assert_eq!(edge, &t["trial"]["choice"]);
+                assert_eq!(t["arm"], *arm);
+                assert_eq!(t["trial"]["tests"].as_array().unwrap(), tests);
+                options.len()
+            };
             assert_eq!(edge["arity"], arity);
             let info = (edge["test"]["start"].as_u64().unwrap(), arity);
             assert_eq!(*internal.entry(prefix.clone()).or_insert(info), info);

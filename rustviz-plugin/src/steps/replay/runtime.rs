@@ -322,6 +322,7 @@ impl<'tcx> Runtime<'tcx> {
         via: &[Choice],
     ) -> Check<VecDeque<Group>> {
         let mut choices = via.iter();
+        let mut pending: Option<(BasicBlock, Choice, usize)> = None;
         let mut flags = BTreeMap::new();
         let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();
@@ -331,6 +332,9 @@ impl<'tcx> Runtime<'tcx> {
         loop {
             let block = &self.body[bb];
             if block.is_cleanup || !seen.insert(bb) {
+                return Err(Error::RuntimePath);
+            }
+            if pending.is_some() && !matches!(block.terminator().kind, T::SwitchInt { .. }) {
                 return Err(Error::RuntimePath);
             }
             self.writes(bb, &mut flags)?;
@@ -385,8 +389,28 @@ impl<'tcx> Runtime<'tcx> {
                 }
                 T::SwitchInt { discr, targets } => {
                     let source = label().ok_or(Error::RuntimePath)?;
-                    if let Some(switch) = program.switches.get(&source) {
+                    if let Some((series, choice, index)) = pending.take() {
+                        let switch = program.switches.get(&series).ok_or(Error::RuntimePath)?;
+                        let checks = switch
+                            .series
+                            .as_ref()
+                            .and_then(|s| s.tail(choice))
+                            .ok_or(Error::RuntimePath)?;
+                        let step = checks.get(index).ok_or(Error::RuntimePath)?;
+                        if step.block != source {
+                            return Err(Error::RuntimePath);
+                        }
+                        if index + 1 < checks.len() {
+                            pending = Some((series, choice, index + 1));
+                        }
+                        step.next(targets).ok_or(Error::RuntimePath)?
+                    } else if let Some(switch) = program.switches.get(&source) {
                         let edge = *choices.next().ok_or(Error::RuntimePath)?;
+                        if let Some(series) = &switch.series {
+                            if !series.tail(edge).ok_or(Error::RuntimePath)?.is_empty() {
+                                pending = Some((source, edge, 0usize));
+                            }
+                        }
                         switch.target(targets, edge).ok_or(Error::RuntimePath)?
                     } else if self.ladders.contains_key(&bb) {
                         if !spent.insert(source) {
@@ -407,7 +431,7 @@ impl<'tcx> Runtime<'tcx> {
                         targets.target_for_value(u128::from(set))
                     }
                 }
-                T::Return if choices.next().is_none() => {
+                T::Return if pending.is_none() && choices.next().is_none() => {
                     for g in &mut kept {
                         if let Some(n) = folded.remove(&g.candidate) {
                             let fields = g.fields.take().ok_or(Error::RuntimeDrop)?;

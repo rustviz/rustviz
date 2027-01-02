@@ -112,8 +112,32 @@ pub(super) enum Label {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 pub(super) enum Selector {
     Bits(#[serde(serialize_with = "exact")] u128),
+    Range {
+        low: Option<Limit>,
+        high: Option<Limit>,
+        inclusive: bool,
+    },
     Variant(usize),
     Rest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+pub(super) struct Limit(#[serde(serialize_with = "exact")] pub u128);
+
+// One read of the common subject. A key group dispatches on
+// all the indicated literals together. A bound belongs to one
+// written pattern. Numeric operands are in the arm selectors.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(super) enum Probe {
+    Keys(Vec<usize>),
+    Low(usize),
+    High(usize),
+}
+
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub(super) struct Trial {
+    pub choice: super::paths::Choice,
+    pub tests: Vec<Probe>,
 }
 
 // As with scalar construction inputs, keep even a u128 exact in JSON.
@@ -126,6 +150,8 @@ fn exact<S: serde::Serializer>(value: &u128, s: S) -> Result<S::Ok, S::Error> {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Turn {
     pub fork: Fork,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial: Option<Trial>,
     pub arm: usize,
     pub input: Input,
     pub start: usize,

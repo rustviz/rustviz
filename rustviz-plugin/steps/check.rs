@@ -49,6 +49,7 @@ mod mentions;
 mod page;
 mod paired;
 mod printing;
+mod ranges;
 mod receipts;
 mod results;
 mod stored;

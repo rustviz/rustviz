@@ -643,129 +643,149 @@ pub(super) fn inspect(
     r: &Record,
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<()> {
-    let expected = match (&r.written, &r.lowered) {
-        (Err(e), _) => match e.reason {
-            Reason::MissingSource => Decision::Unchecked,
-            Reason::Budget {
-                dimension,
-                measured,
-                limit,
-                ..
-            } => {
-                let extent = routes::Extent::of(tcx, r);
-                ensure!(
-                    extent.excess() == Some(e.reason)
-                        && e.site == locate(tcx.hir_body_owned_by(r.def).value.span),
-                    "unwitnessed source bound"
-                );
-                Decision::TooLarge {
+    let expected =
+        match (&r.written, &r.lowered) {
+            (Err(e), _) => {
+                match e.reason {
+                    Reason::MissingSource => Decision::Unchecked,
+                    Reason::Budget {
+                        dimension,
+                        measured,
+                        limit,
+                        ..
+                    } => {
+                        let extent = routes::Extent::of(tcx, r);
+                        ensure!(
+                            extent.excess() == Some(e.reason)
+                                && e.site == locate(tcx.hir_body_owned_by(r.def).value.span),
+                            "unwitnessed source bound"
+                        );
+                        Decision::TooLarge {
+                            dimension,
+                            measured,
+                            limit,
+                        }
+                    }
+                    Reason::ArmLimit(measured) => {
+                        use rustc_hir::{ExprKind as E, Node};
+                        let owner = rustc_hir::OwnerId { def_id: r.def };
+                        ensure!(measured>8 && e.site.is_some() &&
+                    tcx.hir_owner_nodes(owner).nodes.iter().any(|n| {
+                        let Node::Expr(expr) = n.node else { return false };
+                        matches!(expr.kind, E::Match(_,arms,rustc_hir::MatchSource::Normal)
+                            if arms.len()==measured && !expr.span.from_expansion()
+                            && tcx.hir_enclosing_body_owner(expr.hir_id)==r.def
+                            && locate(expr.span)==e.site)
+                    }),"unwitnessed arm bound");
+                        Decision::TooLarge {
+                            dimension: "lanes",
+                            measured,
+                            limit: 8,
+                        }
+                    }
+                    // The source visitor checks both tokens at this site.
+                    Reason::MembersLimit(measured) => {
+                        let limit = history::Member::BYTES;
+                        ensure!(measured > limit, "member list within limit");
+                        Decision::TooLarge {
+                            dimension: "members",
+                            measured,
+                            limit,
+                        }
+                    }
+                    Reason::SelectionLimit(measured) => {
+                        let limit = history::Selection::MAX_BYTES;
+                        ensure!(measured > limit, "field name within limit");
+                        Decision::TooLarge {
+                            dimension: "field",
+                            measured,
+                            limit,
+                        }
+                    }
+                    Reason::TypeLimit(measured, limit) => {
+                        types(tcx, file, r, measured, limit, locate)?;
+                        Decision::TooLarge {
+                            dimension: "type",
+                            measured,
+                            limit,
+                        }
+                    }
+                    _ => Decision::Outside,
+                }
+            }
+            (Ok(f), Err(e)) if matches!(e.reason, Reason::Budget{ways,..}if ways==f.ways) => {
+                let Reason::Budget {
+                    ways,
                     dimension,
                     measured,
                     limit,
-                }
-            }
-            // The source visitor checks both tokens at this site.
-            Reason::MembersLimit(measured) => {
-                let limit = history::Member::BYTES;
-                ensure!(measured > limit, "member list within limit");
-                Decision::TooLarge {
-                    dimension: "members",
-                    measured,
-                    limit,
-                }
-            }
-            Reason::SelectionLimit(measured) => {
-                let limit = history::Selection::MAX_BYTES;
-                ensure!(measured > limit, "field name within limit");
-                Decision::TooLarge {
-                    dimension: "field",
-                    measured,
-                    limit,
-                }
-            }
-            Reason::TypeLimit(measured, limit) => {
-                types(tcx, file, r, measured, limit, locate)?;
-                Decision::TooLarge {
-                    dimension: "type",
-                    measured,
-                    limit,
-                }
-            }
-            _ => Decision::Outside,
-        },
-        (Ok(f), Err(e)) if matches!(e.reason, Reason::Budget{ways,..}if ways==f.ways) => {
-            let Reason::Budget {
-                ways,
-                dimension,
-                measured,
-                limit,
-            } = e.reason
-            else {
-                unreachable!()
-            };
-            let extent = routes::Extent::of(tcx, r);
-            ensure!(
-                extent.excess().is_none() && extent.ways == ways && ways > 1,
-                "unexpected early MIR bound"
-            );
-            let exact = machine(tcx, r, locate, None, ways, 0)?;
-            ensure!(
+                } = e.reason
+                else {
+                    unreachable!()
+                };
+                let extent = routes::Extent::of(tcx, r);
+                ensure!(
+                    extent.excess().is_none() && extent.ways == ways && ways > 1,
+                    "unexpected early MIR bound"
+                );
+                let exact = machine(tcx, r, locate, None, ways, 0)?;
+                ensure!(
+                    exact
+                        == Decision::TooLarge {
+                            dimension,
+                            measured,
+                            limit
+                        },
+                    "wrong early MIR bound"
+                );
                 exact
-                    == Decision::TooLarge {
-                        dimension,
-                        measured,
-                        limit
-                    },
-                "wrong early MIR bound"
-            );
-            exact
-        }
-        (Ok(_), Err(_)) => Decision::Unchecked,
-        (Ok(f), Ok(chain)) => {
-            let cost = Rows::measure(f);
-            ensure!(cost.inline == f.inline, "different number of inline edits");
-            let row = cost.busiest();
-            ensure!(row == f.busiest, "different number of transfers");
-            let extent = routes::Extent::of(tcx, r);
-            ensure!(
-                extent.excess().is_none() && extent.ways == f.ways,
-                "missing source bound"
-            );
-            let same = extent.ways == chain.normal.len()
-                && f.parameters == chain.parameters
-                && f.interfaces == chain.interfaces
-                && f.result == chain.result
-                && f.bindings.len() == chain.roots.len()
-                && chain
-                    .roots
-                    .iter()
-                    .zip(&f.bindings)
-                    .enumerate()
-                    .all(|(i, (d, b))| {
-                        d.token == b.token
-                            && d.name == b.name
-                            && d.ty == b.ty
-                            && d.members == b.members
-                            && d.mutable == b.mutable
-                            && if i >= f.parameters {
-                                d.local > f.parameters
-                            } else {
-                                d.local == 1 + i
-                            }
-                    });
-            if !same {
-                Decision::Unchecked
-            } else if let Some((line, transfers)) = row.filter(|(_, n)| *n > 16) {
-                Decision::Crowded {
-                    line,
-                    transfers,
-                    limit: 16,
-                }
-            } else {
-                machine(tcx, r, locate, Some(chain), extent.ways, cost.inline)?
             }
-        }
-    };
+            (Ok(_), Err(_)) => Decision::Unchecked,
+            (Ok(f), Ok(chain)) => {
+                let cost = Rows::measure(f);
+                ensure!(cost.inline == f.inline, "different number of inline edits");
+                let row = cost.busiest();
+                ensure!(row == f.busiest, "different number of transfers");
+                let extent = routes::Extent::of(tcx, r);
+                ensure!(
+                    extent.excess().is_none() && extent.ways == f.ways,
+                    "missing source bound"
+                );
+                let same = extent.ways == chain.normal.len()
+                    && f.parameters == chain.parameters
+                    && f.interfaces == chain.interfaces
+                    && f.result == chain.result
+                    && f.bindings.len() == chain.roots.len()
+                    && chain
+                        .roots
+                        .iter()
+                        .zip(&f.bindings)
+                        .enumerate()
+                        .all(|(i, (d, b))| {
+                            d.token == b.token
+                                && d.name == b.name
+                                && d.ty == b.ty
+                                && d.members == b.members
+                                && d.mutable == b.mutable
+                                && if i >= f.parameters {
+                                    d.local > f.parameters
+                                } else {
+                                    d.local == 1 + i
+                                }
+                        });
+                if !same {
+                    Decision::Unchecked
+                } else if let Some((line, transfers)) = row.filter(|(_, n)| *n > 16) {
+                    Decision::Crowded {
+                        line,
+                        transfers,
+                        limit: 16,
+                    }
+                } else {
+                    machine(tcx, r, locate, Some(chain), extent.ways, cost.inline)?
+                }
+            }
+        };
     ensure!(
         r.decision == expected,
         "classification disagrees with operands or limits"

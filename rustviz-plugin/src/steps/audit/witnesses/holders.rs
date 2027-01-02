@@ -165,6 +165,27 @@ fn demand_dates(proof: &Proof) -> Result<Vec<usize>> {
 // Several uses can be paid by one instruction, e.g. a dereference
 // on each side of a copy. Read it from the last effect backwards.
 fn last_use(proof: &Proof, points: &[usize], date: usize, slot: Slot, receipt: Id) -> Result<Id> {
+    // A repeated comparison has several actual pointer uses.
+    // The compiler reader checks each of these dates against
+    // the input relation. The first one pays the inspection.
+    let mut date = date;
+    for t in &proof.observed.turns {
+        let Input::From(k) = t.input else { continue };
+        if t.trial.is_none() {
+            continue;
+        }
+        let Some([start, end]) = probes::inspection(proof, k) else {
+            continue;
+        };
+        if start <= date && date <= end {
+            ensure!(
+                matches!(proof.observed.events[k].action,Load{source,..} if source.slot==slot),
+                "unrelated pointer in decision"
+            );
+            date = start;
+            break;
+        }
+    }
     let first = points.partition_point(|&n| n < date);
     let next = points.partition_point(|&n| n <= date);
     (first..next)
@@ -958,7 +979,15 @@ fn ends(
                 rank == usize::MAX && end == &LoanEnd::used(k, after, by),
                 "wrong last use of a loan"
             );
-            let date = demand[after];
+            // compiler_edges replays the exact loss from the
+            // first read to entry for a repeated inspection.
+            let date = if let Some([start, end]) = probes::inspection(proof, after) {
+                (start..=end)
+                    .find(|&n| n != 0 && dates.path.get(n - 1) == Some(&edge.after))
+                    .context("loss outside inspection")?
+            } else {
+                demand[after]
+            };
             ensure!(
                 dates
                     .path

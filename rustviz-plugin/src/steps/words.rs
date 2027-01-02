@@ -1432,6 +1432,8 @@ pub enum Claim {
     Else,
     Skip,
     Arm(usize),
+    BothBounds(Option<usize>),
+    JointTest(usize, Vec<usize>),
     Assigned(String, Kind),
     Provides {
         branch: BranchName,
@@ -2788,6 +2790,14 @@ impl Claim {
             Else => "The else branch.".into(),
             Skip => "Skip the block.".into(),
             Arm(index) => format!("Arm {index}."),
+            BothBounds(arm)=>{
+                let label=arm.map_or_else(||"The if block".to_owned(),|n|format!("Arm {n}"));
+                format!("{label}. Rust checks both bounds, lower first.")
+            }
+            JointTest(index,arms)=>{
+                let list=conjunction(&arms.iter().map(usize::to_string).collect::<Vec<_>>());
+                format!("Arm {index}. Rust tests arms {list} together.")
+            }
             Empty(x) => Stretch::Empty.say(x),
             Assigned(x, Kind::STR) => {
                 format!("{x} is assigned an immutable reference to a string literal.")
@@ -3084,7 +3094,9 @@ impl Notice {
             Self::IfWildcard => "this version doesn’t show `if let _`",
             Self::Guard => "a `match` arm has a guard",
             Self::PatternOr => "a pattern uses `|`",
-            Self::PatternRange => "a pattern uses a range",
+            Self::PatternRange => {
+                "a range pattern has a bound other than an integer or character literal"
+            }
             Self::PatternConstant => "a pattern names a constant",
             Self::CoveredArm => "earlier patterns already cover a `match` arm",
             Self::WildSubject => "this version shows a lone `_` arm only when matching a variable",

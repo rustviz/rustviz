@@ -1,10 +1,12 @@
 //! The extra rule applies only to functions with a written choice.
 //! Count completions structurally, before any history is expanded.
+mod ranges;
 use super::*;
 use crate::steps::{
     history::{Label, Selector},
     paths::MAX_WAYS,
 };
+pub(in crate::steps) use ranges::covered;
 
 use super::patterns::{Installation, Reserved};
 
@@ -288,13 +290,21 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 Selector::Variant(case)
             }
+            P::Range(low, high, _)
+                if matches!(ty.kind(), ty::Int(..) | ty::Uint(..) | ty::Char) =>
+            {
+                for e in [low, high].into_iter().flatten() {
+                    source(self.cx, e.hir_id, e.span)?;
+                }
+                ranges::scalar(self.cx, self.types, ty, test).ok_or(bad)?
+            }
             P::Expr(p) => {
                 source(self.cx, p.hir_id, p.span)?;
                 match (p.kind, *ty.kind()) {
                     (
-                        hir::PatExprKind::Lit { lit, negated },
+                        hir::PatExprKind::Lit { .. },
                         ty::Int(..) | ty::Uint(..) | ty::Char | ty::Bool,
-                    ) => Selector::Bits(self.bits(lit.node, ty, negated, p.span)?),
+                    ) => ranges::scalar(self.cx, self.types, ty, test).ok_or(bad)?,
                     (hir::PatExprKind::Path(q), ty::Adt(d, _)) => {
                         let Res::Def(
                             DefKind::Ctor(hir::def::CtorOf::Variant, hir::def::CtorKind::Const),
@@ -422,7 +432,10 @@ impl<'tcx> Reader<'_, 'tcx> {
     ) -> Check<Form> {
         if let [a] = alternatives {
             source(self.cx, a.hir_id, a.span)?;
-            if a.guard.is_some() || !(matches!(a.pat.kind, P::Wild) || binds(a.pat)) {
+            if a.guard.is_some()
+                || !(matches!(a.pat.kind, P::Wild) || binds(a.pat))
+                || !a.pat.walk_short(|p| !matches!(p.kind, P::Range(..)))
+            {
                 return Err((Match, at));
             }
             self.branching = true;
@@ -451,6 +464,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             rest = selector == Selector::Rest;
             arms.push(Alternative {
+                checks: vec![],
                 label: Label::Case { pattern, selector },
                 body: Some(self.arm(
                     input,
@@ -462,9 +476,18 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
         // For bool and enums the finite domain also proves that the
-        // last arm is nonempty. Integers and char require a default.
+        // last arm is nonempty. On integers and char subtract the
+        // explicit coverage, including both kinds of interval end.
         if match count {
-            None => !rest,
+            None => {
+                ranges::plan(
+                    self.cx,
+                    self.types.expr_ty(input).peel_refs(),
+                    &mut arms,
+                    (Match, at),
+                )?;
+                false
+            }
             Some(n) => {
                 if rest {
                     seen.len() >= n
@@ -518,6 +541,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
         }
         let mut negated = None;
+        let mut scalar = None;
         let (test, first, yes) = if let E::Let(l) = test.kind {
             self.plain(test)?;
             self.positions.require(test, Entry::Condition)?;
@@ -533,6 +557,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             )?;
             let names = self.arm_names(l.pat, yes, true)?;
             let (input, count) = self.subject(l.init, private, (If, at))?;
+            if count.is_none() {
+                scalar = Some(self.types.expr_ty(l.init).peel_refs());
+            }
             if count == Some(1) {
                 return Err((If, at));
             }
@@ -584,25 +611,26 @@ impl<'tcx> Reader<'_, 'tcx> {
             )
         };
         let no = no.map(|e| self.expr(e)).transpose()?;
-        self.choice(
-            ungrouped,
-            test,
-            negated,
-            vec![
-                Alternative {
-                    label: first,
-                    body: Some(yes),
+        let mut arms = vec![
+            Alternative {
+                checks: vec![],
+                label: first,
+                body: Some(yes),
+            },
+            Alternative {
+                checks: vec![],
+                label: if no.is_some() {
+                    Label::Else
+                } else {
+                    Label::Skip
                 },
-                Alternative {
-                    label: if no.is_some() {
-                        Label::Else
-                    } else {
-                        Label::Skip
-                    },
-                    body: no,
-                },
-            ],
-        )
+                body: no,
+            },
+        ];
+        if let Some(ty) = scalar {
+            ranges::plan(self.cx, ty, &mut arms, (If, at))?;
+        }
+        self.choice(ungrouped, test, negated, arms)
     }
 }
 
@@ -692,7 +720,10 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
                     None if position == Position::Unit => Cost::ONE,
                     _ => return Err((reason, e.site)),
                 };
-                cost.arm(n);
+                cost.arm(Cost {
+                    ways: n.ways.saturating_mul(arm.ways()),
+                    lanes: n.lanes,
+                });
             }
             Ok(cost)
         }

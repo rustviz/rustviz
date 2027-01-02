@@ -870,7 +870,11 @@ pub(super) fn inspect(
         ensure!(
             path.via.len() == h.turns.len()
                 && path.via.iter().zip(&h.turns).all(|(key, t)| {
-                    key.test == t.fork.test && key.arity == t.fork.arms.len() && key.arm == t.arm
+                    key.test == t.fork.test
+                        && match &t.trial {
+                            Some(trial) => trial.choice == *key && !trial.tests.is_empty(),
+                            None => key.arity == t.fork.arms.len() && key.arm == t.arm,
+                        }
                 }),
             "different control word"
         );
@@ -921,6 +925,7 @@ struct PointerUse {
 // its closing brace. Check the complete occurrence before checking
 // any dates within it. An implicit else has no body at all.
 fn choice<'tcx>(
+    tcx: TyCtxt<'tcx>,
     file: &File,
     e: &'tcx hir::Expr<'tcx>,
     types: &ty::TypeckResults<'tcx>,
@@ -978,6 +983,7 @@ fn choice<'tcx>(
         }
         _ => bail!("no written choice"),
     };
+    super::super::ranges::verify(tcx, types, e, t)?;
     ensure!(locate(test.span) == Some(fork.test), "incomplete test");
     // Require the decision to consume the read on its own
     // subject. A written star also owes its ordinary date check
@@ -1629,7 +1635,7 @@ fn visit<'tcx>(
                         }
                     }
                 }
-                choice(file, e, types, t, &mut loads, locate)?
+                choice(tcx, file, e, types, t, &mut loads, locate)?
             };
             if let Some((value, s)) = value {
                 // In a function returning a reference a choice can

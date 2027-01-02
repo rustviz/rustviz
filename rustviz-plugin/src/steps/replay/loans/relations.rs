@@ -67,6 +67,7 @@ pub(super) fn locations(
     let mut expected = Vec::new();
     let mut twins = BTreeMap::new();
     let mut exhaustive = BTreeMap::new();
+    let mut decisions = BTreeMap::new();
     let mut next = BTreeMap::new();
     let mut back = BTreeMap::<Location, Vec<Location>>::new();
     for (bb, block) in body.basic_blocks.iter_enumerated() {
@@ -88,12 +89,29 @@ pub(super) fn locations(
         if let Some(switch) = program.switches.get(&bb) {
             if let Some(test) = &switch.matching {
                 let dispatch = body.terminator_loc(bb);
-                let mut read = dispatch;
-                read.statement_index -= usize::from(test.tagged);
+                let read = if let Some(group) = &switch.series {
+                    // Every probe is a use for rustc. Together they
+                    // inspect one source operand. No instruction
+                    // between them can change the holder.
+                    let first = group.reads[&bb].0;
+                    for &(p, _) in group.reads.values() {
+                        twins.insert(p, first);
+                    }
+                    if let Some(fail) = group.exhausted {
+                        twins.insert(fail.start_location(), first);
+                    }
+                    let bodies = group.bodies.iter().map(|bb| bb.start_location()).collect();
+                    decisions.insert(dispatch, (first, bodies));
+                    first
+                } else {
+                    let mut read = dispatch;
+                    read.statement_index -= usize::from(test.tagged);
+                    read
+                };
                 let mut mention = read;
                 mention.statement_index -= 1;
                 twins.insert(mention, read);
-                if switch.impossible_default() {
+                if switch.series.is_none() && switch.impossible_default() {
                     let mir::TerminatorKind::SwitchInt { targets, .. } = &block.terminator().kind
                     else {
                         return Err(bad(0, "missing dispatch"));
@@ -188,6 +206,7 @@ pub(super) fn locations(
     propagate(mentions, &mut needed);
     Ok(Live {
         twins,
+        decisions,
         exhaustive,
         without_mentions,
         needed,
@@ -201,6 +220,7 @@ pub(super) fn locations(
 pub(super) struct Live {
     twins: BTreeMap<Location, Location>,
     exhaustive: BTreeMap<Location, Location>,
+    decisions: BTreeMap<Location, (Location, Vec<Location>)>,
     without_mentions: Option<Accesses>,
     needed: Accesses,
     uses: Accesses,
@@ -209,10 +229,13 @@ pub(super) struct Live {
 }
 
 impl Live {
-    pub fn full_tag(&self, dispatch: Location) -> bool {
-        self.exhaustive.contains_key(&dispatch)
+    pub fn inspection(&self, mut dispatch: Location) -> Location {
+        if let Some((read, _)) = self.decisions.get(&dispatch) {
+            return *read;
+        }
+        dispatch.statement_index -= usize::from(self.exhaustive.contains_key(&dispatch));
+        dispatch
     }
-
     pub fn use_site(&self, local: Local, at: Location) -> Option<Location> {
         self.uses.contains(&(local, at)).then_some(at)
     }
@@ -285,8 +308,19 @@ impl Live {
             .copied()
             .filter(move |p| self.exhaustive.get(&dispatch) != Some(p))
     }
+    // Departing uses must belong to an arm or its continuation.
+    // At this decision only, start beyond the complete chain.
+    // Keep the incoming liveness and all subsequent demands on
+    // the original graph, including the extra checking edges.
+    fn arms(&self, dispatch: Location) -> impl Iterator<Item = Location> + '_ {
+        let paths = self.decisions.get(&dispatch);
+        paths
+            .into_iter()
+            .flat_map(|(_, b)| b.iter().copied())
+            .chain(self.entries(dispatch).filter(move |_| paths.is_none()))
+    }
     pub fn across(&self, local: Local, dispatch: Location) -> bool {
-        self.entries(dispatch)
+        self.arms(dispatch)
             .any(|p| self.needed.contains(&(local, p)))
     }
 
@@ -295,7 +329,7 @@ impl Live {
     pub fn after(&self, local: Local, dispatch: Location) -> BTreeSet<Location> {
         let mut uses = BTreeSet::new();
         let mut seen = BTreeSet::new();
-        let mut pending: Vec<_> = self.entries(dispatch).collect();
+        let mut pending: Vec<_> = self.arms(dispatch).collect();
         while let Some(p) = pending.pop() {
             if seen.insert(p) && self.needed.contains(&(local, p)) {
                 if self.uses.contains(&(local, p)) {

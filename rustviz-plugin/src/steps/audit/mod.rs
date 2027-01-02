@@ -28,6 +28,7 @@ mod listing;
 pub(super) use listing::DropHint;
 mod marks;
 mod occurrences;
+mod ranges;
 mod roles;
 use occurrences::Occurrences;
 mod speech;

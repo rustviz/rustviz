@@ -1022,7 +1022,50 @@ impl Frame<'_> {
         }
         .input;
         let index = self.turns.len();
-        let arm = self.prefix.get(index).copied().unwrap_or(0);
+        let ordinal = self.prefix.get(index).copied().unwrap_or(0);
+        let (arm, trial) = if arms[0].checks.is_empty() {
+            (ordinal, None)
+        } else {
+            let mut rest = ordinal;
+            let (i, selected) = arms
+                .iter()
+                .enumerate()
+                .find(|(_, a)| {
+                    if rest < a.ways() {
+                        return true;
+                    }
+                    rest -= a.ways();
+                    false
+                })
+                .ok_or(Error::Choices)?;
+            let choice = Choice {
+                test: test.site,
+                arm: ordinal,
+                arity: arms.iter().map(|a| a.ways()).sum(),
+            };
+            (
+                i,
+                Some(Trial {
+                    choice,
+                    tests: {
+                        let mut bit = selected.ways();
+                        selected
+                            .checks
+                            .iter()
+                            .filter_map(|s| {
+                                if s.optional {
+                                    bit >>= 1;
+                                    if rest & bit == 0 {
+                                        return None;
+                                    }
+                                }
+                                Some(s.test.clone())
+                            })
+                            .collect()
+                    },
+                }),
+            )
+        };
         let fork = Fork {
             extent: e.site,
             join: e.ungrouped.last,
@@ -1037,6 +1080,7 @@ impl Frame<'_> {
         };
         self.turns.push(Turn {
             fork,
+            trial,
             arm,
             input,
             start: self.events.len(),
@@ -1449,10 +1493,15 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
         let via: Vec<_> = value
             .turns
             .iter()
-            .map(|t| Choice {
-                test: t.fork.test,
-                arm: t.arm,
-                arity: t.fork.arms.len(),
+            .map(|t| {
+                t.trial.as_ref().map_or(
+                    Choice {
+                        test: t.fork.test,
+                        arm: t.arm,
+                        arity: t.fork.arms.len(),
+                    },
+                    |p| p.choice,
+                )
             })
             .collect();
         let next = via.iter().rposition(|c| c.arm + 1 < c.arity);

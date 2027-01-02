@@ -41,7 +41,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             };
             let ty = self.types.expr_ty(e);
             let owner = self.types.hir_owner.def_id;
-            let bits = self.bits(lit, ty, neg, e.span)?;
+            let bits = bits(self.cx, owner, lit, ty, neg, e.span).ok_or((Expression, e.span))?;
             let ty = kind(self.cx, self.file, owner, ty, e.span)?;
             break (
                 site,

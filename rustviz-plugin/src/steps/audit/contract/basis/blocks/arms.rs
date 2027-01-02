@@ -1,4 +1,4 @@
-//! A word is a proposed sequence of arm numbers. Each selected
+//! A word is a proposed sequence of choices. Each selected
 //! expression determines whether there must be another number and
 //! the exact choice it must answer. The operation positions locate
 //! the cuts even when there is no operation in an arm.
@@ -17,11 +17,43 @@ impl Scan<'_> {
     ) -> Result<Option<Id>> {
         let n = self.result.turns.len();
         let edge = self.basis.via.get(n).context("missing choice in word")?;
-        ensure!(
-            edge.test == subject_site && edge.arity == arms.len(),
-            "wrong choice in word"
-        );
-        let arm = edge.arm;
+        ensure!(edge.test == subject_site, "wrong choice in word");
+        let (arm, trial) = if arms.iter().all(|a| a.checks.is_empty()) {
+            ensure!(edge.arity == arms.len(), "wrong number of alternatives");
+            (edge.arm, None)
+        } else {
+            let mut routes = Vec::new();
+            for (i, a) in arms.iter().enumerate() {
+                ensure!(!a.checks.is_empty(), "partial test table");
+                let mut arrivals = vec![vec![]];
+                for check in &a.checks {
+                    let mut next = Vec::new();
+                    for mut path in arrivals {
+                        if check.optional {
+                            next.push(path.clone());
+                        }
+                        path.push(check.test.clone());
+                        next.push(path);
+                        ensure!(next.len() <= 64, "too many comparison routes");
+                    }
+                    arrivals = next;
+                }
+                routes.extend(arrivals.into_iter().map(|p| (i, p)));
+                ensure!(routes.len() <= 64, "too many arrivals");
+            }
+            ensure!(routes.len() == edge.arity, "missing decision routes");
+            let (arm, tests) = routes
+                .into_iter()
+                .nth(edge.arm)
+                .context("missing comparison")?;
+            (
+                arm,
+                Some(history::Trial {
+                    choice: *edge,
+                    tests,
+                }),
+            )
+        };
         let selected = arms.get(arm).context("unknown chosen arm")?;
         let subject = self.expression(test)?;
         ensure!(self.result.turns.len() == n, "dispatch inside a test");
@@ -44,6 +76,7 @@ impl Scan<'_> {
         };
         self.result.turns.push(Turn {
             fork,
+            trial,
             arm,
             input,
             start,

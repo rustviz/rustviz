@@ -3,6 +3,8 @@
 use super::*;
 use history::{Action, End, History, State};
 
+mod range_edges;
+
 type Change = fn(usize, &mut History) -> Option<usize>;
 
 fn refused(source: &str, function: &'static str, change: Change, message: &'static str) {

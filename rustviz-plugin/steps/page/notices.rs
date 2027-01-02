@@ -127,7 +127,7 @@ fn early_exits_and_short_circuiting() {
 }
 
 #[test]
-fn six_different_obstacles_between_two_ordinary_tests() {
+fn five_obstacles_and_a_range() {
     examples(
         "48/arm",
         include_str!("../48/arm.rs"),
@@ -135,7 +135,7 @@ fn six_different_obstacles_between_two_ordinary_tests() {
             ("ordinary", "", ""),
             ("guard", "Guard", "x < 9"),
             ("adjacent", "PatternOr", "0 | 1"),
-            ("through", "PatternRange", "2..=9"),
+            ("through", "", ""),
             ("same", "CoveredArm", "0x01"),
             ("all", "CoveredArm", "_"),
             ("name", "PatternConstant", "ONE"),

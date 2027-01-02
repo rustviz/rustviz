@@ -72,6 +72,7 @@ pub(super) enum Reason {
         measured: usize,
         limit: usize,
     },
+    ArmLimit(usize),
     SelectionLimit(usize),
     MembersLimit(usize),
     Name,
@@ -253,6 +254,13 @@ fn agree(chain: &lowered::Program, f: &written::Function) -> bool {
 fn decide(source: &Check<written::Function>, code: &Check<lowered::Program>) -> Decision {
     const PER_ROW: usize = 16;
     let written = match source {
+        Err((Reason::ArmLimit(measured), _)) => {
+            return Decision::TooLarge {
+                dimension: "lanes",
+                measured: *measured,
+                limit: 8,
+            };
+        }
         Err((Reason::MembersLimit(measured), _)) => {
             return Decision::TooLarge {
                 dimension: "members",

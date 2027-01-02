@@ -344,6 +344,7 @@ pub(super) fn read<'tcx>(
     normal: &[usize],
     counts: &[usize],
     subjects: &lowered::Subjects,
+    controls: &std::collections::BTreeSet<Location>,
 ) -> Check<Program> {
     let mut plan = Program::default();
     let path: Vec<_> = normal
@@ -369,6 +370,10 @@ pub(super) fn read<'tcx>(
         path: &path,
     };
     while let Some(&point) = d.path.first() {
+        if controls.contains(&point) {
+            d.path = &d.path[1..];
+            continue;
+        }
         let at = body.source_info(point).span;
         let invalid = (UnsupportedValue, at);
         if let Some(first) = d.set(0) {
@@ -376,7 +381,9 @@ pub(super) fn read<'tcx>(
                 R::UnaryOp(..) | R::BinaryOp(..) => {
                     let g = d.group(first).ok_or(invalid)?;
                     let last = d.set(g.len - 1).ok_or(invalid)?;
-                    if last.output != g.result {
+                    if last.output != g.result
+                        || d.path[..g.len].iter().any(|p| controls.contains(p))
+                    {
                         return Err(invalid);
                     }
                     let last_point = d.path[g.len - 1];

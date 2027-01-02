@@ -129,9 +129,56 @@ pub(in crate::steps) struct Switch {
     pub join: BasicBlock,
     cases: Vec<Option<u128>>,
     pub matching: Option<cases::Match>,
+    pub series: Option<Box<cases::ranges::Series>>,
+}
+
+fn destination(key: Option<u128>, targets: &SwitchTargets) -> Option<BasicBlock> {
+    match key {
+        None => Some(targets.otherwise()),
+        Some(v) => targets.iter().find(|(k, _)| *k == v).map(|(_, bb)| bb),
+    }
 }
 
 impl Switch {
+    pub fn select(&self, edge: Choice) -> Option<(usize, Option<crate::steps::history::Trial>)> {
+        if edge.test != self.test || edge.arity != self.cases.len() || edge.arm >= edge.arity {
+            return None;
+        }
+        match &self.series {
+            None => Some((edge.arm, None)),
+            Some(series) => {
+                let (arm, trial) = series.route(edge)?;
+                Some((arm, Some(trial)))
+            }
+        }
+    }
+
+    // Follow one complete test sequence, admitting no other
+    // instruction into its interior. The caller can keep all the
+    // individual locations when reading flow facts.
+    pub fn cross(
+        &self,
+        b: &Body<'_>,
+        targets: &SwitchTargets,
+        c: Choice,
+        mut note: impl FnMut(BasicBlock),
+    ) -> Option<BasicBlock> {
+        let mut next = self.target(targets, c)?;
+        if let Some(series) = &self.series {
+            for edge in series.tail(c)? {
+                if edge.block != next {
+                    return None;
+                }
+                note(next);
+                let T::SwitchInt { targets, .. } = &b[next].terminator().kind else {
+                    return None;
+                };
+                next = edge.next(targets)?;
+            }
+        }
+        Some(next)
+    }
+
     // The checked table omits otherwise only after consuming
     // the isolated FakeRead and Unreachable of a full tag test.
     pub fn impossible_default(&self) -> bool {
@@ -152,10 +199,7 @@ impl Switch {
         if edge.test != self.test || edge.arity != self.cases.len() {
             return None;
         }
-        match self.cases.get(edge.arm)? {
-            None => Some(targets.otherwise()),
-            Some(v) => targets.iter().find(|(k, _)| k == v).map(|(_, b)| b),
-        }
+        destination(*self.cases.get(edge.arm)?, targets)
     }
 
     fn edges(&self) -> impl DoubleEndedIterator<Item = Choice> + '_ {
@@ -186,6 +230,7 @@ pub(super) fn walks<'tcx>(
     // cannot erase the second choice. Do no unfolding above the bound.
     let mut switches = BTreeMap::new();
     let mut markers = cases::Markers::default();
+    let mut grouped = cases::ranges::find(tcx, file, b, normal, counts, &mut markers.statements)?;
     let mut suffix = vec![0usize; b.basic_blocks.len()];
     let mut next = vec![None; b.basic_blocks.len()];
     for &n in normal.iter().rev() {
@@ -195,26 +240,36 @@ pub(super) fn walks<'tcx>(
         suffix[n] = match &term.kind {
             T::Return => 1,
             T::Unreachable => {
-                markers.pending.insert(bb);
+                if !grouped.special.remove(&bb) {
+                    markers.pending.insert(bb);
+                }
                 0
             }
             T::FalseEdge { real_target, .. } => {
-                markers.pending.insert(bb);
+                if !grouped.special.remove(&bb) {
+                    markers.pending.insert(bb);
+                }
                 next[n] = Some(*real_target);
                 suffix[real_target.index()]
             }
             T::SwitchInt { targets, .. } => {
-                let mut switch = markers.switch(tcx, file, b, bb, counts)?;
-                if let Some(prefix) = prefixes.remove(&at.lo()) {
-                    prefix.apply(file, at, &mut switch)?;
+                if !grouped.interior.remove(&bb) {
+                    let mut switch = if let Some(switch) = grouped.roots.remove(&bb) {
+                        switch
+                    } else {
+                        markers.switch(tcx, file, b, bb, counts)?
+                    };
+                    if let Some(prefix) = prefixes.remove(&at.lo()) {
+                        prefix.apply(file, at, &mut switch)?;
+                    }
+                    switches.insert(bb, switch);
                 }
-                let mut ways = 0usize;
-                for c in switch.edges() {
-                    let target = switch.target(targets, c).ok_or((Branch, at))?;
-                    ways = ways.saturating_add(suffix[target.index()]);
-                }
-                switches.insert(bb, switch);
-                ways
+                // The unreachable suffix costs zero. Count the raw
+                // successor entries even when they later reconverge.
+                targets
+                    .all_targets()
+                    .iter()
+                    .fold(0usize, |n, next| n.saturating_add(suffix[next.index()]))
             }
             _ => {
                 let mut successors = term.successors().filter(|&target| !b[target].is_cleanup);
@@ -228,7 +283,13 @@ pub(super) fn walks<'tcx>(
         };
     }
     let ways = suffix[mir::START_BLOCK.index()];
-    if ways == 0 || !markers.pending.is_empty() || !prefixes.is_empty() {
+    if ways == 0
+        || !markers.pending.is_empty()
+        || !prefixes.is_empty()
+        || !grouped.roots.is_empty()
+        || !grouped.special.is_empty()
+        || !grouped.interior.is_empty()
+    {
         return Err((Branch, b.span));
     }
     let controls = markers.statements;
@@ -279,7 +340,9 @@ pub(super) fn walks<'tcx>(
             return Err((Branch, b.span));
         };
         let bad = (Branch, term.source_info.span);
-        let mut arms = switch.edges().map(|c| switch.target(targets, c).ok_or(bad));
+        let mut arms = switch
+            .edges()
+            .map(|c| switch.cross(b, targets, c, |_| {}).ok_or(bad));
         let mut join = arms.next().ok_or(bad)??;
         for edge in arms {
             let mut other = edge?;
@@ -309,14 +372,15 @@ pub(super) fn walks<'tcx>(
             match &term.kind {
                 T::Return => paths.push(Path { via, value }),
                 T::SwitchInt { targets, .. } => {
-                    let switch = &switches[&bb];
+                    let switch = switches.get(&bb).ok_or((Branch, term.source_info.span))?;
                     for c in switch.edges().rev() {
                         let mut key = via.clone();
                         key.push(c);
+                        let mut blocks = value.clone();
                         let target = switch
-                            .target(targets, c)
+                            .cross(b, targets, c, |inside| blocks.push(inside.index()))
                             .ok_or((Branch, term.source_info.span))?;
-                        work.push((target, key, value.clone()));
+                        work.push((target, key, blocks));
                     }
                 }
                 _ => return Err((Branch, term.source_info.span)),

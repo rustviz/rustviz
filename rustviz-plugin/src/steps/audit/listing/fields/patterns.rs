@@ -351,7 +351,7 @@ pub(super) fn verify<'tcx>(
                     }
                 }
                 P::Wild => {}
-                P::Expr(_) if l.entry.is_some() && path.is_empty() => {}
+                P::Expr(_) | P::Range(..) if l.entry.is_some() && path.is_empty() => {}
                 _ => bail!("unexpected pattern"),
             }
         }

@@ -372,6 +372,9 @@ impl<'tcx> Route<'tcx> {
         )
     }
     fn pattern(
+        tcx: TyCtxt<'tcx>,
+        file: &File,
+        bound_span: Option<Site>,
         types: &rustc_middle::ty::TypeckResults<'tcx>,
         p: &hir::Pat<'tcx>,
         label: Label,
@@ -384,7 +387,7 @@ impl<'tcx> Route<'tcx> {
         if let hir::PatKind::Binding(_, _, _, Some(inner))
         | hir::PatKind::Ref(inner, hir::Pinnedness::Not, _) = p.kind
         {
-            return Self::pattern(types, inner, label);
+            return Self::pattern(tcx, file, bound_span, types, inner, label);
         }
         if let hir::PatKind::TupleStruct(ref path, ..) | hir::PatKind::Struct(ref path, ..) = p.kind
         {
@@ -421,6 +424,45 @@ impl<'tcx> Route<'tcx> {
             });
             return flat.then_some(()).ok_or(Error::Choices);
         }
+        if let hir::PatKind::Range(a, b, end) = p.kind {
+            use rustc_middle::ty;
+            let ty = types.pat_ty(p);
+            let read = |q: &hir::PatExpr<'tcx>| {
+                let hir::PatExprKind::Lit { lit, negated } = q.kind else {
+                    return Err(Error::Choices);
+                };
+                let env = ty::TypingEnv::non_body_analysis(tcx, types.hir_owner.def_id);
+                tcx.at(q.span)
+                    .lit_to_const(ty::LitToConstInput {
+                        lit: lit.node,
+                        neg: negated,
+                        ty: Some(ty),
+                    })
+                    .and_then(|n| n.try_to_bits(tcx, env))
+                    .ok_or(Error::Choices)
+            };
+            let a = a.map(read).transpose()?;
+            let b = b.map(read).transpose()?;
+            let closed = end == hir::RangeEnd::Included;
+            return match selector {
+                Selector::Range {
+                    low,
+                    high,
+                    inclusive,
+                } if bound_span == Some(site(file, p.span)?)
+                    && a == low.map(|x| x.0)
+                    && b == high.map(|x| x.0)
+                    && inclusive == closed
+                    && !(a == b && closed) =>
+                {
+                    Ok(())
+                }
+                Selector::Bits(x) if bound_span.is_none() && closed && a == Some(x) && b == a => {
+                    Ok(())
+                }
+                _ => Err(Error::Choices),
+            };
+        }
         let hir::PatKind::Expr(e) = p.kind else {
             return if Self::fallback(p) && selector == Selector::Rest {
                 Ok(())
@@ -455,6 +497,7 @@ impl<'tcx> Route<'tcx> {
     }
 
     fn read(
+        tcx: TyCtxt<'tcx>,
         file: &File,
         types: &rustc_middle::ty::TypeckResults<'tcx>,
         syntax: &mut Syntax<'tcx>,
@@ -502,6 +545,13 @@ impl<'tcx> Route<'tcx> {
             if matching.next().is_some() {
                 return Err(Error::Choices);
             }
+            let bound = |i| {
+                switch
+                    .series
+                    .as_ref()
+                    .and_then(|s| s.bounds.get(&i))
+                    .copied()
+            };
             let mut alternatives = vec![];
             let subject = match (e.kind, &switch.matching) {
                 (E::If(cond, yes, no), table) => {
@@ -517,7 +567,7 @@ impl<'tcx> Route<'tcx> {
                                 pattern: at,
                                 selector,
                             };
-                            Self::pattern(types, l.pat, label)?;
+                            Self::pattern(tcx, file, bound(0), types, l.pat, label)?;
                             (label, l.init)
                         }
                         (E::Let(_), None) | (_, Some(_)) => return Err(Error::Choices),
@@ -567,7 +617,7 @@ impl<'tcx> Route<'tcx> {
                             pattern: at,
                             selector,
                         };
-                        Self::pattern(types, a.pat, label)?;
+                        Self::pattern(tcx, file, bound(index), types, a.pat, label)?;
                         if a.guard.is_some() {
                             return Err(Error::Choices);
                         }
@@ -578,7 +628,10 @@ impl<'tcx> Route<'tcx> {
                 _ => return Err(Error::Choices),
             };
             let test = site(file, subject.span)?;
-            if c.test != test || c.arity != alternatives.len() || c.arm >= alternatives.len() {
+            let (selected, _) = switch.select(c).ok_or(Error::Choices)?;
+            let candidates = switch.series.as_ref().map_or(c.arity, |s| s.bodies.len());
+            if c.test != test || candidates != alternatives.len() || selected >= alternatives.len()
+            {
                 return Err(Error::Choices);
             }
             let mut arms = vec![];
@@ -589,7 +642,7 @@ impl<'tcx> Route<'tcx> {
                         .map(|b| site(file, b.span.source_callsite()))
                         .transpose()?,
                 });
-                if c.arm == i {
+                if selected == i {
                     route.selected.insert(e.hir_id, body);
                 } else if let Some(body) = body {
                     route.skipped.push(body.span.source_callsite());
@@ -841,7 +894,7 @@ impl Outline {
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
         let formats = &program.formats;
-        let mut route = Route::read(file, types, &mut syntax, via, program)?;
+        let mut route = Route::read(tcx, file, types, &mut syntax, via, program)?;
         let last = block.expr.or_else(|| match block.stmts.last()?.kind {
             S::Semi(e) => Some(e),
             _ => None,

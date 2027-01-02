@@ -1215,14 +1215,6 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             mutable: d.mutability.is_mut() && !d.ty.is_ref(),
         });
     }
-    // The decision precedes its arm declarations. The compiler
-    // marks its start at match or at the first pattern token.
-    roots.sort_by_key(|r| {
-        subjects
-            .get(&mir::Local::from_usize(r.local))
-            .map_or((r.token.start, 1), |s| (s.order, 0))
-    });
-
     for (l, d) in b.local_decls.iter_enumerated() {
         if formats.private.contains_key(&l) {
             continue;
@@ -1301,6 +1293,19 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let (mut size, counts) = size(tcx, facts, snippet.lines().count(), fields, &subjects)?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
     subjects::verify(b, &subjects, &routes)?;
+    // The subject precedes the first binding. In an if let use
+    // the whole pattern, whose leading name can precede even
+    // the first comparison. In a match use the input itself.
+    roots.sort_by_key(|r| {
+        let Some(s) = subjects.get(&mir::Local::from_usize(r.local)) else {
+            return (r.token.start, 1);
+        };
+        let entry = routes.switches[&s.decision]
+            .matching
+            .as_ref()
+            .and_then(|m| m.predicate);
+        (entry.unwrap_or(s.at).start, 0)
+    });
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
     let mut interfaces = instructions(
         tcx,
@@ -1315,7 +1320,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     )?;
     interfaces.insert(id.local_def_index.as_u32(), own);
     let definitions = transfers::read(b, &routes.paths, &formats)?;
-    let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts, &subjects)?;
+    let arithmetic =
+        super::arithmetic::read(tcx, b, &normal, &counts, &subjects, &routes.controls)?;
     Ok(Program {
         interfaces,
         formats,
@@ -1542,8 +1548,15 @@ mod tests {
                     &Subjects::new(),
                 )
                 .is_ok()
-                    && arithmetic::read(tcx, body, &normal, &counts(body).1, &Subjects::new())
-                        .is_ok()
+                    && arithmetic::read(
+                        tcx,
+                        body,
+                        &normal,
+                        &counts(body).1,
+                        &Subjects::new(),
+                        &BTreeSet::new(),
+                    )
+                    .is_ok()
             }
             assert!(accepts(tcx, &file, &facts.body));
             for change in [

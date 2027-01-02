@@ -17,9 +17,13 @@ pub(super) struct Extent {
 impl Extent {
     const ONE: Self = Self { ways: 1, lanes: 1 };
     pub(super) fn of(tcx: TyCtxt<'_>, r: &Record) -> Self {
-        let mut total = Self::ONE;
-        total.visit_body(tcx.hir_body_owned_by(r.def));
-        total
+        let mut count = Scan {
+            tcx,
+            types: tcx.typeck(r.def),
+            total: Self::ONE,
+        };
+        count.visit_body(tcx.hir_body_owned_by(r.def));
+        count.total
     }
 
     pub(super) fn excess(&self) -> Option<Reason> {
@@ -33,40 +37,46 @@ impl Extent {
                 limit,
             })
     }
-
-    fn branch<'tcx>(&mut self, arm: Option<&'tcx hir::Expr<'tcx>>) {
-        let mut here = Self::ONE;
-        if let Some(e) = arm {
-            here.visit_expr(e)
-        }
-        self.ways = self.ways.saturating_add(here.ways);
-        self.lanes = self.lanes.saturating_add(here.lanes);
-    }
+}
+struct Scan<'tcx> {
+    tcx: TyCtxt<'tcx>,
+    types: &'tcx rustc_middle::ty::TypeckResults<'tcx>,
+    total: Extent,
 }
 
-impl<'tcx> Visitor<'tcx> for Extent {
+impl<'tcx> Visitor<'tcx> for Scan<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         // A checked expansion contributes one continuation.
         if e.span.from_expansion() {
             return;
         }
-        let mut split = Self::default();
-        match e.kind {
-            E::If(test, yes, no) => {
-                self.visit_expr(test);
-                split.branch(Some(yes));
-                split.branch(no);
-            }
+        let (test, bodies) = match e.kind {
+            E::If(test, yes, no) => (test, vec![Some(yes), no]),
             E::Match(subject, arms, hir::MatchSource::Normal) => {
-                self.visit_expr(subject);
-                for a in arms {
-                    split.branch(Some(a.body))
-                }
+                (subject, arms.iter().map(|a| Some(a.body)).collect())
             }
             _ => return intravisit::walk_expr(self, e),
+        };
+        self.visit_expr(test);
+        let decisions = super::super::ranges::read(self.tcx, self.types, e);
+        let mut split = Extent::default();
+        for (i, body) in bodies.into_iter().enumerate() {
+            let mut branch = Self {
+                tcx: self.tcx,
+                types: self.types,
+                total: Extent::ONE,
+            };
+            if let Some(b) = body {
+                branch.visit_expr(b);
+            }
+            let entries = decisions.as_ref().map_or(1, |m| m.counts[i]);
+            split.ways = split
+                .ways
+                .saturating_add(entries.saturating_mul(branch.total.ways));
+            split.lanes = split.lanes.saturating_add(branch.total.lanes);
         }
-        self.ways = self.ways.saturating_mul(split.ways);
-        self.lanes = self.lanes.max(split.lanes);
+        self.total.ways = self.total.ways.saturating_mul(split.ways);
+        self.total.lanes = self.total.lanes.max(split.lanes);
     }
 }
 

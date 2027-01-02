@@ -2410,7 +2410,9 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
             Notice::IfWildcard => "this version doesn’t show `if let _`",
             Notice::Guard => "a `match` arm has a guard",
             Notice::PatternOr => "a pattern uses `|`",
-            Notice::PatternRange => "a pattern uses a range",
+            Notice::PatternRange => {
+                "a range pattern has a bound other than an integer or character literal"
+            }
             Notice::PatternConstant => "a pattern names a constant",
             Notice::CoveredArm => "earlier patterns already cover a `match` arm",
             Notice::WildSubject => {

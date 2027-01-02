@@ -9,8 +9,7 @@ pub(in crate::steps) struct Subject {
     pub at: Site,
     pub end: Site,
     pub operator: Site,
-    pub order: usize,
-    decision: mir::BasicBlock,
+    pub decision: mir::BasicBlock,
 }
 
 pub(in crate::steps) type Subjects = BTreeMap<Local, Subject>;
@@ -122,7 +121,6 @@ pub(super) fn read(file: &File, b: &Body<'_>) -> Check<Subjects> {
             end: site,
             operator,
             decision,
-            order: file.written(t.source_info.span)?.start,
         };
         if result.insert(local, subject).is_some() {
             return Err(bad);

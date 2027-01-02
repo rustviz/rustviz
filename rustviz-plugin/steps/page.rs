@@ -18,6 +18,7 @@ mod notices;
 mod parts;
 mod paths;
 mod pointer_losses;
+mod ranges;
 mod receipts;
 mod releases;
 mod result_copies;

@@ -1,6 +1,7 @@
 //! One declaration table per function. Within it a receipt, a cut,
 //! a pending operand or a loan witness belongs to one complete path.
-//! The path is a word of written choices, in evaluation order.
+//! A path is a word of ordinary choices, in evaluation order.
+//! A test can have more than one edge to a written arm.
 use super::Site;
 use serde::{Serialize, Serializer};
 
@@ -12,6 +13,8 @@ pub(super) const MAX_WAYS: usize = 64;
 pub(super) struct Choice {
     pub test: Site,
     /// From zero in written order, including an implicit skip.
+    /// Separate routes to one arm are consecutive, with the
+    /// earlier failure first at the first differing comparison.
     pub arm: usize,
     pub arity: usize,
 }

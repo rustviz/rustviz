@@ -130,6 +130,10 @@ fn book_corpus() {
                 "push borrows s mutably until it returns.",
                 "len borrows s.items immutably until it returns.",
             )),
+            "m_16_match_range" => Some((
+                "Arm 1. Rust checks both bounds, lower first.",
+                "Arm 2.",
+            )),
             "m_01_shadow_type_change" => Some((
                 "spaces₁ is copied into len.",
                 "spaces₂ is assigned a usize.",

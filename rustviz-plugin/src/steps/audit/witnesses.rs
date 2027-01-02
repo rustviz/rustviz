@@ -3,6 +3,7 @@
 //! when several actuals have the very same origin.
 mod dates;
 mod holders;
+mod probes;
 pub(super) use holders::Continuations;
 
 use super::*;
@@ -508,11 +509,9 @@ fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
     Ok(())
 }
 
-// When an empty pattern candidate stands between the switch and
-// the chosen arm, either edge gives the same visible entrance.
-// Incoming demand has already been checked at the switch. Rustc's
-// early effect removes loans independently. Apply it to this one
-// loan at the candidate. No statement there can change the set.
+// Apply the actual early effects between the first instruction
+// that can discharge a loan and the chosen entry. At each step
+// check that only the permitted test instructions intervene.
 pub(super) fn compiler_edges(
     tcx: rustc_middle::ty::TyCtxt<'_>,
     def: rustc_hir::def_id::LocalDefId,
@@ -597,27 +596,46 @@ pub(super) fn compiler_edges(
                 _ => (),
             }
         }
-        if !d.switches.iter().any(|[a, b]| a != b) {
-            continue;
-        }
+        probes::verify(&facts, proof)?;
         let edges: BTreeMap<_, _> = proof.loans.ends.iter().map(|e| (e.issue, e)).collect();
         for end in &proof.observed.shared.ends {
-            let history::End::Entry { turn, .. } = end.point else {
-                continue;
+            let [first, entry] = match end.point {
+                history::End::Entry { turn, .. } => {
+                    let &[first, entry] = d.switches.get(turn).context("missing candidate")?;
+                    if first == entry {
+                        continue;
+                    }
+                    if proof
+                        .observed
+                        .turns
+                        .get(turn)
+                        .context("missing decision")?
+                        .trial
+                        .is_none()
+                    {
+                        let at = location(*d.path.get(first).context("no candidate date")?)?;
+                        let b = &facts.body[at.block];
+                        ensure!(
+                            entry == first + 1
+                                && at.statement_index == 0
+                                && b.statements.is_empty()
+                                && matches!(b.terminator().kind,TerminatorKind::FalseEdge{real_target,..}
+                            if d.path.get(entry)==Some(&[real_target.index(),0])),
+                            "wrong empty candidate"
+                        );
+                    }
+                    [first, entry]
+                }
+                history::End::Use(last) => {
+                    let Some(span) = probes::inspection(proof, last.after) else {
+                        continue;
+                    };
+                    span
+                }
             };
-            let [first, entry] = d.switches[turn];
-            if first == entry {
-                continue;
-            }
-            let at = location(d.path[first])?;
-            let b = &facts.body[at.block];
             ensure!(
-                entry == first + 1
-                    && at.statement_index == 0
-                    && b.statements.is_empty()
-                    && matches!(b.terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
-                        if d.path[entry] == [real_target.index(), 0]),
-                "wrong empty candidate"
+                first > 0 && first <= entry && entry < d.path.len(),
+                "wrong entrance dates"
             );
             let witness = proof.loans.issues.get(&end.issue).context("missing loan")?;
             let n = facts
@@ -636,11 +654,24 @@ pub(super) fn compiler_edges(
             let loan = BorrowIndex::from_usize(n);
             let mut live = analysis.bottom_value(&facts.body);
             live.insert(loan);
-            analysis.apply_early_terminator_effect(&mut live, b.terminator(), at);
+            let mut date = first;
+            while date < entry {
+                let at = location(d.path[date])?;
+                let block = &facts.body[at.block];
+                if let Some(s) = block.statements.get(at.statement_index) {
+                    analysis.apply_early_statement_effect(&mut live, s, at);
+                } else {
+                    analysis.apply_early_terminator_effect(&mut live, block.terminator(), at);
+                }
+                if !live.contains(loan) {
+                    break;
+                }
+                date += 1;
+            }
             let edge = edges.get(&end.issue).context("missing compiler edge")?;
             ensure!(
-                live.contains(loan) == (edge.after == d.path[first]),
-                "wrong side of empty candidate"
+                edge.after == d.path[date - 1] && edge.before == d.path[date],
+                "wrong side of empty candidate or comparison"
             );
         }
     }

@@ -147,7 +147,11 @@ fn additional(
                 .turns
                 .iter()
                 .zip(&other.turns)
-                .find(|(a, b)| a.arm != b.arm)
+                // Earlier and later failures can reach the same
+                // written arm. They already separate inside the
+                // decision. For each shared continuation there
+                // is also a peer with this precise prefix.
+                .find(|(a, b)| a.arm != b.arm || a.trial != b.trial)
                 .context("indistinguishable words")?;
             let fork = (t.start, t.fork.test.end);
             if fork >= here {
