@@ -209,8 +209,9 @@ function followWays(timeline, events, dismiss) {
 
 function numberedPieces({pieces, items}) {
     // Number underlines only to distinguish the links of different
-    // claims. A single sentence can link several parts of a loop.
-    return items.some(item => item.pieces.length !== pieces.length);
+    // claims. An issue and a conflicting use in different iterations
+    // can cite the same range twice. They share one underline.
+    return items.some(item => new Set(item.pieces).size !== pieces.length);
 }
 
 function showClaims(tooltip, details) {
@@ -245,7 +246,7 @@ function showClaims(tooltip, details) {
         if (numbered && item.pieces.length) {
             const badge = document.createElement('sup');
             badge.style.cssText = 'font-size: 0.83em; font-weight: bold; margin-right: .35em;';
-            badge.textContent = item.pieces.join(', ');
+            badge.textContent = [...new Set(item.pieces)].join(', ');
             entry.append(badge);
         }
         entry.append(item.text);
