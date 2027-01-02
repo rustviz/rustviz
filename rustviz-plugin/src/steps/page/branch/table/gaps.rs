@@ -207,8 +207,18 @@ impl Table<'_> {
                 When::Here(d) => self.crossing(d) & ways == ways,
                 When::Before(..) => bail!("need the incoming domain of an earlier operation"),
             };
+            // The read and store of a compound update have one
+            // written target. A first conflict on its read already
+            // names that whole operation. A first conflict on the
+            // store alone retains the more specific write verb.
+            let update = ids.iter().any(|(r, receipt)| {
+                matches!(
+                    self.history(r).shared.references[receipt].lost,
+                    Some(history::Loss::Update(_))
+                )
+            });
             for (r, _) in ids.iter() {
-                causes.put(r, certain)?;
+                causes.put(r, (certain, update))?;
             }
         }
         let mut losses = vec![];
@@ -238,13 +248,18 @@ impl Table<'_> {
                     line,
                     ..
                 } => {
+                    let &(certain, update) = causes.get(r).context("unpaid cost")?;
                     losses.push(Loss {
                         owner,
                         through: *through,
-                        why: cause,
+                        why: if update && *cause == Change::Assignment {
+                            &Change::Update
+                        } else {
+                            cause
+                        },
                         line: *line,
                         bit: r.bit(),
-                        certain: *causes.get(r).context("unpaid cost")?,
+                        certain,
                         links: i.word.pieces[1 + usize::from(hidden.is_some())..]
                             .try_into()
                             .context("missing links for a conflict")?,

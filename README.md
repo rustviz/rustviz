@@ -528,6 +528,9 @@ names](rustviz-plugin/steps/68-kept.md) even when `y` points to `b`?
 In [another_arm](rustviz-plugin/steps/68/competing.rs), which
 [choice](rustviz-plugin/steps/68-here.md) accounts for “In this arm”
 on L15?
+In [owner](rustviz-plugin/steps/68/objections.rs), why
+can’t you [read or replace](rustviz-plugin/steps/68-reasons.md)
+`book` just before L11? Which answer changes after the call?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

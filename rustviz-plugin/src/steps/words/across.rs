@@ -97,12 +97,16 @@ impl Across {
         if self.empty {
             facts.push(format!("{name} may have no value yet"));
         }
+        let missing = self.empty || !self.moves.is_empty();
         if !self.moves.is_empty() {
-            let mut moved = format!("{name} may have moved {}", dates(&self.moves));
-            if self.opposite && !hidden {
-                moved.push_str(&format!(", so you can’t use {name}"));
-            }
-            facts.push(moved);
+            facts.push(format!("{name} may have moved {}", dates(&self.moves)));
+        }
+        // A missing value already prevents a read. A later clause
+        // about a shared loan could never justify that refusal.
+        if missing && !hidden && self.obstacles.is_empty() {
+            let reason = facts.last_mut().unwrap();
+            reason.push_str(", ");
+            reason.push_str(&unavailable(name, allowed));
         }
         if self.opposite {
             let who = self.restrictions[0].who();
@@ -131,8 +135,7 @@ impl Across {
         let mut answer = facts.join(". ");
         let pointer = allowed.through().is_some()
             && !hidden
-            && !self.empty
-            && self.moves.is_empty()
+            && !missing
             && self.obstacles.is_empty()
             && self.extension.is_none();
         if self.extension.is_some() {
@@ -140,20 +143,10 @@ impl Across {
             if allowed.offers_assignment() {
                 answer.push_str(&format!(". You can reassign {name}"));
             }
-        } else if !pointer
-            && !self.opposite
-            && !allowed.read()
-            && (!hidden || !self.obstacles.is_empty())
-        {
-            if !self.restrictions.is_empty()
-                && self.moves.is_empty()
-                && !self.empty
-                && self.obstacles.is_empty()
-            {
-                answer.push_str(&format!(", so you can’t use {name} here"));
-            } else {
-                answer.push_str(&format!(", {}", unavailable(name, allowed)));
-            }
+        } else if !self.obstacles.is_empty() {
+            answer.push_str(&format!(", {}", unavailable(name, allowed)));
+        } else if !hidden && !missing && !pointer && !allowed.read() {
+            answer.push_str(&format!(", so you can’t use {name} here"));
         }
         if !self.until.is_empty() {
             let which = if self.several {

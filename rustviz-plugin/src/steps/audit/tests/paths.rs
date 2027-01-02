@@ -1316,3 +1316,40 @@ fn the_competing_arm_is_distinct_from_a_later_assignment_on_this_arm() {
         ],
     );
 }
+
+#[test]
+fn a_shared_borrow_cannot_explain_a_refused_read() {
+    refuse_phrases(
+        "68/closing",
+        &[
+        (
+            "What left points to was updated on L108, so you can’t use x.",
+            "What left points to was updated on L108 and what left points to was reassigned on L108, so you can’t use x.",
+        ),
+        (
+            "p may have no value yet, so you can’t use p. What p points to may be borrowed immutably by x.",
+            "p may have no value yet. What p points to may be borrowed immutably by x, so you can’t use p.",
+        )],
+    );
+    refuse_phrases(
+        "68/objections",
+        &[
+            (
+                "book may have moved on L5, so you can’t use book. book may be borrowed immutably by r.",
+                "book may have moved on L5. book may be borrowed immutably by r, so you can’t use book.",
+            ),
+            (
+                "so you can’t use p until you assign it a new value.",
+                "so you can’t use p.",
+            ),
+            (
+                "n was read on L78 and n was reassigned on L79",
+                "n was reassigned on L79",
+            ),
+            (
+                "a and b were borrowed immutably on L65 and c and d on L66",
+                "a and c were borrowed immutably on L65 and b and d on L66",
+            ),
+        ],
+    );
+}

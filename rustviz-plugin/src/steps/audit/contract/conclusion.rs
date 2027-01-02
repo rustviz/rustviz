@@ -26,15 +26,17 @@ fn readable(line: &Line) -> bool {
     }
 }
 
-/// Premises alone describe the visit-local claim. Three questions
-/// also need evidence from the family. Which addresses reach this
-/// break, which accesses are certain, and would a new read extend
-/// a different restriction to a conflict?
+/// Premises describe the local claim. The joint conclusion also
+/// needs the addresses, the identity and certainty of conflicting
+/// actions, and evidence of any conflict added by a new read.
 #[derive(Default)]
 pub(in crate::steps::audit) struct JointEvidence {
     pub targets: Vec<Referent>,
     pub extension: Option<Extension>,
     pub certain: BTreeSet<usize>,
+    // Arrival to first byte of the actual obstacle. Two actions
+    // on the same line may be distinct operations.
+    pub obstacles: BTreeMap<usize, usize>,
 }
 
 pub(in crate::steps::audit) fn conclusion(
@@ -257,10 +259,29 @@ impl JointEvidence {
                         reference(&b.ty) && name == &a.name,
                         "wrong invalid reference"
                     );
+                    // Only an implicit read of this same target
+                    // warrants absorbing its assignment clause.
+                    let update = *cause == Why::Assignment
+                        && self.obstacles.get(&i).is_some_and(|at| {
+                            arrivals.iter().enumerate().any(|(j, l)| {
+                                self.obstacles.get(&j) == Some(at)
+                                    && matches!(
+                                        l,
+                                        Line::Invalid {
+                                            cause: Why::Update,
+                                            ..
+                                        }
+                                    )
+                            })
+                        });
                     causes.push((
                         owner,
                         *through,
-                        cause.phrase_key(),
+                        if update {
+                            &Why::Update
+                        } else {
+                            cause.phrase_key()
+                        },
                         *line,
                         self.certain.contains(&i),
                     ));

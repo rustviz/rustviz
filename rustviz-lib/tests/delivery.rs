@@ -386,11 +386,41 @@ fn accounting(
                 assert!(!gap(r, "a", row));
                 assert!(gap(r, "x", row));
             }
+            assert!(rv.timeline_panel_string().contains("p may have no value yet, so you can’t use p. What p points to may be borrowed immutably by x. This borrow ends on L42."));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("What left points to was updated on L108, so you can’t use x."));
             assert!(!gap(r, "a", 107));
             assert!(gap(r, "a", 108));
             assert!(rv
                 .timeline_panel_string()
                 .contains("p may have pointed to a value still borrowed for left and x."));
+        }
+        "objections" => {
+            let timeline = rv.timeline_panel_string();
+            for (var, before, missing, shared, exclusive) in [
+                ("book", 11, false, true, false),
+                ("p", 30, true, true, false),
+                ("p", 53, true, true, true),
+                ("p", 54, true, false, true),
+            ] {
+                let g = r
+                    .gaps
+                    .iter()
+                    .find(|g| g.inline.is_none() && g.row + 1 == before && g.name == var)
+                    .unwrap();
+                assert!(!g.full && !g.exclusive);
+                assert_eq!(
+                    (g.may_be_empty, g.borrowed_immutably, g.borrowed_mutably),
+                    (missing, shared, exclusive)
+                );
+            }
+            assert!(timeline.contains("book may have moved on L5, so you can’t use book. book may be borrowed immutably by r."));
+            assert!(timeline.contains("p may have no value yet, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x."));
+            assert!(timeline.contains("a and b were borrowed immutably on L65 and c and d on L66"));
+            assert!(timeline
+                .contains("n was read on L78 and n was reassigned on L79, so you can’t use x."));
+            assert!(timeline.contains("n was borrowed mutably on L91, so you can’t use x."));
         }
         "competing" => {
             let timeline = rv.timeline_panel_string();
@@ -2013,6 +2043,11 @@ fn moves_and_omissions_reach_the_library() {
             "closing",
             include_str!("../../rustviz-plugin/steps/68/closing.rs"),
             (11, 0, 0),
+        ),
+        (
+            "objections",
+            include_str!("../../rustviz-plugin/steps/68/objections.rs"),
+            (6, 0, 0),
         ),
         (
             "competing",

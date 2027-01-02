@@ -5,6 +5,98 @@ use super::*;
 
 mod alternatives;
 
+impl Action {
+    fn code(self, exclusive: bool) -> Option<&'static str> {
+        use Action::*;
+        Some(match (self, exclusive) {
+            (Move, _) => "E0505",
+            (End, _) => "E0597",
+            (Update, true) | (Read, true) => "E0503",
+            (Update, false) | (Assign, _) => "E0506",
+            (Mutable, true) => "E0499",
+            (Mutable, false) | (Shared, true) => "E0502",
+            (Read | Shared, false) => return None,
+        })
+    }
+
+    // The primary span of an assignment can include a second
+    // conflicting use, as in n += n. Only its left operand can
+    // explain the diagnostic covering the whole expression.
+    fn write(e: &serde_json::Value, text: &str) -> Option<(Self, Bytes)> {
+        if !matches!(e["code"]["code"].as_str(), Some("E0503" | "E0506")) {
+            return None;
+        }
+        use syn::{spanned::Spanned, BinOp::*};
+        e["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["is_primary"] == true)
+            .find_map(|s| {
+                let at = |key: &str| s[key].as_u64().unwrap() as usize;
+                let start = at("byte_start");
+                let source = &text[start..at("byte_end")];
+                let (action, left) = match syn::parse_str::<syn::Expr>(source).ok()? {
+                    syn::Expr::Binary(b)
+                        if matches!(
+                            b.op,
+                            AddAssign(_)
+                                | SubAssign(_)
+                                | MulAssign(_)
+                                | DivAssign(_)
+                                | RemAssign(_)
+                                | BitXorAssign(_)
+                                | BitAndAssign(_)
+                                | BitOrAssign(_)
+                                | ShlAssign(_)
+                                | ShrAssign(_)
+                        ) =>
+                    {
+                        (Self::Update, b.left)
+                    }
+                    syn::Expr::Assign(a) => (Self::Assign, a.left),
+                    _ => return None,
+                };
+                let range = left.span().byte_range();
+                Some((action, start + range.start..start + range.end))
+            })
+    }
+
+    fn target(e: &serde_json::Value, text: &str, site: &Bytes) -> bool {
+        Self::write(e, text)
+            .is_none_or(|(_, left)| left.start <= site.start && site.end <= left.end)
+    }
+
+    // Only the write of an update obstructs a shared loan.
+    // If some issue is stopped at the implicit read of the
+    // same update, that broader description covers both.
+    fn claim(self, c: &Conflict, site: &Bytes) -> Self {
+        if self == Self::Update && !c.pairs.iter().any(|p| p.site == *site && p.exclusive) {
+            Self::Assign
+        } else {
+            self
+        }
+    }
+
+    fn observed(e: &serde_json::Value, text: &str, exclusive: bool) -> Self {
+        use Action::*;
+        let code = e["code"]["code"].as_str().unwrap();
+        let action = match code {
+            "E0505" => Move,
+            "E0597" => End,
+            "E0499" => Mutable,
+            "E0502" if exclusive => Shared,
+            "E0502" => Mutable,
+            "E0503" | "E0506" if matches!(Self::write(e, text), Some((Update, _))) => Update,
+            "E0503" => Read,
+            "E0506" => Assign,
+            _ => panic!("unexpected conflict {code}"),
+        };
+        assert_eq!(action.code(exclusive), Some(code));
+        action
+    }
+}
+
 impl Question<'_> {
     fn without_moves(&self, source: &Source<'_>, offset: usize, stmt: &str, added: &Bytes) {
         // Keep the name lookup and the type required at each moved
@@ -136,6 +228,11 @@ impl Question<'_> {
             let primary = |site: &Bytes| at(&translated(site), true);
             let secondary = |site: &Bytes| at(&translated(site), false);
             let on_edit = at(&inserted, true);
+            let issue = |exclusive: bool| {
+                self.active
+                    .iter()
+                    .any(|(site, kind)| *kind == exclusive && secondary(site))
+            };
             if (!self.invalid.is_empty() || self.moved_pointer)
                 && !on_edit
                 && matches!(
@@ -155,15 +252,23 @@ impl Question<'_> {
                     |site: &Bytes| if end { primary(site) } else { secondary(site) };
                 let original = self.path.iter().find(|site| matches_issue(site));
                 let mut linked = false;
-                for (anchor, c) in self
-                    .invalid
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.codes.contains(code))
-                {
-                    for (i, (issue, site)) in c.pairs.iter().enumerate() {
-                        if matches_issue(issue) && if end { secondary(site) } else { primary(site) }
+                for (anchor, c) in self.invalid.iter().enumerate() {
+                    for (i, p) in c.pairs.iter().enumerate() {
+                        let (issue, site) = (&p.issue, &p.site);
+                        if matches_issue(issue)
+                            && if end {
+                                secondary(site)
+                            } else {
+                                primary(site) && Action::target(err, &edit, &translated(site))
+                            }
                         {
+                            let action = Action::observed(err, &edit, p.exclusive).claim(c, site);
+                            assert!(
+                                c.actions.contains(&action),
+                                "{action:?} outside {:?}: {}",
+                                c.actions,
+                                context()
+                            );
                             assert!(
                                 original.is_some() && self.path.contains(issue),
                                 "{}",
@@ -184,7 +289,7 @@ impl Question<'_> {
                                 );
                             }
                             expired.insert((anchor, i));
-                            reasons.insert((anchor, code));
+                            reasons.insert((anchor, action));
                             linked = true;
                         }
                     }
@@ -298,18 +403,9 @@ impl Question<'_> {
                             && self.spent.is_empty()
                             && !self.moved_pointer => {}
                     "E0596" if mutable && self.fixed && !pointed => {}
-                    "E0499" if mutable && self.active.iter().any(secondary) => loan = true,
-                    "E0503"
-                        if !self.read
-                            && pointed
-                            && !op.contains('&')
-                            && self.active.iter().any(secondary) =>
-                    {
-                        loan = true
-                    }
-                    "E0502" if (mutable || !self.read) && self.active.iter().any(secondary) => {
-                        loan = true
-                    }
+                    "E0499" if mutable && issue(true) => loan = true,
+                    "E0503" if pointed && !op.contains('&') && issue(true) => loan = true,
+                    "E0502" if issue(!mutable) => loan = true,
                     _ => panic!("{}", context()),
                 }
             }
@@ -327,13 +423,14 @@ impl Question<'_> {
         assert_eq!(collision, self.self_conflict.is_some(), "{}", context());
         let original = alternatives::Original {
             source: source.text,
+            edited: &edit,
             offset,
             stmt: &stmt,
             inserted: &inserted,
             errors: &errors,
         };
         if annotation.is_none() && !self.invalid.is_empty() {
-            original.check(self, &mut expired);
+            original.check(self, &mut expired, &mut reasons);
         }
         for (i, reported) in additional {
             original.additional(&self.other_inputs[i], &reported);
@@ -348,14 +445,21 @@ impl Question<'_> {
             .invalid
             .iter()
             .enumerate()
-            .flat_map(|(i, c)| c.codes.iter().map(move |&code| (i, code)))
+            .flat_map(|(i, c)| c.actions.iter().map(move |&action| (i, action)))
             .collect();
         assert_eq!(reasons, required, "{}", context());
         if !self.spent.is_empty() {
             assert_eq!(moved.len(), self.spent.len(), "{}", context());
-            assert_eq!(loan, mutable && !self.active.is_empty(), "{}", context());
-        } else if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
-            assert!(loan, "{}", context());
         }
+        // At an edit before activation, only a mutable loan that
+        // has already begun can object to a read. Any current loan
+        // can object to a new mutable borrow, even on a fixed slot.
+        // This is independent of E0381, E0382 and E0596.
+        let conflicts = if mutable {
+            !self.active.is_empty()
+        } else {
+            self.active_mut
+        };
+        assert_eq!(loan, conflicts, "{}", context());
     }
 }

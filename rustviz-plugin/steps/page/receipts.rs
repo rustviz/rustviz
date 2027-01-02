@@ -405,3 +405,20 @@ fn competing_uses_belong_to_the_choice_whose_sibling_has_the_later_read() {
         assert_eq!(count, if row == "39" { 2 } else { 1 }, "L{row}");
     }
 }
+
+#[test]
+fn a_missing_value_and_a_borrow_can_object_to_different_edits() {
+    let page = draw("68/objections");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = |before: usize, name| {
+        let start = (before - 1).to_string();
+        let line = marks(&d, "line").find(|&n| at(n, &start, name)).unwrap();
+        assert_eq!(details(line)["items"][0]["fact"]["Gap"][0], before);
+        assert_eq!(line.attribute("data-rv-ways"), Some("7"));
+        line.attribute("data-tooltip-text").unwrap()
+    };
+    assert_eq!(line(11,"book"),"book may have moved on L5, so you can’t use book. book may be borrowed immutably by r. This borrow ends on L11.");
+    assert_eq!(line(30,"p"),"p may have no value yet. p may have moved on L25, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x. This borrow ends on L30.");
+    assert_eq!(line(53,"p"),"p may have no value yet, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x. What p points to may be borrowed mutably by y. Any such borrow ends on L53 or L54.");
+    assert_eq!(line(54,"p"),"p may have no value yet, so you can’t use p until you assign it a new value. What p points to may be borrowed mutably by y. This borrow ends on L54.");
+}

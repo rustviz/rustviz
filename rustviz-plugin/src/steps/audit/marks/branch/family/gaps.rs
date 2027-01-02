@@ -202,6 +202,16 @@ impl Arrivals<'_> {
         let mut related = vec![];
         let mut atoms = vec![];
         let mut several = false;
+        let mut updates = BTreeSet::new();
+        for (n, (_, w)) in self.reasons.iter().enumerate() {
+            if let Line::Invalid { cause, .. } = line(w)? {
+                let target = w.sites.last().context("missing obstacle")?.start;
+                proof.obstacles.insert(n, target);
+                if *cause == Change::Update {
+                    updates.insert(target);
+                }
+            }
+        }
         for (n, &(bit, w)) in self.reasons.iter().enumerate() {
             let h = visits[bit.trailing_zeros() as usize].0;
             let Fact::Gap(k, subject) = w.fact else {
@@ -295,7 +305,12 @@ impl Arrivals<'_> {
                     if certain {
                         proof.certain.insert(n);
                     }
-                    let why = cause.phrase_key().clone();
+                    let why = if *cause == Change::Assignment && updates.contains(&triple[2].start)
+                    {
+                        Change::Update
+                    } else {
+                        cause.phrase_key().clone()
+                    };
                     let key = (
                         owner.clone(),
                         *through,

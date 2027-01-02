@@ -29,36 +29,93 @@ pub(super) struct Loans<'a> {
 // Keep *pairs*, since two issues can have the same first obstacle.
 #[derive(Default)]
 struct Conflict {
-    codes: BTreeSet<&'static str>,
-    pairs: Vec<(Bytes, Bytes)>,
+    actions: BTreeSet<Action>,
+    pairs: Vec<Pair>,
     line: Option<usize>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Pair {
+    issue: Bytes,
+    exclusive: bool,
+    site: Bytes,
+}
+
+// A single source action can give *different* errors according
+// to which issue rustc reports. Retain the action until we know
+// which arrow the secondary label belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Action {
+    Move,
+    Assign,
+    Update,
+    Read,
+    Shared,
+    Mutable,
+    End,
+}
+
+// Read the entire subject, including a final “and” and a
+// possible “what … points to” for each term. The verb (possibly
+// supplied by a previous clause) applies to every name here.
+fn predicate<'a>(mut text: &'a str, owner: &str) -> (bool, std::borrow::Cow<'a, str>) {
+    let mut found = false;
+    let mut plural = false;
+    loop {
+        let word = |s: &'a str| s.split_at(s.find([' ', ',']).unwrap_or(s.len()));
+        let (mut name, mut tail) = word(text);
+        if matches!(name, "What" | "what") {
+            if let Some(rest) = tail.strip_prefix(' ') {
+                let (pointer, after) = word(rest);
+                if let Some(more) = after.strip_prefix(" points to") {
+                    name = pointer;
+                    tail = more;
+                }
+            }
+        }
+        found |= name == owner;
+        if let Some(next) = [", and ", " and ", ", "]
+            .into_iter()
+            .find_map(|s| tail.strip_prefix(s))
+        {
+            text = next;
+            plural = true;
+            continue;
+        }
+        if let Some(verb) = tail.strip_prefix(" were ") {
+            assert!(plural);
+            return (found, format!(" was {verb}").into());
+        }
+        assert!(!plural || !tail.starts_with(" was ") && !tail.starts_with(" may have "));
+        return (found, tail.into());
+    }
 }
 
 impl Conflict {
     fn past(&mut self, sentence: &str, owner: &str, mutable: bool) {
         let verbs = [
-            (" moved on L", " moved on L", "E0505"),
-            (" was reassigned on L", " been reassigned on L", "E0506"),
+            (" moved on L", " moved on L", Action::Move),
+            (
+                " was reassigned on L",
+                " been reassigned on L",
+                Action::Assign,
+            ),
             (
                 " was borrowed mutably on L",
                 " been borrowed mutably on L",
-                if mutable { "E0499" } else { "E0502" },
+                Action::Mutable,
             ),
             (
                 " went out of scope on L",
                 " gone out of scope on L",
-                "E0597",
+                Action::End,
             ),
-            (
-                " was updated on L",
-                " been updated on L",
-                if mutable { "E0503" } else { "E0506" },
-            ),
-            (" was read on L", " been read on L", "E0503"),
+            (" was updated on L", " been updated on L", Action::Update),
+            (" was read on L", " been read on L", Action::Read),
             (
                 " was borrowed immutably on L",
                 " been borrowed immutably on L",
-                "E0502",
+                Action::Shared,
             ),
         ];
         for text in sentence.split(". ") {
@@ -81,21 +138,16 @@ impl Conflict {
                     })
                 });
                 let (phrase, next) = boundary.unwrap_or((rest, ""));
-                let subject = phrase.starts_with(&format!("{owner} "))
-                    || phrase.starts_with(&format!("What {owner} points to "))
-                    || phrase.starts_with(&format!("what {owner} points to "));
+                let (subject, phrase) = predicate(phrase, owner);
                 let possible = phrase.contains(" may have ");
                 let mut last = None;
-                for (certain, alternative, code) in verbs {
+                for (certain, alternative, action) in verbs {
                     if phrase.contains(if possible { alternative } else { certain }) {
                         if subject {
-                            if code == "E0503" {
-                                assert!(mutable)
-                            }
-                            self.codes.insert(code);
+                            self.actions.insert(action);
                         }
                         if !possible {
-                            last = Some(code)
+                            last = Some(action)
                         }
                     }
                 }
@@ -106,19 +158,13 @@ impl Conflict {
                     } else {
                         " was borrowed mutably once "
                     }));
-                    self.codes.insert("E0502");
+                    self.actions.insert(Action::Mutable);
                 }
                 if let Some(inherited) = prior {
                     if last.is_none() && !phrase.contains("’s arguments were ready, on L") {
                         if subject {
-                            assert!(
-                                phrase.starts_with(&format!("{owner} on L"))
-                                    || phrase.starts_with(&format!("what {owner} points to on L"))
-                            );
-                            if inherited == "E0503" {
-                                assert!(mutable)
-                            }
-                            self.codes.insert(inherited);
+                            assert!(phrase.starts_with(" on L"));
+                            self.actions.insert(inherited);
                         }
                         last = Some(inherited);
                     }
@@ -132,19 +178,19 @@ impl Conflict {
     fn future(&mut self, phrase: &str, mutable: bool) {
         let (_, rest) = phrase.split_once(" conflict with the ").unwrap();
         let (event, _) = rest.split_once(" on L").unwrap();
-        let code = match event {
-            "move" => "E0505",
-            "assignment" => "E0506",
-            "end of the scope" => "E0597",
-            "read" => "E0503",
-            "immutable borrow" => "E0502",
-            "reservation" | "mutable borrow" if mutable => "E0499",
-            "mutable borrow" | "call" => "E0502",
-            "update" if mutable => "E0503",
-            "update" => "E0506",
+        let action = match event {
+            "move" => Action::Move,
+            "assignment" => Action::Assign,
+            "end of the scope" => Action::End,
+            "read" => Action::Read,
+            "immutable borrow" => Action::Shared,
+            "reservation" if mutable => Action::Mutable,
+            "call" if !mutable => Action::Mutable,
+            "mutable borrow" => Action::Mutable,
+            "update" => Action::Update,
             _ => panic!("unrecognized conflict: {phrase}"),
         };
-        self.codes.insert(code);
+        self.actions.insert(action);
     }
 }
 
@@ -154,7 +200,9 @@ pub(super) struct Question<'a> {
     pub exclusive: bool,
     fixed: bool,
     through: Option<bool>,
-    pub active: Vec<Bytes>,
+    // Source and kind from the issuing arrows. The final answer
+    // about readability cannot tell us which kind obstructs a use.
+    pub active: Vec<(Bytes, bool)>,
     pub active_mut: bool,
     pub active_shared: bool,
     // A move on another leg can accompany either a loan or
@@ -333,7 +381,7 @@ impl<'a> Loans<'a> {
             }
             for &p in &self.issues[slot] {
                 if !conditional || details.pieces.contains(&vec![p]) {
-                    active.push(source.bytes(p));
+                    active.push((source.bytes(p), self.exclusive.contains(&p)));
                 }
             }
             assert!(!active.is_empty(), "{sentence}");
@@ -407,7 +455,11 @@ impl<'a> Loans<'a> {
                     let (_, conflict) = sentence.split_once(" conflict with the ").unwrap();
                     c.line = super::dates::number_in(conflict);
                 }
-                c.pairs.push((issued, source.bytes(rest[0])));
+                c.pairs.push(Pair {
+                    issue: issued,
+                    exclusive: mutable,
+                    site: source.bytes(rest[0]),
+                });
             }
         } else if reference && !read {
             for triple in premises.chunks_exact(3) {
@@ -420,14 +472,18 @@ impl<'a> Loans<'a> {
                 let mutable = self.exclusive.contains(site);
                 let mut claims = Conflict::default();
                 claims.past(sentence, label, mutable);
-                if claims.codes.is_empty() {
+                if claims.actions.is_empty() {
                     break;
                 }
                 let issued = source.bytes(*site);
                 assert!(path.contains(&issued), "unrelated issue: {sentence}");
                 let c = invalid.entry(*owner).or_default();
-                c.codes.extend(claims.codes);
-                let pair = (issued, source.bytes(*obstruction));
+                c.actions.extend(claims.actions);
+                let pair = Pair {
+                    issue: issued,
+                    exclusive: mutable,
+                    site: source.bytes(*obstruction),
+                };
                 assert!(!c.pairs.contains(&pair));
                 if !branching {
                     c.line = super::dates::number_in(sentence);
@@ -436,7 +492,7 @@ impl<'a> Loans<'a> {
             }
             if !branching {
                 for c in invalid.values() {
-                    assert_eq!((c.pairs.len(), c.codes.len()), (1, 1));
+                    assert_eq!((c.pairs.len(), c.actions.len()), (1, 1));
                 }
             }
         }

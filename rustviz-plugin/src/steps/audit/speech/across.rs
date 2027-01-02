@@ -120,17 +120,22 @@ impl Reader<'_> {
             self.take(format!("{x} may have moved"))?;
             self.dates(&a.moves)?;
         }
+        let missing = a.empty || !a.moves.is_empty();
+        if missing && !hidden && a.obstacles.is_empty() {
+            ensure!(!allowed.read(), "read despite missing value");
+            self.take(format!(", so you can’t use {x}"))?;
+            self.offer(" until you assign it a new value", allowed)?;
+        }
         if a.opposite {
             ensure!(
-                a.restrictions.len() == 1
+                !a.empty
+                    && a.obstacles.is_empty()
+                    && a.restrictions.len() == 1
                     && a.restrictions[0].holders.len() == 1
                     && !a.moves.is_empty()
                     && allowed.refuses_assignment(),
                 "not complementary"
             );
-            if !hidden {
-                self.take(format!(", so you can’t use {x}"))?;
-            }
             next(self)?;
             self.take(format!("Otherwise, {x} is borrowed immutably by "))?;
             self.take(&a.restrictions[0].holders[0].name)?;
@@ -182,7 +187,7 @@ impl Reader<'_> {
             self.extension(x, e)?;
         }
         ensure!(!first, "no reason");
-        let lost = a.empty || !a.moves.is_empty() || !a.obstacles.is_empty();
+        let lost = missing || !a.obstacles.is_empty();
         if a.extension.is_some() {
             ensure!(
                 !lost && !hidden && !allowed.read(),
@@ -192,21 +197,17 @@ impl Reader<'_> {
             if self.offer(". You can reassign ", allowed)? {
                 self.take(x)?;
             }
-        } else if !allowed.read()
-            && !a.opposite
-            && (!hidden || !a.obstacles.is_empty())
-            && (lost || allowed.through().is_none())
-        {
+        } else if !a.obstacles.is_empty() {
+            ensure!(!allowed.read(), "read after conflict");
             self.take(format!(", so you can’t use {x}"))?;
-            if lost {
-                self.offer(" until you assign it a new value", allowed)?;
-            } else {
-                ensure!(
-                    !a.restrictions.is_empty() && !allowed.offers_assignment(),
-                    "no present restriction"
-                );
-                self.take(" here")?;
-            }
+            self.offer(" until you assign it a new value", allowed)?;
+        } else if !missing && !hidden && !allowed.read() && allowed.through().is_none() {
+            let last = a.restrictions.last().context("no restriction")?;
+            ensure!(
+                last.access.kind == BorrowKind::Mutable && !allowed.offers_assignment(),
+                "no exclusive restriction explains the refusal"
+            );
+            self.take(format!(", so you can’t use {x} here"))?;
         }
         if !a.restrictions.is_empty() {
             self.take(if a.several {
