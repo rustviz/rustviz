@@ -786,32 +786,55 @@ impl Figure {
         dates
     }
 
+    // Keep the value or the live loan in the explanation. The
+    // spelling is a second fact, also on pale pieces of a leg.
+    fn explain(columns: &[Column], slot: Slot, brush: Brush, mut words: Vec<Word>) -> Vec<Word> {
+        if brush == Brush::Hidden {
+            words.push(columns[slot].spelling.as_deref().unwrap().clone());
+        }
+        words
+    }
+
     // A semicolon or brace can change the selected binding without
     // a dot on this column. Only its row is known. Stop on both
     // edges, even if the spelling is lost and regained on one row.
-    fn switches(&mut self, rows: &[Row], edits: &Edits) -> Vec<BTreeMap<usize, bool>> {
-        let mut result = vec![];
-        for col in &mut self.body.columns {
-            let mut changes = BTreeMap::new();
-            let mut switch = |site: Site, hide| {
-                let (first, last) = phase(site, rows, edits);
-                changes.insert(first, false);
-                changes.insert(last, hide);
-            };
-            // On one row a temporary shadow ends before a
-            // permanent one starts.
-            col.hidden.sort_unstable_by_key(|&(start, end)| {
-                (start.end, end.map_or(usize::MAX, |s| s.end))
-            });
-            for &(start, end) in &col.hidden {
-                switch(start, true);
-                if let Some(row) = end {
-                    switch(row, false);
+    fn switches(col: &Column, rows: &[Row], edits: &Edits, ways: Ways) -> BTreeMap<usize, Ways> {
+        // Two disjoint arms may change the name at the same height.
+        // A stop splits only the tracks which enter this declaration.
+        let mut events = BTreeMap::new();
+        let mut switch = |site: Site, on: Ways, hide: bool| {
+            let (first, last) = phase(site, rows, edits);
+            for (at, covered) in [(first, false), (last, hide)] {
+                let (affected, hidden) = events.entry(at).or_insert((0, 0));
+                *affected |= on;
+                *hidden &= !on;
+                if covered {
+                    *hidden |= on;
                 }
             }
-            result.push(changes);
+        };
+        let mut changes: Vec<_> = col
+            .hidden
+            .iter()
+            .filter(|(_, _, on)| on & ways != 0)
+            .collect();
+        changes.sort_unstable_by_key(|&&(start, end, _)| {
+            (start.end, end.map_or(usize::MAX, |s| s.end))
+        });
+        for &(start, end, on) in changes {
+            switch(start, on & ways, true);
+            if let Some(row) = end {
+                switch(row, on & ways, false);
+            }
         }
-        result
+        let mut active = 0;
+        events
+            .into_iter()
+            .map(|(y, (affected, hidden))| {
+                active = (active & !affected) | hidden;
+                (y, active)
+            })
+            .collect()
     }
 
     // Independently for each column, merge the sorted dots with the
@@ -833,9 +856,10 @@ impl Figure {
             }
         }
         let mut switches: Vec<_> = self
-            .switches(rows, edits)
-            .into_iter()
-            .map(|changes| changes.into_iter().peekable())
+            .body
+            .columns
+            .iter()
+            .map(|col| Self::switches(col, rows, edits, 1).into_iter().peekable())
             .collect();
         let doubts: Vec<_> = self
             .body
@@ -874,7 +898,7 @@ impl Figure {
                     while start < end {
                         while let Some((y, hide)) = points.next_if(|&(at, _)| at <= start) {
                             above = above.max(y);
-                            hidden[slot] = hide;
+                            hidden[slot] = hide != 0;
                         }
                         // Look for changes on both sides. The end of an
                         // answer can cut the stroke without changing it.
@@ -913,9 +937,14 @@ impl Figure {
                                     settled,
                                     first: rows.partition_point(|r| r.last < start),
                                     last: rows.partition_point(|r| r.last < bottom),
-                                    words: vec![self.body.columns[slot]
-                                        .inside
-                                        .word(&dates, rows, start, bottom)],
+                                    words: Self::explain(
+                                        &self.body.columns,
+                                        slot,
+                                        paint,
+                                        vec![self.body.columns[slot]
+                                            .inside
+                                            .word(&dates, rows, start, bottom)],
+                                    ),
                                 },
                             };
                             (bottom, purpose)

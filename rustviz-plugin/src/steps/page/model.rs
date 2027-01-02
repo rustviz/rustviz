@@ -54,6 +54,7 @@ pub(super) enum Fact {
     Inline(usize, Slot),
     /// Column and supporting event, never a statement answer.
     Between(Slot, Id),
+    Spelling(Slot),
     /// Column and the visitors supporting this particular sentence.
     Along(Slot, u64),
     Departure(Slot),
@@ -114,7 +115,9 @@ pub(super) struct Column {
     pub scope: Option<(Site, Word)>,
     // Receipt -> point at which this value ceases to be usable.
     pub invalid: BTreeMap<Id, Fact>,
-    pub hidden: Vec<(Site, Option<Site>)>,
+    // Start, restoration and the visits entering the new binding.
+    pub hidden: Vec<(Site, Option<Site>, branch::Ways)>,
+    pub spelling: Option<Box<Word>>,
     // Rows after the first and up to the last of each pair lie
     // between a change's mark and the change itself.
     pub unsettled: Vec<(usize, usize)>,

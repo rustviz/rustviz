@@ -28,16 +28,26 @@ impl Stop {
     }
 }
 
-#[derive(Default)]
-struct Paint {
+// Two accounts can give the same common permission and disagree on
+// which arrival lost it. Keep the two rights for each visit as well.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Paint {
     ways: Ways,
-    access: Option<Access>,
+    read: Ways,
+    write: Ways,
+    pub(super) access: Option<Access>,
 }
 
 impl Paint {
-    fn add(&mut self, bit: Ways, a: Access) -> Result<()> {
+    pub(super) fn add(&mut self, bit: Ways, a: Access) -> Result<()> {
         ensure!(self.ways & bit == 0, "duplicate incidence");
         self.ways |= bit;
+        if matches!(a, Access::Read | Access::ReadWrite) {
+            self.read |= bit;
+        }
+        if a == Access::ReadWrite {
+            self.write |= bit;
+        }
         self.access = Some(match (self.access, a) {
             (None, _) => a,
             (Some(x), _) if x == a => a,
@@ -60,11 +70,42 @@ struct Edge {
     b: Px,
 }
 
+// Independently follow the spelling on every visit to this piece.
+// The physical edge can span a choice even when a question within it
+// has fewer arrivals. No visibility or cut comes from a sibling.
+#[derive(Default)]
+struct Names(Vec<BTreeMap<Px, bool>>);
+
+impl Names {
+    fn on(&self, ways: Ways) -> impl Iterator<Item = &BTreeMap<Px, bool>> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(move |(v, changes)| (ways & (1 << v) != 0).then_some(changes))
+    }
+
+    fn cuts(&self, ways: Ways) -> BTreeSet<Px> {
+        self.on(ways).flat_map(|m| m.keys().copied()).collect()
+    }
+
+    fn read(&self, ways: Ways, at: Px, state: Access) -> (Access, bool) {
+        let mut visible = self.on(ways).map(|m| selection(m, at, state));
+        let Some(first) = visible.next() else {
+            return (state, true); // control
+        };
+        if visible.all(|a| a == first) {
+            (first, true)
+        } else {
+            (state, false)
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Lines {
     indexed: BTreeMap<(Slot, Ways), BTreeMap<Px, Edge>>,
     straight: BTreeMap<Edge, Paint>,
-    hidden: Vec<BTreeMap<Px, bool>>,
+    names: Vec<Names>,
     slopes: BTreeMap<(Slot, Ways, bool), Paint>,
 }
 
@@ -207,7 +248,7 @@ impl<'a, 'h> Rows<'a, 'h> {
         e: Edge,
         ways: Ways,
         state: Access,
-        hidden: &BTreeMap<Px, bool>,
+        hidden: &BTreeSet<Px>,
         a: Px,
         b: Px,
         add: &mut impl FnMut(Px, Px, Ways, Role<'a, Gap>) -> Result<()>,
@@ -222,8 +263,8 @@ impl<'a, 'h> Rows<'a, 'h> {
         let mut top = hidden
             .range(..=a)
             .next_back()
-            .map_or(e.a - 16, |(&y, _)| y.max(e.a - 16));
-        for bottom in hidden.range(a + 1..e.b).map(|(&y, _)| y).chain([e.b]) {
+            .map_or(e.a - 16, |&y| y.max(e.a - 16));
+        for bottom in hidden.range(a + 1..e.b).copied().chain([e.b]) {
             let to = b.min(bottom);
             connections::read(
                 self.grid,
@@ -244,14 +285,21 @@ impl<'a, 'h> Rows<'a, 'h> {
 }
 
 impl Lines {
-    pub(super) fn new(grid: &Grid, edits: &Edits, columns: &[Column]) -> Result<Self> {
-        let mut hidden = columns
+    pub(super) fn new(grid: &Grid, edits: &Edits, family: &Family<'_>) -> Result<Self> {
+        let mut names: Vec<_> = family.visits[0]
+            .c
+            .columns
             .iter()
-            .map(|c| lookup(grid, edits, c))
-            .collect::<Result<Vec<_>>>()?;
-        hidden.push(BTreeMap::new());
+            .map(|_| Names::default())
+            .collect();
+        for v in &family.visits {
+            for (n, col) in names.iter_mut().zip(&v.c.columns) {
+                n.0.push(lookup(grid, edits, col)?);
+            }
+        }
+        names.push(Names::default());
         Ok(Self {
-            hidden,
+            names,
             ..Self::default()
         })
     }
@@ -425,11 +473,13 @@ impl Lines {
                 Some(ring.target(node, x, top)?),
                 u,
                 v,
-                selection(
-                    &self.hidden[s],
-                    if top { u.1 } else { v.1 - 1 },
-                    p.access.context("empty slope")?,
-                ),
+                self.names[s]
+                    .read(
+                        ways,
+                        if top { u.1 } else { v.1 - 1 },
+                        p.access.context("empty slope")?,
+                    )
+                    .0,
                 false,
             )?;
         }
@@ -451,8 +501,10 @@ impl Lines {
         let paint = &self.straight[&e];
         ensure!(
             paint.ways & g.ways == g.ways
-                && paint.access.map(|x| selection(&self.hidden[s], mid, x)) == Some(g.actual)
-                && self.hidden[s]
+                && paint.access.map(|x| self.names[s].read(g.ways, mid, x))
+                    == Some((g.actual, true))
+                && self.names[s]
+                    .cuts(g.ways)
                     .range(first.max(e.a) + 1..last.min(e.b))
                     .next()
                     .is_none(),
@@ -490,13 +542,16 @@ impl Lines {
                 );
             }
             let state = p.access.context("empty stroke")?;
-            let hidden = &self.hidden[e.slot];
-            let mut add = |a: Px, b: Px, ways: Ways, role| -> Result<()> {
-                let state = selection(hidden, a, state);
+            let hidden = self.names[e.slot].cuts(p.ways);
+            let mut add = |a: Px, b: Px, ways: Ways, mut role| -> Result<()> {
+                let (state, uniform) = self.names[e.slot].read(ways, a, state);
+                if let Role::Link(ref mut full) = role {
+                    *full &= uniform;
+                }
                 ensure!(
                     a < b
                         && pieces
-                            .insert(Edge { a, b, ..e }, (ways, state, role))
+                            .insert(Edge { a, b, ..e }, (ways, state, role, p))
                             .is_none(),
                     "overlaid lines"
                 );
@@ -511,11 +566,11 @@ impl Lines {
                     rows.declarations[e.slot].is_none_or(|d| d.last <= start),
                     "answer before declaration"
                 );
-                rows.links(e, p.ways, state, hidden, a, start, &mut add)?;
+                rows.links(e, p.ways, state, &hidden, a, start, &mut add)?;
                 add(start, end, g.ways, Role::Answer(g))?;
                 a = end;
             }
-            rows.links(e, p.ways, state, hidden, a, e.b, &mut add)?;
+            rows.links(e, p.ways, state, &hidden, a, e.b, &mut add)?;
         }
         ensure!(parts.is_empty(), "uncovered edits");
         let mut readings = Readings::new(f, family);
@@ -523,7 +578,7 @@ impl Lines {
             let first = m.el.first_child().context("missing line")?;
             let [(u, a), (_, b)] = endpoints(first)?;
             let x = u;
-            let (support, state, role) =
+            let (support, state, role, prior) =
                 pieces.remove(&Edge { slot, x, a, b }).with_context(|| {
                     format!("unexpected line on column {slot} at {x} from {a} to {b}")
                 })?;
@@ -551,7 +606,10 @@ impl Lines {
                     false
                 }
                 Role::Link(full) => {
-                    let facts = readings.between(grid, slot, ways, a, b)?;
+                    let mut facts = readings.between(grid, slot, ways, a, b, prior)?;
+                    if state == Access::Hidden {
+                        facts.push(stretches::spelling(f, slot)?);
+                    }
                     if family.arms.contains_key(&ways) {
                         ensure!(m.kind == "rail", "missing leg hover");
                         m.arm(grid, family, ways, &facts)?;
@@ -578,5 +636,19 @@ impl Lines {
         }
         ensure!(pieces.is_empty(), "missing strokes");
         Ok(())
+    }
+}
+
+#[test]
+fn agreement_after_the_join_can_hide_a_swap() {
+    for lost in [Access::Read, Access::None] {
+        let mut left = Paint::default();
+        left.add(1, lost).unwrap();
+        left.add(2, Access::ReadWrite).unwrap();
+        let mut right = Paint::default();
+        right.add(1, Access::ReadWrite).unwrap();
+        right.add(2, lost).unwrap();
+        assert!(left.access == right.access);
+        assert!(left != right);
     }
 }

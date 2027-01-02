@@ -58,6 +58,7 @@ impl Request {
             | Gap(_, s)
             | Inline(_, s)
             | Between(s, _)
+            | Spelling(s)
             | Along(s, _)
             | Departure(s) => s,
             Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {

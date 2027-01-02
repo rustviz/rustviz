@@ -754,7 +754,7 @@ pub(super) fn read(
             }
         }
     }
-    let mut lines = Lines::new(grid, &edits, &family.visits[0].c.columns)?;
+    let mut lines = Lines::new(grid, &edits, &family)?;
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;
         ink.route(bit, v, &family.forks)?;

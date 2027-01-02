@@ -952,7 +952,18 @@ impl Contract {
         Ok(())
     }
 
-    fn declarations(&mut self, file: &File, f: &Function) -> Result<()> {
+    fn declarations(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
+        // A lexical interval can affect this visit only if the
+        // declaration actually took place. A first receipt and a
+        // declaration without an initializer both introduce a name.
+        let mut present = vec![false; f.bindings.len()];
+        for event in h.events {
+            match event.action {
+                Action::Enter { slot } | Action::Empty { slot } => present[slot] = true,
+                Action::Write { target, .. } => present[target.slot] = true,
+                _ => {}
+            }
+        }
         for (slot, b) in f.bindings.iter().enumerate() {
             // Count earlier declaration tokens of this symbol. Using
             // the proposed label throughout would also accept a page
@@ -988,12 +999,14 @@ impl Contract {
             let shadows = f
                 .bindings
                 .iter()
-                .filter(|v| {
-                    v.name == b.name
+                .zip(&present)
+                .filter(|(v, here)| {
+                    **here
+                        && v.name == b.name
                         && b.declared.end <= v.declared.start
                         && v.declared.end < b.scope.end
                 })
-                .map(|v| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
+                .map(|(v, _)| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
                 .collect();
             // The two compiler walks have agreed on the end of this
             // declaration. Require the actual terminator on the page.
@@ -1200,7 +1213,7 @@ impl Contract {
         let mut literal = h.literal;
         let mut c = self;
         let f = member.f;
-        c.declarations(file, f)?;
+        c.declarations(file, f, h)?;
         c.columns.extend(
             places
                 .iter()

@@ -36,6 +36,12 @@ impl<'a> View<'a> {
         self.table.history(self.row)
     }
 
+    // A declaration is entered on exactly the visits owing its
+    // lexical close, even when it never receives a value.
+    pub fn declared_on(self, slot: Slot) -> Ways {
+        self.table.crossing(self.table.structure.closing[&slot])
+    }
+
     pub fn movement(self, id: Id, line: usize) -> Movement {
         let on = self.table.crossing(self.date(id));
         Movement {

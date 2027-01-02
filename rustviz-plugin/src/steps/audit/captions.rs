@@ -41,6 +41,7 @@ pub(super) enum Fact {
     Gap(usize, Slot),
     Inline(usize, Slot),
     Between(Slot, Id),
+    Spelling(Slot),
     /// Column and the visitors supporting this particular sentence.
     Along(Slot, u64),
     Departure(Slot),

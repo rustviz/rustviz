@@ -174,6 +174,22 @@ impl Book<'_> {
                 word,
             });
         }
+        // A reborrow for the caller has no local release. Its
+        // effect lasts along the rest of this parameter's line.
+        if let Some(issue) = h.shared.returned {
+            let Borrow { source, access, .. } = h.events[issue].action else {
+                unreachable!()
+            };
+            let s = source.slot;
+            let mutable = access.kind == BorrowKind::Mutable;
+            let claim = Claim::Between(f.bindings[s].label.clone(), Stretch::ForCaller { mutable });
+            self.body.columns[s].inside.loans.push(Loan {
+                issue,
+                end: Fact::End(s),
+                priority: mutable,
+                word: Word::new(Fact::Between(s, issue), claim, source.token),
+            });
+        }
         for (&id, r) in &h.shared.references {
             if let Some(loss) = self.losses.get(&id) {
                 let s = r.slot;

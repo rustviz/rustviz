@@ -773,6 +773,9 @@ pub enum Stretch {
     },
     Conflict(Conflicts),
     Temporary(usize),
+    ForCaller {
+        mutable: bool,
+    },
     Returning,
 }
 
@@ -783,6 +786,10 @@ fn holding(x: &str, ty: &Kind) -> String {
 impl Stretch {
     fn possible(&self, x: &str) -> String {
         match self {
+            Self::ForCaller { mutable } => {
+                let mode = if *mutable { "mutably" } else { "immutably" };
+                format!("On some paths, what {x} points to is borrowed {mode} for the caller.")
+            }
             Self::Moved { moves, .. } => format!("{}.", moves.explain(x, false)),
             Self::Empty => format!("{x} may have no value yet."),
             Self::Borrow { access, until } => {
@@ -865,6 +872,10 @@ impl Stretch {
                 facts.explain(true)
             ),
             Self::Temporary(end) => format!("The value in {x} is dropped on L{end}."),
+            Self::ForCaller { mutable } => {
+                let mode = if *mutable { "mutably" } else { "immutably" };
+                format!("What {x} points to is borrowed {mode} for the caller.")
+            }
             Self::Returning => format!("{x} goes out of scope as the function returns."),
         }
     }
@@ -1126,6 +1137,7 @@ impl Survival {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    OtherBinding(String),
     Between(String, Stretch),
     Possible(String, Stretch),
     AtBreak(Line, Permissions),
@@ -1897,6 +1909,7 @@ impl Claim {
         use Claim::*;
         match self {
             AtBreak(line, allowed) => line.say(*allowed),
+            OtherBinding(x) => format!("Here {x} means another variable."),
             Between(x, fact) => fact.say(x),
             Possible(x, fact) => fact.possible(x),
             IndirectCopy(purpose, use_of_copy) => match use_of_copy {

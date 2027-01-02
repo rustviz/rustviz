@@ -3,6 +3,44 @@
 use super::*;
 
 #[test]
+fn even_a_pale_sibling_needs_its_own_name_and_rights() {
+    with_compiler("104/other_arm", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        let xml = &good.timeline_panel;
+        let doc = Document::parse(xml).unwrap();
+        let sibling = doc
+            .descendants()
+            .find(|n| {
+                n.attribute("data-rv-kind") == Some("rail")
+                    && n.attribute("data-rv-ways") == Some("2")
+                    && n.attribute("data-tooltip-text")
+                        == Some("The else branch. x₁ owns a String.")
+            })
+            .unwrap();
+        let range = sibling.range();
+        let original = &xml[range.clone()];
+        for (from, to) in [
+            (
+                r#"stroke-width="5""#,
+                r#"stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7""#,
+            ),
+            ("x₁ owns a String.", "x₁ has a value, but here x means x₂."),
+            (r#"data-rv-ways="2""#, r#"data-rv-ways="1""#),
+        ] {
+            let changed = original.replace(from, to);
+            assert_ne!(changed, original);
+            let mut page = page::render(&file, &records);
+            page.timeline_panel.replace_range(range.clone(), &changed);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, page).is_err(), "{from}");
+        }
+        publish(tcx, &file, &records, good).unwrap();
+    });
+}
+
+#[test]
 fn a_shared_line_needs_its_words_its_arrivals_and_its_witnesses() {
     with_compiler("90/return_a_book", |tcx, mut file| {
         let mut records = read(tcx, &mut file);

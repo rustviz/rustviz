@@ -1678,6 +1678,11 @@ impl Reader<'_> {
                 ))
             }
             Temporary(row) => self.take(format!("The value in {x} is dropped on L{row}")),
+            ForCaller { mutable } => {
+                self.take(format!("What {x} points to is borrowed "))?;
+                self.take(if *mutable { "mutably" } else { "immutably" })?;
+                self.take(" for the caller")
+            }
             Returning => self.take(format!("{x} goes out of scope as the function returns")),
         }
     }
@@ -1686,6 +1691,9 @@ impl Reader<'_> {
         use Claim::*;
         match claim {
             AtBreak(line, allowed) => self.line(line, *allowed)?,
+            OtherBinding(spelling) => {
+                self.take(format!("Here {spelling} means another variable"))?
+            }
             Between(name, fact) => self.stretch(name, fact)?,
             Possible(name, fact) => {
                 use crate::steps::words::Stretch;
@@ -1697,6 +1705,11 @@ impl Reader<'_> {
                         );
                         self.take(name)?;
                         self.movement(moves, false)?;
+                    }
+                    Stretch::ForCaller { mutable } => {
+                        self.take(format!("On some paths, what {name} points to is borrowed "))?;
+                        self.take(if *mutable { "mutably" } else { "immutably" })?;
+                        self.take(" for the caller")?;
                     }
                     Stretch::Empty => self.take(format!("{name} may have no value yet"))?,
                     Stretch::Borrow { access, until } => {

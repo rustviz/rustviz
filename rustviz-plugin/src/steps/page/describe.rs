@@ -711,8 +711,16 @@ pub(super) fn body(
                 && v.declared.end <= var.declared.start
                 && var.declared.start < v.scope.end
         }) {
-            let restore = (var.scope != f.bindings[old].scope).then_some(var.scope);
-            b.columns[old].hidden.push((var.declared, restore));
+            let before = &f.bindings[old];
+            let restore = (var.scope != before.scope).then_some(var.scope);
+            b.columns[old].spelling = Some(Box::new(Word::new(
+                Fact::Spelling(old),
+                Claim::OtherBinding(before.spelling.clone()),
+                before.token,
+            )));
+            b.columns[old]
+                .hidden
+                .push((var.declared, restore, view.declared_on(slot)));
         }
         let scope = (slot >= f.parameters && var.declared.first < var.declared.last).then(|| {
             let word = Word::new(
@@ -730,6 +738,7 @@ pub(super) fn body(
             scope,
             invalid: std::mem::take(&mut stops[slot]),
             hidden: vec![],
+            spelling: None,
             unsettled: std::mem::take(&mut unsettled[slot]),
         });
         b.tokens.push((var.token, Port::Column(slot)));
@@ -744,6 +753,7 @@ pub(super) fn body(
             unsettled: vec![],
             invalid: BTreeMap::new(),
             hidden: vec![],
+            spelling: None,
         });
         b.intervals.push(vec![]);
     }
@@ -760,6 +770,7 @@ pub(super) fn body(
             scope: None,
             invalid: BTreeMap::new(),
             hidden: vec![],
+            spelling: None,
             // No program can name it.
             unsettled: vec![(0, usize::MAX)],
         });

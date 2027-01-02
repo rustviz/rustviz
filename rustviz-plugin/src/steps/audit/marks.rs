@@ -411,9 +411,17 @@ fn strokes(
             }
             Role::Link(full) => {
                 ensure!(mark.kind == "connector", "missing expression fact");
-                let fact = inside.fact(grid, a, b, Some(invalid))?;
+                let (fact, access) = inside.fact(grid, a, b, Some(invalid))?;
+                ensure!(
+                    selection(&hidden, a, access) == state,
+                    "connector ink contradicts its account"
+                );
                 mark.dates(grid.row(a), grid.row(b))?;
-                mark.caption()?.verify(grid, [&fact])?;
+                let name = (state == Access::Hidden)
+                    .then(|| inside.spelling())
+                    .transpose()?;
+                mark.caption()?
+                    .verify(grid, [&fact].into_iter().chain(name.as_ref()))?;
                 full
             }
         };
