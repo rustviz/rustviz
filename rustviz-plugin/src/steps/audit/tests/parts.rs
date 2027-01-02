@@ -1146,3 +1146,28 @@ fn an_undropped_result_still_pays_for_every_binding_and_its_source() {
         }
     });
 }
+
+#[test]
+fn paying_for_the_only_child_does_not_replace_the_parent() {
+    with_compiler("140/covers", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (exact, parent) in [
+            ("b.book.title", "b.book"),
+            ("n.left.book.title", "n.left.book"),
+            ("n.left.book", "n.left"),
+            ("p.item.page.name", "p.item"),
+            ("n.right.book.title", "n.right"),
+        ] {
+            let mut p = draft();
+            let old = format!("{exact} is dropped here.");
+            let new = format!("{parent} is dropped here.");
+            assert!(p.timeline_panel.matches(&old).count() >= 2, "{old}");
+            p.timeline_panel = p.timeline_panel.replace(&old, &new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{new}");
+        }
+    });
+}

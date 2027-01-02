@@ -1,6 +1,7 @@
 //! A family of exits can have different nonempty drop lists, or
 //! a field move can leave different balances on its arrivals. Use
-//! the coarsest list of paths with pointwise agreement below each.
+//! the coarsest list of paths within the destination with
+//! pointwise agreement below each.
 use super::*;
 use crate::steps::words::{Disposals, Fields};
 use history::Family as _;
@@ -80,14 +81,17 @@ impl Page<'_, '_> {
     fn fields(
         &self,
         root: Slot,
+        target: Option<usize>,
         arrivals: Ways,
         visits: impl IntoIterator<Item = (Row, Vec<usize>)>,
     ) -> Result<Fields> {
         let binding = &self.f.bindings[root];
         let tree = &binding.members;
+        let within = tree.subtree(target);
         let mut supports = vec![Some(0u64); tree.len()];
         for (row, members) in visits {
             for i in members {
+                ensure!(within.contains(&i), "payment outside replaced place");
                 if tree.leaf(i) {
                     *supports[i].as_mut().unwrap() |= row.bit();
                 }
@@ -96,7 +100,9 @@ impl Page<'_, '_> {
         // An internal node can stand for its children exactly
         // when every leaf in that subtree has the same incidence.
         for i in (0..tree.len()).rev() {
-            if tree[i].transfer.is_none() {
+            // Even if it has only one child, the parent of the
+            // written place lives on through this replacement.
+            if !within.contains(&i) || tree[i].transfer.is_none() {
                 supports[i] = None;
             } else if !tree.leaf(i) {
                 let mask = supports[i + 1];
@@ -120,9 +126,21 @@ impl Page<'_, '_> {
     }
 
     pub(super) fn destroyed(&self, root: Slot, ds: &On<Dot>) -> Result<Fields> {
+        use history::Cause;
+
+        let mut target = None;
         let mut rows = vec![];
         for (r, d) in ds.iter() {
             if let Some(id) = d.drop {
+                let Action::Drop { cause, .. } = self.table.history(r).events[id].action else {
+                    bail!("missing product destruction")
+                };
+                let at = match cause {
+                    Cause::Field { slot, index } if root == slot => Some(index),
+                    Cause::Exit(s) | Cause::Replace(s) if root == s => None,
+                    _ => bail!("wrong product destruction"),
+                };
+                ensure!(*target.get_or_insert(at) == at, "different places replaced");
                 let portions = self
                     .table
                     .history(r)
@@ -133,7 +151,7 @@ impl Page<'_, '_> {
                 rows.push((r, portions.iter().map(|p| p.index).collect()));
             }
         }
-        self.fields(root, ds.ways, rows)
+        self.fields(root, target.context("no product payment")?, ds.ways, rows)
     }
 
     pub(super) fn at_exit(&self, root: Slot, ds: &On<Dot>, destroyed: Ways) -> Result<Exit> {
@@ -149,6 +167,7 @@ impl Page<'_, '_> {
         } else {
             self.fields(
                 root,
+                None,
                 ds.ways,
                 ds.iter().map(|(r, _)| {
                     let states = &self.table.history(r).parts.exit[&root];
@@ -212,7 +231,7 @@ impl Page<'_, '_> {
             rows.push((r, h.parts.remaining[&id].iter().map(|p| p.index).collect()));
         }
         let mut word = word.clone();
-        word.claim = Claim::Balance(self.fields(root.unwrap(), ds.ways, rows)?);
+        word.claim = Claim::Balance(self.fields(root.unwrap(), None, ds.ways, rows)?);
         Ok(Some(word))
     }
 }

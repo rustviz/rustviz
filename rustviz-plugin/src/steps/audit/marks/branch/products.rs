@@ -38,7 +38,7 @@ impl<'a> Ledger<'a> {
         }
     }
 
-    fn finish(self) -> Result<Fields> {
+    fn finish(self, target: &[usize]) -> Result<Fields> {
         let members = &self.binding.members;
         let mut names = vec![];
         let mut rest = self.leaves.iter().peekable();
@@ -53,6 +53,7 @@ impl<'a> Ledger<'a> {
                 .iter()
                 .find(|p| {
                     p.transfer.is_some()
+                        && p.path.starts_with(target)
                         && path.starts_with(&p.path)
                         && self
                             .leaves
@@ -185,9 +186,25 @@ impl family::Dot {
     pub(super) fn costs(&self, f: &Function, visits: &[Visit<'_>], s: Slot) -> Result<Fields> {
         let root = visits[0].c.places.place(s).slot;
         let mut ledger = Ledger::new(f, root, self.ways);
+        let mut target = None;
         for &(v, i) in &self.changes {
             let visit = &visits[v];
             let change = &visit.c.columns[s].changes[i];
+            // Read the written destination even on the arrivals
+            // on which no old contents require a drop.
+            let at: &[usize] = if change.after.is_none() {
+                &[]
+            } else {
+                match &visit.history.events[change.order].action {
+                    Action::WriteField { field, .. } => &f.bindings[root].members[field.index].path,
+                    Action::Write { .. } => &[],
+                    _ => bail!("wrong product write"),
+                }
+            };
+            ensure!(
+                *target.get_or_insert(at) == at,
+                "different replacement paths"
+            );
             let Some(d) = change.destruction else {
                 continue;
             };
@@ -201,7 +218,7 @@ impl family::Dot {
                 ledger.observe(v, p.index);
             }
         }
-        let list = ledger.finish()?;
+        let list = ledger.finish(target.context("no product visit")?)?;
         let any = list.names.iter().fold(0, |bits, (_, on)| bits | on);
         ensure!(any == self.destroyed, "wrong set of paying visits");
         Ok(list)
@@ -239,7 +256,7 @@ impl family::Dot {
         let list = if drop {
             self.costs(f, visits, s)?
         } else {
-            kept.finish()?
+            kept.finish(&[])?
         };
         Ok(Exit::Fields { list, drop })
     }
@@ -276,7 +293,7 @@ impl family::Dot {
             }
         }
         let mut result = first.clone();
-        result.claim = Claim::Balance(ledger.finish()?);
+        result.claim = Claim::Balance(ledger.finish(&[])?);
         Ok(Some(result))
     }
 
