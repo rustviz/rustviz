@@ -89,7 +89,7 @@ pub(super) fn locations(
             if let Some(test) = &switch.matching {
                 let dispatch = body.terminator_loc(bb);
                 let mut read = dispatch;
-                read.statement_index -= usize::from(test.tag.is_some());
+                read.statement_index -= usize::from(test.tagged);
                 let mut mention = read;
                 mention.statement_index -= 1;
                 twins.insert(mention, read);
@@ -209,10 +209,11 @@ pub(super) struct Live {
 }
 
 impl Live {
-    pub fn use_site(&self, local: Local, mut at: Location) -> Option<Location> {
-        if self.exhaustive.contains_key(&at) {
-            at.statement_index -= 1;
-        }
+    pub fn full_tag(&self, dispatch: Location) -> bool {
+        self.exhaustive.contains_key(&dispatch)
+    }
+
+    pub fn use_site(&self, local: Local, at: Location) -> Option<Location> {
         self.uses.contains(&(local, at)).then_some(at)
     }
     pub fn requires_value(&self, l: Local, at: Location) -> bool {

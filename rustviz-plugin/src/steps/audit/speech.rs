@@ -2965,6 +2965,8 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Crowded => "too much happens on one line",
         Notice::TooLong if several => "they’re too long",
         Notice::TooLong => "it’s too long",
+        Notice::TooManyBranches if several => "they have too many branches",
+        Notice::TooManyBranches => "it has too many branches",
         Notice::PageLimit => "the page would be too large",
         Notice::Unchecked if several => "RustViz couldn’t check them",
         Notice::Unchecked => "RustViz couldn’t check it",

@@ -2073,6 +2073,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         // A real walk can lose the loan at either edge of an empty
         // candidate. Audit the precise transition above; the common
         // visible point on this word is the entrance to its body.
+        let mut use_at = i;
         for (turn, v) in self.visits.iter().enumerate() {
             if !(v.first..=v.entry).contains(&(i + 1)) {
                 continue;
@@ -2103,12 +2104,17 @@ impl<'tcx> Walk<'_, 'tcx> {
                 });
             }
             if departed.is_empty() {
-                // The switch can itself be the end of a pointer
-                // inspection. That is a use before the fork.
+                // Scalar switches read their operand. A full tag
+                // switch can still demand the pointer read at the
+                // preceding assignment, via its impossible default.
+                let read = switch
+                    .checked_sub(usize::from(self.live.full_tag(self.path[switch])))
+                    .ok_or(Error::Choices)?;
                 if i == switch
                     && matches!(h.turns[turn].input, Input::From(k)
-                        if self.events(i).contains(&k) && matches!(h.events[k].action, Load{..}))
+                        if self.events(read).contains(&k) && matches!(h.events[k].action, Load{..}))
                 {
+                    use_at = read;
                     break;
                 }
                 return Err(bad(i, "missing entrance witness"));
@@ -2121,7 +2127,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         // A receiving slot can already witness the loan at the copy
         // or issue. A later ForLet inspection can outlast inner drops.
-        self.events(i)
+        self.events(use_at)
             .rev()
             .find_map(|after| {
                 let index = self.evidence.issues[&issue].index;

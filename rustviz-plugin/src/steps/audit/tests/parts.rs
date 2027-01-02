@@ -902,3 +902,41 @@ fn indirect_pattern_checks_pointer_uses_even_before_a_later_reborrow() {
         );
     });
 }
+
+#[test]
+fn a_tag_can_cost_a_read_at_one_instruction_and_a_demand_at_another() {
+    with_compiler("131/scrutinize", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for (name, full) in [("complete", true), ("open", false)] {
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            let Ok(f) = &r.written else { panic!() };
+            let paths = r.proof.as_mut().unwrap().as_mut().unwrap();
+            let future = witnesses::Continuations::collect(paths.iter().map(|p| &p.value)).unwrap();
+            for p in paths.values_mut() {
+                witnesses::verify(&file, f, p, &future).unwrap();
+                let history::Input::From(k) = p.observed.turns[0].input else {
+                    panic!()
+                };
+                let d = &p.loans.instructions;
+                let first = d.switches[0][0];
+                assert_eq!(d.points[k], first - 1);
+                let date = first - usize::from(!full);
+                let pair = |n: usize| (d.path[n - 1], d.path[n]);
+                let [end] = &mut p.loans.ends[..] else {
+                    panic!()
+                };
+                assert_eq!((end.after, end.before), pair(date));
+                (end.after, end.before) = pair(first - usize::from(full));
+                let e = witnesses::verify(&file, f, p, &future).unwrap_err();
+                assert!(
+                    format!("{e:#}").contains("wrong compiler edge at loan end"),
+                    "{e:#}"
+                );
+                let end = &mut p.loans.ends[0];
+                (end.after, end.before) = pair(date);
+                witnesses::verify(&file, f, p, &future).unwrap();
+            }
+        }
+    });
+}

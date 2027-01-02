@@ -103,11 +103,10 @@ fn event(proof: &Proof, date: usize, test: impl Fn(&Action) -> bool) -> Result<I
     Ok(one)
 }
 
-// Compute the pointer use dates independently of the event
-// boundaries. An exhaustive enum test reaches its end at the
-// switch. Only its two preceding instructions use the pointer
-// on this path. The impossible suffix is off this path.
-fn access_dates(proof: &Proof) -> Result<Vec<usize>> {
+// The event is at the actual read. An exhaustive enum test
+// can retain its demand one instruction longer. The impossible
+// suffix requires the same pointer through dispatch.
+fn demand_dates(proof: &Proof) -> Result<Vec<usize>> {
     use history::{Label, Selector};
     let h = &proof.observed;
     let d = &proof.loans.instructions;
@@ -154,13 +153,12 @@ fn access_dates(proof: &Proof) -> Result<Vec<usize>> {
             "wrong uses at tag inspection"
         );
         let full = arms.iter().all(|a| case(a.label));
-        ensure!(
-            dates[k] == first - usize::from(!full),
-            "wrong end of tag inspection"
-        );
-        dates[k] = first - 1;
+        ensure!(dates[k] == first - 1, "wrong date of tag inspection");
+        if full {
+            dates[k] = first;
+        }
     }
-    ensure!(dates.is_sorted(), "reordered pointer uses");
+    ensure!(dates.is_sorted(), "reordered pointer demands");
     Ok(dates)
 }
 
@@ -319,7 +317,6 @@ fn names(
     let mut seen = BTreeSet::new();
     let mut locals = BTreeMap::<usize, Value>::new();
     let dates = &proof.loans.instructions;
-    let accesses = access_dates(proof)?;
     for (ptr, next) in dates.pointers.iter().zip(periods(dates)?) {
         let at = ptr.defined;
         let mut slice = false;
@@ -442,7 +439,7 @@ fn names(
                 });
             }
             let end = if let Some(date) = ptr.used.filter(|&d| d > at) {
-                last_use(proof, &accesses, date, slot, receipt)?
+                last_use(proof, &dates.points, date, slot, receipt)?
             } else {
                 receipt
             };
@@ -889,6 +886,7 @@ fn ends(
 ) -> Result<()> {
     let h = &proof.observed;
     let dates = &proof.loans.instructions;
+    let demand = demand_dates(proof)?;
     let mut expected = Vec::with_capacity(last.len());
     for (&k, &v) in last {
         let slot = h.shared.loans[&k].owner;
@@ -949,9 +947,12 @@ fn ends(
                 rank == usize::MAX && end == &LoanEnd::used(k, after, by),
                 "wrong last use of a loan"
             );
-            let date = dates.points[after];
+            let date = demand[after];
             ensure!(
-                location(dates, after)? == edge.after
+                dates
+                    .path
+                    .get(date.checked_sub(1).context("absent demand")?)
+                    == Some(&edge.after)
                     && if primary {
                         edge.before == edge.after
                     } else {

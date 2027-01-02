@@ -1619,6 +1619,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                 }
                 if self.program.controls.contains(&loc) {
+                    self.control(bb, s)?;
                     continue;
                 }
                 if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {

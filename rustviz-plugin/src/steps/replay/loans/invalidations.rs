@@ -311,7 +311,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 } if touches(source.subject(field.as_ref()), receipt) => {
                     match mode {
                         Mode::Move => Loss::Move(j),
-                        Mode::Copy | Mode::Share if exclusive => Loss::Read(j),
+                        Mode::Copy | Mode::Share | Mode::Discriminant if exclusive => Loss::Read(j),
                         Mode::Update if exclusive => {
                             // The compiler point is the read. Its public
                             // explanation is on the dot of the store.
@@ -492,6 +492,112 @@ mod tests {
     use super::*;
     use crate::steps::history::Origin;
     use crate::steps::{compiler_test::with_compiler, lowered};
+
+    #[test]
+    fn a_variant_test_reads_the_owner_at_the_tag_assignment() {
+        use crate::steps::replay::runtime::Runtime;
+        with_compiler("117/which_variant", |tcx, file| {
+            for name in ["unused", "changed", "again"] {
+                let def = tcx
+                    .hir_body_owners()
+                    .find(|&d| tcx.def_path_str(d) == name)
+                    .unwrap();
+                let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let facts =
+                    rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+                let b = &facts.body;
+                let rt = Runtime::new(tcx, b).unwrap();
+                let table = facts.location_table.as_ref().unwrap();
+                assert_eq!(program.normal.iter().len(), 2);
+                for path in program.normal.iter() {
+                    let mut m =
+                        Machine::for_path(tcx, &file, def, &program, &path.via, &rt).unwrap();
+                    let mut h = m.trace().unwrap();
+                    let read = h
+                        .events
+                        .iter()
+                        .position(|e| {
+                            matches!(
+                                e.action,
+                                Action::Read {
+                                    mode: Mode::Discriminant,
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap();
+                    let loc = m.path[m.points[read] - 1];
+                    let Some(StatementKind::Assign(pair)) = b[loc.block]
+                        .statements
+                        .get(loc.statement_index)
+                        .map(|s| &s.kind)
+                    else {
+                        panic!("{name} read at {loc:?}")
+                    };
+                    let mir::Rvalue::Discriminant(base) = pair.1 else {
+                        panic!("{name}")
+                    };
+                    let switch = b.terminator_loc(loc.block);
+                    assert_eq!(m.path[m.points[read]], switch);
+                    assert!(matches!(&b[loc.block].terminator().kind,
+                            TerminatorKind::SwitchInt { discr: mir::Operand::Move(tag), .. }
+                            if *tag == pair.0));
+                    let raw = facts.input_facts.as_deref().unwrap();
+                    let proof = prove(&m, raw, &mut h).unwrap();
+                    let (&receipt, r) = h.shared.references.last_key_value().unwrap();
+                    let Origin::Issue(k) = r.origin else { panic!() };
+                    assert_eq!(r.lost, Some(Loss::Read(read)));
+                    let index = proof.issues[&k].index;
+                    assert_eq!(
+                        facts
+                            .borrow_set
+                            .location_map()
+                            .get_index(index)
+                            .unwrap()
+                            .1
+                            .borrowed_place(),
+                        base
+                    );
+                    // A true fact at the mention or the switch would
+                    // be about a different instruction. A second
+                    // copy of this fact would need another access.
+                    let point = table.start_index(loc);
+                    let fact = raw
+                        .loan_invalidated_at
+                        .iter()
+                        .copied()
+                        .find(|&(p, l)| p == point && l.as_usize() == index)
+                        .unwrap();
+                    for to in [m.path[m.points[read] - 2], loc, switch] {
+                        let mut fake = raw.clone();
+                        if to != loc {
+                            fake.loan_invalidated_at.retain(|&x| x != fact);
+                        }
+                        fake.loan_invalidated_at
+                            .push((table.start_index(to), fact.1));
+                        let mut next =
+                            Machine::for_path(tcx, &file, def, &program, &path.via, &rt).unwrap();
+                        let mut other = next.trace().unwrap();
+                        assert!(matches!(
+                            prove(&next, &fake, &mut other),
+                            Err(Error::Loan {
+                                reason: "unexplained compiler invalidation",
+                                ..
+                            })
+                        ));
+                    }
+                    let mut missing = raw.clone();
+                    missing.loan_invalidated_at.retain(|&x| x != fact);
+                    let mut next =
+                        Machine::for_path(tcx, &file, def, &program, &path.via, &rt).unwrap();
+                    let mut other = next.trace().unwrap();
+                    prove(&next, &missing, &mut other).unwrap();
+                    assert_ne!(other.shared.references[&receipt].lost, r.lost);
+                    assert_eq!(other.shared.ends, h.shared.ends);
+                }
+            }
+        });
+    }
 
     #[test]
     fn a_result_keeps_the_conflicts_of_each_original_borrow() {

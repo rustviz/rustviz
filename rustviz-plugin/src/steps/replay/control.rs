@@ -93,6 +93,122 @@ pub(super) struct Visit {
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
+    // A pattern can mention a place without reading it. When it
+    // needs the tag, the assignment reads the place. Only the
+    // private integer travels on to the switch as an operand.
+    pub(super) fn control(&mut self, bb: BasicBlock, s: &mir::Statement<'tcx>) -> Check<()> {
+        let tag = match &s.kind {
+            S::PlaceMention(_) => return Ok(()),
+            S::Assign(pair) => pair,
+            _ => return Err(Error::Choices),
+        };
+        let Rvalue::Discriminant(place) = tag.1 else {
+            return Err(Error::Choices);
+        };
+        let span = s.source_info.span;
+        let test = self
+            .program
+            .switches
+            .get(&bb)
+            .and_then(|s| s.matching.as_ref())
+            .filter(|t| t.tagged && t.span == span)
+            .ok_or(Error::Choices)?;
+        let local = place.local;
+        let id = if let Some(inspect) = &test.through {
+            self.inspect_pointer(place, inspect.pointer, span, inspect.explicit)?
+        } else if !place.projection.is_empty() {
+            return Err(Error::Operand);
+        } else if let Some(slot) = self.outline.named(local) {
+            let receipt = self.named[slot].ok_or(Error::Ownership)?;
+            let token = token(self.file, span, false)?;
+            let source = Place::named(slot, token);
+            self.record(
+                token.end,
+                token.first,
+                Read {
+                    source,
+                    receipt,
+                    mode: Mode::Discriminant,
+                    field: None,
+                },
+            )
+        } else {
+            // The call supplies the test. Leave its whole result
+            // in the original place until its own drop or close.
+            let Input::From(id) = self.scratch[local.index()]
+                .as_ref()
+                .ok_or(Error::Operand)?
+                .input
+            else {
+                return Err(Error::Operand);
+            };
+            let Call { path, result, .. } = &self.events[id].action else {
+                return Err(Error::Operand);
+            };
+            let (_, fork) = self.outline.tests.front().ok_or(Error::Choices)?;
+            if !span.at_least_rust_2024()
+                || !result.marked_result()
+                || local == mir::RETURN_PLACE
+                || id + 1 != self.events.len()
+                || site(self.file, span)? != fork.test
+                || path.start < fork.test.start
+                || path.end > fork.test.end
+                || self.parts[id] != fork.test.end
+                || self.tested.insert(local, self.turns.len()).is_some()
+            {
+                return Err(Error::Choices);
+            }
+            id
+        };
+        let value = Value {
+            input: Input::From(id),
+            row: Some(self.events[id].row),
+            constant: None,
+        };
+        self.store(tag.0, value, span)
+    }
+
+    // The instruction doing the read can be either a
+    // discriminant assignment or a scalar switch. Its date
+    // is independent of the last demand for the pointer.
+    fn inspect_pointer(
+        &mut self,
+        place: mir::Place<'tcx>,
+        local: Local,
+        span: Span,
+        explicit: bool,
+    ) -> Check<Id> {
+        if place.local != local || !matches!(place.projection.as_ref(), [mir::PlaceElem::Deref]) {
+            return Err(Error::Operand);
+        }
+        let slot = self.outline.named(local).ok_or(Error::Binding)?;
+        let pointer = &self.body.local_decls[local];
+        let (Kind::Shared(inner) | Kind::Mutable(inner)) =
+            lowered::classify(self.tcx, self.file, pointer.ty, span).map_err(|_| Error::Operand)?
+        else {
+            return Err(Error::Operand);
+        };
+        let (source, base) = if explicit {
+            self.written_pointer(local, span)?
+        } else {
+            let at = token(self.file, span, false)?;
+            (Place::named(slot, at), at)
+        };
+        Ok(self.record(
+            source.token.end,
+            base.last,
+            Load {
+                source,
+                field: None,
+                result: Kind::Value(inner),
+                receipt: self.named[slot].ok_or(Error::Ownership)?,
+                implicit: false,
+                base_end: base.end,
+                direct: None,
+            },
+        ))
+    }
+
     pub(super) fn depart(
         &mut self,
         bb: BasicBlock,
@@ -102,93 +218,21 @@ impl<'tcx> Machine<'_, 'tcx> {
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
         let next = switch.target(targets, edge).ok_or(Error::Choices)?;
-        let input = if let Some(test) = &switch.matching {
-            if let Some(inspect) = &test.through {
-                let local = inspect.pointer;
-                let slot = self.outline.named(local).ok_or(Error::Binding)?;
-                let pointer = &self.body.local_decls[local];
-                let (Kind::Shared(inner) | Kind::Mutable(inner)) =
-                    lowered::classify(self.tcx, self.file, pointer.ty, test.span)
-                        .map_err(|_| Error::Operand)?
-                else {
-                    return Err(Error::Operand);
-                };
-                let (source, base) = if inspect.explicit {
-                    self.written_pointer(local, test.span)?
-                } else {
-                    let at = token(self.file, test.span, false)?;
-                    (Place::named(slot, at), at)
-                };
-                let id = self.record(
-                    source.token.end,
-                    base.last,
-                    Load {
-                        source,
-                        field: None,
-                        result: Kind::Value(inner),
-                        receipt: self.named[slot].ok_or(Error::Ownership)?,
-                        implicit: false,
-                        base_end: base.end,
-                        direct: None,
-                    },
-                );
-                // An ordinary tag test finishes at Discriminant.
-                // On a full tag table borrowck still needs the
-                // pointer at dispatch for the default FakeRead.
-                if test.tag.is_some() && !switch.impossible_default() {
-                    self.points[id] -= 1;
-                }
-                Input::From(id)
-            } else if let Some(local) = test.tag {
-                // The switch moved its private integer. The
-                // discriminant read leaves the enum itself in place.
-                if let Some(slot) = self.outline.named(local) {
-                    let receipt = self.named[slot].ok_or(Error::Ownership)?;
-                    let token = token(self.file, test.span, false)?;
-                    let source = Place::named(slot, token);
-                    let id = self.record(
-                        token.end,
-                        token.first,
-                        Read {
-                            source,
-                            receipt,
-                            mode: Mode::Discriminant,
-                            field: None,
-                        },
-                    );
-                    Input::From(id)
-                } else {
-                    let Input::From(id) = self.scratch[local.index()]
-                        .as_ref()
-                        .ok_or(Error::Operand)?
-                        .input
-                    else {
-                        return Err(Error::Operand);
-                    };
-                    let Call { path, result, .. } = &self.events[id].action else {
-                        return Err(Error::Operand);
-                    };
-                    if !test.span.at_least_rust_2024()
-                        || !result.marked_result()
-                        || local == mir::RETURN_PLACE
-                        || id + 1 != self.events.len()
-                        || site(self.file, test.span)? != fork.test
-                        || path.start < fork.test.start
-                        || path.end > fork.test.end
-                        || self.parts[id] != fork.test.end
-                        || self.tested.insert(local, self.turns.len()).is_some()
-                    {
-                        return Err(Error::Choices);
-                    }
-                    // The call itself completed at the end of its
-                    // argument list. Dispatch waits for all grouping.
-                    Input::From(id)
-                }
-            } else {
-                self.operand(discr, test.span)?.input
-            }
+        let span = switch.matching.as_ref().map_or_else(
+            || self.body[bb].terminator().source_info.span,
+            |test| test.span,
+        );
+        let input = if let Some(inspect) = switch
+            .matching
+            .as_ref()
+            .filter(|test| !test.tagged)
+            .and_then(|test| test.through.as_ref())
+        {
+            let Operand::Copy(place) = discr else {
+                return Err(Error::Operand);
+            };
+            Input::From(self.inspect_pointer(*place, inspect.pointer, span, inspect.explicit)?)
         } else {
-            let span = self.body[bb].terminator().source_info.span;
             self.operand(discr, span)?.input
         };
         self.open.push(self.turns.len());

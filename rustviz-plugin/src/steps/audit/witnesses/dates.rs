@@ -31,6 +31,7 @@ pub(super) fn verify(
     }
     let table = facts.location_table.as_ref().context("no location table")?;
     let raw = facts.input_facts.as_ref().context("no input facts")?;
+    read_conflicts(facts, paths)?;
     let edges = raw
         .subset_base
         .iter()
@@ -163,6 +164,80 @@ pub(super) fn verify(
                     _ => bail!("wrong source of result"),
                 };
                 ensure!(first == from, "wrong path to a reference");
+            }
+        }
+    }
+    Ok(())
+}
+
+// A condition may test the result of a read much later. A second
+// read of the same place can even have its own conflicting fact.
+// From the reserve of each exclusive loan, require the first
+// incompatible access on this path at the cited instruction.
+fn read_conflicts(
+    facts: &BodyWithBorrowckFacts<'_>,
+    paths: &crate::steps::Paths<Proof>,
+) -> Result<()> {
+    let table = facts.location_table.as_ref().context("no location table")?;
+    let raw = facts.input_facts.as_ref().context("no input facts")?;
+    let conflicts = std::cell::OnceCell::new();
+    let location = |[block, statement_index]: [usize; 2]| -> Result<Location> {
+        ensure!(block < facts.body.basic_blocks.len(), "missing read block");
+        let block = mir::BasicBlock::from_usize(block);
+        ensure!(
+            statement_index <= facts.body[block].statements.len(),
+            "invalid read date"
+        );
+        Ok(Location {
+            block,
+            statement_index,
+        })
+    };
+    for path in paths.iter() {
+        let proof = &path.value;
+        let d = &proof.loans.instructions;
+        let mut checked = BTreeSet::new();
+        for r in proof.observed.shared.references.values() {
+            for &(issue, loss) in &r.conflicts {
+                let history::Loss::Read(k) = loss else {
+                    continue;
+                };
+                if !checked.insert((issue, k)) {
+                    continue;
+                }
+                let start = *d.points.get(issue).context("missing issue date")?;
+                let end = *d.points.get(k).context("missing read date")?;
+                let reserve = proof
+                    .loans
+                    .issues
+                    .get(&issue)
+                    .context("missing issue")?
+                    .reserve;
+                ensure!(
+                    start > 0
+                        && d.path.get(start - 1) == Some(&reserve)
+                        && start < end
+                        && end <= d.path.len(),
+                    "invalid read interval"
+                );
+                let index = facts
+                    .borrow_set
+                    .location_map()
+                    .get_index_of(&location(reserve)?)
+                    .context("no loan at reserve")?;
+                let hits = conflicts.get_or_init(|| {
+                    raw.loan_invalidated_at
+                        .iter()
+                        .map(|&(p, l)| (l.as_usize(), p))
+                        .collect::<BTreeSet<_>>()
+                });
+                for i in start..end {
+                    let at = table.start_index(location(d.path[i])?);
+                    ensure!(
+                        hits.contains(&(index, at)) == (i + 1 == end),
+                        "wrong first compiler conflict at read"
+                    );
+                }
             }
         }
     }

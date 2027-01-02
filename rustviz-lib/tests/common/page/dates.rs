@@ -79,6 +79,45 @@ fn base(mut e: &Expr) -> &Expr {
     operand(e)
 }
 
+// When a scalar is copied directly by a switch, rustc can put
+// E0503 on the pattern. Recover just that test's named operand
+// from the edited file. A nested computation has its own read.
+pub(super) fn scalar_operand(text: &str, pattern: Bytes) -> Option<Bytes> {
+    use syn::Pat;
+    struct Test {
+        pattern: Bytes,
+        found: Option<Bytes>,
+    }
+    impl Visit<'_> for Test {
+        fn visit_expr_let(&mut self, t: &syn::ExprLet) {
+            if t.pat.span().byte_range() == self.pattern {
+                let mut p = &*t.pat;
+                while let Pat::Paren(inner) = p {
+                    p = &inner.pat;
+                }
+                if !matches!(p, Pat::Lit(_)) {
+                    return;
+                }
+                if let Expr::Path(path) = operand(&t.expr) {
+                    if path.qself.is_none() && path.path.get_ident().is_some() {
+                        assert!(self.found.replace(path.span().byte_range()).is_none());
+                    }
+                }
+                return;
+            }
+            syn::visit::visit_expr_let(self, t);
+        }
+    }
+    let file = syn::parse_file(text).ok()?;
+    let prefix = file.shebang.as_deref().map_or(0, str::len);
+    let mut test = Test {
+        pattern: pattern.start.checked_sub(prefix)?..pattern.end.checked_sub(prefix)?,
+        found: None,
+    };
+    test.visit_file(&file);
+    test.found.map(|r| prefix + r.start..prefix + r.end)
+}
+
 fn assignment(e: &Expr) -> Option<(&Expr, &Expr)> {
     use syn::BinOp::*;
     match e {

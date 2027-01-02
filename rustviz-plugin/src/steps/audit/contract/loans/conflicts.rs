@@ -192,24 +192,23 @@ fn obstacle(
             (k, why, access.through, source.token, h.events[k].row)
         }
         Loss::Read(k) => {
-            let (Action::Read {
-                source,
-                mode: Mode::Copy | Mode::Share | Mode::Discriminant,
-                ..
-            }
-            | Action::Load {
-                source,
-                implicit: false,
-                ..
-            }) = h.events[k].action
-            else {
-                bail!("missing read")
-            };
+            let (source, receipt) =
+                Occurrences::read(&h.events[k].action).context("missing read")?;
+            let indirect = matches!(h.events[k].action, Action::Load { .. });
+            let loan = &h.shared.loans[&issue];
+            let field = h.events[k].action.selection().map(|(_, s)| s);
+            // The two current suppliers were checked at their selections.
+            // A child and a whole can have distinct receipts after a fill.
+            // Through a pointer there is only one receipt of the pointer.
             ensure!(
-                initial.kind == BorrowKind::Mutable && source.slot == x,
+                initial.kind == BorrowKind::Mutable
+                    && source.slot == x
+                    && (receipt == loan.receipt
+                        || (!initial.through
+                            && !indirect
+                            && source.subject(field) != loan.place())),
                 "compatible read"
             );
-            let indirect = matches!(h.events[k].action, Action::Load { .. });
             (
                 k,
                 Why::Read(selected(source, k, false)?),

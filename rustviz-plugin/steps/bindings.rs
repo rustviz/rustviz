@@ -446,3 +446,43 @@ fn a_star_belongs_to_the_subject_even_for_an_unselected_arm() {
     assert_eq!(paired[2]["field"]["path"], json!([1, 0, 0]));
     assert_eq!(paired[4]["field"]["path"], json!([1, 0, 1]));
 }
+
+#[test]
+fn the_test_precedes_any_new_access_from_a_pattern() {
+    let rows = checked("133/pointed_test");
+    assert!(
+        rows.iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    for (name, receipt, turn) in [
+        ("through", 2, 0usize),
+        ("through_star", 2, 0),
+        ("both", 5, 0),
+        ("on_one", 6, 1),
+        ("indirect_projected", 3, 1),
+    ] {
+        let ways = &rows.iter().find(|r| r["name"] == name).unwrap()["values"]["Ok"];
+        let mut count = 0;
+        for way in ways.as_array().unwrap() {
+            let h = &way["value"];
+            let refs = &h["shared"]["references"];
+            let Some(r) = refs.get(receipt.to_string()) else {
+                continue;
+            };
+            let k = h["turns"][turn]["input"]["From"].as_u64().unwrap();
+            assert_eq!(h["events"][k as usize]["op"], "Load");
+            assert_eq!(r["lost"], json!({"Read":k}));
+            count += 1;
+        }
+        assert_eq!(count, if name == "on_one" { 6 } else { 2 });
+    }
+    for name in ["copy_field", "copy_first"] {
+        let h = &rows.iter().find(|r| r["name"] == name).unwrap()["values"]["Ok"];
+        let e = &h["events"];
+        assert_eq!(e[2]["op"], "Borrow");
+        assert_eq!(e[5]["op"], "Read");
+        assert_ne!(e[2]["receipt"], e[5]["receipt"]);
+        assert_eq!(h["shared"]["references"]["3"]["lost"], json!({"Read":5}));
+    }
+}
