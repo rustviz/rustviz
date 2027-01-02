@@ -29,21 +29,6 @@ pub(super) fn supplier(h: &History, mut origin: Origin) -> Origin {
     origin
 }
 
-pub(super) fn result_owners(f: &Function, h: &History, call: Id) -> Vec<String> {
-    let mut owners = vec![];
-    for k in &h.shared.results[&call] {
-        let owner = h.shared.loans[k].owner;
-        let Borrow { access, .. } = h.events[*k].action else {
-            unreachable!()
-        };
-        let label = access.target(&f.bindings[owner].label);
-        if !owners.contains(&label) {
-            owners.push(label);
-        }
-    }
-    owners
-}
-
 pub(super) fn path(file: &File, site: Site, f: &Function) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = file.snippet(site);
@@ -374,7 +359,7 @@ impl Book<'_> {
                     Some(crate::steps::words::WouldKeep {
                         signature: (!self.file.snippet(self.body.calls[&id].1).starts_with('['))
                             .then_some(call),
-                        owners: result_owners(self.f, self.h, id),
+                        owners: self.view.owners_at(f, gap_id, id),
                         alternatives: vec![],
                     })
                 }
@@ -382,7 +367,7 @@ impl Book<'_> {
             };
             links.extend([owner.token, loss.source.token, loss.site]);
             Line::Invalid {
-                borrowed: loss.borrowed,
+                borrowed: self.view.borrowed_at(gap_id, k),
                 via,
                 through: loss.through,
                 name,
@@ -505,12 +490,10 @@ impl Book<'_> {
                             let call = self.via(origin, &mut links).unwrap();
                             if matches!(direct, Origin::Issue(_)) {
                                 Referent::Reborrow(call)
-                            } else if var.ty == Kind::STR
-                                && matches!(h.events[k].action,Call{ref result,..} if *result!=Kind::STR)
-                            {
-                                Referent::ResultSlice(call)
                             } else {
-                                Referent::Result(call)
+                                let slice = var.ty == Kind::STR
+                                    && matches!(h.events[k].action,Call{ref result,..} if *result!=Kind::STR);
+                                self.view.selection(gap_id, k, call, slice)
                             }
                         }
                     };
@@ -661,6 +644,7 @@ pub(super) fn body(
     let h = view.history();
     let plan = view.names();
     let mut b = Body {
+        refills: view.refills(),
         dividers: vec![],
         owner,
         top: heading.first,

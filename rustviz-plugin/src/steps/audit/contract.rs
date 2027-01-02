@@ -671,7 +671,7 @@ impl Contract {
                 let by_move = *mode == Mode::Move;
                 ensure!(
                     *mode != Mode::Update && by_move == takes(&self.columns[source.slot].kind),
-                    "wrong read mode"
+                    "key: move or copy, wrong read mode"
                 );
                 (Slot(source.slot), source.token, by_move)
             }
@@ -741,7 +741,7 @@ impl Contract {
                     }
                     _ => bail!("unsupported indirect input"),
                 };
-                ensure!(takes(&ty) == moves, "wrong transfer to pointee");
+                ensure!(takes(&ty) == moves, "key: star, wrong transfer to pointee");
                 Claim::IndirectWrite(p.clone(), ty, src)
             } else if let Some((p, _)) = source {
                 Claim::IndirectCopy(p.clone(), ReadFor::Transfer(target))
@@ -929,7 +929,10 @@ impl Contract {
                         "different selected address"
                     );
                 } else {
-                    ensure!(row == h.events[write].row, "transfer dates differ");
+                    ensure!(
+                        row == h.events[write].row,
+                        "key: separate dots, transfer dates differ"
+                    );
                 }
                 self.accept(h, write, p, drop, word.clone());
             }
@@ -974,7 +977,10 @@ impl Contract {
                 let rank = same.filter(|v| v.token.start <= b.token.start).count();
                 label.push_str(&speech::number(rank));
             }
-            ensure!(label == b.label, "wrong declaration number");
+            ensure!(
+                label == b.label,
+                "key: numbered names, wrong declaration number"
+            );
             let mut title = vec![Sentence::at(
                 Fact::Heading(slot),
                 Claim::Heading(label.clone(), b.ty.clone()),

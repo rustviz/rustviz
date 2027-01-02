@@ -17,6 +17,7 @@ mod notices;
 mod paths;
 mod pointer_losses;
 mod receipts;
+mod referents;
 mod releases;
 mod result_copies;
 mod results_at_choices;

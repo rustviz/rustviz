@@ -3,7 +3,7 @@
 use super::super::captions::Sentence;
 use super::*;
 use crate::steps::history::{Action, Mode};
-use crate::steps::words::{BorrowKind, Stretch};
+use crate::steps::words::{BorrowKind, BorrowedPlace, Stretch};
 
 pub(super) fn spelling(f: &Function, slot: Slot) -> Result<Sentence> {
     let b = f
@@ -19,6 +19,7 @@ pub(super) fn spelling(f: &Function, slot: Slot) -> Result<Sentence> {
 
 pub(super) struct Inside<'a> {
     h: &'a Facts<'a>,
+    geo: &'a Geometry,
     f: &'a Function,
     c: &'a Contract,
     slot: Slot,
@@ -31,7 +32,7 @@ impl<'a> Inside<'a> {
         f: &'a Function,
         h: &'a Facts<'a>,
         c: &'a Contract,
-        geo: &Geometry,
+        geo: &'a Geometry,
         slot: Slot,
     ) -> Result<Self> {
         let mut revisions = BTreeMap::new();
@@ -77,6 +78,7 @@ impl<'a> Inside<'a> {
         }
         Ok(Self {
             h,
+            geo,
             f,
             c,
             slot,
@@ -123,7 +125,10 @@ impl<'a> Inside<'a> {
             }
             Stretch::ForCaller { mutable: true } => Access::None,
             Stretch::ForCaller { mutable: false } => Access::Read,
-            Stretch::Borrow { access, .. } if access.kind == BorrowKind::Mutable => Access::None,
+            Stretch::Borrow {
+                kind: BorrowKind::Mutable,
+                ..
+            } => Access::None,
             Stretch::Borrow { .. } | Stretch::Reserved { .. } | Stretch::Temporary(_) => {
                 Access::Read
             }
@@ -146,7 +151,34 @@ impl<'a> Inside<'a> {
                 .to(Some(close.words[0].sites[0]));
             }
         }
+        if self.f.ways == 1 {
+            self.name_place(&mut sentence, |_, k| Ok(self.geo.time(k)? < b))?;
+        }
         Ok((sentence, access))
+    }
+
+    pub(super) fn name_place(
+        &self,
+        word: &mut Sentence,
+        installed: impl Fn(usize, Id) -> Result<bool>,
+    ) -> Result<()> {
+        let Fact::Between(_, k) = word.fact else {
+            return Ok(());
+        };
+        let (issue, place) = match &mut word.claim {
+            Claim::Between(_, Stretch::Borrow { place, .. }) => (k, place),
+            Claim::Between(_, Stretch::Conflict(conflict)) => {
+                let issue = self.h.shared.references[&k]
+                    .obstacle()
+                    .context("no conflict at connector")?;
+                (issue, &mut conflict.acts[0].place)
+            }
+            _ => return Ok(()),
+        };
+        if *place == BorrowedPlace::Referent {
+            *place = self.h.connector_place(issue, installed)?;
+        }
+        Ok(())
     }
 
     fn occupant(

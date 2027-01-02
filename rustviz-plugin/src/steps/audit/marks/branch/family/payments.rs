@@ -343,7 +343,7 @@ impl Family<'_> {
         let mut visits = BTreeMap::<_, Vec<Vec<String>>>::new();
         for v in &self.visits {
             for &call in v.history.shared.results.keys() {
-                let names = v.history.result_owners(f, call)?;
+                let names = v.history.result_owners(f, call, None)?;
                 visits
                     .entry(v.c.calls[&call].1.bounds())
                     .or_default()

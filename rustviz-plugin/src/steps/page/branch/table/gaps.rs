@@ -6,8 +6,9 @@ use super::*;
 use crate::steps::{
     answer::Permissions,
     words::{
-        Across, Act, Alternative, BorrowKind, Change, Claim, Conflicts, Coverage, Extension, Join,
-        Keeper, KeptBy, Line, Need, Other, Referent, Relative, Restriction,
+        Across, Act, Alternative, BorrowKind, BorrowedPlace, Change, Claim, Conflicts, Coverage,
+        Extension, Join, Keeper, KeptBy, Line, Need, Other, Referent, Relative, Restriction,
+        Supplier,
     },
 };
 use questions::{Clause, Question, Target, When};
@@ -21,7 +22,8 @@ impl<'a> View<'a> {
     pub fn needs(self, f: &Function, gap: usize, slot: Slot) -> (Vec<Restriction>, bool, Id) {
         let q = self.question(gap, slot);
         let bit = self.row.bit();
-        let rules = self.table.restrictions(f, q, q.on(bit), None);
+        let at = self.table.dates[self.row.0][&Local::Question(gap)];
+        let rules = self.table.restrictions(f, at, q, q.on(bit), None);
         let last = q
             .last
             .values()
@@ -86,7 +88,7 @@ impl Table<'_> {
         let issue = Act {
             owner: owner.label.clone(),
             declaration: owner.token.start,
-            through: access.through,
+            place: self.borrowed(row, x.issue, at),
             change: match access.kind {
                 BorrowKind::Mutable => Change::Borrow,
                 BorrowKind::Shared => Change::SharedBorrow,
@@ -109,7 +111,11 @@ impl Table<'_> {
             if order(d) == Relative::Apart {
                 other = Some(self.sibling(d, arrivals)?);
             }
-            Some(why.act(f, self.crossing(d), order(d)))
+            let mut obstacle = why.act(f, self.crossing(d), order(d));
+            if why.through {
+                obstacle.place = issue.place;
+            }
+            Some(obstacle)
         } else {
             None
         };
@@ -125,6 +131,7 @@ impl Table<'_> {
     fn restrictions(
         &self,
         f: &Function,
+        at: Date,
         q: &Question<'_>,
         clauses: Vec<Clause>,
         ways: Option<Ways>,
@@ -170,13 +177,22 @@ impl Table<'_> {
                                     let Action::Call { path, .. } = h.events[i].action else {
                                         unreachable!()
                                     };
-                                    Some(&self.labels.calls[&path.start])
+                                    let label = &self.labels.calls[&path.start];
+                                    Some(if label.ends_with(']') {
+                                        let date =
+                                            match self.selection(r, i, at, label.clone(), false) {
+                                                Referent::Selection { line, .. } => Some(line),
+                                                _ => None,
+                                            };
+                                        Supplier::Index(label.clone(), date)
+                                    } else {
+                                        Supplier::Call(label.clone())
+                                    })
                                 });
                             names
                                 .next()
                                 .flatten()
-                                .filter(|call| names.all(|n| n == Some(*call)))
-                                .cloned()
+                                .filter(|call| names.all(|n| n.as_ref() == Some(call)))
                         } else {
                             None
                         };
@@ -316,6 +332,7 @@ impl Table<'_> {
             ensure!(*permission == rights, "different permissions");
             match reason {
                 Line::Invalid {
+                    borrowed,
                     through,
                     owner,
                     cause,
@@ -330,17 +347,28 @@ impl Table<'_> {
                     }
                     let links: [Site; 3] =
                         triple.try_into().context("missing links for a conflict")?;
+                    let place = if *through {
+                        *borrowed
+                    } else {
+                        BorrowedPlace::Binding
+                    };
                     let act = Act {
                         owner: owner.clone(),
                         declaration: links[0].start,
-                        through: *through,
+                        place,
                         change: if update && *cause == Change::Assignment {
                             Change::Update
                         } else {
                             cause.clone()
                         },
                         line: *line,
-                        visits,
+                        // Occurrence of the action alone cannot show that
+                        // it touched this earlier installation on another way.
+                        visits: if matches!(place, BorrowedPlace::Earlier(_)) {
+                            r.bit()
+                        } else {
+                            visits
+                        },
                         site: links[2].start,
                         order: Relative::Before,
                     };
@@ -373,7 +401,7 @@ impl Table<'_> {
             )
         };
         if !states.empty && states.losses.is_empty() && losses.is_empty() && hidden.is_none() {
-            let mut targets = Vec::new();
+            let mut choices = vec![];
             let mut sources = BTreeMap::new();
             let mut origins = vec![];
             // Declaration order, independent of which arm comes first.
@@ -409,7 +437,7 @@ impl Table<'_> {
                                     if matches!(direct, history::Origin::Issue(_)) {
                                         Referent::Reborrow(label)
                                     } else {
-                                        Referent::Result(label)
+                                        self.selection(r, call, at, label, false)
                                     }
                                 }
                                 _ => describe::referent(owner),
@@ -417,16 +445,28 @@ impl Table<'_> {
                         }
                         Target::Literal => Referent::Literal,
                     };
-                    if !targets.contains(&subject) {
-                        targets.push(subject);
-                    }
                     let h = self.history(r);
+                    let line = match h.shared.references[&id].origin {
+                        history::Origin::Result(k) => match h.events[k].action {
+                            Action::Call { path, .. } => Some((path.start, path.first)),
+                            _ => unreachable!(),
+                        },
+                        _ => None,
+                    };
+                    choices.push((subject, line));
                     if let history::Origin::Issue(k) = h.shared.references[&id].origin {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             unreachable!()
                         };
                         sources.insert(source.token.bounds(), source.token);
                     }
+                }
+            }
+            Referent::distinguish(&mut choices);
+            let mut targets = vec![];
+            for (value, _) in choices {
+                if !targets.contains(&value) {
+                    targets.push(value);
                 }
             }
             if targets.len() > 1 {
@@ -471,7 +511,7 @@ impl Table<'_> {
                             let Action::Borrow { source, .. } = h.events[id].action else { unreachable!() };
                             inputs.push(source.token);
                         }
-                        Some(describe::result_owners(f, h, call))
+                        Some(self.owners(f, r, call, at))
                     }).collect();
                     if let Some(sets) = owners {
                         let (owners, alternatives) = describe::result_inputs(&sets);
@@ -505,7 +545,7 @@ impl Table<'_> {
                     acts: losses.into_iter().map(|(a, _)| a).collect(),
                 };
             }
-            joint.restrictions = self.restrictions(f, q, q.clauses(), Some(ways));
+            joint.restrictions = self.restrictions(f, at, q, q.clauses(), Some(ways));
             joint.until = until.into_iter().collect();
             joint.several = q.several != 0;
             let mut sites = BTreeMap::new();

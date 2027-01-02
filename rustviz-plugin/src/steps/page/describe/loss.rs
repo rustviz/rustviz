@@ -27,7 +27,11 @@ impl Obstruction {
         Act {
             owner: owner.label.clone(),
             declaration: owner.token.start,
-            through: self.through,
+            place: if self.through {
+                self.borrowed
+            } else {
+                BorrowedPlace::Binding
+            },
             change: self.cause.clone(),
             site: self.site.start,
             line: self.line,

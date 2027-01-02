@@ -16,6 +16,7 @@ mod gaps;
 mod incidence;
 mod labels;
 mod marks;
+mod names;
 mod packing;
 mod paint;
 mod payments;
@@ -75,6 +76,7 @@ pub(in crate::steps::page) struct Table<'h> {
     stops: Stops,
     schedule: Schedule,
     labels: Labels,
+    changes: names::Changes,
 }
 
 impl<'h> Table<'h> {
@@ -143,6 +145,7 @@ impl<'h> Table<'h> {
             stops: Stops::default(),
             schedule: Schedule::default(),
             labels: Labels::default(),
+            changes: names::Changes::default(),
         };
         table.structure = Structure::collect(&table)?;
         let deliveries = Deliveries::trace(&table)?;
@@ -154,6 +157,7 @@ impl<'h> Table<'h> {
         table.packing = Packing::select(&table, f)?;
         table.stops = Stops::collect(&table)?;
         table.schedule = Schedule::collect(&table)?;
+        table.changes = names::Changes::collect(&table, file, f);
         table.labels = Labels::collect(&table, file, f)?;
         Ok(table)
     }

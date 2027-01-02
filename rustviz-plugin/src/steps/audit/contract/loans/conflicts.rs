@@ -10,7 +10,6 @@ pub(super) struct Conflict {
     pub owner: Slot,
     // Both events use this name, sometimes at different depths.
     // A view borrows *m. A later move of m prevents its use.
-    pub borrowed_through: bool,
     pub action_through: bool,
     pub links: [Site; 3],
     pub cause: Why,
@@ -267,7 +266,6 @@ fn obstacle(
         issue,
         slot,
         owner: x,
-        borrowed_through: initial.through,
         action_through: through,
         links: [owner.token, source.token, token],
         cause,
@@ -295,7 +293,7 @@ pub(in crate::steps::audit) fn extension(
         x.owner == source.slot && x.through == access.through && h.events[x.issue].row == x.from,
         "wrong proposed extension"
     );
-    let issue = occurrences.cite(
+    let mut issue = occurrences.cite(
         &f.bindings[x.owner],
         access.through,
         match access.kind {
@@ -307,10 +305,11 @@ pub(in crate::steps::audit) fn extension(
         x.from,
         Some(gap),
     )?;
+    issue.place = h.place_at(x.issue, gap)?;
     let (conflict, links) = if let Some((cause, line)) = x.conflict {
         let w = obstacle(file, f, h, c, slot, x.issue, cause)?;
         ensure!(w.line == line, "wrong date of proposed conflict");
-        let act = occurrences.cite(
+        let mut act = occurrences.cite(
             &f.bindings[w.owner],
             w.action_through,
             w.cause,
@@ -318,6 +317,9 @@ pub(in crate::steps::audit) fn extension(
             w.line,
             Some(gap),
         )?;
+        if w.action_through {
+            act.place = issue.place;
+        }
         (Some(act), Vec::from(w.links))
     } else {
         ensure!(

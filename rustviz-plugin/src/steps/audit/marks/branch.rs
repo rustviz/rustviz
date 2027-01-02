@@ -222,9 +222,9 @@ impl<'a> Ink<'a> {
             (0, ways, ways)
         };
         let due = family.dots.remove(&(s, fact, group)).context("extra dot")?;
-        ensure!(ways == due.ways, "wrong paths on dot");
+        ensure!(ways == due.ways, "key: dot, wrong paths on dot");
         destruction::check(&due, &family.visits, f, s, fact, m.caption()?)
-            .context("drop statement and visits")?;
+            .context("key: filled or hollow triangle, drop statement and visits")?;
         let (row, words) = due.words(family, f, s, fact)?;
         m.caption()?.verify(grid, &words)?;
         m.dates(row, row)?;
@@ -257,7 +257,7 @@ impl<'a> Ink<'a> {
         let star = stars.next().context("dot with no visit")?;
         ensure!(
             stars.all(|mark| mark == star),
-            "different accesses on one dot"
+            "key: star, different accesses on one dot"
         );
         let y = dot(m.el, x, destruction, waiting, star)?;
         grid.use_track(row, y, if star { 15 } else { 6 }, 6)?;
@@ -459,7 +459,7 @@ impl<'a> Ink<'a> {
                     .position(|&arm| ways & arm == ways)
                     .map(|arm| (grid.row(y), arm))
             });
-            ensure!(arms.is_sorted(), "arms out of source order");
+            ensure!(arms.is_sorted(), "key: split, arms out of source order");
         }
         Ok(())
     }
@@ -490,7 +490,7 @@ impl<'a> Ink<'a> {
                 ensure!(
                     ring.b == (fork.spent != Some(s)).then_some(b)
                         && ring.a == a.filter(|_| fork.fresh != Some(s)),
-                    "unaligned rings"
+                    "key: ring, unaligned rings"
                 );
                 let mut previous = None;
                 let mut left = None;
@@ -505,7 +505,7 @@ impl<'a> Ink<'a> {
                     }
                     ensure!(
                         previous.is_none_or(|p| lo >= p + 66),
-                        "overlapping or reversed arms"
+                        "key: split, overlapping or reversed arms"
                     );
                     previous = Some(hi);
                     left.get_or_insert(lo);

@@ -300,9 +300,12 @@ comparison has no arrow of its own. A compile error gives rustc's diagnostic.
 
 [Shared references](rustviz-plugin/steps/10-shared.md) can be copied
 and [passed to a function](rustviz-plugin/steps/11-calls.md).
-A dashed arrow starts a borrow. The arrow back shows where it ends.
-For a direct argument like `see(&x)`, the borrow ends at a dot on x
-when the call returns. String's `len` and `clone` work this way too.
+A dashed arrow out starts a borrow. A dashed arrow back shows its end.
+Some ends have no arrow. Where you can add a statement, hover over
+the line to see whether the value is still borrowed. For a call that
+only borrows x while it runs, such as `see(&x)` with `fn see(x: &String)`,
+the borrow ends at a dot on x when the call returns. String's `len`
+and `clone` work this way too.
 The reference can remain usable until its source moves, changes or goes
 out of scope. [Reassigning a reference](rustviz-plugin/steps/68-receipts.md)
 can change which object it points to.

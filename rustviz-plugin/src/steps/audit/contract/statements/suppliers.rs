@@ -79,7 +79,12 @@ impl Wording<'_> {
         callee(self.file, self.f, self.h, k)
     }
 
-    pub(super) fn points_to(&self, a: &Answer, target: &Referent) -> Result<bool> {
+    pub(super) fn points_to(
+        &self,
+        a: &Answer,
+        target: &Referent,
+        gap: history::Position,
+    ) -> Result<bool> {
         let State::Full(receipt) = a.state else {
             return Ok(false);
         };
@@ -140,18 +145,15 @@ impl Wording<'_> {
                     "different result behind reference"
                 );
                 let name = self.name(call)?;
-                match target {
-                    Referent::Result(v) => !adjusted && !reborrow && result == ty && *v == name,
-                    Referent::ResultSlice(v) => {
-                        adjusted
-                            && !reborrow
-                            && *result == Kind::Shared(Ground::String)
-                            && *v == name
-                    }
-                    Referent::Reborrow(v) => {
-                        reborrow && matches!(result, Kind::Mutable(_)) && *v == name
-                    }
-                    _ => false,
+                if reborrow {
+                    matches!(result, Kind::Mutable(_)) && *target == Referent::Reborrow(name)
+                } else {
+                    let right_type = if adjusted {
+                        *result == Kind::Shared(Ground::String)
+                    } else {
+                        result == ty
+                    };
+                    right_type && *target == h.selection(call, gap, name, adjusted)?
                 }
             }
         })
@@ -161,6 +163,7 @@ impl Wording<'_> {
         &self,
         receipt: Id,
         issue: Id,
+        gap: history::Position,
     ) -> Result<Option<crate::steps::words::WouldKeep>> {
         let Base::Result(call) = Delivery::of(self.h, receipt)?.source else {
             return Ok(None);
@@ -173,13 +176,14 @@ impl Wording<'_> {
         let mut seen = BTreeSet::new();
         let mut owners = vec![];
         for &k in required {
-            let Action::Borrow { source, access, .. } = self.h.events[k].action else {
+            let Action::Borrow { source, .. } = self.h.events[k].action else {
                 bail!("missing result loan")
             };
-            if seen.insert((source.slot, access.through)) {
-                owners.push(crate::steps::audit::borrowed_name(
+            let place = self.h.place_at(k, gap)?;
+            if seen.insert((source.slot, place)) {
+                owners.push(crate::steps::audit::place_name(
                     &self.f.bindings[source.slot].label,
-                    access.through,
+                    place,
                 ));
             }
         }
@@ -200,10 +204,15 @@ impl Wording<'_> {
 
     // The signature is a property of the actual supplying chain.
     // A required lifetime alone cannot identify that call.
-    pub(super) fn supplied_by(&self, receipt: Id, through: bool) -> Result<Option<String>> {
+    pub(super) fn supplied_by(
+        &self,
+        receipt: Id,
+        through: bool,
+        gap: history::Position,
+    ) -> Result<Option<crate::steps::words::Supplier>> {
         Delivery::of(self.h, receipt)?
             .signature(through)
-            .map(|call| self.name(call))
+            .map(|call| self.h.kept_from(call, gap, self.name(call)?))
             .transpose()
     }
 }

@@ -6,6 +6,7 @@ use crate::steps::words::Stretch;
 pub(in crate::steps::page) struct Walk {
     columns: Vec<Inside>,
     dates: BTreeMap<Fact, usize>,
+    refills: BTreeMap<usize, Id>,
 }
 
 impl Walk {
@@ -36,6 +37,7 @@ impl Walk {
         Self {
             columns,
             dates: BTreeMap::new(),
+            refills: std::mem::take(&mut body.refills),
         }
     }
 
@@ -75,12 +77,13 @@ fn combine(previous: &mut Claim, next: &Claim) -> bool {
             (&mut moves.lines, next.lines[0])
         }
         (
-            Stretch::Borrow { access, until },
+            Stretch::Borrow { kind, place, until },
             Stretch::Borrow {
-                access: mode,
+                kind: mode,
+                place: other,
                 until: end,
             },
-        ) if access == mode => (until, end[0]),
+        ) if kind == mode && place == other => (until, end[0]),
         (Stretch::Conflict(here), Stretch::Conflict(more)) => {
             here.acts.extend_from_slice(&more.acts);
             return true;
@@ -113,7 +116,15 @@ impl Branches {
                 assert!(self.legs.contains_key(&ways));
                 return vec![];
             };
-            let mut w = column.word(&v.dates, rows, start, end);
+            let mut w = column.word(&v.dates, rows, start, end, bit, |token| {
+                self.walks.iter().enumerate().any(|(n, walk)| {
+                    ways & (1 << n) != 0
+                        && walk
+                            .refills
+                            .get(&token)
+                            .is_some_and(|&id| walk.dates[&Fact::Event(id)] < end)
+                })
+            });
             match &mut w.claim {
                 Claim::Between(_, Stretch::Conflict(facts)) => facts.arrivals = ways,
                 Claim::Between(_, Stretch::Moved { moves, .. }) => {

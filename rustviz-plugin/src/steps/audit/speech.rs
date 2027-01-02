@@ -7,7 +7,7 @@ use crate::steps::words::{
     Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, BranchName, CallInput,
     CallInputs, Change, Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join,
     KeptBy, Line, Movement, Need, NextValue, Pointee, Product, ReadFor, Receipt, Referent,
-    Remaining, Restriction, ResultForm, Supply, Survival, To, WriteFrom,
+    Remaining, Restriction, ResultForm, Supplier, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -458,6 +458,20 @@ impl Reader<'_> {
         }
     }
 
+    fn place(&mut self, owner: &str, place: BorrowedPlace, initial: bool) -> Result<()> {
+        if place == BorrowedPlace::Binding {
+            return self.take(owner);
+        }
+        self.take(if initial { "What " } else { "what " })?;
+        self.take(owner)?;
+        if let BorrowedPlace::Earlier(row) = place {
+            self.take(" pointed to on L")?;
+            self.take(row.to_string())
+        } else {
+            self.take(" points to")
+        }
+    }
+
     fn subject(&mut self, owner: &str, through: bool) -> Result<()> {
         if through {
             self.take("What ")?;
@@ -495,10 +509,16 @@ impl Reader<'_> {
         if let [k] = r.holders.as_slice() {
             if let Some(name) = k.from.as_ref().filter(|_| !immutable) {
                 ensure!(!lifetime && derived, "wrong source for restriction");
-                if name.ends_with(']') {
-                    self.take(format!("Using {} from {name}", k.name))?;
-                } else {
-                    self.take(format!("By {name}’s signature, using {}", k.name))?;
+                match name {
+                    Supplier::Index(index, row) => {
+                        self.take(format!("Using {} from {index}", k.name))?;
+                        if let Some(row) = row {
+                            self.dates(&[*row])?;
+                        }
+                    }
+                    Supplier::Call(name) => {
+                        self.take(format!("By {name}’s signature, using {}", k.name))?
+                    }
                 }
                 self.take(if partial(r.coverage)? {
                     " may keep "
@@ -541,7 +561,7 @@ impl Reader<'_> {
                     k.need < Need::Lifetime && matches!(k.by, KeptBy::Name(_)),
                     "unexpected call"
                 );
-                if !call.ends_with(']') {
+                if let Supplier::Call(call) = call {
                     name.push_str(&format!(" (from {call})"));
                 }
             }
@@ -550,7 +570,7 @@ impl Reader<'_> {
         let count = r
             .holders
             .iter()
-            .filter(|k| k.from.as_ref().is_some_and(|c| !c.ends_with(']')))
+            .filter(|k| matches!(k.from, Some(Supplier::Call(_))))
             .count();
         if immutable && !lifetime && count != 0 && count < names.len() {
             for (i, name) in names.iter().enumerate() {
@@ -672,7 +692,27 @@ impl Reader<'_> {
         let alternatives: Vec<_> = alternatives
             .iter()
             .enumerate()
-            .filter(|(i, value)| !alternatives[..*i].contains(value))
+            .filter(|(i, value)| {
+                !alternatives[..*i]
+                    .iter()
+                    .any(|prior| match (*value, prior) {
+                        (
+                            Referent::Selection {
+                                label,
+                                line,
+                                as_slice,
+                                ..
+                            },
+                            Referent::Selection {
+                                label: n,
+                                line: d,
+                                as_slice: s,
+                                ..
+                            },
+                        ) => (label, line, as_slice) == (n, d, s),
+                        _ => *value == prior,
+                    })
+            })
             .map(|(_, r)| r)
             .collect();
         for (i, r) in alternatives.iter().enumerate() {
@@ -684,6 +724,29 @@ impl Reader<'_> {
                     self.take(" or")?;
                 }
                 self.take(" ")?;
+            }
+            if i > 0 {
+                if let (
+                    Referent::Selection {
+                        label,
+                        range,
+                        as_slice,
+                        line,
+                        ..
+                    },
+                    Referent::Selection {
+                        label: other,
+                        range: r,
+                        as_slice: s,
+                        ..
+                    },
+                ) = (*r, alternatives[i - 1])
+                {
+                    if label == other && range == r && as_slice == s {
+                        self.take(format!("by {label} on L{line}"))?;
+                        continue;
+                    }
+                }
             }
             self.object_name(r)?;
         }
@@ -699,6 +762,22 @@ impl Reader<'_> {
             }
             Referent::Literal => self.take("a string literal")?,
 
+            Referent::Selection {
+                label,
+                line,
+                range,
+                as_slice,
+                ..
+            } => {
+                self.take(match (range, as_slice) {
+                    (_, true) => "a slice of the String",
+                    (true, _) => "the slice",
+                    (false, _) => "the element",
+                })?;
+                self.take(" selected by ")?;
+                self.take(label)?;
+                self.take(format!(" on L{line}"))?;
+            }
             Referent::Result(name) if name.ends_with(']') => self.take(name)?,
             Referent::ResultSlice(name) if name.ends_with(']') => {
                 self.take("a slice of ")?;
@@ -1511,6 +1590,24 @@ impl Reader<'_> {
                 self.take(". You can read or write through ")?;
                 self.take(x)?;
             }
+            Reference(
+                x,
+                Referent::Selection {
+                    label,
+                    line,
+                    as_slice,
+                    ..
+                },
+            ) => {
+                self.take(x)?;
+                self.take(if *as_slice {
+                    " holds a slice of the String selected by "
+                } else {
+                    " holds the immutable reference from "
+                })?;
+                self.take(label)?;
+                self.take(format!(" on L{line}"))?;
+            }
             Reference(x, Referent::Result(f)) => {
                 self.take(x)?;
                 self.take(if f.ends_with(']') {
@@ -1617,7 +1714,15 @@ impl Reader<'_> {
                     self.take(" mutably once its arguments were ready, on L")?;
                     self.take(line.to_string())?;
                 } else {
-                    self.subject(owner, *through)?;
+                    self.place(
+                        owner,
+                        if *through {
+                            *borrowed
+                        } else {
+                            BorrowedPlace::Binding
+                        },
+                        true,
+                    )?;
                     self.change(cause, false, false, &[*line])?;
                 }
                 self.take(format!(", so you can’t use {name}"))?;
@@ -1632,10 +1737,8 @@ impl Reader<'_> {
                 }
                 if let Some(why) = via {
                     ensure!(
-                        why.owners.contains(&crate::steps::audit::borrowed_name(
-                            owner,
-                            *borrowed == BorrowedPlace::Referent
-                        )),
+                        why.owners
+                            .contains(&crate::steps::audit::place_name(owner, *borrowed)),
                         "result does not require this place"
                     );
                     self.would_keep(why, name, old)?;
@@ -1680,15 +1783,15 @@ impl Reader<'_> {
                 self.dates(&moves.lines)?;
                 self.take(". It has no value here")
             }
-            Borrow { access, until } => {
+            Borrow { kind, place, until } => {
                 self.take("This ")?;
-                self.take(match access.kind {
+                self.take(match kind {
                     BorrowKind::Shared => "immutable",
                     BorrowKind::Mutable => "mutable",
                     BorrowKind::Reserved => bail!("reservation described as active"),
                 })?;
                 self.take(" borrow of ")?;
-                self.target(x, access.through)?;
+                self.place(x, *place, false)?;
                 self.take(" ends")?;
                 self.dates(until)
             }
@@ -1738,15 +1841,15 @@ impl Reader<'_> {
                         self.take(" for the caller")?;
                     }
                     Stretch::Empty => self.take(format!("{name} may have no value yet"))?,
-                    Stretch::Borrow { access, until } => {
+                    Stretch::Borrow { kind, place, until } => {
                         self.take("On some paths ")?;
-                        self.take(match access.kind {
+                        self.take(match kind {
                             BorrowKind::Shared => "an immutable",
                             BorrowKind::Mutable => "a mutable",
                             _ => bail!("reservation as active loan"),
                         })?;
                         self.take(" borrow of ")?;
-                        self.target(name, access.through)?;
+                        self.place(name, *place, false)?;
                         self.take(" ends")?;
                         self.dates(until)?;
                     }

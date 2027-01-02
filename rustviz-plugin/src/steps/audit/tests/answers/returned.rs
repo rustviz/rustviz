@@ -588,8 +588,11 @@ fn the_first_holder_and_the_reborrow_make_different_claims() {
                 panic!()
             };
             let r = &mut restrictions[0].holders[0];
-            assert_eq!(r.from.as_deref(), Some("slot"));
-            r.from = Some("count".into());
+            assert_eq!(
+                r.from,
+                Some(crate::steps::words::Supplier::Call("slot".into()))
+            );
+            r.from = Some(crate::steps::words::Supplier::Call("count".into()));
         },
         "By count’s signature, using current keeps total borrowed mutably",
         "wrong borrow explanation",
@@ -614,8 +617,11 @@ fn a_holder_needs_the_call_that_returned_this_reference() {
             };
             let holder = &mut restrictions[0].holders[0];
             assert_eq!(holder.name, "view");
-            assert_eq!(holder.from.as_deref(), Some("trim"));
-            holder.from = Some("as_str".into());
+            assert_eq!(
+                holder.from,
+                Some(crate::steps::words::Supplier::Call("trim".into()))
+            );
+            holder.from = Some(crate::steps::words::Supplier::Call("as_str".into()));
         },
         "title is borrowed immutably by view (from as_str).",
         "wrong or missing holder",
@@ -826,5 +832,96 @@ fn a_move_and_the_loan_it_prevents_have_separate_places() {
         CASE,
         "m may have moved on L43, or what m points to may have been reassigned on L45",
         "m may have moved on L43, or m may have been reassigned on L45",
+    );
+}
+
+#[test]
+fn the_old_name_cannot_be_put_back_in_both_copies_of_the_caption() {
+    use crate::steps::words::BorrowedPlace;
+
+    wrong_words(
+        "121/addresses",
+        "through",
+        |c| {
+            let Line::Invalid { borrowed, .. } = line(c, "t", |l| {
+                matches!(
+                    l,
+                    Line::Invalid {
+                        borrowed: BorrowedPlace::Earlier(3),
+                        ..
+                    }
+                )
+            }) else {
+                panic!()
+            };
+            *borrowed = BorrowedPlace::Referent;
+        },
+        "What m points to was reassigned on L4",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        "121/addresses",
+        "through",
+        |c| {
+            let Line::Invalid { borrowed, .. } = line(c, "t", |l| {
+                matches!(
+                    l,
+                    Line::Invalid {
+                        borrowed: BorrowedPlace::Earlier(3),
+                        ..
+                    }
+                )
+            }) else {
+                panic!()
+            };
+            *borrowed = BorrowedPlace::Earlier(4);
+        },
+        "What m pointed to on L4 was reassigned on L4",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        "121/addresses",
+        "either",
+        |c| {
+            let Line::Invalid { via, .. } = line(c, "t", |l| matches!(l, Line::Invalid { .. }))
+            else {
+                panic!()
+            };
+            let owners = &mut via.as_mut().unwrap().owners;
+            assert_eq!(*owners, ["b", "what m pointed to on L24"]);
+            owners[1] = "what m points to".into();
+        },
+        "using t would keep b and what m points to borrowed.",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        "121/subscripts",
+        "shadow",
+        |c| {
+            let Line::Reference(_, value) = line(c, "first", |l| {
+                matches!(l, Line::Reference(_, Referent::Selection { .. }))
+            }) else {
+                panic!()
+            };
+            *value = Referent::Result("names[i]".into());
+        },
+        "first holds an immutable reference to names[i].",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        "121/subscripts",
+        "pointer",
+        |c| {
+            let Line::Reference(_, Referent::Selection { line: date, .. }) =
+                line(c, "first", |l| {
+                    matches!(l, Line::Reference(_, Referent::Selection { .. }))
+                })
+            else {
+                panic!()
+            };
+            *date = 55;
+        },
+        "first holds the immutable reference from names[i] on L55.",
+        "sentence contradicts the answer",
     );
 }

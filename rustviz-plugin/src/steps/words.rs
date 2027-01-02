@@ -310,6 +310,14 @@ pub enum Referent {
     Result(String),
     ResultSlice(String),
 
+    /// The value of this subscript belongs to its evaluation point.
+    Selection {
+        label: String,
+        start: usize,
+        line: usize,
+        range: bool,
+        as_slice: bool,
+    },
     LocalSlice(String),
     Local(String),
     /// Keep the parameter's identity when two inputs have the same type.
@@ -318,32 +326,99 @@ pub enum Referent {
 }
 
 impl Referent {
+    // When an old selection and a current one have the very same
+    // spelling, identify *both* occurrences before grouping by name.
+    pub fn distinguish(choices: &mut [(Self, Option<(usize, usize)>)]) {
+        let dated: Vec<_> = choices
+            .iter()
+            .filter_map(|(value, _)| match value {
+                Self::Selection { label, range, .. } => Some((label.clone(), *range)),
+                _ => None,
+            })
+            .collect();
+        for (value, line) in choices {
+            let (Self::Result(label) | Self::ResultSlice(label)) = value else {
+                continue;
+            };
+            if let Some((_, range)) = dated.iter().find(|(other, _)| other == label) {
+                let (start, line) = line.expect("index occurrence");
+                *value = Self::Selection {
+                    label: label.clone(),
+                    start,
+                    line,
+                    range: *range,
+                    as_slice: matches!(value, Self::ResultSlice(_)),
+                };
+            }
+        }
+    }
+
     fn alternatives(roots: &[Self]) -> String {
         let mut seen = Vec::new();
+        let mut selected = None;
+        let mut quotations = std::collections::BTreeSet::new();
         disjunction(
             &roots
                 .iter()
                 .filter(|r| {
+                    if let Self::Selection {
+                        label,
+                        line,
+                        as_slice,
+                        ..
+                    } = r
+                    {
+                        return quotations.insert((label, line, as_slice));
+                    }
                     if seen.contains(r) {
                         return false;
                     }
                     seen.push(*r);
                     true
                 })
-                .map(|x| match x {
-                    Self::Local(name) => name.clone(),
-                    Self::External(_, parameter) => format!("what {parameter} pointed to on entry"),
+                .map(|x| {
+                    if !matches!(x, Self::Selection { .. }) {
+                        selected = None;
+                    }
+                    match x {
+                        Self::Local(name) => name.clone(),
+                        Self::External(_, parameter) => {
+                            format!("what {parameter} pointed to on entry")
+                        }
 
-                    Self::Result(name) if name.ends_with(']') => name.clone(),
-                    Self::Result(name) | Self::Reborrow(name) => {
-                        format!("what {name}’s result points to")
+                        Self::Selection {
+                            label,
+                            line,
+                            range,
+                            as_slice,
+                            ..
+                        } => {
+                            let what = if *as_slice {
+                                "a slice of the String"
+                            } else if *range {
+                                "the slice"
+                            } else {
+                                "the element"
+                            };
+                            if selected.replace((label, what)) == Some((label, what)) {
+                                format!("by {label} on L{line}")
+                            } else {
+                                format!("{what} selected by {label} on L{line}")
+                            }
+                        }
+                        Self::Result(name) if name.ends_with(']') => name.clone(),
+                        Self::Result(name) | Self::Reborrow(name) => {
+                            format!("what {name}’s result points to")
+                        }
+                        Self::ResultSlice(name) if name.ends_with(']') => {
+                            format!("a slice of {name}")
+                        }
+                        Self::ResultSlice(name) => {
+                            format!("a slice of what {name} returned a reference to")
+                        }
+                        Self::LocalSlice(name) => format!("a slice of {name}"),
+                        Self::Literal => "a string literal".to_owned(),
                     }
-                    Self::ResultSlice(name) if name.ends_with(']') => format!("a slice of {name}"),
-                    Self::ResultSlice(name) => {
-                        format!("a slice of what {name} returned a reference to")
-                    }
-                    Self::LocalSlice(name) => format!("a slice of {name}"),
-                    Self::Literal => "a string literal".to_owned(),
                 })
                 .collect::<Vec<_>>(),
         )
@@ -384,10 +459,12 @@ pub struct Borrowing {
 
 /// Two loans on the same column can concern different places.
 /// In particular, the formatter borrows r while push waits on *r.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum BorrowedPlace {
     Binding,
     Referent,
+    /// The reader can see another installation in this slot.
+    Earlier(usize),
 }
 
 /// The place that is still restricted after the return. Whether
@@ -410,10 +487,19 @@ impl Remaining {
 }
 
 impl BorrowedPlace {
-    fn label(self, owner: &str) -> String {
+    pub fn subject(self, owner: &str) -> String {
+        match self {
+            Self::Binding => owner.into(),
+            Self::Referent => format!("What {owner} points to"),
+            Self::Earlier(row) => format!("What {owner} pointed to on L{row}"),
+        }
+    }
+
+    pub(super) fn label(self, owner: &str) -> String {
         match self {
             Self::Binding => owner.into(),
             Self::Referent => format!("what {owner} points to"),
+            Self::Earlier(row) => format!("what {owner} pointed to on L{row}"),
         }
     }
 }
@@ -464,6 +550,14 @@ pub enum KeptBy {
     Call(usize),
 }
 
+/// What supplied the kept reference. The name of a call is stable.
+/// A quoted index may instead need its evaluation date.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Supplier {
+    Call(String),
+    Index(String, Option<usize>),
+}
+
 /// Increasingly general descriptions. A lifetime requirement
 /// need not be accompanied by the corresponding address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -484,7 +578,7 @@ pub struct Keeper {
     /// Call supplying the value on every supporting arrival.
     /// A lifetime requirement alone cannot identify a supplier.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub from: Option<String>,
+    pub from: Option<Supplier>,
 }
 
 /// All the keepers here require this mode on the same visits.
@@ -768,7 +862,8 @@ pub enum Stretch {
         call: Option<String>,
     },
     Borrow {
-        access: Borrowing,
+        kind: BorrowKind,
+        place: BorrowedPlace,
         until: Vec<usize>,
     },
     Reserved {
@@ -796,15 +891,15 @@ impl Stretch {
             }
             Self::Moved { moves, .. } => format!("{}.", moves.explain(x, false)),
             Self::Empty => format!("{x} may have no value yet."),
-            Self::Borrow { access, until } => {
-                let kind = if access.kind == BorrowKind::Shared {
+            Self::Borrow { kind, place, until } => {
+                let kind = if *kind == BorrowKind::Shared {
                     "an immutable"
                 } else {
                     "a mutable"
                 };
                 format!(
                     "On some paths {kind} borrow of {} ends {}.",
-                    access.target(x),
+                    place.label(x),
                     dates(until)
                 )
             }
@@ -851,15 +946,15 @@ impl Stretch {
                     dates(&moves.lines)
                 )
             }
-            Self::Borrow { access, until } => {
-                let kind = if access.kind == BorrowKind::Shared {
+            Self::Borrow { kind, place, until } => {
+                let kind = if *kind == BorrowKind::Shared {
                     "immutable"
                 } else {
                     "mutable"
                 };
                 format!(
                     "This {kind} borrow of {} ends {}.",
-                    access.target(x),
+                    place.label(x),
                     dates(until)
                 )
             }
@@ -901,7 +996,7 @@ pub enum Relative {
 pub struct Act {
     pub owner: String,
     pub declaration: usize,
-    pub through: bool,
+    pub place: BorrowedPlace,
     pub change: Change,
     pub site: usize,
     pub line: usize,
@@ -1651,7 +1746,7 @@ impl Restriction {
             .map(|k| {
                 if k.need == Need::Input {
                     format!("the lifetime of {}", k.name)
-                } else if let Some(call) = k.from.as_ref().filter(|name| !name.ends_with(']')) {
+                } else if let Some(Supplier::Call(call)) = &k.from {
                     annotated += 1;
                     format!("{} (from {call})", k.name)
                 } else {
@@ -1694,10 +1789,14 @@ impl Restriction {
                 } else {
                     "keeps"
                 };
-                return if call.ends_with(']') {
-                    format!("Using {name} from {call} {effect} {place} borrowed mutably")
-                } else {
-                    format!("By {call}’s signature, using {name} {effect} {place} borrowed mutably")
+                return match call {
+                    Supplier::Index(index, date) => {
+                        let when = date.map_or(String::new(), |row| format!(" on L{row}"));
+                        format!("Using {name} from {index}{when} {effect} {place} borrowed mutably")
+                    }
+                    Supplier::Call(call) => format!(
+                        "By {call}’s signature, using {name} {effect} {place} borrowed mutably"
+                    ),
                 };
             }
         }
@@ -1804,6 +1903,21 @@ impl Line {
                 name,
                 format!("{name} holds the mutable reference returned by {call}."),
             ),
+            Reference(
+                name,
+                Referent::Selection {
+                    label,
+                    line,
+                    as_slice,
+                    ..
+                },
+            ) => {
+                if *as_slice {
+                    format!("{name} holds a slice of the String selected by {label} on L{line}.")
+                } else {
+                    format!("{name} holds the immutable reference from {label} on L{line}.")
+                }
+            }
             Reference(name, Referent::Result(call)) if call.ends_with(']') => {
                 format!("{name} holds an immutable reference to {call}.")
             }
@@ -1827,6 +1941,7 @@ impl Line {
                     Referent::Reborrow(_)
                     | Referent::Result(_)
                     | Referent::ResultSlice(_)
+                    | Referent::Selection { .. }
                     | Referent::LocalSlice(_) => {
                         unreachable!()
                     }
@@ -1879,7 +1994,7 @@ impl Line {
                 text
             }
             Invalid {
-                borrowed: _,
+                borrowed,
                 through,
                 via,
                 name,
@@ -1894,7 +2009,11 @@ impl Line {
                     }
                     _ => format!(
                         "{} {}",
-                        subject(owner, *through),
+                        if *through {
+                            borrowed.subject(owner)
+                        } else {
+                            owner.clone()
+                        },
                         cause.phrase(false, 1, &[*line])
                     ),
                 };

@@ -24,6 +24,7 @@ pub(in crate::steps::audit) use declarations::Program;
 mod edits;
 mod family;
 mod permissions;
+mod receipts;
 
 struct Basis<'a> {
     f: &'a Function,
@@ -38,6 +39,7 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // Only operations themselves are borrowed. The view has no way to
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
+    receipts: std::sync::Arc<receipts::Receipts>,
     /// Number of operands written after the method name at a dot call.
     pub method_arity: BTreeMap<Id, usize>,
     pub events: &'a [Event],
@@ -85,17 +87,26 @@ impl<'a> Facts<'a> {
 
     // Use the immediate input loans in event order. An earlier
     // loan may also be necessary, but belongs to the reborrow.
-    pub fn result_owners(&self, f: &Function, call: Id) -> Result<Vec<String>> {
+    pub fn result_owners(
+        &self,
+        f: &Function,
+        call: Id,
+        at: Option<history::Position>,
+    ) -> Result<Vec<String>> {
         let mut names = vec![];
         let mut seen = BTreeSet::new();
         for &issue in self.issues(&Origin::Result(call))? {
-            let Action::Borrow { source, access, .. } = self.events[issue].action else {
+            let Action::Borrow { source, .. } = self.events[issue].action else {
                 bail!("missing result input")
             };
-            if seen.insert((source.slot, access.through)) {
-                names.push(crate::steps::audit::borrowed_name(
+            let place = match at {
+                Some(gap) => self.place_at(issue, gap)?,
+                None => self.call_place(issue, call)?,
+            };
+            if seen.insert((source.slot, place)) {
+                names.push(crate::steps::audit::place_name(
                     &f.bindings[source.slot].label,
-                    access.through,
+                    place,
                 ));
             }
         }
@@ -232,6 +243,10 @@ impl<'a> Facts<'a> {
             discarded.values().copied().eq(&f.discards),
             "wrong discard statements"
         );
+        let receipts = std::sync::Arc::new(receipts::Receipts::read(file, f, &visits)?);
+        for h in &mut visits {
+            h.receipts = receipts.clone();
+        }
         contents::joint(file, f, &mut visits)?;
         Ok(visits)
     }
@@ -381,6 +396,7 @@ impl<'a> Basis<'a> {
         } = sources;
         Ok((
             Facts {
+                receipts: Default::default(),
                 method_arity,
                 events: self.events,
                 positions: self.positions,

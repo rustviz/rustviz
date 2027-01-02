@@ -103,7 +103,7 @@ pub(super) struct Inside {
     pub revisions: Vec<Revision>,
     pub initial: Option<Word>,
     pub loans: Vec<Loan>,
-    pub conflicts: BTreeMap<Id, (Fact, Word)>,
+    pub conflicts: BTreeMap<Id, (Fact, Site, Word)>,
     pub leaving: Option<(usize, Word)>,
 }
 
@@ -330,6 +330,7 @@ pub(super) struct Divider {
 }
 
 pub(super) struct Body {
+    pub refills: BTreeMap<usize, Id>,
     pub dividers: Vec<Divider>,
     pub owner: u32,
     pub top: usize,

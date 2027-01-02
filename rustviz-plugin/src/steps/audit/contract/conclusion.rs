@@ -84,7 +84,7 @@ pub(in crate::steps::audit) fn check_conclusion(
         };
         ensure!(
             actual == rights && !matches!(local, Line::Joined(..)),
-            "wrong permissions or premise at join"
+            "key: line after a join, wrong permissions or premise at join"
         );
         arrivals.push(local);
     }
@@ -327,10 +327,8 @@ impl JointEvidence {
                     );
                     if let Some(call) = via {
                         ensure!(
-                            call.owners.contains(&crate::steps::audit::borrowed_name(
-                                owner,
-                                *borrowed == BorrowedPlace::Referent
-                            )),
+                            call.owners
+                                .contains(&crate::steps::audit::place_name(owner, *borrowed)),
                             "unrelated owner of a result"
                         );
                         if let Some(common) = &a.via {
@@ -377,7 +375,12 @@ impl JointEvidence {
                         .clone();
                     ensure!(
                         act.owner == *owner
-                            && act.through == *through
+                            && act.place
+                                == if *through {
+                                    *borrowed
+                                } else {
+                                    BorrowedPlace::Binding
+                                }
                             && act.change == *cause
                             && act.line == *line,
                         "wrong action for local loss"

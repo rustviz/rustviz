@@ -568,7 +568,8 @@ impl Geometry {
         ) {
             attrs.push(("stroke-dasharray", "5 3"));
         }
-        leaf(shaft, "polyline", &attrs)?;
+        leaf(shaft, "polyline", &attrs)
+            .context("key: solid move or copy, dashed borrow or return")?;
         leaf(
             hit,
             "polyline",
@@ -591,9 +592,15 @@ impl Geometry {
             let (Call(_), Slot(slot)) = (t.from, t.to) else {
                 bail!("wrong issuing endpoints")
             };
-            let (x, y, tip) = self.joint.take().context("no common ring")?;
+            let (x, y, tip) = self
+                .joint
+                .take()
+                .context("key: return ring, no common ring")?;
             let (to, h) = self.axis(slot, id)?;
-            ensure!(h == tip && x >= to + 76, "wrong owner or tip");
+            ensure!(
+                h == tip && x >= to + 76,
+                "key: arrow back, wrong owner or tip"
+            );
             // Two 45 degree shoulders leave the open ring. Both
             // the visible and the wider hit path start outside it.
             let inside = if tip < y { y - 5 } else { y + 5 };
@@ -699,10 +706,16 @@ impl Geometry {
                 Build(..) => cut(t.from),
                 _ => 5,
             };
-            ensure!(points == [(a - offset, y), (b, y), (b, y - 14)], "return");
+            ensure!(
+                points == [(a - offset, y), (b, y), (b, y - 14)],
+                "key: caller, return"
+            );
             (b, a, "-90.000")
         } else if t.from == Caller {
-            ensure!(points == [(a, y - 9), (a, y), (b + 6, y)], "parameter");
+            ensure!(
+                points == [(a, y - 9), (a, y), (b + 6, y)],
+                "key: caller, parameter"
+            );
             (b, a, "180.000")
         } else {
             let dir = (b - a).signum();

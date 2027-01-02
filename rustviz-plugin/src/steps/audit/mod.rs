@@ -45,6 +45,15 @@ type Px = i64;
 
 // A shared view through a mutable name keeps the referent
 // borrowed. The pointer variable and the referent are distinct.
+fn place_name(label: &str, place: crate::steps::words::BorrowedPlace) -> String {
+    use crate::steps::words::BorrowedPlace::*;
+    match place {
+        Binding => label.into(),
+        Referent => format!("what {label} points to"),
+        Earlier(row) => format!("what {label} pointed to on L{row}"),
+    }
+}
+
 fn borrowed_name(label: &str, through: bool) -> String {
     if through {
         format!("what {label} points to")

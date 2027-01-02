@@ -669,7 +669,14 @@ pub(super) fn number_in(text: &str) -> Option<usize> {
     [" on L", " after L", " from L"]
         .into_iter()
         .find_map(|prefix| {
-            let (_, tail) = text.split_once(prefix)?;
+            // The date of a past referent belongs to its operand.
+            // The claim about that place has its own, later date.
+            let (start, _) = text.match_indices(prefix).find(|&(n, _)| {
+                !text[..n].ends_with(" pointed to")
+                    && !(text[..n].ends_with(']')
+                        && (text[..n].contains(" selected by ") || text[..n].contains(" from ")))
+            })?;
+            let tail = &text[start + prefix.len()..];
             let n = tail.bytes().take_while(u8::is_ascii_digit).count();
             (n > 0).then(|| tail[..n].parse().unwrap())
         })

@@ -284,6 +284,7 @@ impl Loans<'_> {
         c: &Contract,
         slot: Slot,
         receipt: Id,
+        gap: history::Position,
         links: &mut Vec<Site>,
     ) -> Result<Line> {
         let (h, f) = (self.h, self.f);
@@ -316,13 +317,13 @@ impl Loans<'_> {
                     );
                     Referent::Reborrow(call)
                 } else if *result == b.ty {
-                    Referent::Result(call)
+                    h.selection(k, gap, call, false)?
                 } else {
                     ensure!(
                         *result == Kind::Shared(Ground::String) && b.ty == Kind::STR,
                         "wrong slice type"
                     );
-                    Referent::ResultSlice(call)
+                    h.selection(k, gap, call, true)?
                 }
             }
             Origin::Literal => Referent::Literal,
@@ -567,7 +568,12 @@ impl Loans<'_> {
             };
             let detail = match access.kind {
                 BorrowKind::Shared | BorrowKind::Mutable => Stretch::Borrow {
-                    access,
+                    kind: access.kind,
+                    place: if access.through {
+                        BorrowedPlace::Referent
+                    } else {
+                        BorrowedPlace::Binding
+                    },
                     until: vec![row],
                 },
                 BorrowKind::Reserved => {
@@ -704,9 +710,9 @@ impl Loans<'_> {
                                 bail!("invalid call")
                             };
                             ensure!(
-                                owners.contains(&crate::steps::audit::borrowed_name(
+                                owners.contains(&crate::steps::audit::place_name(
                                     &f.bindings[o.owner].label,
-                                    o.borrowed_through
+                                    h.call_place(o.issue, id)?
                                 )),
                                 "missing invalidated owner"
                             );
@@ -724,7 +730,7 @@ impl Loans<'_> {
                             }
                             Some(crate::steps::words::WouldKeep {
                                 signature: (!brackets).then_some(call),
-                                owners: owners.clone(),
+                                owners: h.result_owners(f, id, Some(gap.key()))?,
                                 alternatives: vec![],
                             })
                         }
@@ -732,11 +738,7 @@ impl Loans<'_> {
                     };
                     links.extend(o.links);
                     Line::Invalid {
-                        borrowed: if o.borrowed_through {
-                            BorrowedPlace::Referent
-                        } else {
-                            BorrowedPlace::Binding
-                        },
+                        borrowed: h.place_at(o.issue, gap.key())?,
                         via,
                         through: o.action_through,
                         name,
@@ -952,7 +954,11 @@ impl Loans<'_> {
                                         "missing ancestor of result input"
                                     );
                                 }
-                                via
+                                if let (Some(label), Origin::Result(k)) = (via, source) {
+                                    Some(h.kept_from(k, gap.key(), label)?)
+                                } else {
+                                    None
+                                }
                             }
                             _ => None,
                         };
@@ -1044,7 +1050,7 @@ impl Loans<'_> {
                             line: h.moved(id)?,
                         },
                         State::Full(receipt) if reference(&b.ty) => {
-                            self.reference(c, slot, receipt, &mut links)?
+                            self.reference(c, slot, receipt, gap.key(), &mut links)?
                         }
                         State::Full(_) => Line::Full(name, b.ty.clone()),
                     }

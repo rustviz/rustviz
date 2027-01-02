@@ -85,7 +85,7 @@ impl Labels {
                         .or_insert_with(|| describe::call_name(file, f, t.history(r), path, args));
                     if t.history(r).shared.results.contains_key(&id) {
                         let sets = result.inputs.entry(path.bounds()).or_default();
-                        let owners = describe::result_owners(f, t.history(r), id);
+                        let owners = t.owners(f, r, id, d);
                         if !sets.contains(&owners) {
                             sets.push(owners);
                         }

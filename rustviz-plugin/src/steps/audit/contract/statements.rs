@@ -66,7 +66,7 @@ impl Interval {
         let offer = a.assign && !h.shared.caller_bound.contains(&s);
         ensure!(
             rights.offers_assignment() == offer && rights.refuses_assignment() == !a.assign,
-            "wrong offer of reassignment"
+            "key: short dashes, wrong offer of reassignment"
         );
         ensure!(
             rights.read() == a.read && rights.through() == a.through,
@@ -88,7 +88,10 @@ impl Interval {
             Access::None => !a.read && !a.exclusive,
             Access::Control | Access::Waiting => false,
         };
-        ensure!(valid, "line contradicts the answer");
+        ensure!(
+            valid,
+            "key: thick, double, dotted or dashed line, line contradicts the answer"
+        );
 
         let hidden = a.hidden_by.map(|x| (&b.spelling, &f.bindings[x].label));
         let selected =
@@ -116,11 +119,11 @@ impl Interval {
                     && free
                     && present
                     && matches!(b.ty, Kind::Shared(_))
-                    && words.points_to(a, target)?
+                    && words.points_to(a, target, (self.first, self.inline))?
             }
             Line::MutableReference(x, target) => {
                 x == label
-                    && words.points_to(a, target)?
+                    && words.points_to(a, target, (self.first, self.inline))?
                     && free
                     && present
                     && a.through
@@ -176,10 +179,11 @@ impl Interval {
                     && owner == &subject.label
                     && selected(hidden)
                     && *cause == reason
-                    && (*borrowed == BorrowedPlace::Referent) == access.through
+                    && (*borrowed != BorrowedPlace::Binding) == access.through
+                    && *borrowed == h.place_at(issue, (self.first, self.inline))?
                     && *through == indirect
                     && *line == date
-                    && *via == words.owners(receipt, issue)?
+                    && *via == words.owners(receipt, issue, (self.first, self.inline))?
                     && no_use
                     && a.demands.is_empty()
             }
@@ -241,7 +245,11 @@ impl Interval {
                                 Need::Address
                             };
                             if !lost {
-                                if let Some(call) = words.supplied_by(receipt, access.through)? {
+                                if let Some(call) = words.supplied_by(
+                                    receipt,
+                                    access.through,
+                                    (self.first, self.inline),
+                                )? {
                                     sources.insert((access, KeptBy::Name(slot)), call);
                                 }
                             }

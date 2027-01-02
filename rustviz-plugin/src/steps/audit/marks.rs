@@ -146,7 +146,7 @@ fn heading(el: Element<'_>, y: Px, name: &str, title: Title) -> Result<Px> {
 
 fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool) -> Result<Px> {
     let mut marks = el.children();
-    let circle = marks.next().context("missing dot")?;
+    let circle = marks.next().context("key: dot, missing dot")?;
     let y = number(circle.attribute("cy").context("dot center")?)?;
     leaf(
         circle,
@@ -167,7 +167,9 @@ fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool)
     )?;
     if let Some(certain) = drop {
         let corners = format!("{},{} {},{} {},{}", x - 4, y - 2, x + 4, y - 2, x, y + 4);
-        let tri = marks.next().context("missing destruction mark")?;
+        let tri = marks
+            .next()
+            .context("key: triangle, missing destruction mark")?;
         if certain {
             leaf(tri, "polygon", &[("class", "notch"), ("points", &corners)])?;
         } else {
@@ -196,7 +198,7 @@ fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool)
             y - 8
         );
         leaf(
-            marks.next().context("missing star")?,
+            marks.next().context("key: star, missing star")?,
             "path",
             &[
                 ("d", &rays),
@@ -281,7 +283,10 @@ fn dots(
         previous = y;
         states.insert(y, group.last().context("empty dot")?.after);
     }
-    ensure!(changes.is_empty() && !states.is_empty(), "missing dot");
+    ensure!(
+        changes.is_empty() && !states.is_empty(),
+        "key: dot, missing dot"
+    );
     Ok(states)
 }
 
@@ -410,7 +415,10 @@ fn strokes(
                 false
             }
             Role::Link(full) => {
-                ensure!(mark.kind == "connector", "missing expression fact");
+                ensure!(
+                    mark.kind == "connector",
+                    "key: faded line, missing expression fact"
+                );
                 let (fact, access) = inside.fact(grid, a, b, Some(invalid))?;
                 ensure!(
                     selection(&hidden, a, access) == state,
@@ -488,7 +496,8 @@ fn segment(
     if full || matches!(state, Access::Control | Access::Waiting) {
         tag.expect("data-rv-state", class)?;
     } else {
-        tag.expect("opacity", "0.32")?;
+        tag.expect("opacity", "0.32")
+            .context("key: faded line inside a statement")?;
     }
     tag.expect(
         "stroke",
@@ -653,7 +662,10 @@ fn diamond(
     numeral.expect("class", "label")?;
     numeral.expect("style", "font-size:12px")?;
     numeral.expect("text-anchor", "middle")?;
-    ensure!(text(label)? == number.to_string(), "wrong diamond number");
+    ensure!(
+        text(label)? == number.to_string(),
+        "key: diamond, wrong diamond number"
+    );
     let x = numeral.coord("x")?;
     let y = numeral.coord("y")? - 4;
     numeral.finish()?;

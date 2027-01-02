@@ -2,7 +2,7 @@
 //! arrival. The visit numbers here come from following the rings,
 //! independently of the masks, words and dates printed on the mark.
 use super::*;
-use crate::steps::words::Stretch;
+use crate::steps::words::{BorrowedPlace, Stretch};
 
 pub(super) struct Readings<'a> {
     f: &'a Function,
@@ -35,7 +35,7 @@ impl<'a> Readings<'a> {
         if slot == self.visits[0].c.columns.len() {
             ensure!(
                 prior.access == Some(Access::Control),
-                "value on bare control"
+                "key: grey fork, value on bare control"
             );
             return Ok(vec![]); // Bare control has only an arm label.
         }
@@ -52,7 +52,10 @@ impl<'a> Readings<'a> {
                 }
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             };
-            let (word, access) = inside.fact(grid, a, b, v.losses.get(&slot))?;
+            let (mut word, access) = inside.fact(grid, a, b, v.losses.get(&slot))?;
+            inside.name_place(&mut word, |j, k| {
+                Ok(ways & (1 << j) != 0 && self.visits[j].geo.time(k)? < b)
+            })?;
             account.add(bit, access)?;
             expected.push((bit, word));
         }
@@ -91,12 +94,13 @@ impl<'a> Readings<'a> {
                         }
                     }
                     (
-                        Stretch::Borrow { access, .. },
+                        Stretch::Borrow { kind, place, .. },
                         Stretch::Borrow {
-                            access: kind,
+                            kind: mode,
+                            place: address,
                             until,
                         },
-                    ) if access == kind => {
+                    ) if mode == kind && place == address => {
                         dates.extend(until.iter().copied());
                     }
                     (Stretch::Conflict(_), Stretch::Conflict(reason)) => {
@@ -105,7 +109,11 @@ impl<'a> Readings<'a> {
                         };
                         occurrences::verify(act, ways, self.visits.len(), self.forks)?;
                         ensure!(act.visits & bit != 0, "first conflict absent on its visit");
-                        acts.push(act.clone());
+                        let mut local = act.clone();
+                        if matches!(local.place, BorrowedPlace::Earlier(_)) {
+                            local.visits = *bit;
+                        }
+                        acts.push(local);
                     }
                     (left, right) if left == right => {}
                     _ => continue,

@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     history::{Action, Mode, Position},
-    words::{Act, Alternative, BorrowKind, Change, Extension, Other, Relative},
+    words::{Act, Alternative, BorrowKind, BorrowedPlace, Change, Extension, Other, Relative},
 };
 
 type Point = (Id, usize);
@@ -169,7 +169,11 @@ impl Occurrences {
         Ok(Act {
             owner: owner.label.clone(),
             declaration: owner.token.start,
-            through,
+            place: if through {
+                BorrowedPlace::Referent
+            } else {
+                BorrowedPlace::Binding
+            },
             change,
             site: site.start,
             line,

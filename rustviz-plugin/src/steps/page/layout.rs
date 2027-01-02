@@ -714,7 +714,15 @@ impl Inside {
         rows: &[Row],
         start: usize,
         end: usize,
+        bit: Ways,
+        changed: impl Fn(usize) -> bool,
     ) -> Word {
+        use crate::steps::words::{BorrowedPlace, Claim, Stretch};
+        let date = |place: &mut BorrowedPlace, source: Site| {
+            if *place == BorrowedPlace::Referent && changed(source.start) {
+                *place = BorrowedPlace::Earlier(source.first);
+            }
+        };
         if let Some((row, word)) = &self.leaving {
             if rows[*row].last <= start {
                 return word.clone();
@@ -723,12 +731,21 @@ impl Inside {
         let i = self
             .revisions
             .partition_point(|v| dates[&Fact::Event(v.event)] <= start);
-        if let Some((cause, word)) = i
+        if let Some((cause, source, word)) = i
             .checked_sub(1)
             .and_then(|n| self.conflicts.get(&self.revisions[n].event))
         {
             if dates[cause] <= start {
-                return word.clone();
+                let mut text = word.clone();
+                let Claim::Between(_, Stretch::Conflict(facts)) = &mut text.claim else {
+                    unreachable!("missing obstacle")
+                };
+                let act = &mut facts.acts[0];
+                date(&mut act.place, *source);
+                if matches!(act.place, BorrowedPlace::Earlier(_)) {
+                    act.visits = bit;
+                }
+                return text;
             }
         }
         if let Some(l) = self
@@ -737,7 +754,13 @@ impl Inside {
             .filter(|l| dates[&Fact::Event(l.issue)] <= start && end <= dates[&l.end])
             .max_by_key(|l| (l.priority, l.issue))
         {
-            return l.word.clone();
+            // There can be a segment between the dot installing the
+            // new pointer and the dot retiring the old restriction.
+            let mut word = l.word.clone();
+            if let Claim::Between(_, Stretch::Borrow { place, .. }) = &mut word.claim {
+                date(place, word.pieces[0]);
+            }
+            return word;
         }
         if i == 0 {
             return self.initial.clone().expect("fresh result or temporary");
@@ -941,9 +964,18 @@ impl Figure {
                                         &self.body.columns,
                                         slot,
                                         paint,
-                                        vec![self.body.columns[slot]
-                                            .inside
-                                            .word(&dates, rows, start, bottom)],
+                                        vec![self.body.columns[slot].inside.word(
+                                            &dates,
+                                            rows,
+                                            start,
+                                            bottom,
+                                            1,
+                                            |token| {
+                                                self.body.refills.get(&token).is_some_and(|&id| {
+                                                    dates[&Fact::Event(id)] < bottom
+                                                })
+                                            },
+                                        )],
                                     ),
                                 },
                             };

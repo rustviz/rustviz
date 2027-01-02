@@ -93,15 +93,16 @@ impl Application<'_> {
         let mut seen = BTreeSet::new();
         let mut labels = owners.iter();
         for issue in h.issues(&Origin::Result(k))? {
-            let Action::Borrow { source, access, .. } = h.events[*issue].action else {
+            let Action::Borrow { source, .. } = h.events[*issue].action else {
                 bail!("no borrowed owner")
             };
-            if seen.insert((source.slot, access.through)) {
+            let place = h.call_place(*issue, k)?;
+            if seen.insert((source.slot, place)) {
                 ensure!(
                     labels.next()
-                        == Some(&crate::steps::audit::borrowed_name(
+                        == Some(&crate::steps::audit::place_name(
                             &self.f.bindings[source.slot].label,
-                            access.through
+                            place
                         )),
                     "missing or wrong result owner"
                 );

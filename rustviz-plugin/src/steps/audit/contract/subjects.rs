@@ -53,7 +53,7 @@ pub(in crate::steps::audit) fn subjects(
                     && h.events[i].row == end_row(file, fork.test, path.start)?
                     && fork.test.start <= path.start
                     && path.end <= fork.test.end,
-                "wrong temporary in test"
+                "key: thin grey line, wrong temporary in test"
             );
             let subject = Tested {
                 slot: None,

@@ -8,11 +8,7 @@ impl Act {
     }
 
     fn place(&self) -> String {
-        if self.through {
-            format!("what {} points to", self.owner)
-        } else {
-            self.owner.clone()
-        }
+        self.place.label(&self.owner)
     }
 
     fn describe(&self, on: u64) -> String {
@@ -34,7 +30,7 @@ impl Act {
         let who = if self.order == Relative::Apart {
             self.place()
         } else {
-            subject(&self.owner, self.through)
+            self.place.subject(&self.owner)
         };
         if past {
             let verb = if self.change == Change::Activation(None) {
@@ -158,7 +154,7 @@ impl Extension {
 // only after collecting the support of each written occurrence.
 struct Obstruction {
     owner: String,
-    through: bool,
+    place: BorrowedPlace,
     causes: Vec<(Change, Vec<usize>)>,
     possible: bool,
 }
@@ -171,7 +167,7 @@ impl Conflicts {
             let cause = act.change.phrase_key();
             let pos = list.iter().position(|(o, _, certain, declaration)| {
                 *declaration == act.declaration
-                    && o.through == act.through
+                    && o.place == act.place
                     && *certain == fixed
                     && (!fixed || (o.causes[0].0 == *cause && o.causes[0].1[0] == act.line))
             });
@@ -187,7 +183,7 @@ impl Conflicts {
                 list.push((
                     Obstruction {
                         owner: act.owner.clone(),
-                        through: act.through,
+                        place: act.place,
                         possible: false,
                         causes: vec![(cause.clone(), vec![act.line])],
                     },
@@ -250,11 +246,9 @@ impl Obstruction {
             .enumerate()
             .map(|(i, o)| {
                 if i == 0 && initial {
-                    subject(&o.owner, o.through)
-                } else if o.through {
-                    format!("what {} points to", o.owner)
+                    o.place.subject(&o.owner)
                 } else {
-                    o.owner.clone()
+                    o.place.label(&o.owner)
                 }
             })
             .collect::<Vec<_>>();

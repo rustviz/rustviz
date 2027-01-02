@@ -703,11 +703,14 @@ impl<'a> Loans<'a> {
                 // The result can be a view through a mutable reference.
                 // Follow the required input and its own borrowing arrows
                 // on this visit all the way to the protected owner.
-                let through = owner
-                    .as_deref()
-                    .and_then(|s| s.strip_prefix("what "))
-                    .and_then(|s| s.strip_suffix(" points to"))
-                    .expect("missing immediate owner");
+                // Other inputs can precede or follow this one.
+                let owners = owner.as_deref().expect("missing immediate owners");
+                let through = |label: &str| {
+                    owners.split("what ").skip(1).any(|s| {
+                        s.strip_prefix(label)
+                            .is_some_and(|rest| rest.starts_with(" points to"))
+                    })
+                };
                 let protected = self.issues[slot]
                     .iter()
                     .filter(|&loan| self.exclusive.contains(loan))
@@ -720,7 +723,7 @@ impl<'a> Loans<'a> {
                                 .issues
                                 .get(input)
                                 .is_some_and(|sites| sites.contains(&issue))
-                            || !headers.get(input).is_some_and(|h| h.1 == through && h.4)
+                            || !headers.get(input).is_some_and(|h| through(h.1) && h.4)
                         {
                             continue;
                         }
@@ -738,7 +741,12 @@ impl<'a> Loans<'a> {
                 assert_eq!(via_pointer, pointer);
             }
             if source.token(via).starts_with('[') {
-                assert!(sentence.contains(&format!(" from {call} {effect} ")));
+                let cited = format!(" from {call} on L{} {effect} ", via[0]);
+                assert!(
+                    sentence.contains(&format!(" from {call} {effect} "))
+                        || sentence.contains(&cited),
+                    "{sentence}"
+                );
             } else {
                 assert!(sentence.contains(&format!("By {call}’s signature, using ")));
             }
@@ -850,6 +858,25 @@ impl<'a> Loans<'a> {
             .collect();
         assert_eq!(links[0], token);
         let premises = &links[1 + usize::from(other.is_some())..];
+        // A dated subject and an action each have their own source
+        // token. Check every date in a subject, including other inputs
+        // of the call, before applying the ordinary predicate grammar.
+        let mut wording = std::borrow::Cow::Borrowed(sentence);
+        while let Some((left, right)) = wording.split_once(" pointed to on L") {
+            let name = left.rsplit_once(' ').unwrap().1;
+            let n = right.bytes().take_while(u8::is_ascii_digit).count();
+            let row: usize = right[..n].parse().unwrap();
+            assert!(
+                headers.iter().any(|(slot, h)| h.1 == name
+                    && h.3
+                    && self.issues.get(slot).is_some_and(|sites| sites
+                        .iter()
+                        .any(|site| site[0] == row && premises.contains(site)))),
+                "{sentence}"
+            );
+            wording = format!("{left} points to{}", &right[n..]).into();
+        }
+        let sentence = wording.as_ref();
         let extension = [
             "would make ",
             "would conflict with ",
@@ -1088,6 +1115,9 @@ impl<'a> Loans<'a> {
         let article = if pointer { "a mutable" } else { "an immutable" };
         let kind = if pointer { "mutable" } else { "immutable" };
         let object = sentence.starts_with(&format!("{name} is {article} reference to "))
+            || sentence.starts_with(&format!("{name} is the element selected by "))
+            || sentence.starts_with(&format!("{name} is the slice selected by "))
+            || sentence.starts_with(&format!("{name} is a slice of the String selected by "))
             || sentence.starts_with(&format!("{name} is the {kind} reference that "))
             || sentence.starts_with(&format!(
                 "{name} is {article} reborrow of the reference that "
@@ -1096,7 +1126,10 @@ impl<'a> Loans<'a> {
                 && sentence.starts_with(&format!("{name} is a slice of the String that ")));
         let write = sentence.ends_with(&format!("You can read or write through {name}."));
         let reborrow = sentence.contains(" reborrow of the reference returned by ");
-        let received = sentence.contains(" holds an immutable reference to ")
+        let selected = sentence.contains(" holds the immutable reference from ")
+            || sentence.contains(" holds a slice of the String selected by ");
+        let received = selected
+            || sentence.contains(" holds an immutable reference to ")
             || sentence.contains(" holds the immutable reference returned by ")
             || sentence.contains(" holds the mutable reference returned by ")
             || sentence.contains(" holds a slice of the String that ")
@@ -1142,14 +1175,28 @@ impl<'a> Loans<'a> {
                     && self.returns.via_string.contains(origin)
                 {
                     if source.token(*origin).starts_with('[') {
-                        format!("{name} holds a slice of the String at {call}.")
+                        if selected {
+                            format!(
+                                "{name} holds a slice of the String selected by {call} on L{}.",
+                                origin[0]
+                            )
+                        } else {
+                            format!("{name} holds a slice of the String at {call}.")
+                        }
                     } else {
                         format!(
                             "{name} holds a slice of the String that {call}’s result refers to."
                         )
                     }
                 } else if source.token(*origin).starts_with('[') {
-                    format!("{name} holds an immutable reference to {call}.")
+                    if selected {
+                        format!(
+                            "{name} holds the immutable reference from {call} on L{}.",
+                            origin[0]
+                        )
+                    } else {
+                        format!("{name} holds an immutable reference to {call}.")
+                    }
                 } else {
                     format!("{name} holds the immutable reference returned by {call}.")
                 };
@@ -1160,11 +1207,23 @@ impl<'a> Loans<'a> {
             assert_eq!(details.pieces.len(), 2);
         } else if object {
             assert!(reference);
-            for site in origins.calls {
+            for &site in &origins.calls {
                 let call = self.returns.calls[&site].0;
                 assert!(links.contains(&site), "{sentence}");
                 if call.ends_with(']') {
+                    // Two arms may have identical spelling and different keys.
                     assert!(sentence.contains(call), "{sentence}");
+                    let prefix = format!(" by {call} on L");
+                    for suffix in sentence.split(&prefix).skip(1) {
+                        let n = suffix.bytes().take_while(u8::is_ascii_digit).count();
+                        let line: usize = suffix[..n].parse().unwrap();
+                        assert!(
+                            origins.calls.iter().any(
+                                |other| other[0] == line && self.returns.calls[other].0 == call
+                            ),
+                            "{sentence}"
+                        );
+                    }
                 } else if self.returns.slices.contains(slot)
                     && self.returns.via_string.contains(&site)
                 {

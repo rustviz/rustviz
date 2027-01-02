@@ -15,16 +15,20 @@ impl Book<'_> {
         let objects: Vec<_> = self.objects(id).collect();
         let (owner, alternatives) = match objects.as_slice() {
             [(_, b)] => ((!b.ty.is_reference()).then(|| b.label.clone()), vec![]),
-            _ => (
-                None,
-                objects
+            _ => {
+                let mut choices = objects
                     .into_iter()
                     .map(|(path, b)| match path {
-                        Some(at) => Referent::Result(self.view.names().calls[&at.start].clone()),
-                        None => referent(b),
+                        Some(at) => (
+                            self.view.alternative(self.f, id, at),
+                            Some((at.start, at.first)),
+                        ),
+                        None => (referent(b), None),
                     })
-                    .collect(),
-            ),
+                    .collect::<Vec<_>>();
+                Referent::distinguish(&mut choices);
+                (None, choices.into_iter().map(|(value, _)| value).collect())
+            }
         };
         Pointee {
             pointer: self.f.bindings[slot].label.clone(),

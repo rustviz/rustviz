@@ -3,7 +3,8 @@
 //! separate from one lost only by making the proposed edit.
 use super::*;
 use crate::steps::words::{
-    Across, Borrowing, Change, Conflicts, Coverage, Keeper, Need, Referent, Restriction, Stretch,
+    Across, BorrowedPlace, Borrowing, Change, Conflicts, Coverage, Keeper, Need, Referent,
+    Restriction, Stretch,
 };
 
 pub(in crate::steps::audit::marks) struct Gap {
@@ -262,7 +263,7 @@ impl Arrivals<'_> {
                                     if through {
                                         Referent::Reborrow(label.clone())
                                     } else {
-                                        Referent::Result(label.clone())
+                                        h.selection(k, position, label.clone(), false)?
                                     }
                                 }
                             },
@@ -275,11 +276,17 @@ impl Arrivals<'_> {
                         Referent::Literal
                     };
                     let declaration = h.targets.get(&r).copied().unwrap_or(Slot::MAX);
+                    let path = match h.shared.references[&r].origin {
+                        history::Origin::Result(k) => {
+                            Some(visits[bit.trailing_zeros() as usize].1.calls[&k].1)
+                        }
+                        _ => None,
+                    };
                     // Different calls can give their results to the same
                     // first binding. Retain the subject of each arrival.
                     ensure!(
                         origins
-                            .insert((declaration, bit), (target, result_site))
+                            .insert((declaration, bit), (target, result_site, path))
                             .is_none(),
                         "repeated reference target"
                     );
@@ -315,6 +322,7 @@ impl Arrivals<'_> {
                 Line::Invalid {
                     name: ptr,
                     owner,
+                    borrowed,
                     through,
                     cause,
                     line,
@@ -357,13 +365,17 @@ impl Arrivals<'_> {
                             && act.declaration == triple[0].start
                             && act.site == triple[2].start
                             && act.owner == *owner
-                            && act.through == *through
+                            && (act.place != BorrowedPlace::Binding) == *through
                             && act.line == *line,
                         "wrong conflict links"
                     );
                     occurrences::verify(act, self.ways, visits.len(), forks)?;
-                    proof.obstacles.insert(n, act.clone());
                     let mut entry = act.clone();
+                    if *through && matches!(borrowed, BorrowedPlace::Earlier(_)) {
+                        entry.place = *borrowed;
+                        entry.visits = bit;
+                    }
+                    proof.obstacles.insert(n, entry.clone());
                     if *cause == Change::Assignment && updates.contains(&entry.site) {
                         entry.change = Change::Update;
                     }
@@ -376,7 +388,17 @@ impl Arrivals<'_> {
         }
         if self.loss.empty | self.loss.moved == 0 && obstacles.is_empty() {
             let mut objects = vec![];
-            for ((slot, _), (target, result_site)) in origins {
+            let dated = origins
+                .values()
+                .filter_map(|(t, _, _)| match t {
+                    Referent::Selection { label, .. } => Some(label.clone()),
+                    _ => None,
+                })
+                .collect();
+            for ((slot, bit), (mut target, result_site, path)) in origins {
+                visits[bit.trailing_zeros() as usize]
+                    .0
+                    .listed(&mut target, path, &dated)?;
                 if !proof.targets.contains(&target) {
                     proof.targets.push(target);
                 }
@@ -452,7 +474,7 @@ impl Arrivals<'_> {
                 if *site != written || why.signature.as_ref().is_some_and(|x| x != head) {
                     break;
                 }
-                sets.push(h.result_owners(f, call)?);
+                sets.push(h.result_owners(f, call, Some(position))?);
                 for &issue in &h.shared.results[&call] {
                     let Action::Borrow { source, .. } = h.events[issue].action else {
                         bail!("missing required input");

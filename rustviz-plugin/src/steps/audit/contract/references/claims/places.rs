@@ -87,8 +87,20 @@ impl Application<'_> {
                     (Some(_), None, Referent::Local(name)) => name == &binding.label,
                     (None, None, Referent::External(_, name)) =>
                         root < self.f.parameters && name == &binding.label,
-                    (None, Some(_), Referent::Result(name)) =>
-                        root >= self.f.parameters && *name == self.name(from)?,
+                    (None, Some(path), value) => {
+                        let mut expected =
+                            h.alternative(path, source.token.start, self.name(from)?);
+                        let dated = p
+                            .alternatives
+                            .iter()
+                            .filter_map(|t| match t {
+                                Referent::Selection { label, .. } => Some(label.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        h.listed(&mut expected, Some(path), &dated)?;
+                        root >= self.f.parameters && *value == expected
+                    }
                     _ => false,
                 },
                 "wrong possible object"

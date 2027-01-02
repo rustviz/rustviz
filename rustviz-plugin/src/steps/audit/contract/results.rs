@@ -206,7 +206,7 @@ impl ResultPlace {
         let (kind, leaf, source) = supply(c, h, i, seen)?;
         ensure!(
             self.kind == *kind && self.anchor.end <= leaf.start && leaf.end <= self.choice.end,
-            "wrong saved value"
+            "key: thin grey line, wrong saved value"
         );
         let word = if let Some(k) = source {
             // A read, call or finished product reaches this column

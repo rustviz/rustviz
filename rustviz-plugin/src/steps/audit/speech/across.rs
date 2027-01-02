@@ -13,7 +13,7 @@ fn conditional(arrivals: u64, visits: u64) -> Result<bool> {
 
 struct Obstruction {
     owner: String,
-    through: bool,
+    place: BorrowedPlace,
     possible: bool,
     causes: Vec<(Change, Vec<usize>)>,
 }
@@ -46,7 +46,7 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
         declarations.insert(act.owner.as_str(), act.declaration);
         let key = (
             &act.owner,
-            act.through,
+            act.place,
             certain.then_some((cause.clone(), act.line)),
         );
         let (support, alternatives) = categories.entry(key.clone()).or_insert_with(|| {
@@ -66,7 +66,7 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
         alternatives.sort_by_key(|(_, lines)| *lines.first().unwrap());
         result.push(Obstruction {
             owner: key.0.clone(),
-            through: key.1,
+            place: key.1,
             possible: conditional(arrivals, support)?,
             causes: alternatives
                 .into_iter()
@@ -164,9 +164,9 @@ impl Reader<'_> {
             );
         }
         if initial {
-            self.subject(&o.owner, o.through)?;
+            self.place(&o.owner, o.place, true)?;
         } else {
-            self.target(&o.owner, o.through)?;
+            self.place(&o.owner, o.place, false)?;
         }
         for (i, item) in group.iter().enumerate().skip(1) {
             self.take(if i + 1 != group.len() {
@@ -176,7 +176,7 @@ impl Reader<'_> {
             } else {
                 ", and "
             })?;
-            self.target(&item.owner, item.through)?;
+            self.place(&item.owner, item.place, false)?;
         }
         if let Some(prev) = before.filter(|_| !o.possible) {
             if let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) {
@@ -250,12 +250,12 @@ impl Reader<'_> {
                 (false, true) => "reserved",
             })?;
             self.take(" a mutable borrow of ")?;
-            self.target(&action.owner, action.through)?;
+            self.place(&action.owner, action.place, false)?;
         } else {
             if action.order == Relative::Apart {
-                self.target(&action.owner, action.through)?;
+                self.place(&action.owner, action.place, false)?;
             } else {
-                self.subject(&action.owner, action.through)?;
+                self.place(&action.owner, action.place, true)?;
             }
             self.take(" ")?;
             if uncertain {
@@ -362,7 +362,7 @@ impl Reader<'_> {
             if first {
                 self.take("that borrow alive")?;
             } else {
-                self.target(&issue.owner, issue.through)?;
+                self.place(&issue.owner, issue.place, false)?;
                 self.take(" borrowed")?;
             }
             self.take(" in ")?;
@@ -377,7 +377,9 @@ impl Reader<'_> {
             self.qualify(c, e.arrivals)?
         } else {
             ensure!(
-                issue.change == Change::Borrow && issue.through && issue.owner == name,
+                issue.change == Change::Borrow
+                    && issue.place != BorrowedPlace::Binding
+                    && issue.owner == name,
                 "no returning exclusive loan"
             );
             false
@@ -402,7 +404,7 @@ impl Reader<'_> {
             self.take("that borrow")?;
         } else {
             self.take(format!("the {kind} borrow of "))?;
-            self.target(&issue.owner, issue.through)?;
+            self.place(&issue.owner, issue.place, false)?;
             self.dates(&[issue.line])?;
         }
         if let Some(conflict) = &e.conflict {
@@ -485,7 +487,7 @@ impl Reader<'_> {
             self.take(format!("Otherwise, {x} is borrowed immutably by "))?;
             let holder = &a.restrictions[0].holders[0];
             self.take(&holder.name)?;
-            if let Some(call) = holder.from.as_ref().filter(|s| !s.ends_with(']')) {
+            if let Some(Supplier::Call(call)) = &holder.from {
                 self.take(format!(" (from {call})"))?;
             }
             if !hidden {

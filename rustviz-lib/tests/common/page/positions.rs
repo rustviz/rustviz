@@ -70,7 +70,12 @@ fn center(mark: Node<'_, '_>, kind: &str) -> usize {
 #[derive(Default)]
 struct Column {
     dots: BTreeSet<usize>,
-    strokes: BTreeMap<usize, (usize, Option<[usize; 3]>)>,
+    strokes: BTreeMap<usize, (usize, Option<Obstacle>)>,
+}
+#[derive(Clone, Copy)]
+struct Obstacle {
+    site: [usize; 3],
+    future: bool,
 }
 impl Column {
     fn check(self, causes: &BTreeSet<(usize, [usize; 3])>) {
@@ -80,11 +85,28 @@ impl Column {
             // A reference can become unusable without a dot of
             // its own. Require the very access cited on its line.
             if !empty && !self.dots.contains(&from) {
-                if let Some(at) = loss {
-                    assert!(
-                        causes.contains(&(from, at)),
-                        "missing cause at {from} for {at:?}"
-                    );
+                if let Some(Obstacle { site, future }) = loss {
+                    // Extending a loan here can make it meet a *later*
+                    // access. The dashed answer starts at the edit. A
+                    // past loss must still begin at the cited mark.
+                    if future {
+                        assert!(
+                            causes
+                                .range((from, [0; 3])..=(from, [usize::MAX; 3]))
+                                .next()
+                                .is_some(),
+                            "no event at the edit"
+                        );
+                        assert!(
+                            causes.range((to, [0; 3])..).any(|(_, at)| *at == site),
+                            "missing later obstacle to extending a borrow"
+                        );
+                    } else {
+                        assert!(
+                            causes.contains(&(from, site)),
+                            "missing cause at {from} for {site:?}"
+                        );
+                    }
                 }
             }
             empty = loss.is_some();
@@ -127,10 +149,15 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
                 let d = caption(m, source);
                 let item = &d.items[0];
                 let links = dates::links(source, &d, item);
-                if item.text.contains(" would make the ") {
+                let extension = item.text.contains(" would make the ");
+                let site = if extension {
                     links[3]
                 } else {
                     *links.last().unwrap()
+                };
+                Obstacle {
+                    site,
+                    future: extension && dates::end(source, site) > number(m, "data-rv-line"),
                 }
             });
             assert!(columns

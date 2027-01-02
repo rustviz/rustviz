@@ -359,7 +359,11 @@ pub(super) fn joint(file: &File, f: &Function, visits: &mut [Facts<'_>]) -> Resu
                 if roots.len() > 1 {
                     if let Some((path, name)) = result {
                         links.push(*path);
-                        object.alternatives.push(Referent::Result(name.clone()));
+                        object.alternatives.push(v.alternative(
+                            *path,
+                            source.token.start,
+                            name.clone(),
+                        ));
                     } else {
                         links.push(b.token);
                         object.alternatives.push(match &b.ty {
@@ -374,6 +378,17 @@ pub(super) fn joint(file: &File, f: &Function, visits: &mut [Facts<'_>]) -> Resu
                     links.push(b.token);
                     object.owner = Some(b.label.clone());
                 }
+            }
+            let dated = object
+                .alternatives
+                .iter()
+                .filter_map(|t| match t {
+                    crate::steps::words::Referent::Selection { label, .. } => Some(label.clone()),
+                    _ => None,
+                })
+                .collect();
+            for (value, &at) in object.alternatives.iter_mut().zip(&links) {
+                v.listed(value, Some(at), &dated)?;
             }
             v.indirect.insert(i, (object, links));
         }

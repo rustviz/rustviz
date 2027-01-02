@@ -153,7 +153,8 @@ impl Book<'_> {
                 }
             } else {
                 Stretch::Borrow {
-                    access,
+                    kind: access.kind,
+                    place: access.place(),
                     until: vec![until],
                 }
             };
@@ -215,9 +216,14 @@ impl Book<'_> {
                     ),
                     b.token,
                 );
-                col.inside
-                    .conflicts
-                    .insert(id, (at, sites.into_iter().fold(word, Word::also)));
+                col.inside.conflicts.insert(
+                    id,
+                    (
+                        at,
+                        loss.source.token,
+                        sites.into_iter().fold(word, Word::also),
+                    ),
+                );
             }
         }
         if let Some(end) = f.body.return_end() {

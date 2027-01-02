@@ -240,7 +240,7 @@ impl Contract {
                     .eq(shared.results.get(&i).context("missing result")?),
                 "incomplete result requirements"
             );
-            let owners = h.result_owners(f, i)?;
+            let owners = h.result_owners(f, i, None)?;
             if matches!(to, Receipt::Caller) {
                 ensure!(
                     owners.len() == issues.len() && issues.into_iter().eq(shared.returned),
