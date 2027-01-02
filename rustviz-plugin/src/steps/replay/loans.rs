@@ -1605,6 +1605,35 @@ impl<'tcx> Walk<'_, 'tcx> {
         self.killed.get(&index).is_none_or(|&stop| step < stop)
     }
 
+    // An unnamed address can cross a switch only in the local
+    // already prepared for an earlier argument of this same call.
+    // call() has checked the MIR operand, its region and last use.
+    fn waiting(&self, h: &History, i: usize, local: Local, c: &Carrier) -> bool {
+        let Some(last) = c.last.filter(|&end| i < end) else {
+            return false;
+        };
+        let Some(turn) = self.visits.iter().position(|v| v.first == i + 1) else {
+            return false;
+        };
+        let extent = h.turns[turn].fork.extent;
+        self.evidence.formals.iter().any(|f| {
+            if f.local() != Some(local.index()) || !self.events(last).contains(&f.call) {
+                return false;
+            }
+            let Call { args, .. } = &h.events[f.call].action else {
+                return false;
+            };
+            let address = c.operand.map_or(Input::Constant, Input::From);
+            args.get(f.argument)
+                .is_some_and(|a| a.address(&h.events) == &address)
+                && args[f.argument + 1..].iter().any(|arg| {
+                    matches!(*arg, Input::From(k) if self.points[k] > i + 1
+                        && matches!(h.events[k].action, Save { choice, .. }
+                            if choice.start <= extent.start && extent.end <= choice.end))
+                })
+        })
+    }
+
     fn intervals(
         &mut self,
         tcx: TyCtxt<'tcx>,
@@ -1678,7 +1707,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let read = |loan: rustc_borrowck::consumers::BorrowIndex| loan.as_usize();
             let before: BTreeSet<_> = state.iter().map(read).collect();
-            // Only installed names can carry demand over dispatch.
+            // In addition to named references, admit only the actual
+            // operand saved for a later call.
             if statement.is_none()
                 && matches!(
                     block.terminator().kind,
@@ -1687,7 +1717,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 && self
                     .carriers
                     .all()
-                    .any(|(_, c)| c.live(i) && c.receipt.is_none())
+                    .any(|(l, c)| c.live(i) && c.receipt.is_none() && !self.waiting(h, i, l, c))
             {
                 return Err(bad(i, "waiting operand at dispatch"));
             }

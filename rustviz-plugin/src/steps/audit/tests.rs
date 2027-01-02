@@ -3210,15 +3210,15 @@ fn the_holder_cannot_stand_in_for_its_supplier_at_a_break() {
 fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
     use crate::steps::Reason;
     for (source, row, changed) in [
-        ("29/in_an_argument", 0, Reason::PatternFields),
+        ("65/chosen_index", 1, Reason::PatternFields),
         ("29/with_a_field", 3, Reason::PatternFields),
-        ("29/in_an_argument", 0, Reason::MatchArgument),
-        ("29/in_an_argument", 0, Reason::MatchWithReference),
-        ("29/in_an_argument", 0, Reason::IfArgument),
-        ("29/in_an_argument", 2, Reason::MatchArgument),
-        ("29/in_an_argument", 2, Reason::IfWithReference),
-        ("29/in_an_argument", 2, Reason::IfArgument),
-        ("30/which_calls", 4, Reason::MatchArgument),
+        ("65/chosen_index", 1, Reason::MatchArgument),
+        ("65/chosen_index", 1, Reason::MatchWithReference),
+        ("65/chosen_index", 1, Reason::IfArgument),
+        ("65/choosing_end", 1, Reason::MatchArgument),
+        ("65/choosing_end", 1, Reason::IfWithReference),
+        ("65/choosing_end", 1, Reason::IfArgument),
+        ("65/choosing_start", 1, Reason::MatchArgument),
         ("30/which_calls", 5, Reason::IfWithReference),
         ("29/with_a_field", 3, Reason::MatchArgument),
     ] {

@@ -674,13 +674,13 @@ fn accounting(
             assert!(!gap(r, "x", 9) && !gap(r, "y", 9));
         }
         "which_calls" => {
-            use rustviz_lib::Notice::{IfArgument, IfWithReference, MatchWithReference};
+            use rustviz_lib::Notice::IfArgument;
             assert_eq!(
                 rv.inventory()
                     .iter()
                     .filter_map(|f| f.notice.as_ref())
                     .collect::<Vec<_>>(),
-                [&IfWithReference, &MatchWithReference, &IfArgument]
+                [&IfArgument]
             );
             assert!(gap(r, "n", 6) && gap(r, "s", 22) && gap(r, "n", 22));
         }
@@ -781,16 +781,19 @@ fn accounting(
             assert!(gap(r, "r", 12) && gap(r, "r", 13));
             assert!(gap(r, "r", 17));
         }
+        "add_a_word" => {
+            let edits = [(3, true), (4, false), (5, false), (6, false), (8, false), (10, true)];
+            for (row, can_change) in edits {
+                let note = r.gaps.iter()
+                    .find(|g| g.name == "note" && g.inline.is_none() && g.row == row)
+                    .unwrap();
+                assert!(note.full);
+                assert_eq!(note.exclusive, can_change);
+            }
+        }
         "in_an_argument" => {
-            use rustviz_lib::Notice::{IfWithReference, MatchWithReference};
-            assert_eq!(rv.notes().len(), 2);
-            assert_eq!(
-                rv.inventory()
-                    .iter()
-                    .filter_map(|f| f.notice.as_ref())
-                    .collect::<Vec<_>>(),
-                [&IfWithReference, &MatchWithReference]
-            );
+            assert!(rv.notes().is_empty());
+            assert!(rv.inventory().iter().all(|d| d.drawn && d.notice.is_none()));
             assert!(gap(r, "n", 15));
         }
         "two_endings" => {
@@ -1816,7 +1819,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "which_calls",
             include_str!("../../rustviz-plugin/steps/30/which_calls.rs"),
-            (4, 0, 3),
+            (6, 0, 1),
         ),
         (
             "take_a_choice",
@@ -1981,7 +1984,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "in_an_argument",
             include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
-            (4, 0, 2),
+            (6, 0, 0),
         ),
         (
             "only_a_place",
@@ -4084,8 +4087,8 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
-            "read_aloud",
-            include_str!("../../rustviz-plugin/steps/83/read_aloud.rs"),
+            "read_a_number",
+            include_str!("../../rustviz-plugin/steps/83/read_a_number.rs"),
             (3, 0, 0),
         ),
         (
@@ -4096,6 +4099,21 @@ fn moves_and_omissions_reach_the_library() {
         (
             "give_a_point",
             include_str!("../../rustviz-plugin/steps/83/give_a_point.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "add_a_word",
+            include_str!("../../rustviz-plugin/steps/84/add_a_word.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "read_both",
+            include_str!("../../rustviz-plugin/steps/84/read_both.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_pages",
+            include_str!("../../rustviz-plugin/steps/84/two_pages.rs"),
             (2, 0, 0),
         ),
         (

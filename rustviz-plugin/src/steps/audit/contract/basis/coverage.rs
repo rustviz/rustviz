@@ -183,7 +183,7 @@ impl Reasons {
             let Call { args, format, .. } = &e.action else {
                 continue;
             };
-            for arg in args {
+            for (position, arg) in args.iter().enumerate() {
                 let Input::From(operand) = *arg.address(b.events) else {
                     continue;
                 };
@@ -225,10 +225,24 @@ impl Reasons {
                     operand < after && matches!(b.events[after].action,Complete{call:k} if k==call),
                     "missing call completion"
                 );
-                ensure!(
-                    !turns.iter().any(|t| operand < t.start && t.start <= after),
-                    "address held across a choice"
-                );
+                // Each intervening fork must be inside a later
+                // argument delivered to this call on the same way.
+                for t in turns
+                    .iter()
+                    .filter(|t| operand < t.start && t.start <= after)
+                {
+                    let region = t.fork.extent;
+                    let delivered = args[position + 1..].iter().any(|a| {
+                        let Input::From(k) = *a else { return false };
+                        (t.start..after).contains(&k)
+                            && matches!(b.events[k].action, Save { choice, .. }
+                                if choice.start <= region.start && region.end <= choice.end)
+                    });
+                    ensure!(
+                        t.end <= after && delivered,
+                        "unrelated choice between argument and call"
+                    );
+                }
                 let actual = issues
                     .iter()
                     .flat_map(|head| s.paths[head].iter().copied())

@@ -42,10 +42,8 @@ impl<'tcx> Index<'_, 'tcx> {
             let Some(arg) = application.operands().find(|x| below.contains(&x.hir_id)) else {
                 continue;
             };
-            // A reference taken by this operand only starts after
-            // dispatch. An earlier one may already be waiting.
-            let held = application.waiting_at(self.types, arg);
-            if !decision(arg) || held || self.types.expr_ty(arg).is_unit() {
+            let restricted = application.restricted_position(self.types, arg);
+            if !decision(arg) || restricted || self.types.expr_ty(arg).is_unit() {
                 use super::super::application::Head;
                 let prefix = application.prefix.hir_id == arg.hir_id;
                 match application.head {
@@ -65,7 +63,7 @@ impl<'tcx> Index<'_, 'tcx> {
                     e.span,
                 );
             } else if arg.hir_id == e.hir_id {
-                if held {
+                if restricted {
                     self.add(
                         if conditional {
                             IfWithReference

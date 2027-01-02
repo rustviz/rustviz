@@ -289,9 +289,8 @@ impl Cost {
 }
 
 // A result position passes the same destination to every tail.
-// For an assignment or argument this is a temporary. Computations
-// and tests remain straight. No earlier address can wait
-// through a later choice on this step.
+// An earlier call argument can wait while a later one is chosen.
+// Computations and tests remain straight.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Operand,
@@ -370,11 +369,11 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         }
         Form::Call { path, args, .. } => {
             let mut cost = Cost::ONE;
-            let mut held = false;
             for arg in args {
                 let at = match &arg.form {
                     Form::Choose { arms, .. }
-                        if held || (arg.ty.is_reference() && arg.site.start < path.end) =>
+                        if arg.site.start < path.end
+                            && (arg.site.start >= path.start || arg.ty.is_reference()) =>
                     {
                         return Err((
                             match arms[0].label {
@@ -393,7 +392,6 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
                     _ => Position::Argument,
                 };
                 cost.then(expression(arg, at)?);
-                held |= arg.ty.is_reference();
             }
             Ok(cost)
         }

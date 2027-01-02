@@ -48,7 +48,7 @@ come from a call. Follow the two different occurrences of
 The [receiving sign](../src/steps/page/describe.rs) repeats
 the transfer on the visits that have that supplier. A discarded
 reference result has a sign of its own after the join. In
-[again](83/read_aloud.rs) there is no loan or variable arrow.
+[again](83/read_a_number.rs) there is no loan or variable arrow.
 The two signs each link one `"go"` and the same `say`. The
 [page check](../src/steps/audit/contract/results.rs) charges the
 transfer or the literal exactly once. The [installed reader](../../rustviz-lib/tests/common/page.rs)
@@ -58,6 +58,5 @@ block, bypassing the save with its actual address or redating
 the final reborrow must fail even when the two accounts agree.
 
 This extends [30](30-arguments.md) to a complete argument up to
-and including the first reference input. An earlier address
-waiting across another choice, a choice of receiver and a choice
-inside a larger expression are separate cases.
+and including the first reference input. [84](84-waiting.md)
+also allows an earlier address to wait across a later choice.

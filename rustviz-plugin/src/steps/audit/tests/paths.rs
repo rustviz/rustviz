@@ -1827,7 +1827,7 @@ fn an_address_argument_keeps_its_saved_value_and_its_actual_supplier() {
     use history::Input;
 
     refused(
-        "83/read_aloud",
+        "83/read_a_number",
         "again",
         |_, h| {
             // The two literals have the same text on the same line.
@@ -1891,6 +1891,55 @@ fn an_address_argument_keeps_its_saved_value_and_its_actual_supplier() {
             None
         },
         "wrong deferred installation",
+    );
+}
+
+#[test]
+fn an_argument_can_wait_for_the_second_choice_only_until_this_call() {
+    refused(
+        "84/add_a_word",
+        "add",
+        |visit, h| {
+            if visit == 0 {
+                // Move the reservation's last use to the inner len call.
+                let len = h.shared.arguments[&4].call;
+                h.shared.arguments.get_mut(&2).unwrap().call = len;
+            }
+            None
+        },
+        "wrong held operands",
+    );
+    refused(
+        "84/add_a_word",
+        "add",
+        |_, h| {
+            let g = h
+                .gaps
+                .iter_mut()
+                .find(|g| g.first == 5 || g.first == 9)
+                .unwrap();
+            let note = &mut g.slots[0];
+            assert!(note.read && !note.exclusive);
+            note.exclusive = true;
+            None
+        },
+        "wrong permissions at break",
+    );
+    refused(
+        "84/two_pages",
+        "open",
+        |_, h| {
+            // Even when both arguments borrow the same page, each
+            // requires its own occurrence, selected on this visit.
+            if h.turns[0].arm != h.turns[1].arm {
+                let Action::Call { args, .. } = &mut h.events[11].action else {
+                    unreachable!()
+                };
+                args.swap(0, 1);
+            }
+            None
+        },
+        "wrong call or operand producer",
     );
 }
 

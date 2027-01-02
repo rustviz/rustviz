@@ -214,8 +214,58 @@ fn two_anonymous_inputs_have_separate_signs_in_source_order() {
 }
 
 #[test]
+fn a_reservation_before_an_if_leaves_room_for_a_read_inside() {
+    let p = draw("84/add_a_word");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let dots: Vec<_> = marks(&doc, "dot")
+        .filter(|m| {
+            m.attribute("data-rv-label") == Some("note")
+                && matches!(m.attribute("data-rv-line"), Some("4" | "5" | "10"))
+        })
+        .map(|m| {
+            (
+                m.attribute("data-rv-line").unwrap(),
+                m.attribute("data-rv-ways").unwrap(),
+                m.attribute("data-tooltip-text").unwrap(),
+                details(m)["pieces"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(dots, [
+        ("4", "3", "push_str reserves a mutable borrow of note. The reservation still allows reads.", serde_json::json!([[[4, 4, 8]], [[4, 9, 17]]])),
+        ("5", "1", "len borrows note immutably until it returns. After that, note is still borrowed.", serde_json::json!([[[5, 16, 20]], [[5, 21, 24]]])),
+        ("10", "3", "push_str borrows note mutably for the call. That borrow ends when push_str returns.", serde_json::json!([[[4, 9, 17]], [[4, 4, 8]]])),
+    ]);
+}
+
+#[test]
+fn two_choices_keep_their_own_argument_and_ways() {
+    let p = draw("84/two_pages");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let reads: Vec<_> = marks(&doc, "arrow")
+        .filter(|m| m.attribute("data-rv-to-label") == Some("compare"))
+        .map(|m| {
+            (
+                m.attribute("data-rv-line").unwrap(),
+                m.attribute("data-rv-label").unwrap(),
+                m.attribute("data-rv-ways").unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reads,
+        [
+            ("9", "a", "3"),
+            ("9", "b", "c"),
+            ("11", "b", "5"),
+            ("12", "a", "a")
+        ]
+    );
+}
+
+#[test]
 fn a_literal_argument_has_one_sign_on_each_arm() {
-    let p = draw("83/read_aloud");
+    let p = draw("83/read_a_number");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
     let signs: Vec<_> = marks(&doc, "fn")
         .filter(|s| s.attribute("data-rv-label") == Some("say"))

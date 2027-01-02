@@ -262,7 +262,7 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
                                     hir::MatchSource::Normal | hir::MatchSource::Postfix
                                 )
                         );
-                    self.direct = Some((arg.hir_id, call.waiting_at(self.types, arg)));
+                    self.direct = Some((arg.hir_id, call.restricted_position(self.types, arg)));
                     self.visit_expr(arg);
                 }
                 (self.argument, self.direct) = saved;

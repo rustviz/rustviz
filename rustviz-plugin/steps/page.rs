@@ -4147,15 +4147,14 @@ fn follow_a_copy_all_the_way_to_the_address() {
 }
 
 #[test]
-fn omitted_choices_name_the_missing_form_and_only_its_functions() {
+fn both_chosen_and_waiting_operands_are_drawn() {
     let p = draw("29/in_an_argument");
-    assert_eq!(
-        p["notes"],
-        json!([
-            "Not drawn, because an `if` supplies an argument to a call that takes a reference: `waiting`.",
-            "Not drawn, because a `match` supplies an argument to a call that takes a reference: `number`."
-        ])
-    );
+    assert!(p.get("notes").is_none());
+    assert!(p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["drawn"] == true && r["notice"].is_null()));
     let p = draw("29/two_places");
     assert!(p["inventory"]
         .as_array()
