@@ -3,6 +3,8 @@
 use super::*;
 use std::fmt::Write;
 
+mod reads;
+
 const HELP: &str = "\
 fn read_book(book: &String) {}
 fn change_book(book: &mut String) {}

@@ -423,3 +423,47 @@ fn the_change_before_the_loop_is_not_from_an_earlier_iteration() {
 fn only_the_last_book_reaches_the_next_test() {
     check_marks("122/new_assignments", &[]);
 }
+
+#[test]
+fn the_read_in_a_test_precedes_the_dispatch() {
+    check_marks(
+        "123/reading_the_test",
+        &[
+            (
+                "connector",
+                "8",
+                "page",
+                "page may no longer be usable",
+                "page is no longer usable",
+            ),
+            (
+                "line",
+                "8",
+                "page",
+                "open was read on L8",
+                "spare was read on L8",
+            ),
+            (
+                "line",
+                "11",
+                "page",
+                "open was read on L8",
+                "open was read on L12",
+            ),
+            ("line", "18", "open", "on L19 or L22", "on L22"),
+            (
+                "line",
+                "19",
+                "page",
+                "write through page",
+                "write through spare",
+            ),
+            ("line", "72", "page", "borrowed immutably", "read"),
+            ("line", "80", "page", "What flag points to", "flag"),
+            ("line", "90", "page", "on L89", "on L88"),
+            ("line", "99", "page", "book was read", "book moved"),
+            ("line", "111", "page", "on L108", "on L110"),
+            ("line", "119", "page", "ticket moved", "ticket was read"),
+        ],
+    );
+}

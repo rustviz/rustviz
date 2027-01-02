@@ -1,8 +1,9 @@
 """Ask rustc at every edit visible in a generated loop's SVG.
 
 Give a .rs file and the driver's checked and page JSON for that file.
-Use the pinned compiler from the project. Only the generated examples
-with ordinary local names and scalar or String references are intended.
+Use the pinned compiler from the project. The examples have plain
+parameter lists, ordinary local names, and no calls to the loop
+function itself. The helper supplies a new value of the expected type.
 """
 from bisect import bisect_right
 from collections import Counter
@@ -30,17 +31,14 @@ def statements(name, kind, answer):
     yield f"let saved_book = &{name};", answer["read"]
     yield f"let saved_book = &mut {name};", answer["exclusive"]
     yield f"let saved_book = {name};", answer["take"] if answer.get("take") is not None else answer["read"]
-    if isinstance(kind, dict):
-        assert kind in ({"Mutable": "String"}, {"Shared": "String"})
-        if "Mutable" in kind:
-            yield f"let saved_book = &*{name};", answer["through"]["read"]
-            yield f"*{name} = String::new();", answer["through"]["write"]
-            value = "new_mutable_page()"
-        else:
-            yield f"let saved_book = &*{name};", answer["read"]
-            value = "new_page()"
-    else:
-        value = {"Bool": "true", "I32": "5", "String": "String::new()"}[kind]
+    # Force a value of the expected type without a second source
+    # in this function. The helper may produce a 'static address.
+    value = "new_value()"
+    if isinstance(kind, dict) and "Mutable" in kind:
+        yield f"let saved_book = &*{name};", answer["through"]["read"]
+        yield f"*{name} = {value};", answer["through"]["write"]
+    if isinstance(kind, dict) and "Shared" in kind:
+        yield f"let saved_book = &*{name};", answer["read"]
     yield f"{name} = {value};", answer["assign"]
 
 
@@ -99,8 +97,7 @@ def questions(src, record, tree):
     assert not owed, (record["name"], list(owed)[:3])
 
 SUPPORT = b"""
-fn new_page() -> &'static String { loop {} }
-fn new_mutable_page() -> &'static mut String { loop {} }
+fn new_value<T>() -> T { loop {} }
 fn use_after_a_move(book: String) {
     let saved = book;
     let other = book;
