@@ -1,5 +1,5 @@
 //! Check the instantiated signature against constraints at each call.
-use super::{bad, position, Check, Origin, PoloniusInput, Walk};
+use super::{bad, position, Check, Origin, PoloniusInput, SavedInput, Walk};
 use crate::steps::history::{Action::*, *};
 use rustc_middle::{
     mir::{self, Local, Operand},
@@ -586,15 +586,23 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .is_some_and(|r| r.origin == c.origin && r.slot == source.slot) => {}
                 _ => return Err(bad(i, "argument supplier")),
             }
-            // The saved local can carry a demand on another arrival
-            // even if its present origin has no local borrow.
+            // A private join local can be assigned by another arm.
+            // Attribute a last use to this input only for the selected
+            // carrier and the lifetimes of its contributing names.
+            // Keep every global demand when computing loan liveness.
             if let Some(all) = self.origins.get(&local) {
-                self.last_operand.record(call, operand, all);
-                if self
-                    .saved
-                    .insert(local, Holder::Argument { operand, call })
-                    .is_some()
-                {
+                let mut selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
+                for (_, _, origins) in self.named_inputs(&h.shared, &h.events, operand) {
+                    selected.extend(origins);
+                }
+                selected.retain(|index| all.contains(index));
+                self.last_operand.record(call, operand, &selected);
+                let saved = SavedInput {
+                    operand,
+                    call,
+                    indices: selected,
+                };
+                if self.saved.insert(local, saved).is_some() {
                     return Err(bad(i, "reused operand"));
                 }
             }

@@ -30,6 +30,66 @@ fn links(n: Node<'_, '_>) -> Vec<u64> {
 }
 
 #[test]
+fn a_waiting_argument_and_an_arm_can_send_the_same_address() {
+    let page = draw("109/already_saved");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, call, origins) in [
+        (
+            "7",
+            "two",
+            json!([[[7, 4, 7]], [[6, 13, 14]], [[7, 8, 9]], [[7, 30, 31]]]),
+        ),
+        (
+            "17",
+            "three",
+            json!([[[14, 4, 9]], [[13, 13, 14]], [[14, 10, 11]], [[14, 32, 33]]]),
+        ),
+        (
+            "38",
+            "show",
+            json!([[[35, 4, 8]], [[34, 12, 13]], [[35, 9, 10]], [[37, 15, 19]]]),
+        ),
+    ] {
+        let ends = arrows(&d, row);
+        assert_eq!(ends.len(), 2);
+        for owner in ["a", "b"] {
+            let back = ends
+                .iter()
+                .find(|n| n.attribute("data-rv-to-label") == Some(owner))
+                .unwrap();
+            assert!(at(*back, row, call));
+            assert_eq!(support(*back), if owner == "a" { 1 } else { 3 });
+            if owner == "b" {
+                let d = details(*back);
+                assert_eq!(d["pieces"], origins);
+                assert_eq!(d["items"][0]["pieces"], json!([1, 2, 3, 1, 2, 3, 4]));
+            }
+        }
+    }
+    for (name, words) in [
+        ("b", "b is borrowed immutably by three."),
+        ("a", "a may be borrowed immutably by three."),
+    ] {
+        let line = marks(&d, "line").find(|&n| at(n, "15", name)).unwrap();
+        assert_eq!(support(line), 3);
+        assert!(line
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with(words));
+    }
+    // When the first input changes to &a the first arm has no
+    // remaining use of p. Only the other arm returns b from three.
+    for (row, name, ways) in [("24", "p", 1), ("27", "three", 2)] {
+        let end = arrows(&d, row)
+            .into_iter()
+            .find(|n| n.attribute("data-rv-to-label") == Some("b"))
+            .unwrap();
+        assert!(at(end, row, name));
+        assert_eq!(support(end), ways);
+    }
+}
+
+#[test]
 fn a_separate_end_returns_to_the_owner_on_exactly_the_visits_of_the_loan() {
     let page = draw("107/back_to_owner");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

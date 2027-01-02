@@ -359,6 +359,44 @@ fn a_result_needs_each_input_at_the_choice_and_on_every_arm() {
 const SAMPLE: &str = "43/one_visit";
 
 #[test]
+fn a_joined_private_operand_can_witness_only_its_selected_supplier() {
+    refused_at(
+        "109/already_saved",
+        "choose",
+        |visit, h| {
+            // The first argument always receives p. Only the second
+            // visit also sends p in the argument with the choice.
+            let last = h.shared.ends[0].last_mut();
+            let history::Holder::Argument { operand, .. } = &mut last.by else {
+                panic!()
+            };
+            assert_eq!(*operand, [6, 8][visit]);
+            *operand = [8, 6][visit];
+            None
+        },
+        "wrong last demand",
+        Some(Additional::Member("wrong last use of a loan")),
+    );
+    refused_at(
+        "109/already_saved",
+        "wait",
+        |visit, h| {
+            if visit == 1 {
+                let gap = h.gaps.iter_mut().find(|g| g.first == 15).unwrap();
+                let saved = &mut gap.slots[2].demands;
+                assert_eq!(saved.len(), 2);
+                let first = saved.remove(0);
+                assert_eq!(first.issue, saved[0].issue);
+                assert_ne!(first.by, saved[0].by);
+            }
+            None
+        },
+        "wrong permissions at break",
+        Some(Additional::Member("wrong holders at gap")),
+    );
+}
+
+#[test]
 fn a_bypass_can_finish_before_an_edit_with_the_same_event_count() {
     refused_at(
         "108/after_skip",

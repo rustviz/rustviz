@@ -77,10 +77,12 @@ impl Walk<'_, '_> {
                     // Private copies in flight can supply a call or a
                     // future assignment. Only the former already has
                     // a public consumer at this point.
-                    if let Some(call) = self.saved.values().find_map(|by| match *by {
-                        Holder::Argument { operand: k, call } if k == operand => Some(call),
-                        _ => None,
-                    }) {
+                    if let Some(saved) = self
+                        .saved
+                        .values()
+                        .find(|v| v.operand == operand && v.indices.contains(&index))
+                    {
+                        let call = saved.call;
                         if !(operand < at && at < call) {
                             return Err(bad(i, "unavailable argument on retirement"));
                         }

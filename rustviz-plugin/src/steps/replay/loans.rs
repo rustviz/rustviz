@@ -549,6 +549,15 @@ impl LastOperand {
     }
 }
 
+// One argument is evaluated on this visit. Its private local
+// may have other definitions on other visits. Keep only the
+// compiler indices attributable to this evaluation as a reason.
+struct SavedInput {
+    operand: Id,
+    call: Id,
+    indices: BTreeSet<usize>,
+}
+
 struct Walk<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     interfaces: &'a crate::steps::Interfaces,
@@ -569,7 +578,7 @@ struct Walk<'a, 'tcx> {
     // Whole-body requirements, including those with no installation
     // or no corresponding actual ancestor on this visit.
     origins: BTreeMap<Local, BTreeSet<usize>>,
-    saved: BTreeMap<Local, Holder>,
+    saved: BTreeMap<Local, SavedInput>,
     writes: BTreeMap<Id, Vec<Object>>,
     last_operand: LastOperand,
     /// For a loan of *r only the lifetime of that base matters to a
@@ -1900,6 +1909,34 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
     }
 
+    // Keep the contributing names in evaluation order. An unnamed
+    // return may gather several lifetimes from its selected inputs.
+    fn named_inputs<'b>(
+        &'b self,
+        shared: &Shared,
+        events: &'b [Event],
+        operand: Id,
+    ) -> impl Iterator<Item = (Slot, Id, &'b BTreeSet<usize>)> + 'b {
+        let vars = &self.outline.vars;
+        let origins = &self.origins;
+        shared
+            .contributors(operand)
+            .into_iter()
+            .filter_map(move |k| {
+                let (Read {
+                    source, receipt, ..
+                }
+                | Borrow {
+                    source, receipt, ..
+                }) = events[k].action
+                else {
+                    return None;
+                };
+                let local = vars.get(source.slot)?.local;
+                Some((source.slot, receipt, origins.get(&local)?))
+            })
+    }
+
     fn argument_holder(
         &self,
         shared: &Shared,
@@ -1916,32 +1953,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Some(Holder::Argument { operand, call });
             }
         }
-        // The compiler kept this index through the operand
-        // local. An unnamed return can get its lifetime from
-        // several inputs. Find the first contributing name
-        // reached by this index, even if its current value
-        // brings no public issue to the call.
+        // A contributing name can keep a loan alive even when
+        // its current value brings no public issue to the call.
         let index = self.evidence.issues.get(&issue)?.index;
-        shared.contributors(operand).into_iter().find_map(|k| {
-            let (Read {
-                source, receipt, ..
-            }
-            | Borrow {
-                source, receipt, ..
-            }) = events[k].action
-            else {
-                return None;
-            };
-            let local = self.outline.vars.get(source.slot)?.local;
-            self.origins
-                .get(&local)?
-                .contains(&index)
-                .then_some(Holder::Lifetime {
-                    slot: source.slot,
-                    receipt: Some(receipt),
-                    argument: Some((operand, call)),
-                })
-        })
+        self.named_inputs(shared, events, operand)
+            .find(|(_, _, all)| all.contains(&index))
+            .map(|(slot, receipt, _)| Holder::Lifetime {
+                slot,
+                receipt: Some(receipt),
+                argument: Some((operand, call)),
+            })
     }
 
     fn reason(&mut self, h: &History, issue: Id, i: usize) -> Check<LoanEnd> {
@@ -2081,11 +2102,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             // A direct &x can still be forwarded through a private
             // reborrow before the next argument starts. Its final
             // operand has already been saved at the insertion.
-            for (&local, &by) in &self.saved {
-                let Holder::Argument { operand, call } = by else {
-                    unreachable!()
-                };
-                if operand < g.cut && g.cut < call {
+            for (&local, saved) in &self.saved {
+                if saved.operand < g.cut && g.cut < saved.call {
                     lo = lo.max(
                         self.carriers
                             .first(local)
@@ -2149,11 +2167,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let by = if let Some(slot) = named {
                         self.named_holder(slot, index, lo)
                     } else {
-                        let Some(&Holder::Argument { operand, call }) = self.saved.get(&local)
-                        else {
-                            return Err(bad(lo, "anonymous carrier at gap"));
-                        };
-                        self.argument_holder(&h.shared, &h.events, operand, call, issue)
+                        let saved = self
+                            .saved
+                            .get(&local)
+                            .ok_or(bad(lo, "anonymous carrier at gap"))?;
+                        if !saved.indices.contains(&index) {
+                            // This operand supplies no reason on this visit.
+                            // The full active set still needs an account below.
+                            continue;
+                        }
+                        self.argument_holder(&h.shared, &h.events, saved.operand, saved.call, issue)
                             .ok_or(bad(lo, "unidentified operand"))?
                     };
                     let owner = h.shared.loans[&issue].owner;
