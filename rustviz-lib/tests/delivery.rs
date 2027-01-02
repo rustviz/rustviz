@@ -4577,6 +4577,61 @@ fn the_receipt_must_belong_to_this_program() {
 }
 
 #[test]
+fn one_required_input_can_have_two_first_conflicts() {
+    let source = include_str!("../../rustviz-plugin/steps/63/after_change.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 5);
+    let timeline = page.timeline_panel_string();
+    // On lines 29 and 30, one call of counter, then two triples.
+    // Both cite score and its loan. Only the action differs.
+    let links = "[1,2,3,4,5,3,4,6]";
+    assert_eq!(timeline.matches(links).count(), 2);
+    for altered in [
+        "[1,2,4,3,4,5,3,4,6]",     // the loan also listed as another input
+        "[1,2,3,4,5,3,4,6,3,4,5]", // the same conflict twice
+    ] {
+        let changed = timeline.replace(links, altered);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err(),
+            "{altered}"
+        );
+    }
+
+    // Remove the update and renumber the remaining links. Every
+    // range is still used, but the sentence names two actions.
+    let changed = timeline
+        .replace(
+            "[[24,12,19]],[[23,13,18]],[[24,25,30]],[[27,8,13]],[[29,16,21]]",
+            "[[24,12,19]],[[23,13,18]],[[24,25,30]],[[29,16,21]]",
+        )
+        .replace(links, "[1,2,3,4,5]");
+    assert_ne!(changed, timeline);
+    assert!(
+        std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+            .is_err()
+    );
+
+    let source = include_str!("../../rustviz-plugin/steps/89/same_lifetime.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 3);
+    // The other two inputs precede the triple for a.
+    let timeline = page.timeline_panel_string();
+    let changed = timeline
+        .replacen(
+            "[[8,30,31]],[[8,38,39]],[[7,14,15]]",
+            "[[8,30,31]],[[7,14,15]]",
+            1,
+        )
+        .replacen("[1,2,3,4,5,6,7]", "[1,2,3,4,5,6]", 1);
+    assert_ne!(changed, timeline);
+    assert!(
+        std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+            .is_err()
+    );
+}
+
+#[test]
 fn the_formatter_uses_the_named_reference() {
     let source = include_str!("../../rustviz-plugin/steps/69/same_return.rs");
     let page = common::plugin::render(source).unwrap();

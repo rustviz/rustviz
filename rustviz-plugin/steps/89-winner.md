@@ -16,6 +16,17 @@ to meet all three requirements in the signature.
   argument is adjusted again. The [arrow reader](../../rustviz-lib/tests/common/page/loans.rs)
   checks the links back to those inputs. In `unused` their
   loans end at the call.
+* **One input can have two first conflicts.** In
+  [bonus](63/after_change.rs) the update on line 27 is the
+  first conflict on one visit. On the other the read on line
+  29 is first. At the break below the read the same loan occurs
+  in two pairs, each with its own action. Each pair accounts
+  for one action and different pairs can share a verb. The
+  inputs listed before these pairs must be exactly the
+  signature's remaining requirements. In [switch](89/same_lifetime.rs)
+  after line 14 these are the loans of `b` and `c`.
+  [Removing a link and renumbering the others](../../rustviz-lib/tests/delivery.rs)
+  fails even when every remaining link is used.
 * **A reborrow through the result depends on the whole list.**
   Follow moves to the receipt as in [70](70-pointers.md). In
   `switch` the borrow through `q` has three immediate predecessors.

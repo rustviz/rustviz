@@ -897,7 +897,7 @@ impl<'a> Loans<'a> {
             // complete triples of declaration, issue and first loss.
             let mut proof = premises;
             let mut call_site = None;
-            let mut required = BTreeSet::new();
+            let mut other_inputs = BTreeSet::new();
             let old = !fixed && other.is_none();
             if let Some((&site, (call, kept))) = proof
                 .first()
@@ -939,7 +939,7 @@ impl<'a> Loans<'a> {
                         self.issues.values().any(|all| all.contains(issue)),
                         "missing required input of {call}"
                     );
-                    assert!(required.insert(*issue));
+                    assert!(other_inputs.insert(*issue));
                     assert!(
                         path.contains(&source.bytes(*issue)),
                         "unrelated required input: {sentence}"
@@ -949,7 +949,7 @@ impl<'a> Loans<'a> {
             } else {
                 assert!(!sentence.contains(" would keep "), "{sentence}");
             }
-            let mut charged = false;
+            let mut obstructed = BTreeSet::new();
             for triple in proof.chunks_exact(3) {
                 let [owner, site, obstruction] = triple else {
                     unreachable!()
@@ -963,18 +963,7 @@ impl<'a> Loans<'a> {
                 if claims.actions.is_empty() {
                     break;
                 }
-                if let Some(call) = call_site {
-                    if let Some(inputs) = self.returns.mutable.get(&call) {
-                        let expected = inputs.values().copied().collect::<BTreeSet<_>>();
-                        assert!(required.is_subset(&expected));
-                        if expected.contains(site) {
-                            assert!(required.insert(*site));
-                            charged = true;
-                        }
-                    } else {
-                        charged = true;
-                    }
-                }
+                obstructed.insert(*site);
                 if !branching {
                     if let Some((start, tail)) =
                         sentence.split_once(" mutably once its arguments were ready, on L")
@@ -1013,9 +1002,16 @@ impl<'a> Loans<'a> {
                 }
                 c.pairs.push(pair);
             }
-            assert_eq!(charged, call_site.is_some(), "{sentence}");
-            if let Some(inputs) = call_site.and_then(|site| self.returns.mutable.get(&site)) {
-                assert_eq!(required, inputs.values().copied().collect(), "{sentence}");
+            if let Some(call) = call_site {
+                assert!(!obstructed.is_empty(), "{sentence}");
+                if let Some(inputs) = self.returns.mutable.get(&call) {
+                    // The same input can have different first conflicts
+                    // on different visits. Each pair above must be unique.
+                    // Only inputs without such a pair precede the triples.
+                    let expected: BTreeSet<_> = inputs.values().copied().collect();
+                    assert!(!expected.is_disjoint(&obstructed), "{sentence}");
+                    assert_eq!(other_inputs, &expected - &obstructed, "{sentence}");
+                }
             }
             if !invalid.is_empty() {
                 let suffix = match (old, call_site) {
@@ -1032,8 +1028,11 @@ impl<'a> Loans<'a> {
                     assert_eq!(proof.len(), 3);
                 }
             }
-            if !branching {
-                for c in invalid.values() {
+            for c in invalid.values() {
+                // A pair identifies one action. Several pairs may
+                // contribute the same verb to a joined sentence.
+                assert!(c.actions.len() <= c.pairs.len(), "{sentence}");
+                if !branching {
                     assert_eq!((c.pairs.len(), c.actions.len()), (1, 1));
                 }
             }
