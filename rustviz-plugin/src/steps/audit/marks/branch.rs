@@ -250,7 +250,7 @@ impl<'a> Ink<'a> {
         };
         let due = family.dots.remove(&(s, fact, group)).context("extra dot")?;
         ensure!(ways == due.ways, "wrong paths on dot");
-        destruction::check(&due, &family.visits, f, s, fact, m.caption()?)
+        destruction::check(&due, family, f, s, fact, m.caption()?)
             .context("drop statement and visits")?;
         let (row, words) = due.words(family, f, s, fact)?;
         m.caption()?.verify(grid, &words)?;

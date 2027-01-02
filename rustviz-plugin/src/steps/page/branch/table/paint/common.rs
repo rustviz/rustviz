@@ -212,6 +212,12 @@ impl Page<'_, '_> {
         for (r, &s) in leaving.iter() {
             states.add(t, r, s)?
         }
+        states.repaired(
+            t,
+            self.f,
+            slot,
+            leaving.iter().map(|(r, &state)| (r, state)),
+        );
         let destroyed = t.payments.destroyed.get(&(at, slot)).map_or(0, |o| o.ways);
         ensure!(
             destroyed == ds.supporting(|_, d| d.drop.is_some()),

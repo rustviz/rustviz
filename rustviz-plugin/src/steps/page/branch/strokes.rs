@@ -104,6 +104,7 @@ impl Branches {
         end: usize,
     ) -> Vec<Word> {
         let mut words: Vec<Word> = vec![];
+        let mut moved = BTreeSet::new();
         for (i, v) in self.walks.iter().enumerate() {
             let bit = 1 << i;
             if ways & bit == 0 {
@@ -118,6 +119,7 @@ impl Branches {
             match &mut w.claim {
                 Claim::Between(_, Stretch::Conflict(facts)) => facts.arrivals = ways,
                 Claim::Between(_, Stretch::Moved { moves, .. }) => {
+                    moved.insert(w.pieces[1].bounds());
                     moves.occurred.arrivals = ways;
                     moves.occurred.on &= ways;
                     moves.vacant = bit;
@@ -145,6 +147,19 @@ impl Branches {
         assert!(!words.is_empty());
         if words.len() == 1 {
             return words;
+        }
+        if !moved.is_empty() {
+            let previous = self.earlier.moved(slot, ways, &moved, |i, k| {
+                self.walks[i]
+                    .dates
+                    .get(&Fact::Event(k))
+                    .is_some_and(|&y| y <= start)
+            });
+            for w in &mut words {
+                if let Claim::Between(_, Stretch::Moved { moves, .. }) = &mut w.claim {
+                    moves.occurred.on |= previous;
+                }
+            }
         }
         // A possible move already says why the holding isn't
         // certain. Do not append an unqualified possession.

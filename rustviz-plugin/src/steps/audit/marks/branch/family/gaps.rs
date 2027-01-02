@@ -196,9 +196,13 @@ impl Arrivals<'_> {
     ) -> Result<(Sentence, JointEvidence, Access)> {
         let b = &f.bindings[s];
         let name = &b.label;
-        let moves = self
-            .loss
-            .moves(self.ways, visits.len(), forks, occurrences)?;
+        let moves = self.loss.moves(
+            self.ways,
+            visits.len(),
+            forks,
+            occurrences,
+            b.scope == f.body.block,
+        )?;
         let mut proof = JointEvidence {
             arrivals: self.ways,
             moved: moves.as_ref().map_or(0, |m| m.occurred.on),

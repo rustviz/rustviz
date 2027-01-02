@@ -36,6 +36,12 @@ impl<'h> Table<'h> {
             .flat_map(|(_, exits)| exits.iter().copied())
             .collect();
         table.check_entries(f)?;
+        table.earlier = super::super::Earlier::new(
+            f,
+            table
+                .rows()
+                .map(|(r, a)| (a.entry, table.destinations[r.0], a.history)),
+        );
         Ok(table)
     }
 
@@ -102,5 +108,33 @@ impl<'h> Table<'h> {
             );
         }
         Ok(())
+    }
+}
+
+impl States {
+    pub(super) fn repaired(
+        &mut self,
+        table: &Table<'_>,
+        f: &Function,
+        slot: Slot,
+        states: impl Iterator<Item = (Row, State)>,
+    ) {
+        if self.losses.is_empty() || f.iteration.is_none() || !self.full {
+            return;
+        }
+        let mut full = BTreeMap::new();
+        let mut arrivals = 0;
+        for (r, state) in states {
+            if let State::Full(k) = state {
+                full.insert(r.0, k);
+                arrivals |= r.bit();
+            }
+        }
+        self.occurred |= table.earlier.moved(
+            slot,
+            arrivals,
+            &self.losses.keys().copied().collect(),
+            |i, k| k < full[&i],
+        );
     }
 }

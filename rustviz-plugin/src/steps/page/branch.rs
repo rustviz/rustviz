@@ -1,6 +1,8 @@
 //! Draw one family from its ordered operation table. The table
 //! decides which marks exist, which belong together and which
 //! visits support each part. The trail gives the layout its widths.
+mod earlier;
+use earlier::Earlier;
 mod order;
 mod repeat;
 pub(super) use repeat::Repeat;
@@ -23,6 +25,7 @@ pub(super) struct Arm {
 }
 
 pub(super) struct Branches {
+    earlier: Earlier,
     pub walks: Vec<Walk>,
     pub root: Trail,
     // A change can wait on one visit and already be settled on

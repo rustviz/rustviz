@@ -282,6 +282,7 @@ impl Table<'_> {
                 states.add(self, r, State::Moved(k))?;
             }
         }
+        states.repaired(self, f, s, q.answers.iter().map(|(r, a)| (r, a.state)));
         let mut joint = Across {
             name: b.label.clone(),
             ..Across::default()

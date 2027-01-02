@@ -124,8 +124,29 @@ impl<'a> Readings<'a> {
             }
             match &mut summary {
                 Stretch::Moved { moves, .. } => {
+                    let outer = self.f.bindings[slot].scope == self.f.body.block;
+                    if self.f.iteration.is_some() {
+                        for (i, v) in self.visits.iter().enumerate() {
+                            if (ways & !support) & (1 << i) == 0 {
+                                continue;
+                            }
+                            // Only the paid moves up to the upper contact
+                            // of this vertical can explain a replacement.
+                            let h = &v.history;
+                            let mut cut = h.first;
+                            for (k, e) in h.events.iter().enumerate().skip(h.first) {
+                                if matches!(e.action,history::Action::Read {source,
+                                    mode:history::Mode::Move,..} if source.slot == slot)
+                                    && v.geo.event_height(k)? <= a
+                                {
+                                    cut = k + 1;
+                                }
+                            }
+                            losses.before(i, cut);
+                        }
+                    }
                     *moves = losses
-                        .moves(ways, self.visits.len(), self.forks, self.occurrences)?
+                        .moves(ways, self.visits.len(), self.forks, self.occurrences, outer)?
                         .context("absent move")?;
                     ensure!(moves.vacant == support, "wrong witnesses on a stroke");
                 }

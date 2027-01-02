@@ -40,12 +40,16 @@ pub(in crate::steps::audit) struct Fork {
 pub(super) struct Losses {
     moved: Ways,
     incoming: Ways,
+    full: BTreeMap<usize, Id>,
     current: BTreeSet<(usize, usize)>,
     empty: Ways,
     sites: BTreeMap<(usize, usize), Site>,
 }
 
 impl Losses {
+    pub(super) fn before(&mut self, row: usize, cut: Id) {
+        self.full.insert(row, cut);
+    }
     pub(super) fn observe(
         &mut self,
         bit: Ways,
@@ -76,7 +80,9 @@ impl Losses {
                 }
                 self.sites.insert(source.token.bounds(), source.token);
             }
-            State::Full(_) => {}
+            State::Full(k) => {
+                self.full.insert(bit.trailing_zeros() as usize, k);
+            }
         }
         Ok(())
     }
@@ -87,6 +93,7 @@ impl Losses {
         n: usize,
         forks: &BTreeMap<usize, Fork>,
         occurrences: &Occurrences,
+        carries: bool,
     ) -> Result<Option<Movement>> {
         if self.moved == 0 {
             return Ok(None);
@@ -98,6 +105,12 @@ impl Losses {
                 actual |= occurrences.moved(*site, n, forks)?;
             }
             lines.insert(site.first);
+        }
+        let cited = self.sites.keys().copied().collect();
+        for (&v, &k) in &self.full {
+            if occurrences.before_installation(&cited, carries, v, k) {
+                actual |= 1 << v;
+            }
         }
         let on = actual & arrivals;
         ensure!(
@@ -275,7 +288,13 @@ impl Dot {
             let empty = exits.empty | exits.moved;
             let owed = if drops(&b.ty) { self.ways & !empty } else { 0 };
             ensure!(owed == self.destroyed, "wrong destruction at scope end");
-            let moves = exits.moves(self.ways, visits.len(), &family.forks, &family.occurrences)?;
+            let moves = exits.moves(
+                self.ways,
+                visits.len(),
+                &family.forks,
+                &family.occurrences,
+                b.scope == f.body.block,
+            )?;
             let why = if owed != 0 {
                 if owed == self.ways {
                     Exit::Dropped

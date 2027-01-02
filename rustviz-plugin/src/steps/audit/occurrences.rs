@@ -16,6 +16,8 @@ pub(super) struct Occurrences {
     // Independent written ranges visited by each piece. A body
     // read cannot be paid on a skipped turn or beyond a jump.
     ranges: Vec<(usize, usize, u64)>,
+    // The entry to each compiler word and the entry it supplies.
+    routes: Vec<(usize, Option<usize>)>,
     prefixes: BTreeMap<(usize, Change), u64>,
     actions: BTreeMap<((usize, usize), Change), Vec<(usize, Point)>>,
     gaps: BTreeMap<Position, BTreeMap<usize, Point>>,
@@ -49,6 +51,7 @@ impl Occurrences {
         let mut result = Self::default();
         for (v, h) in all.iter().enumerate() {
             let bit = 1 << v;
+            result.routes.push((h.entry, h.to));
             if let Some(s) = &f.iteration {
                 if h.entry == 0 {
                     result.ranges.push((0, s.statement.start, bit));
@@ -155,6 +158,48 @@ impl Occurrences {
             "wrong visits for a move"
         );
         Ok(actual)
+    }
+
+    /// Could the current receipt have been reached without a
+    /// cited move? Search the incoming edges, stopping at any
+    /// word that pays such a move. Only a path to entry counts.
+    pub fn before_installation(
+        &self,
+        sites: &BTreeSet<(usize, usize)>,
+        carries: bool,
+        row: usize,
+        installed: Id,
+    ) -> bool {
+        let mut stopped = 0u64;
+        for &site in sites {
+            if let Some(hits) = self.actions.get(&(site, Change::Move)) {
+                for &(v, (k, _)) in hits {
+                    if v == row && k < installed {
+                        return true;
+                    }
+                    stopped |= 1 << v;
+                }
+            }
+        }
+        if !carries {
+            return false;
+        }
+        let mut pending = vec![self.routes[row].0];
+        let mut seen = BTreeSet::new();
+        while let Some(target) = pending.pop() {
+            if target == 0 {
+                return false;
+            }
+            if !seen.insert(target) {
+                continue;
+            }
+            for (i, &(from, to)) in self.routes.iter().enumerate() {
+                if to == Some(target) && stopped & (1 << i) == 0 {
+                    pending.push(from);
+                }
+            }
+        }
+        true
     }
 
     /// The local contract proves the name, meaning and date. The

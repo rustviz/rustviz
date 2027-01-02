@@ -6,12 +6,13 @@ use history::{Action, Cause, Mode, State};
 
 pub(super) fn check(
     dot: &family::Dot,
-    visits: &[Visit<'_>],
+    family: &Family<'_>,
     f: &Function,
     s: Slot,
     fact: Fact,
     caption: &Caption,
 ) -> Result<()> {
+    let visits = &family.visits;
     let Some(b) = f.bindings.get(s) else {
         return Ok(()); // results and temporaries
     };
@@ -104,7 +105,7 @@ pub(super) fn check(
                     bail!("missing move source")
                 };
                 ensure!(source.slot == s, "lost a different name");
-                cited.insert(source.token.start);
+                cited.insert(source.token.bounds());
             } else {
                 all_lost = false;
             }
@@ -250,11 +251,9 @@ pub(super) fn check(
             let State::Full(k) = h.exit[s] else {
                 return false;
             };
-            h.events[..k].iter().any(|e| {
-                matches!(e.action,
-            Action::Read {source, mode:Mode::Move, ..}
-                if source.slot == s && cited.contains(&source.token.start))
-            })
+            family
+                .occurrences
+                .before_installation(&cited, b.scope == f.body.block, v, k)
         });
     if refilled {
         ensure!(

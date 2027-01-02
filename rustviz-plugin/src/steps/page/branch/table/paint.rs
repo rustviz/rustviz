@@ -121,6 +121,7 @@ impl Table<'_> {
         }
         ensure!(page.drafts.breaks.is_empty(), "extra question");
         b.branches = Some(Branches {
+            earlier: self.earlier.clone(),
             walks,
             root,
             changing,

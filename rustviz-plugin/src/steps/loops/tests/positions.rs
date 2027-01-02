@@ -192,3 +192,47 @@ fn the_next_use_can_outlast_the_original_pointer() {
         assert!(replay::check(tcx, &file, r.def, f, &changes, p).is_err());
     });
 }
+
+#[test]
+fn a_repaired_move_may_still_have_happened_on_every_arrival() {
+    check_marks(
+        "121/move_before_a_loop",
+        &[
+            (
+                "line",
+                "5",
+                "book",
+                "book moved on L4",
+                "book may have moved on L4",
+            ),
+            (
+                "dot",
+                "11",
+                "book",
+                "book moved on L4.",
+                "book may have moved on L4.",
+            ),
+            (
+                "dot",
+                "26",
+                "book",
+                "If it still owns",
+                "book moved on L16. If it still owns",
+            ),
+            (
+                "dot",
+                "37",
+                "book",
+                "If it still owns",
+                "book moved on L32. If it still owns",
+            ),
+            (
+                "dot",
+                "50",
+                "page",
+                "page moved on L42",
+                "page may have moved on L42",
+            ),
+        ],
+    );
+}

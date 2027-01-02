@@ -63,6 +63,7 @@ struct Cell {
 
 pub(in crate::steps::page) struct Table<'h> {
     arrivals: Vec<Arrival<'h>>,
+    earlier: super::Earlier,
     destinations: Vec<Option<usize>>,
     columns: Vec<Cell>,
     // A named destruction belongs to the following write or close.
@@ -134,6 +135,7 @@ impl<'h> Table<'h> {
         }
         let mut table = Self {
             arrivals,
+            earlier: super::Earlier::default(),
             destinations: vec![],
             columns,
             dates,

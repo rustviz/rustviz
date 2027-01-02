@@ -5,6 +5,7 @@ mod borrows;
 mod continuing;
 mod leaving;
 mod plain;
+mod positions;
 use std::collections::{BTreeMap, BTreeSet};
 
 // Group by written byte, independently of event numbers on each pass.
