@@ -73,3 +73,25 @@ now draw. I asked rustc about 61,382 proposed edits on those
 pages. It allowed 36,619 and refused 24,763, in each case as
 predicted. This tests the identification of the arrivals. It
 does not prove it.
+
+## On which visit was a reference lost?
+
+In [close_on_continue](121/local_book.rs) a question on L6
+mentions a book that went out of scope on L11. The permission
+is correct. Add “in an earlier iteration” to tell the reader
+how the end on L11 can precede this question. An action in the
+prelude also precedes this visit but must never get that date.
+
+For the drawing, an action before the first event on this
+piece belongs to an earlier iteration if its written occurrence
+is within the loop. For the check, look for the corresponding
+paid occurrence on a compiler visit. A prelude has entry zero.
+An earlier test or body must have a nonzero entry and a path
+back to the header. An action on an exit cannot supply the
+history of a later visit. Compare both endpoints of the range
+and the kind of action as in [115](115-occurrences.md).
+
+Keep the date with each reason, even when several reasons
+jointly explain the loss on all visits. Count the visits of
+the whole alternative before choosing “may”. Combining subjects
+or omitting a shared verb must still account for the dates.
