@@ -75,18 +75,29 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.positions
             .require(init, Entry::Value(super::super::roles::Input::Finish))?;
         let subject = self.place(init)?;
+        self.receipts(l.pat, init, subject, self.file.written(declared)?, scope)
+    }
+
+    pub(super) fn receipts(
+        &mut self,
+        pat: &hir::Pat<'tcx>,
+        init: &hir::Expr<'tcx>,
+        subject: Place,
+        declared: Site,
+        scope: Site,
+    ) -> Check<Unpack> {
         let place = SubjectPlace {
             base: subject,
-            site: self.file.written(init.span)?,
+            site: subject.arrival.unwrap_or(self.file.written(init.span)?),
             ty: self.types.expr_ty(init),
             through: false,
             path: vec![],
         };
         let mut bindings = vec![];
-        self.walk_pattern(l.pat, place, declared, scope, &mut bindings)?;
+        self.walk_pattern(pat, place, declared, scope, &mut bindings)?;
         let mention = if bindings.is_empty() {
             self.charge(subject.token);
-            Some(self.file.written(l.pat.span)?)
+            Some(self.file.written(pat.span)?)
         } else {
             None
         };
@@ -105,7 +116,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         &mut self,
         p: &hir::Pat<'tcx>,
         mut place: SubjectPlace<'tcx>,
-        declared: Span,
+        declared: Site,
         scope: Site,
         bindings: &mut Vec<Installation>,
     ) -> Check<()> {
@@ -165,6 +176,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.walk_pattern(child, place, declared, scope, bindings)?;
             }
             P::Wild => {}
+            P::Expr(_) if place.base.arrival.is_some() => {}
             _ => return Err((Pattern, p.span)),
         }
         Ok(())
@@ -214,7 +226,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             .ok_or((Pattern, p.span))?;
         let form = match mode.0 {
             hir::ByRef::No if ty == selected => {
-                self.charge(source.token);
+                self.charge(source.date());
                 if through {
                     if ty.moves() || ty.is_reference() {
                         return Err((Pattern, p.span));
@@ -244,7 +256,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         Ok(Expr {
             site,
-            ungrouped: source.token,
+            ungrouped: source.date(),
             ty,
             form,
         })

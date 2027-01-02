@@ -640,12 +640,12 @@ impl<'a> Ink<'a> {
         v: &mut Visit<'_>,
         forks: &BTreeMap<usize, family::Fork>,
     ) -> Result<()> {
-        for (i, t) in v.history.turns.iter().enumerate() {
+        for t in &v.history.turns {
             let k = t.fork.test.start;
             let fork = &forks[&k];
             let ways = fork.choices[t.arm];
             let (a, b) = self.dates(fork)?;
-            v.geo.boundaries(i, t, a, b)?;
+            v.geo.boundaries(t, a, b)?;
             for &s in &fork.columns {
                 let ring = &self.rings[&(s, k)];
                 let (x, _) = self.legs[&(s, ways)];

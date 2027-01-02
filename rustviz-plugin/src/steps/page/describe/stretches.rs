@@ -144,10 +144,20 @@ impl Book<'_> {
                                 _ => None,
                             };
                             let fact = Stretch::Moved {
-                                moves: self.view.movement(id, at.first),
+                                moves: self.view.movement(id, e.row),
                                 call: call.map(|(n, _)| n.clone()),
                             };
-                            let w = word(&self.operand_name(id, root), fact);
+                            let mut w = word(&self.operand_name(id, root), fact);
+                            if let Read {
+                                source,
+                                field: None,
+                                ..
+                            } = e.action
+                            {
+                                if source.arrival.is_some() {
+                                    w = w.also(source.occurrence());
+                                }
+                            }
                             if let Some(&(_, site)) = call {
                                 w.also(site)
                             } else {

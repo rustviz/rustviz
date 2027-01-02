@@ -243,11 +243,11 @@ impl Page<'_, '_> {
         } else if states.losses.is_empty() {
             Exit::Plain
         } else if !states.empty && !states.full && states.losses.len() == 1 {
-            Exit::Moved(states.losses.values().next().unwrap().first)
+            Exit::Moved(states.losses.values().next().unwrap().date().first)
         } else {
             Exit::Departed(states.moves(ways).context("missing departing move")?)
         };
-        word.pieces.extend(states.losses.values().copied());
+        word = states.links(word);
 
         let mut words = vec![word];
         if let Some(items) = t.consequences.storage.get(&(at, slot)) {

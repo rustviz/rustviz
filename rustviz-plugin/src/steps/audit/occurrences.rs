@@ -87,7 +87,7 @@ impl Occurrences {
                     .push((v, (i, usize::MAX)));
             }
             for c in &h.closes {
-                let at = c.block.end - 1;
+                let at = file.final_token(c.block).start;
                 result
                     .actions
                     .entry((at, Operation::Close))
@@ -230,7 +230,18 @@ fn domain(site: usize, n: usize, forks: &BTreeMap<usize, marks::Fork>) -> u64 {
     let mut expected = u64::MAX >> (64 - n);
     for fork in forks.values() {
         for (arm, mask) in fork.syntax.arms.iter().zip(&fork.choices) {
-            if arm.body.is_some_and(|b| (b.start..b.end).contains(&site)) {
+            let pattern = match arm.label {
+                history::Label::Case { pattern, .. } | history::Label::Let { pattern, .. } => {
+                    Some(pattern)
+                }
+                _ => None,
+            };
+            if arm
+                .body
+                .into_iter()
+                .chain(pattern)
+                .any(|b| (b.start..b.end).contains(&site))
+            {
                 expected &= *mask;
             }
         }

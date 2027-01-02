@@ -188,9 +188,17 @@ impl Index<'_, '_> {
 
     fn pattern(&mut self, p: &hir::Pat<'_>) -> Option<Test> {
         use Notice::*;
+        if let P::Binding(_, _, _, p) = p.kind {
+            return p.and_then(|q| self.pattern(q));
+        }
         let mut binds = false;
         p.each_binding(|_, _, _, _| binds = true);
-        if binds {
+        let variant = self
+            .types
+            .pat_ty(p)
+            .ty_adt_def()
+            .is_some_and(|d| d.is_enum());
+        if binds && variant && matches!(p.kind, P::Struct(..) | P::TupleStruct(..)) {
             self.add(PatternBinding, p.span);
             return None;
         }
@@ -199,7 +207,7 @@ impl Index<'_, '_> {
             P::Struct(_, fields, _) => fields.len(),
             _ => 0,
         };
-        if fields > 0 {
+        if variant && fields > 0 {
             self.add(PatternFields, p.span)
         }
         match p.kind {

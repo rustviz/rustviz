@@ -45,7 +45,7 @@ impl Fork {
 pub(super) struct Losses {
     moved: Ways,
     empty: Ways,
-    sites: BTreeMap<usize, Site>,
+    sites: BTreeMap<usize, crate::steps::written::Place>,
 }
 
 impl Losses {
@@ -68,11 +68,11 @@ impl Losses {
                     bail!("wrong loss")
                 };
                 ensure!(
-                    source.slot == slot && h.events[k].row == source.token.first,
+                    source.slot == slot && h.events[k].row == source.date().first,
                     "wrong loss source"
                 );
                 self.moved |= bit;
-                self.sites.insert(source.occurrence().start, source.token);
+                self.sites.insert(source.occurrence().start, source);
             }
             State::Full(_) | State::Partial(_) => {}
         }
@@ -93,7 +93,7 @@ impl Losses {
         let mut lines = BTreeSet::new();
         for (&operation, site) in &self.sites {
             actual |= occurrences.moved(operation, n, forks)?;
-            lines.insert(site.first);
+            lines.insert(site.date().first);
         }
         let on = actual & arrivals;
         ensure!(
@@ -108,7 +108,10 @@ impl Losses {
     }
 
     fn link(&self, word: Sentence) -> Sentence {
-        self.sites.values().fold(word, |w, &s| w.to(Some(s)))
+        self.sites.values().fold(word, |w, &s| {
+            w.to(Some(s.token))
+                .to(s.receiver.filter(|_| s.arrival.is_some()))
+        })
     }
 }
 

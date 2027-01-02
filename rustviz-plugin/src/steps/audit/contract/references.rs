@@ -573,10 +573,10 @@ impl Contract {
     ) -> Result<(Site, Option<Site>)> {
         let token = match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
-            Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
+            Action::Retire { slot } => grid.ending(f.bindings[slot].scope)?,
             Action::Read { source, .. }
             | Action::Load { source, .. }
-            | Action::Mention { source, .. } => source.token,
+            | Action::Mention { source, .. } => source.date(),
             Action::Write { target, .. }
             | Action::Store { target, .. }
             | Action::DropThrough { target, .. } => target.token,

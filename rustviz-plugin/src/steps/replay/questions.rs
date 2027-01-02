@@ -550,30 +550,36 @@ pub(super) fn finish(
         }
     }
     let mut by_end = std::collections::BTreeMap::new();
-    for (block, statements) in &outline.blocks {
-        let block = *block;
+    let key = |s: crate::steps::Site| (s.end, std::cmp::Reverse(s.start));
+    // Equal ends are common. Finish the braced body first, then
+    // the enclosing pattern. A bare expression owns its last token.
+    for (block, statements, arm) in outline
+        .blocks
+        .iter()
+        .map(|(s, v)| (*s, v.clone(), false))
+        .chain(outline.frames.iter().map(|s| (*s, vec![], true)))
+    {
         let close = Close {
             block,
-            statements: statements.clone(),
+            statements,
+            arm,
             slots: vec![],
-            // Closing effects use the byte of '}'. An enclosing
-            // calculation such as a + { b } ends one byte later.
-            cut: parts.partition_point(|&point| point < block.end),
+            cut: parts.partition_point(|&p| p < block.end || arm && p == block.end),
             outer: block == outline.block,
         };
-        if by_end.insert(block.end, close).is_some() {
+        if by_end.insert(key(block), close).is_some() {
             return Err(Error::Scope);
         }
     }
     for (slot, var) in outline.vars.iter().enumerate() {
         if !var.entered {
-            if !revisions[slot].is_empty() || by_end.contains_key(&var.scope.end) {
+            if !revisions[slot].is_empty() || by_end.contains_key(&key(var.scope)) {
                 return Err(Error::Scope);
             }
             continue;
         }
-        let frame = by_end.get_mut(&var.scope.end).ok_or(Error::Scope)?;
-        if frame.block != var.scope {
+        let frame = by_end.get_mut(&key(var.scope)).ok_or(Error::Scope)?;
+        if frame.block != var.scope || frame.arm != var.arm {
             return Err(Error::Scope);
         }
         frame.slots.push(slot);

@@ -48,7 +48,7 @@ fn pattern_link(
     ensure!(
         linked.first().is_some_and(|t| t.1 == p.start)
             && linked.last().is_some_and(|t| t.2 == p.end)
-            && !matches!(prior, Some(K::Minus | K::Colon)),
+            && !matches!(prior, Some(K::Minus | K::Colon | K::At)),
         "partial pattern link"
     );
     let rest = after.as_slice();
@@ -62,7 +62,29 @@ fn pattern_link(
         "pattern not followed by the separator"
     );
     linked.retain(|&(k, _, _)| !matches!(k, K::OpenParen | K::CloseParen));
-    let ok = match (choice, linked.as_slice()) {
+    // For a scalar, strip only complete binding prefixes. In
+    // particular the last token of n @ -1 is not the tested pattern.
+    // The HIR inventory checks the identity and mode of each name.
+    let binding = |ts: &[(K, usize, usize)]| {
+        let Some((&(k, a, b), prefix)) = ts.split_last() else {
+            return false;
+        };
+        matches!(k, K::Ident | K::RawIdent)
+            && !matches!(&file.text[a..b], "true" | "false" | "_" | "ref" | "mut")
+            && match prefix {
+                [] => true,
+                [(K::Ident, l, r)] => matches!(&file.text[*l..*r], "mut" | "ref"),
+                [(K::Ident, l, r), (K::Ident, m, n)] => {
+                    &file.text[*l..*r] == "ref" && &file.text[*m..*n] == "mut"
+                }
+                _ => false,
+            }
+    };
+    let mut tests = linked.split(|&(k, _, _)| k == K::At);
+    let last = tests.next_back().context("missing terminal pattern")?;
+    ensure!(tests.all(binding), "wrong binding prefix");
+    let ok = match (choice, last) {
+        (Selector::Rest, ts) if binding(ts) => true,
         (Selector::Variant(_), [_, ..]) => true,
         (Selector::Rest, [(K::Ident, a, b)]) => &file.text[*a..*b] == "_",
         (Selector::Bits(_), [(K::Ident, a, b)]) => matches!(&file.text[*a..*b], "true" | "false"),

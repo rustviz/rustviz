@@ -456,7 +456,7 @@ impl<'a> Places<'a> {
             {
                 continue;
             }
-            if moved_on(sentence, subject, original[0]) {
+            if moved_on(sentence, subject, source.supplied_on(*site, original)) {
                 assert!(links.contains(part));
                 missing.push(source.bytes(*site).start..source.bytes(*part.last().unwrap()).end);
             }
@@ -507,7 +507,10 @@ impl<'a> Places<'a> {
                 // whole parent absent on a different visit.
                 prior.starts_with(&format!("{}.",part.name))
             );
-            assert!(moved_on(sentence, place, site[0]), "{sentence}");
+            assert!(
+                moved_on(sentence, place, source.supplied_on(at, *site)),
+                "{sentence}"
+            );
         }
     }
 }

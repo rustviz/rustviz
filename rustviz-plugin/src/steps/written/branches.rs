@@ -6,17 +6,14 @@ use crate::steps::{
     paths::MAX_WAYS,
 };
 
-// Only decision patterns are subject to this restriction. A nested
-// binding counts even when the top pattern names a variant.
-fn no_binding(pat: &hir::Pat<'_>) -> Check<()> {
-    if pat.span.from_expansion() {
-        return Err((Expansion, pat.span));
-    }
-    if pat.walk_short(|p| !matches!(p.kind, P::Binding(..))) {
-        Ok(())
-    } else {
-        Err((PatternBinding, pat.span))
-    }
+enum Entrance {
+    Single(Span),
+    Case,
+    Conditional,
+}
+
+fn binds(p: &hir::Pat<'_>) -> bool {
+    !p.walk_short(|q| !matches!(q.kind, P::Binding(..)))
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
@@ -54,16 +51,18 @@ impl<'tcx> Reader<'_, 'tcx> {
     ) -> Check<(Site, Selector)> {
         source(self.cx, pat.hir_id, pat.span)?;
         let ty = self.types.expr_ty(input);
-        if self.types.node_type(pat.hir_id) != ty {
-            return Err(bad);
-        }
         let pattern = self.file.written(pat.span)?;
-        let selector = match pat.kind {
-            P::Wild => Selector::Rest,
-            // A wildcard in a field is still a field pattern.
-            // A binding was reported separately by no_binding.
-            P::TupleStruct(_, ps, _) if !ps.is_empty() => return Err((PatternFields, pat.span)),
-            P::Struct(_, fs, _) if !fs.is_empty() => return Err((PatternFields, pat.span)),
+        let mut test = pat;
+        while let P::Binding(_, _, _, Some(inner)) = test.kind {
+            test = inner;
+            source(self.cx, test.hir_id, test.span)?;
+        }
+        let selector = match test.kind {
+            P::Wild | P::Binding(_, _, _, None) => Selector::Rest,
+            _ if self.types.node_type(test.hir_id) != ty => return Err(bad),
+            _ if binds(test) => return Err((PatternBinding, pat.span)),
+            P::TupleStruct(_, ps, _) if !ps.is_empty() => return Err((PatternFields, test.span)),
+            P::Struct(_, fs, _) if !fs.is_empty() => return Err((PatternFields, test.span)),
             P::Expr(p) => {
                 source(self.cx, p.hir_id, p.span)?;
                 match (p.kind, *ty.kind()) {
@@ -93,8 +92,68 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((pattern, selector))
     }
 
-    /// A lone wildcard does not dispatch. Only a local place
-    /// is admitted there. Even {x} could need a read of x.
+    /// The scope of the names encloses the expression. In particular
+    /// dropping a local declared inside a braced arm precedes dropping
+    /// the names, even though both ends use the very same brace.
+    fn arm(
+        &mut self,
+        input: &hir::Expr<'tcx>,
+        pat: &hir::Pat<'tcx>,
+        body: &hir::Expr<'tcx>,
+        entrance: Entrance,
+    ) -> Check<Expr> {
+        let names = binds(pat);
+        if !matches!(entrance, Entrance::Single(_)) && !names {
+            return self.expr(body);
+        }
+        if !matches!(input.kind,E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res,Res::Local(_)))
+            || !self.types.expr_adjustments(input).is_empty()
+        {
+            return Err(match entrance {
+                Entrance::Single(at) if !names => (Match, at),
+                _ => (PatternBinding, pat.span),
+            });
+        }
+        let subject = self.place(input)?;
+        let head = self.file.written(pat.span)?;
+        let at = self.file.written(body.span.source_callsite())?;
+        let scope = self
+            .file
+            .range(head.start, at.end)
+            .ok_or((Pattern, pat.span))?;
+        let declared = if matches!(entrance, Entrance::Conditional) {
+            let token = self
+                .file
+                .range(at.start, at.start + 1)
+                .ok_or((Pattern, pat.span))?;
+            if self.file.snippet(token) != "{" {
+                return Err((Pattern, pat.span));
+            }
+            token
+        } else {
+            self.file.final_token(head)
+        };
+        let subject = Place {
+            arrival: names.then_some(declared),
+            ..subject
+        };
+        let plan = self.receipts(pat, input, subject, declared, scope)?;
+        let body = self.expr(body)?;
+        for b in plan.bindings.iter().rev() {
+            self.deactivate(b.slot)
+        }
+        Ok(Expr {
+            site: body.site,
+            ungrouped: body.ungrouped,
+            ty: body.ty.clone(),
+            form: Form::Arm {
+                plan,
+                scope,
+                body: Box::new(body),
+            },
+        })
+    }
+
     pub(super) fn matching(
         &mut self,
         at: Span,
@@ -102,30 +161,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         input: &hir::Expr<'tcx>,
         alternatives: &'tcx [hir::Arm<'tcx>],
     ) -> Check<Form> {
-        for a in alternatives {
-            no_binding(a.pat)?;
-        }
         if let [a] = alternatives {
             source(self.cx, a.hir_id, a.span)?;
-            if a.guard.is_some()
-                || !matches!(a.pat.kind, P::Wild)
-                || !self.types.expr_adjustments(input).is_empty()
-            {
+            if a.guard.is_some() || !(matches!(a.pat.kind, P::Wild) || binds(a.pat)) {
                 return Err((Match, at));
             }
-            source(self.cx, a.pat.hir_id, a.pat.span)?;
-            let pattern = self.file.token(a.pat.span, false)?;
-            if !matches!(input.kind, E::Path(..)) {
-                return Err((Match, at));
-            }
-            let source = self.place(input)?;
-            self.charge(source.token);
             self.branching = true;
-            return Ok(Form::Mention {
-                source,
-                pattern,
-                body: Box::new(self.expr(a.body)?),
-            });
+            return Ok(self.arm(input, a.pat, a.body, Entrance::Single(at))?.form);
         }
         if alternatives.is_empty() {
             return Err((Match, at));
@@ -143,7 +185,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
-                body: Some(self.expr(a.body)?),
+                body: Some(self.arm(input, a.pat, a.body, Entrance::Case)?),
             });
         }
         // For bool and enums the finite domain also proves that the
@@ -191,22 +233,17 @@ impl<'tcx> Reader<'_, 'tcx> {
     ) -> Check<Form> {
         // A let chain belongs to the condition, even if the
         // conjunction itself is the outermost expression.
-        fn has_let(e: &hir::Expr<'_>) -> Check<bool> {
+        fn has_let(e: &hir::Expr<'_>) -> bool {
             match e.kind {
-                E::Let(l) => {
-                    no_binding(l.pat)?;
-                    Ok(true)
-                }
+                E::Let(_) => true,
                 E::Binary(op, left, right) if op.node == hir::BinOpKind::And => {
-                    // Check both patterns even if the first is a let.
-                    Ok(has_let(left)? | has_let(right)?)
+                    has_let(left) || has_let(right)
                 }
-                _ => Ok(false),
+                _ => false,
             }
         }
-        let contains_let = has_let(test)?;
         let mut negated = None;
-        let (test, first) = if let E::Let(l) = test.kind {
+        let (test, first, yes) = if let E::Let(l) = test.kind {
             self.plain(test)?;
             self.positions.require(test, Entry::Condition)?;
             let (pattern, selector) = self.pattern(l.init, l.pat, (If, at))?;
@@ -217,9 +254,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             if count == Some(1) {
                 return Err((If, at));
             }
-            (input, Label::Let { pattern, selector })
+            (
+                input,
+                Label::Let { pattern, selector },
+                self.arm(l.init, l.pat, yes, Entrance::Conditional)?,
+            )
         } else {
-            if contains_let {
+            if has_let(test) {
                 return Err((If, at));
             }
             // The leading Boolean negations of a condition reverse
@@ -241,9 +282,8 @@ impl<'tcx> Reader<'_, 'tcx> {
                 negated.get_or_insert(whole);
                 operand = arg;
             }
-            (Box::new(self.expr(operand)?), Label::Then)
+            (Box::new(self.expr(operand)?), Label::Then, self.expr(yes)?)
         };
-        let yes = self.expr(yes)?;
         let no = no.map(|e| self.expr(e)).transpose()?;
         self.choice(
             ungrouped,
@@ -310,8 +350,12 @@ impl Position {
 
 fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     match &e.form {
-        Form::Mention { body, .. } => {
-            if position != Position::Unit || e.ty != Kind::UNIT || body.ty != e.ty {
+        Form::Arm { plan, body, .. } => {
+            if !matches!(position, Position::Unit | Position::Result)
+                || (e.ty == Kind::UNIT) != (position == Position::Unit)
+                || (plan.mention.is_some() && position != Position::Unit)
+                || body.ty != e.ty
+            {
                 return Err((Match, e.site));
             }
             expression(body, position)

@@ -6,6 +6,11 @@ use crate::steps::written::Place;
 use hir::PatKind as P;
 use history::{Access, BorrowKind, Event};
 
+pub(super) struct Subject<'tcx> {
+    pub pat: &'tcx hir::Pat<'tcx>,
+    pub init: Option<&'tcx hir::Expr<'tcx>>,
+    pub entry: Option<(&'tcx hir::Expr<'tcx>, bool)>,
+}
 pub(super) fn verify<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
@@ -87,7 +92,38 @@ pub(super) fn verify<'tcx>(
             .position(|b| locate(name.span) == Some(b.token))
             .context("unresolved subject")?;
         let owner = &f.bindings[slot];
-        let base = Place::named(slot, locate(segment.ident.span).context("absent subject")?);
+        let mut base = Place::named(slot, locate(segment.ident.span).context("absent subject")?);
+        let mut rhs_site = locate(init.span).context("unlocated subject")?;
+        let mut scope = None;
+        if let Some((arm, conditional)) = l.entry {
+            let body = locate(arm.span.source_callsite()).context("arm expression")?;
+            scope = Some(
+                file.range(at.start, body.end)
+                    .context("missing pattern scope")?,
+            );
+            rhs_site = if conditional {
+                let brace = file
+                    .range(body.start, body.start + 1)
+                    .context("if-let body")?;
+                ensure!(fragment(file, brace) == Some("{"), "opening brace");
+                brace
+            } else {
+                use rustc_lexer::{tokenize, FrontmatterAllowed};
+                let pat = fragment(file, at).context("pattern")?;
+                let mut pos = at.start;
+                let last = tokenize(pat, FrontmatterAllowed::No)
+                    .map(|t| {
+                        let start = pos;
+                        pos += t.len as usize;
+                        start
+                    })
+                    .last()
+                    .context("empty pattern")?;
+                file.range(last.max(file.lines[at.last - 1]), at.end)
+                    .context("pattern completion")?
+            };
+            base.arrival = Some(rhs_site);
+        }
         let mut pending = vec![(l.pat, types.expr_ty(init), Vec::new(), false)];
         let mut count = 0;
         while let Some((p, mut t, path, mut through)) = pending.pop() {
@@ -112,10 +148,7 @@ pub(super) fn verify<'tcx>(
                         .remove(&name.start)
                         .context("unfilled pattern name")?;
                     ensure!(
-                        target.token == name
-                            && Some(rhs) == locate(init.span)
-                            && k + 1 == i
-                            && paid.insert(k),
+                        target.token == name && rhs == rhs_site && k + 1 == i && paid.insert(k),
                         "different pattern receipt"
                     );
                     let e = &events[k];
@@ -129,7 +162,8 @@ pub(super) fn verify<'tcx>(
                         .context("unknown pattern input")?;
                     ensure!(
                         dest.mutable == mode.1.is_mut()
-                            && e.row == base.token.first
+                            && scope.is_none_or(|s| s == dest.scope && dest.declared == rhs_site)
+                            && e.row == base.date().first
                             && events[i].row == e.row,
                         "pattern mutability or date"
                     );
@@ -167,7 +201,7 @@ pub(super) fn verify<'tcx>(
                             && *result == value
                             && dest.ty == value
                             && !value.moves()
-                            && *base_end == base.token.end =>
+                            && *base_end == base.date().end =>
                         {
                             (source, field)
                         }
@@ -258,6 +292,7 @@ pub(super) fn verify<'tcx>(
                     }
                 }
                 P::Wild => {}
+                P::Expr(_) if l.entry.is_some() => {}
                 _ => bail!("unexpected pattern"),
             }
         }

@@ -173,6 +173,12 @@ pub(super) fn check<'a>(
                     assert_eq!((a, b), (*start.end(), *last.start()));
                 }
             }
+        } else if kind == "header" {
+            let first = caption(m, source).pieces[0][0];
+            assert!(transfers
+                .declarations
+                .insert(slot.to_owned(), first)
+                .is_none());
         } else if matches!(kind, "dot" | "fn" | "build" | "arrow") {
             let d = caption(m, source);
             transfers.record(source, m, &d);

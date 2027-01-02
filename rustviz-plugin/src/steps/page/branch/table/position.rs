@@ -126,9 +126,9 @@ impl Arrival<'_> {
             }
             let test = t.fork.test.end;
             let site = t.fork.extent.into();
-            sequence.push(((t.start, test, 1), O::Split(site), Local::Split(i)));
+            sequence.push(((t.start, test, 1, 0), O::Split(site), Local::Split(i)));
             sequence.push((
-                (t.start, test, 2),
+                (t.start, test, 2, 0),
                 O::Entrance((site, t.arm)),
                 Local::Entrance(i),
             ));
@@ -136,13 +136,22 @@ impl Arrival<'_> {
         for (i, t) in h.turns.iter().enumerate().rev() {
             if t.start >= self.first {
                 let site = t.fork.extent;
-                sequence.push(((t.end, site.end, 3), O::Join(site.into()), Local::Join(i)));
+                sequence.push((
+                    (t.end, site.end, 3, usize::MAX - site.start),
+                    O::Join(site.into()),
+                    Local::Join(i),
+                ));
             }
         }
         for (i, c) in h.closes.iter().enumerate() {
             if c.cut >= self.first {
                 sequence.push((
-                    (c.cut, c.block.end, 0),
+                    (
+                        c.cut,
+                        c.block.end,
+                        if c.arm { 3 } else { 0 },
+                        usize::MAX - c.block.start,
+                    ),
                     O::Close(c.block.into()),
                     Local::Close(i),
                 ));
@@ -151,7 +160,7 @@ impl Arrival<'_> {
         for (i, g) in h.gaps.iter().enumerate() {
             if g.cut >= self.first {
                 let at = g.byte(&file.lines);
-                sequence.push(((g.cut, at, 4), O::Question(at), Local::Question(i)));
+                sequence.push(((g.cut, at, 4, 0), O::Question(at), Local::Question(i)));
             }
         }
         for (k, e) in h.events.iter().enumerate().skip(self.first) {
@@ -172,12 +181,12 @@ impl Arrival<'_> {
                             .map(|t| t.end),
                     )
                     .fold(k, usize::min);
-                (cut, leaf.end, 1)
+                (cut, leaf.end, 1, 0)
             };
             if let Some(op) = event(h, k)? {
                 let at = match (e.arm_value, &e.action) {
                     (Some(leaf), Action::Return { .. }) => supplied(leaf),
-                    _ => (k, usize::MAX, 0),
+                    _ => (k, usize::MAX, 0, 0),
                 };
                 sequence.push((at, op, Local::Event(k)));
             }
@@ -186,7 +195,7 @@ impl Arrival<'_> {
                     if let Element::Constant { cut, .. } = field.element {
                         if cut >= self.first {
                             sequence.push((
-                                (cut, field.field.expression.end, 1),
+                                (cut, field.field.expression.end, 1, 0),
                                 O::Element(shape.head.into(), n),
                                 Local::Element(k, n),
                             ));

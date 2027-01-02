@@ -3800,7 +3800,7 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
 
 #[test]
 fn names_alone_cannot_check_a_refusal_when_two_declarations_share_a_path() {
-    with_compiler("15/notice_names", |tcx, mut file| {
+    with_compiler("111/homonyms", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut page = page::render(&file, &records);

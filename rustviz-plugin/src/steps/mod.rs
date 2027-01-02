@@ -586,6 +586,7 @@ mod tests {
                 spelling: "n".into(),
                 declared: site,
                 scope: site,
+                last: site,
                 token: site,
                 ty: Kind::Value(Ground::I32),
                 members: vec![],

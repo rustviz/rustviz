@@ -379,7 +379,7 @@ impl Basis<'_> {
                 ensure!(
                     operand == issue
                         && when == operation(call - 1)
-                        && matches!(self.events.last().map(|e| &e.action),
+                        && matches!(Action::last_operation(self.events),
                             Some(Return { input: Input::From(k) }) if *k == call),
                     "wrong last local demand on a returned borrow"
                 );

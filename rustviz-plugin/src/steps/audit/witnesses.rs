@@ -292,7 +292,7 @@ fn projected_addresses(file: &File, f: &Function, proof: &Proof) -> Result<()> {
                     && target.token == field.token
                     && outer.start <= field.token.start
                     && outer.end == field.token.end
-                    && e.row == source.token.first,
+                    && e.row == source.date().first,
                 "wrong projected pattern instruction"
             );
             continue;

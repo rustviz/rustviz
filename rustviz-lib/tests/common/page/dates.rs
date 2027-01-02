@@ -9,6 +9,7 @@ pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
     selectors: BTreeSet<usize>,
     entries: BTreeMap<usize, usize>,
+    frames: BTreeMap<usize, Bytes>,
     assignments: BTreeMap<usize, Assignment>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
@@ -135,6 +136,19 @@ impl Ends {
 
     // The link to a field can be a literal in the tail of a block.
     // The value goes into the aggregate when the field is complete.
+    fn arm(&mut self, p: &syn::Pat, test: &Expr, body: Bytes, at: usize) {
+        self.patterns.arm(p, test);
+        struct Bound<'a>(&'a mut Ends, Bytes, usize);
+        impl<'a> Visit<'a> for Bound<'_> {
+            fn visit_pat_ident(&mut self, id: &'a syn::PatIdent) {
+                let key = id.ident.span().byte_range().start;
+                self.0.operations.insert(key, self.2);
+                self.0.frames.insert(key, self.1.clone());
+                syn::visit::visit_pat_ident(self, id)
+            }
+        }
+        Bound(self, body, at).visit_pat(p)
+    }
     fn inputs<'a>(&mut self, head: impl Spanned, e: &Expr, fields: impl Iterator<Item = &'a Expr>) {
         let at = head.span().byte_range().start;
         self.add(head, e);
@@ -244,6 +258,12 @@ impl<'a> Visit<'a> for Ends {
                 // A release on entry links to the arm label. On a
                 // bypass the label is the if and only the test ran.
                 if let Expr::Let(test) = choice.cond.as_ref() {
+                    self.arm(
+                        &test.pat,
+                        &test.expr,
+                        choice.then_branch.span().byte_range(),
+                        choice.then_branch.span().start().line,
+                    );
                     self.entries.insert(
                         test.pat.span().byte_range().start,
                         choice.then_branch.span().start().line,
@@ -271,6 +291,12 @@ impl<'a> Visit<'a> for Ends {
                     true,
                 ));
                 for arm in &choice.arms {
+                    self.arm(
+                        &arm.pat,
+                        &choice.expr,
+                        arm.body.span().byte_range(),
+                        arm.pat.span().end().line,
+                    );
                     self.entries.insert(
                         arm.pat.span().byte_range().start,
                         arm.body.span().start().line,
@@ -424,12 +450,35 @@ pub(super) fn completion(source: &Source<'_>, byte: usize) -> usize {
 
 // Every part of a charge to storage has the date of this
 // particular close. Its other links can be much earlier.
-fn close(mark: Node<'_, '_>, source: &Source<'_>, d: &Details, row: usize, at: usize) {
+fn close(
+    declared: [usize; 3],
+    mark: Node<'_, '_>,
+    source: &Source<'_>,
+    d: &Details,
+    row: usize,
+    at: usize,
+) {
     let slot = d.items[at].fact["End"].as_u64().unwrap();
     assert_eq!(mark.attribute("data-rv-kind"), Some("dot"));
     let links = links(source, d, &d.items[at]);
     let brace = links[0];
-    assert_eq!(source.token(brace), "}");
+    let (prefix, ends) = index(source);
+    if let Some(range) = ends.frames.get(&(source.bytes(declared).start - prefix)) {
+        // Take the closing delimiter of a group, or the complete
+        // final token of a bare expression, including a long name.
+        let a = prefix + range.start;
+        let value = &source.text[a..prefix + range.end];
+        let stream = value.parse::<proc_macro2::TokenStream>().unwrap();
+        let token = match stream.into_iter().last().unwrap() {
+            proc_macro2::TokenTree::Group(g) => g.span_close(),
+            t => t.span(),
+        };
+        let end = token.byte_range();
+        let last = value.rfind('\n').map_or(0, |n| n + 1);
+        assert_eq!(source.bytes(brace), a + end.start.max(last)..a + end.end);
+    } else {
+        assert_eq!(source.token(brace), "}");
+    }
     assert_eq!(row, brace[0]);
     let Some(primary) = d.items.get(at + 1) else {
         return;
@@ -482,6 +531,7 @@ fn close(mark: Node<'_, '_>, source: &Source<'_>, d: &Details, row: usize, at: u
 // them in evaluation order before looking at any row or coordinate.
 #[derive(Default)]
 pub(super) struct Transfers {
+    pub(super) declarations: BTreeMap<String, [usize; 3]>,
     last: BTreeMap<([usize; 3], [usize; 3]), u64>,
     separate: BTreeSet<([usize; 3], [usize; 3])>,
     ends: BTreeMap<[usize; 3], ([usize; 3], usize)>,
@@ -565,7 +615,14 @@ impl Transfers {
         // Account for the whole prefix independently.
         let stop = d.items.iter().position(|item| item.fact["End"].is_number());
         if let Some(at) = stop {
-            close(mark, source, d, row, at);
+            close(
+                self.declarations[mark.attribute("data-rv-var").unwrap()],
+                mark,
+                source,
+                d,
+                row,
+                at,
+            );
         }
         let (prefix, ends) = index(source);
         let key = |at| source.bytes(at).start - prefix;
@@ -605,7 +662,16 @@ impl Transfers {
                         Some(id) => self.last.get(&(at, to)) == Some(&id),
                         None => !self.separate.contains(&(at, to)),
                     };
-                    if receipt {
+                    // A one-segment pattern such as None can be a
+                    // constructor. Only a receiving column binds.
+                    if let Some(binding) = ends
+                        .frames
+                        .get(&key(to))
+                        .filter(|_| self.declarations.values().any(|&id| id == to))
+                    {
+                        assert!(binding.start > start && source.occurrence(at, Some(to)) == to);
+                        date = ends.operations[&key(to)];
+                    } else if receipt {
                         if let Some(write) = ends.assignments.get(&key(to)) {
                             if event.is_some() || write.right.contains(&start) && !write.choice {
                                 date = write.end;
@@ -770,7 +836,7 @@ fn moved(mark: Node<'_, '_>, source: &Source<'_>, line: usize) -> Bytes {
         }
     }
     let (_, at, selected) = last.expect("missing move");
-    assert_eq!(at[0], line, "move of {slot:?}");
+    assert_eq!(end(source, selected), line, "move of {slot:?} at {at:?}");
     source.issue_span(selected)
 }
 
@@ -1006,7 +1072,7 @@ pub(super) fn inspect(
                         links.iter().any(|base| {
                             places.selected.get(base).is_some_and(|(suffix, place)| {
                                 subject == place
-                                    && places.origin(base)[0] == row
+                                    && source.supplied_on(*base, places.origin(base)) == row
                                     && d.pieces.contains(suffix)
                                     && d.pieces.contains(&vec![places.origin(base)])
                             })
@@ -1098,7 +1164,7 @@ pub(super) fn inspect(
             end(source, links[0])
         } else if i.fact.get("End").is_some() || text.starts_with(&format!("{name} moved ")) {
             if i.fact.get("Between").is_some() {
-                links[1][0]
+                end(source, source.occurrence(links[1], links.get(2).copied()))
             } else {
                 transfer = Some(moved(mark, source, line));
                 continue;

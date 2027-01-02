@@ -70,7 +70,7 @@ pub(in crate::steps::audit) fn expressions<'tcx>(
 // their own body owners.
 #[derive(Default)]
 struct Selections<'tcx> {
-    patterns: Vec<&'tcx hir::LetStmt<'tcx>>,
+    patterns: Vec<patterns::Subject<'tcx>>,
     uses: Vec<&'tcx hir::Expr<'tcx>>,
     declarations: Vec<(&'tcx hir::Pat<'tcx>, Span)>,
     operands: std::collections::HashMap<hir::HirId, (Span, usize)>,
@@ -84,7 +84,11 @@ impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
                 hir::PatKind::Binding(hir::BindingMode(hir::ByRef::No, _), _, _, None)
             )
         {
-            self.patterns.push(local)
+            self.patterns.push(patterns::Subject {
+                pat: local.pat,
+                init: local.init,
+                entry: None,
+            })
         }
         intravisit::walk_local(self, local)
     }
@@ -97,6 +101,35 @@ impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
         intravisit::walk_pat(self, pat);
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        if !e.span.from_expansion() {
+            let mut names = |pat: &'tcx hir::Pat<'tcx>,
+                             init: &'tcx hir::Expr<'tcx>,
+                             body: &'tcx hir::Expr<'tcx>,
+                             conditional| {
+                let mut any = false;
+                pat.each_binding(|_, _, _, _| any = true);
+                if any {
+                    self.patterns.push(patterns::Subject {
+                        pat,
+                        init: Some(init),
+                        entry: Some((body, conditional)),
+                    })
+                }
+            };
+            match e.kind {
+                E::If(test, yes, _) => {
+                    if let E::Let(l) = test.kind {
+                        names(l.pat, l.init, yes, true)
+                    }
+                }
+                E::Match(input, arms, hir::MatchSource::Normal) => {
+                    for a in arms {
+                        names(a.pat, input, a.body, false)
+                    }
+                }
+                _ => {}
+            }
+        }
         if matches!(e.kind, E::Field(..)) && !e.span.from_expansion() {
             self.uses.push(e);
         }
@@ -740,6 +773,14 @@ fn choice<'tcx>(
         _ => bail!("no written choice"),
     };
     ensure!(locate(test.span) == Some(fork.test), "incomplete test");
+    result_source(types, e, selected)
+}
+
+fn result_source<'tcx>(
+    types: &ty::TypeckResults<'tcx>,
+    e: &'tcx hir::Expr<'tcx>,
+    selected: Option<&'tcx hir::Expr<'tcx>>,
+) -> Result<Option<&'tcx hir::Expr<'tcx>>> {
     if types.expr_ty(e).is_unit() {
         return Ok(None);
     }
@@ -1253,23 +1294,35 @@ fn visit<'tcx>(
                 .iter()
                 .any(|s| s.start <= at.start && at.end <= s.end)
         {
-            if let E::Match(input, [a], hir::MatchSource::Normal) = e.kind {
-                let (place, pattern) = mentions.next().context("missing wildcard mention")?;
-                let subject = locate(input.span).context("missing mentioned place")?;
-                let pat = locate(a.pat.span).context("missing wildcard")?;
-                ensure!(
-                    matches!(a.pat.kind, hir::PatKind::Wild)
-                        && subject.start <= place.start
-                        && place.end <= subject.end
-                        && pat.start <= pattern.start
-                        && pattern.end <= pat.end,
-                    "wrong wildcard occurrence"
-                );
-                continue;
-            }
-            let t = choices.next().context("missing written choice")?;
-            ensure!(at == t.fork.extent, "incomplete choice");
-            if let Some(value) = choice(e, types, t, locate)? {
+            let value = if let E::Match(input, [a], hir::MatchSource::Normal) = e.kind {
+                if matches!(a.pat.kind, hir::PatKind::Wild) {
+                    let (place, pattern) = mentions.next().context("missing wildcard mention")?;
+                    let subject = locate(input.span).context("missing mentioned place")?;
+                    let pat = locate(a.pat.span).context("missing wildcard")?;
+                    ensure!(
+                        matches!(a.pat.kind, hir::PatKind::Wild)
+                            && subject.start <= place.start
+                            && place.end <= subject.end
+                            && pat.start <= pattern.start
+                            && pattern.end <= pat.end,
+                        "wrong wildcard occurrence"
+                    );
+                }
+                result_source(types, e, Some(a.body))?
+            } else {
+                let t = choices.next().context("missing written choice")?;
+                ensure!(at == t.fork.extent, "incomplete choice");
+                for (i, a) in t.fork.arms.iter().enumerate() {
+                    if i != t.arm {
+                        outside.extend(a.body);
+                        if let Label::Case { pattern, .. } | Label::Let { pattern, .. } = a.label {
+                            outside.push(pattern);
+                        }
+                    }
+                }
+                choice(e, types, t, locate)?
+            };
+            if let Some(value) = value {
                 let s =
                     locate(value.span.source_callsite()).context("missing result expression")?;
                 // In a function returning a reference a choice can
@@ -1291,11 +1344,6 @@ fn visit<'tcx>(
                     suppliers.remove(&s.start) == Some(s),
                     "incomplete arm value"
                 );
-            }
-            for (i, a) in t.fork.arms.iter().enumerate() {
-                if i != t.arm {
-                    outside.extend(a.body);
-                }
             }
         }
         let Some((claimed, event)) = wanted.remove(&(at.start, at.end)) else {

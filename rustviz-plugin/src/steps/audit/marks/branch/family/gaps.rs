@@ -295,7 +295,7 @@ impl Arrivals<'_> {
                         let Action::Borrow { source, .. } = h.events[i].action else {
                             bail!("missing source")
                         };
-                        heads.insert(source.token.start, source.token);
+                        heads.insert(source.occurrence().start, source);
                     }
                 }
             }
@@ -411,7 +411,7 @@ impl Arrivals<'_> {
             }
             if heads.len() > 1 {
                 for &site in heads.values() {
-                    output = output.to(Some(site));
+                    output = output.to(Some(site.token)).to(site.receiver);
                 }
             }
         }

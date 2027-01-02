@@ -1199,7 +1199,7 @@ impl Loans<'_> {
             let payment = |why: EndCause| {
                 let mut issued = vec![];
                 if matches!(why, EndCause::Reassigned(None)) {
-                    issued.push(source.token.first);
+                    issued.push(source.date().first);
                 }
                 Claim::Release {
                     arguments: Contract::call_inputs(f, h, end),

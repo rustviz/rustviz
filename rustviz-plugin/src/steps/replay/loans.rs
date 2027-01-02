@@ -1509,7 +1509,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 || self.issued.len() != 1
                 || !matches!(h.events[k].action, Borrow { source, access, .. }
                     if access.through && access.kind == BorrowKind::Shared && source.slot < b.arg_count)
-                || !matches!(h.events.last().map(|e| &e.action),Some(Return { input: Input::From(i) }) if *i == call)
+                || !matches!(Action::last_operation(&h.events),Some(Return { input: Input::From(i) }) if *i == call)
             {
                 return Err(bad(c.first, "shared return supplier"));
             }

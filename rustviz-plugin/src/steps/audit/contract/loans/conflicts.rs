@@ -164,7 +164,7 @@ fn obstacle(
                 (Loss::SharedBorrow(_), BorrowKind::Shared)
                     if initial.kind == BorrowKind::Mutable =>
                 {
-                    if source.token.first == h.events[k].row {
+                    if source.date().first == h.events[k].row {
                         Why::SharedBorrow(field)
                     } else {
                         let call = h.shared.arguments.get(&k).context("missing call")?.call;
@@ -282,7 +282,7 @@ fn obstacle(
                 .map(|_| source.token);
             let date = h.end(after)?;
             let name = (path.first < date
-                || (access.through || !h.turns.is_empty()) && source.token.first < date)
+                || (access.through || !h.turns.is_empty()) && source.date().first < date)
                 .then(|| c.calls[&call].0.clone());
             (
                 call,
@@ -306,14 +306,8 @@ fn obstacle(
                 close.block == owner.scope && !initial.through,
                 "wrong closing block"
             );
-            at = close.block.end - 1;
-            (
-                close.cut,
-                Why::End,
-                false,
-                end_token(file, owner.scope, "}")?,
-                owner.scope.last,
-            )
+            at = owner.last.start;
+            (close.cut, Why::End, false, owner.last, owner.scope.last)
         }
     };
     ensure!(issue < cut, "the conflict must follow the issue");

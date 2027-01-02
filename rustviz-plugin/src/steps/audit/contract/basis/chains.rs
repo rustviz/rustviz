@@ -708,7 +708,7 @@ impl Basis<'_> {
                         ensure!(
                             self.events[next].action == Retire { slot }
                                 && self.events[next].row == c.block.last
-                                && self.positions[next] == c.block.end - 1,
+                                && self.positions[next] == c.block.end - usize::from(!c.arm),
                             "wrong return boundary"
                         );
                         charged += 1;
@@ -750,7 +750,7 @@ impl Basis<'_> {
                 ensure!(
                     e.action == action
                         && e.row == c.block.last
-                        && self.positions[next] == c.block.end - 1,
+                        && self.positions[next] == c.block.end - usize::from(!c.arm),
                     "wrong operation or order at close"
                 );
                 if matches!(action, Drop { .. }) {

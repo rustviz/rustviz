@@ -46,6 +46,16 @@ impl Patterns {
         self.walk(pat, &id.span().byte_range(), &mut vec![]);
     }
 
+    pub(super) fn arm(&mut self, p: &Pat, mut subject: &syn::Expr) {
+        while let syn::Expr::Paren(g) = subject {
+            subject = &g.expr
+        }
+        if let syn::Expr::Path(v) = subject {
+            if let Some(id) = v.path.get_ident() {
+                self.walk(p, &id.span().byte_range(), &mut vec![])
+            }
+        }
+    }
     fn walk(&mut self, p: &Pat, base: &Bytes, path: &mut Vec<Component>) {
         use Pat::*;
         match p {
@@ -123,6 +133,24 @@ impl Source<'_> {
             .unwrap_or(base)
     }
 
+    pub(super) fn supplied_on(&self, at: Token, source: Token) -> usize {
+        let (prefix, ends) = dates::index(self);
+        let key = self.bytes(at).start - prefix;
+        if ends.patterns.names.contains_key(&key) {
+            dates::end(self, at)
+        } else {
+            source[0]
+        }
+    }
+    pub(super) fn incoming(&self, name: Token) -> Option<Bytes> {
+        let (prefix, ends) = dates::index(self);
+        let base = &ends
+            .patterns
+            .names
+            .get(&(self.bytes(name).start - prefix))?
+            .subject;
+        Some(prefix + base.start..prefix + base.end)
+    }
     pub(super) fn issue_span(&self, at: Token) -> Bytes {
         let site = self.bytes(at);
         let (prefix, ends) = dates::index(self);
@@ -157,7 +185,7 @@ impl Source<'_> {
             .unwrap_or(base)
     }
     fn projection(&self, base: Token, name: Token) -> Option<&Projection> {
-        if name >= base {
+        if name == base {
             return None;
         }
         let (prefix, ends) = dates::index(self);

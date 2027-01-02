@@ -116,15 +116,31 @@ impl Search<'_, '_> {
     fn pattern(&mut self, pat: &hir::Pat<'_>) -> Option<Case> {
         use rustc_ast::LitKind::*;
         use Notice::*;
-        if !pat.walk_short(|q| !matches!(q.kind, P::Binding(..))) {
+        if let P::Binding(_, _, _, inner) = pat.kind {
+            return inner.and_then(|p| self.pattern(p));
+        }
+        if matches!(pat.kind, P::TupleStruct(..) | P::Struct(..))
+            && matches!(self.types.pat_ty(pat).kind(),ty::Adt(d,_) if d.is_enum())
+            && !pat.walk_short(|q| !matches!(q.kind, P::Binding(..)))
+        {
             self.record(pat.span, PatternBinding);
             return None;
         }
         let reason = match pat.kind {
             P::Or(_) => PatternOr,
             P::Range(..) => PatternRange,
-            P::TupleStruct(_, ps, _) if !ps.is_empty() => PatternFields,
-            P::Struct(_, fs, _) if !fs.is_empty() => PatternFields,
+            P::TupleStruct(_, ps, _)
+                if !ps.is_empty()
+                    && matches!(self.types.pat_ty(pat).kind(),ty::Adt(d,_) if d.is_enum()) =>
+            {
+                PatternFields
+            }
+            P::Struct(_, fs, _)
+                if !fs.is_empty()
+                    && matches!(self.types.pat_ty(pat).kind(),ty::Adt(d,_) if d.is_enum()) =>
+            {
+                PatternFields
+            }
             P::Expr(p) => match p.kind {
                 hir::PatExprKind::Path(q) => match self.types.qpath_res(&q, p.hir_id) {
                     Res::Def(DefKind::Const { .. } | DefKind::AssocConst { .. }, _) => {

@@ -116,7 +116,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         ty: &Kind,
         at: Span,
     ) -> Check<Form> {
-        self.charge(source.token);
+        self.charge(source.date());
         let base = &self.bindings[source.slot].ty;
         if access.through && matches!(base, Kind::Shared(_)) {
             let correct = match &field {
@@ -544,7 +544,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err((Adjustment, e.span));
         }
-        self.charge(source.token);
+        self.charge(source.date());
         let site = self.file.written(e.span)?;
         let ungrouped = self.file.ungrouped(e)?;
         let loan = Expr {

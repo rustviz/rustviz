@@ -1097,7 +1097,21 @@ impl<'a> Loans<'a> {
             if branching && field.is_none() {
                 let mut latest = 0;
                 let mut claims = vec![];
-                for &site in premises.iter().rev() {
+                let mut links = premises.iter().rev().peekable();
+                while let Some(&site) = links.next() {
+                    if let Some(from) = source.incoming(site) {
+                        if !places.selected.contains_key(&site)
+                            && premises.iter().any(|&s| {
+                                source.bytes(s) == from
+                                    && source.token(s).trim_start_matches("r#")
+                                        == spelling.trim_start_matches("r#")
+                            })
+                        {
+                            claims.push(site);
+                            links.next_if(|&&s| source.bytes(s) == from);
+                            continue;
+                        }
+                    }
                     // A field's receiving name can shadow the
                     // subject, including on a different line. The
                     // selector belongs to that address, even if the
@@ -1109,7 +1123,9 @@ impl<'a> Loans<'a> {
                     {
                         break;
                     }
-                    claims.push(site);
+                    // A shadowing receiver may already be cited by
+                    // the lookup clause. Count that same link here.
+                    claims.push(source.occurrence(site, other));
                 }
                 assert!(!claims.is_empty(), "{sentence}");
                 if sentence.contains(". Otherwise, ") {
@@ -1119,8 +1135,9 @@ impl<'a> Loans<'a> {
                     self.arms.opposite(source, mark, name, claims[0], sentence);
                 }
                 for site in claims.into_iter().rev() {
-                    assert!(site[0] >= latest && site[0] <= number(mark, "data-rv-line"));
-                    latest = site[0];
+                    let date = source.supplied_on(site, site);
+                    assert!(date >= latest && date <= number(mark, "data-rv-line"));
+                    latest = date;
                     if may_be_empty || (!reference && !active.is_empty()) {
                         spent.push(source.issue_span(site));
                     }

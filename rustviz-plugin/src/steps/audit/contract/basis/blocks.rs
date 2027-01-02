@@ -138,6 +138,54 @@ impl Scan<'_> {
         Ok(())
     }
 
+    fn unpack(
+        &mut self,
+        plan: &written::Unpack,
+        declared: Site,
+        scope: Site,
+    ) -> Result<Vec<usize>> {
+        let f = self.basis.f;
+        ensure!(
+            plan.mention.is_some() == plan.bindings.is_empty(),
+            "missing pattern"
+        );
+        let mut slots = Vec::new();
+        if let Some(pattern) = plan.mention {
+            self.need(At::Mention(plan.subject, pattern))?;
+        }
+        for part in &plan.bindings {
+            let slot = part.slot;
+            let b = &f.bindings[slot];
+            ensure!(
+                b.declared == declared
+                    && b.scope == scope
+                    && part.input.ty == b.ty
+                    && (plan.subject.arrival.is_some() || b.token.end <= plan.subject.token.start)
+                    && part.input.ungrouped == plan.subject.date()
+                    && matches!(part.input.form,
+                                    Form::Read{source,..}|Form::Load{source,..}|Form::Share{source,..}
+                                    |Form::Borrow{source,forward:None,..} if source==plan.subject.supplying(b.token)),
+                "wrong pattern declaration"
+            );
+            slots.push(slot);
+            let supply = self
+                .expression(&part.input)?
+                .context("absent pattern supply")?;
+            let id = self.need(At::Write(
+                written::Place::named(slot, b.token),
+                part.input.site,
+            ))?;
+            ensure!(
+                matches!(self.basis.events[id].action,Action::Write{input:Input::From(k),..} if k==supply)
+                    && self.basis.events[id].row == self.basis.events[supply].row,
+                "wrong pattern delivery"
+            );
+            if reference(&b.ty) {
+                self.deliver(Some(supply), id)?;
+            }
+        }
+        Ok(slots)
+    }
     fn scope(&mut self, scope: &Scope, outer: bool, delay: Option<Site>) -> Result<Option<Id>> {
         let block = scope.block;
         let f = self.basis.f;
@@ -155,44 +203,12 @@ impl Scan<'_> {
             match &s.action {
                 written::Action::Unpack(plan) => {
                     ensure!(
-                        plan.mention.is_some() == plan.bindings.is_empty()
+                        plan.subject.arrival.is_none()
                             && s.site.start <= plan.subject.token.start
                             && plan.subject.token.end <= s.site.end,
-                        "missing pattern or subject outside declaration"
+                        "pattern subject outside declaration"
                     );
-                    if let Some(pattern) = plan.mention {
-                        self.need(At::Mention(plan.subject, pattern))?;
-                    }
-                    for part in &plan.bindings {
-                        let slot = part.slot;
-                        let b = &f.bindings[slot];
-                        ensure!(
-                            b.declared == s.site
-                                && part.input.ty == b.ty
-                                && b.token.end <= plan.subject.token.start
-                                && part.input.ungrouped == plan.subject.token
-                                && matches!(part.input.form,
-                                    Form::Read{source,..}|Form::Load{source,..}|Form::Share{source,..}
-                                    |Form::Borrow{source,forward:None,..} if source==plan.subject.supplying(b.token)),
-                            "wrong pattern declaration"
-                        );
-                        slots.push(slot);
-                        let supply = self
-                            .expression(&part.input)?
-                            .context("absent pattern supply")?;
-                        let id = self.need(At::Write(
-                            written::Place::named(slot, b.token),
-                            part.input.site,
-                        ))?;
-                        ensure!(
-                            matches!(self.basis.events[id].action,Action::Write{input:Input::From(k),..} if k==supply)
-                                && self.basis.events[id].row == self.basis.events[supply].row,
-                            "wrong pattern delivery"
-                        );
-                        if reference(&b.ty) {
-                            self.deliver(Some(supply), id)?;
-                        }
-                    }
+                    slots.extend(self.unpack(plan, s.site, block)?);
                 }
                 written::Action::Let { slot, value } => {
                     let b = &f.bindings[*slot];
@@ -289,6 +305,7 @@ impl Scan<'_> {
         );
         let cut = self.basis.positions.partition_point(|&p| p < block.end);
         self.result.closes.push(Close {
+            arm: false,
             block,
             statements,
             cut,
@@ -332,13 +349,25 @@ impl Scan<'_> {
                     delay,
                 )
             }
-            Form::Mention {
-                source,
-                pattern,
-                body,
-            } => {
-                self.need(At::Mention(*source, *pattern))?;
-                return self.expression(body);
+            Form::Arm { plan, scope, body } => {
+                ensure!(
+                    scope.end == body.site.end && scope.start < body.site.start,
+                    "different arm extent"
+                );
+                let slots = self.unpack(plan, plan.subject.arrival.unwrap_or(*scope), *scope)?;
+                let result = self.delivered(body, delay)?;
+                if !slots.is_empty() {
+                    let cut = self.basis.positions.partition_point(|&p| p <= scope.end);
+                    self.result.closes.push(Close {
+                        block: *scope,
+                        statements: vec![],
+                        cut,
+                        slots,
+                        outer: false,
+                        arm: true,
+                    });
+                }
+                return Ok(result);
             }
             Form::Borrow {
                 source,
@@ -346,7 +375,7 @@ impl Scan<'_> {
                 access,
                 forward,
             } => {
-                let id = self.address(*source, field.as_ref(), *access, source.token.first)?;
+                let id = self.address(*source, field.as_ref(), *access, source.date().first)?;
                 if let Some(step) = forward {
                     self.adjust(Some(id), *step, id + 1)?;
                 }
@@ -355,7 +384,7 @@ impl Scan<'_> {
             Form::Read { source, field } | Form::Share { source, field } => {
                 let k = self.need(At::Read(*source))?;
                 ensure!(
-                    self.basis.events[k].row == source.token.first,
+                    self.basis.events[k].row == source.date().first,
                     "wrong read date"
                 );
                 ensure!(

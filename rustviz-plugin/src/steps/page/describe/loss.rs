@@ -80,7 +80,10 @@ impl Obstruction {
             };
             // A grouped formatting mark names the end of the call.
             let row = h.events[i].row;
-            let cause = if matches!(cause, Change::SharedBorrow(_)) && site.first < row {
+            let cause = if matches!(cause, Change::SharedBorrow(_))
+                && binding.is_none()
+                && site.first < row
+            {
                 Change::Formatting(selected.map(|s| s.spelling.clone()))
             } else {
                 cause
@@ -94,7 +97,7 @@ impl Obstruction {
             Loss::Borrow(i) => mark(i, Change::Borrow),
             Loss::Reservation(i) => mark(i, Change::Reservation),
             Loss::Close(s) => {
-                let end = last_byte(f.bindings[s].scope);
+                let end = f.bindings[s].last;
                 (Fact::End(s), false, Change::End, end, end.last)
             }
             Loss::Replace(i) | Loss::Update(i) => {

@@ -608,7 +608,7 @@ fn replacements(h: &History) -> Result<BTreeMap<Id, Id>> {
 }
 
 // A compiler StorageDead is a primary effect. It must correspond
-// to exactly one public retirement at the closing brace of this name.
+// to one retirement at the last token in the name's scope.
 // An earlier final use can release a restriction before this limit.
 fn retirements(
     file: &File,
@@ -624,13 +624,23 @@ fn retirements(
             date,
             |a| matches!(*a, Retire { slot: s } if s == slot),
         )?;
-        let scope = f.bindings[slot].scope;
+        let binding = &f.bindings[slot];
+        let scope = binding.scope;
+        let close = proof
+            .observed
+            .closes
+            .iter()
+            .find(|c| c.slots.contains(&slot))
+            .context("retired outside its frame")?;
         let at = file.original_site(span).context("storage source")?;
         ensure!(
             at.end == scope.end
                 && at.last == scope.last
                 && proof.observed.events[e].row == scope.last
-                && file.text[..scope.end].ends_with('}'),
+                && scope == close.block
+                && binding.last.start <= at.start
+                && binding.last.end == at.end
+                && (close.arm || file.text[..scope.end].ends_with('}')),
             "wrong storage date"
         );
         retired.insert(slot, e);
@@ -758,7 +768,7 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
             Ok(path.last)
         }
         Store { rhs, .. } | Write { rhs, .. } => Ok(rhs.last),
-        Read { source, .. } | Mention { source, .. } => Ok(source.token.first),
+        Read { source, .. } | Mention { source, .. } => Ok(source.date().first),
         // The listing checks the last byte of the written star.
         // Retirement is dated independently against StorageDead.
         Load { .. } | Retire { .. } => Ok(events[id].row),
@@ -1047,6 +1057,15 @@ pub(super) fn verify(
             }
         }
     }
+    let delivery = Action::last_operation(&h.events);
+    ensure!(
+        h.events
+            .iter()
+            .filter(|e| matches!(e.action, Return { .. }))
+            .count()
+            == usize::from(matches!(delivery, Some(Return { .. }))),
+        "return before final operation"
+    );
     // The return local supplies one more possible holder. A
     // reborrow delivered to the caller must never get a local end.
     if matches!(f.result, Kind::Mutable(_)) {
@@ -1072,7 +1091,7 @@ pub(super) fn verify(
                 && source.slot < f.parameters
                 && f.bindings[source.slot].ty == f.result
                 && matches!(h.events[receipt].action, Enter{slot} if slot==source.slot)
-                && matches!(h.events.last().map(|e| &e.action),Some(Return{input:Input::From(id)}) if *id==k)
+                && matches!(delivery,Some(Return{input:Input::From(id)}) if *id==k)
                 && h.gaps.iter().all(|g| g.cut <= k)
                 && raw.returned_parameter(source.slot, k),
             "wrong mutable return"
@@ -1107,7 +1126,7 @@ pub(super) fn verify(
                 && output.operand == Some(call)
                 && output.name.is_none()
                 && !output.slice
-                && matches!(h.events.last().map(|e| &e.action), Some(Return { input: Input::From(i) }) if *i == call)
+                && matches!(delivery, Some(Return { input: Input::From(i) }) if *i == call)
                 && h.gaps.iter().all(|g| g.cut <= k)
                 && issues(h, &output.origin)? == [k]
                 && raw.returned_view(source.slot, k, call),
@@ -1129,7 +1148,7 @@ pub(super) fn verify(
         let output = locals.get(&0).context("missing return place")?;
         let input = output.operand.map_or(Input::Constant, Input::From);
         ensure!(
-            matches!(h.events.last().map(|e| &e.action), Some(Return { input: v }) if *v == input),
+            matches!(delivery, Some(Return { input: v }) if *v == input),
             "wrong supplier of returned reference"
         );
         if let Origin::Result(_) | Origin::Literal = output.origin {
@@ -1157,7 +1176,7 @@ pub(super) fn verify(
                 )
             {
                 ensure!(
-                    matches!(h.events.last().map(|e| &e.action),Some(Return{input:Input::From(id)}) if *id==k),
+                    matches!(delivery,Some(Return{input:Input::From(id)}) if *id==k),
                     "wrong final reference copy"
                 );
                 let (from, to) = raw
@@ -1176,7 +1195,7 @@ pub(super) fn verify(
     // a local pointer. Its base may itself have a local name.
     if let Some(Return {
         input: Input::From(id),
-    }) = h.events.last().map(|e| &e.action)
+    }) = delivery
     {
         if let Read {
             source,

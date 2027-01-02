@@ -304,7 +304,7 @@ impl<'a> Facts<'a> {
         else {
             bail!("missing move")
         };
-        Ok(source.token.first)
+        Ok(source.date().first)
     }
 
     // One source of both the last-use date and the terminal link.
@@ -335,7 +335,7 @@ impl<'a> Facts<'a> {
     pub fn end(&self, id: Id) -> Result<usize> {
         let event = self.events.get(id).context("missing final use")?;
         match event.action {
-            Action::Read { source, .. } | Action::Mention { source, .. } => Ok(source.token.first),
+            Action::Read { source, .. } | Action::Mention { source, .. } => Ok(source.date().first),
             Action::Inspect { .. } | Action::Write { .. } | Action::Store { .. } => {
                 Ok(self.operand(id)?.last)
             }

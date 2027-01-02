@@ -18,7 +18,8 @@ enum Phase {
     Literal,
     Split,
     Entrance(usize),
-    Join(std::cmp::Reverse<usize>),
+    // At one byte nest joins with the ends of pattern scopes.
+    Finish(std::cmp::Reverse<usize>, usize),
     Event,
     Release(usize),
 }
@@ -90,7 +91,7 @@ pub(super) struct Geometry {
     joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
     begins: BTreeMap<Slot, Px>,
     pub closed: BTreeMap<Slot, Px>,
-    closing: BTreeMap<Slot, (usize, usize)>,
+    closing: BTreeMap<Slot, (usize, Option<usize>, usize)>,
     separate_closes: bool,
     ordered_closes: BTreeSet<Stamp>,
     barriers: BTreeSet<Id>,
@@ -288,7 +289,14 @@ impl Geometry {
                 .iter()
                 .flat_map(|c| {
                     c.slots.iter().rev().enumerate().map(|(rank, &s)| {
-                        (s, (c.block.end, if h.turns.is_empty() { 0 } else { rank }))
+                        (
+                            s,
+                            (
+                                c.block.end,
+                                c.arm.then_some(c.block.start),
+                                if h.turns.is_empty() { 0 } else { rank },
+                            ),
+                        )
                     })
                 })
                 .collect(),
@@ -435,18 +443,12 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn boundaries(
-        &mut self,
-        index: usize,
-        t: &history::Turn,
-        top: Option<Px>,
-        bottom: Px,
-    ) -> Result<()> {
+    pub fn boundaries(&mut self, t: &history::Turn, top: Option<Px>, bottom: Px) -> Result<()> {
         let split = (t.start, t.fork.test.end, Phase::Split);
         let join = (
             t.end,
             t.fork.extent.end,
-            Phase::Join(std::cmp::Reverse(index)),
+            Phase::Finish(std::cmp::Reverse(t.fork.extent.start), 0),
         );
         if let Some(y) = top {
             ensure!(self.order.insert(split, y).is_none(), "repeated split");
@@ -470,13 +472,16 @@ impl Geometry {
                 self.date(self.release(end)?, y)?;
             } else if matches!(effect.words[0].fact, Fact::End(_)) {
                 self.closed.insert(s, y);
-                let &(end, rank) = self.closing.get(&s).context("missing scope")?;
+                let &(end, frame, rank) = self.closing.get(&s).context("missing scope")?;
                 let rank = if self.separate_closes {
                     effect.destruction.unwrap_or(usize::MAX)
                 } else {
                     rank
                 };
-                let key = (effect.order, end, Phase::Close(rank));
+                let phase = frame.map_or(Phase::Close(rank), |start| {
+                    Phase::Finish(std::cmp::Reverse(start), rank)
+                });
+                let key = (effect.order, end, phase);
                 if self.separate_closes {
                     self.ordered_closes.insert(key);
                 }

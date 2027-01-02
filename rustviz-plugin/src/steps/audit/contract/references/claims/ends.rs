@@ -192,7 +192,7 @@ impl Application<'_> {
                         "wrong former recipient"
                     ),
                     None => ensure!(
-                        by.is_none() && issued == &[source.token.first],
+                        by.is_none() && issued == &[source.date().first],
                         "wrong replaced issue"
                     ),
                 }

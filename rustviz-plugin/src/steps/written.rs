@@ -124,6 +124,8 @@ pub(super) struct Binding {
     pub declared: Site,
     #[serde(skip)]
     pub scope: Site,
+    #[serde(skip)]
+    pub last: Site,
     pub token: Site,
     pub ty: Kind,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -220,9 +222,12 @@ pub(super) struct Place {
     pub token: Site,
     /// In a pattern the same subject can supply several operations,
     /// even two shared borrows of the whole. The receiving identifier
-    /// identifies this one. The spelling and date stay with the subject.
+    /// identifies this one. The spelling stays with the subject.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receiver: Option<Site>,
+    /// A selected arm receives its inputs on entry, after dispatch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<Site>,
 }
 impl Place {
     pub fn named(slot: Slot, token: Site) -> Self {
@@ -230,6 +235,7 @@ impl Place {
             slot,
             token,
             receiver: None,
+            arrival: None,
         }
     }
     pub fn supplying(self, receiver: Site) -> Self {
@@ -237,6 +243,9 @@ impl Place {
             receiver: Some(receiver),
             ..self
         }
+    }
+    pub fn date(self) -> Site {
+        self.arrival.unwrap_or(self.token)
     }
     pub fn occurrence(self) -> Site {
         self.receiver.unwrap_or(self.token)
@@ -333,9 +342,9 @@ pub(super) enum FormatInput {
 
 #[derive(Serialize)]
 pub(super) enum Form {
-    Mention {
-        source: Place,
-        pattern: Site,
+    Arm {
+        scope: Site,
+        plan: Unpack,
         body: Box<Expr>,
     },
     Choose {
@@ -902,10 +911,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             return Err((Pattern, p.span));
         };
-        self.declare(p, declared, scope)
+        self.declare(p, self.file.written(declared)?, scope)
     }
 
-    fn declare(&mut self, p: &hir::Pat<'tcx>, declared: Span, scope: Site) -> Check<Slot> {
+    fn declare(&mut self, p: &hir::Pat<'tcx>, declared: Site, scope: Site) -> Check<Slot> {
         let P::Binding(_, id, ident, _) = p.kind else {
             return Err((Pattern, p.span));
         };
@@ -922,8 +931,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.suppliers.push(Supplier::Direct);
         self.bindings.push(Binding {
             name,
-            declared: self.file.written(declared)?,
+            declared,
             scope,
+            last: self.file.final_token(scope),
             label: ident.to_string(),
             spelling: ident.to_string(),
             token: self.file.written(ident.span)?,
@@ -1584,7 +1594,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     if e.ty == Kind::UNIT
                         && matches!(
                             e.form,
-                            Form::Choose { .. } | Form::Mention { .. } | Form::Block(_)
+                            Form::Choose { .. } | Form::Arm { .. } | Form::Block(_)
                         )
                         && e.site.start == statement.start
                         && self.file.snippet(e.site).ends_with('}') =>
@@ -1637,17 +1647,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             (None, None)
         };
         for s in statements.iter().rev() {
-            let mut leave = |slot: Slot| {
-                self.visible
-                    .get_mut(&self.bindings[slot].name)
-                    .unwrap()
-                    .pop();
-            };
             match &s.action {
-                Action::Let { slot, .. } => leave(*slot),
+                Action::Let { slot, .. } => self.deactivate(*slot),
                 Action::Unpack(plan) => {
                     for b in &plan.bindings {
-                        leave(b.slot)
+                        self.deactivate(b.slot)
                     }
                 }
                 Action::Evaluate(_) => {}
@@ -1674,6 +1678,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(scope)
     }
 
+    fn deactivate(&mut self, slot: Slot) {
+        self.visible
+            .get_mut(&self.bindings[slot].name)
+            .unwrap()
+            .pop();
+    }
     fn activate(&mut self, slot: Slot) {
         self.visible
             .entry(self.bindings[slot].name.clone())

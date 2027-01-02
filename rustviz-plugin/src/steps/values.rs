@@ -5,7 +5,7 @@ use super::{
     paths::{Choice, Path},
     written::{
         Action as Statement, Expr, Form, FormatInput, Function, Ingredient, Outgoing, Place, Scope,
-        Slot, Target, TargetPath,
+        Slot, Target, TargetPath, Unpack,
     },
     Kind, Paths, Site,
 };
@@ -238,7 +238,7 @@ impl Frame<'_> {
         let place = source.subject(field);
         let slot = source.slot;
         let receipt = self.present(place)?;
-        let row = source.token.first;
+        let row = source.date().first;
         let moved = mode == Mode::Move;
         let id = self.emit(
             row,
@@ -604,7 +604,7 @@ impl Frame<'_> {
     // a temporary at a variant test. No operand inherits that date.
     fn expression(&mut self, e: &Expr, due: Option<usize>) -> Check<Pending> {
         match &e.form {
-            Form::Choose { .. } | Form::Mention { .. } | Form::Block(_) => self
+            Form::Choose { .. } | Form::Arm { .. } | Form::Block(_) => self
                 .arm(e, Delivery::direct(Destination::Operand))?
                 .ok_or(Error::MissingResult),
             Form::Literal(_) => Ok(Pending {
@@ -679,7 +679,7 @@ impl Frame<'_> {
                 forward,
             } => {
                 let receipt = self.present(place.subject(field.as_ref()))?;
-                let row = place.token.first;
+                let row = place.date().first;
                 let id = self.emit(
                     row,
                     Borrow {
@@ -958,13 +958,16 @@ impl Frame<'_> {
         match &e.form {
             Form::Block(b) => self.scope(b, &e.ty, dest, false),
             Form::Choose { .. } => self.branch(e, e.site, dest),
-            Form::Mention {
-                source,
-                pattern,
-                body,
-            } => {
-                self.mention(*source, *pattern)?;
-                self.arm(body, dest)
+            Form::Arm { plan, scope, body } => {
+                let base = self.active.len();
+                self.unpack(plan)?;
+                let mut dest = dest;
+                dest.through_choice = e.ty != Kind::UNIT;
+                let value = self.arm(body, dest)?;
+                if !plan.bindings.is_empty() {
+                    self.close(base, *scope, true, false, vec![]);
+                }
+                Ok(value)
             }
             _ => {
                 let value = self.eval(e)?;
@@ -1079,20 +1082,22 @@ impl Frame<'_> {
         self.resume(after_join, pending, &e.ty)
     }
 
+    fn unpack(&mut self, plan: &Unpack) -> Check<()> {
+        if let Some(pattern) = plan.mention {
+            self.mention(plan.subject, pattern)?;
+        }
+        for binding in &plan.bindings {
+            let slot = binding.slot;
+            let target = Place::named(slot, self.f.bindings[slot].token);
+            let value = self.eval(&binding.input)?;
+            self.install(&Target::direct(target), value, binding.input.site)?;
+            self.active.push(slot);
+        }
+        Ok(())
+    }
     fn statement(&mut self, statement: &Statement, completed: Site) -> Check<()> {
         match statement {
-            Statement::Unpack(plan) => {
-                if let Some(pattern) = plan.mention {
-                    self.mention(plan.subject, pattern)?;
-                }
-                for binding in &plan.bindings {
-                    let slot = binding.slot;
-                    let target = Place::named(slot, self.f.bindings[slot].token);
-                    let value = self.eval(&binding.input)?;
-                    self.install(&Target::direct(target), value, binding.input.site)?;
-                    self.active.push(slot);
-                }
-            }
+            Statement::Unpack(plan) => self.unpack(plan)?,
             Statement::Let { slot, value } => {
                 let slot = *slot;
                 let token = self.f.bindings[slot].token;
@@ -1122,6 +1127,14 @@ impl Frame<'_> {
                             e.site,
                             Delivery::direct(Destination::Local(target, e.site)),
                         )?;
+                    }
+                    Some(
+                        e @ Expr {
+                            form: Form::Arm { .. },
+                            ..
+                        },
+                    ) => {
+                        self.arm(e, Delivery::direct(Destination::Local(target, e.site)))?;
                     }
                     Some(e) => {
                         let value = self.eval(e)?;
@@ -1185,6 +1198,35 @@ impl Frame<'_> {
         });
     }
 
+    fn close(&mut self, base: usize, block: Site, arm: bool, outer: bool, statements: Vec<Site>) {
+        let end = block.last;
+        let slots = self.active.split_off(base);
+        for &slot in slots.iter().rev() {
+            self.destroy(slot, end, Cause::Exit(slot));
+            if slot >= self.f.parameters && self.f.bindings[slot].ty.is_mutable_reference() {
+                self.emit(end, Retire { slot });
+            }
+        }
+        // Input lifetimes run through Return. Its boundary is
+        // after every local storage end and every parameter drop.
+        // A direct reference result carries its loan into the caller.
+        if outer && !self.f.result.is_reference() {
+            for slot in (0..self.f.parameters).rev() {
+                let b = &self.f.bindings[slot];
+                if b.mutable && b.ty.is_mutable_reference() {
+                    self.emit(end, Retire { slot });
+                }
+            }
+        }
+        self.closes.push(Close {
+            block,
+            arm,
+            statements,
+            slots,
+            cut: self.events.len(),
+            outer,
+        });
+    }
     fn scope(
         &mut self,
         body: &Scope,
@@ -1216,7 +1258,7 @@ impl Frame<'_> {
         };
         let mut pending = if let Some(
             e @ Expr {
-                form: Form::Choose { .. } | Form::Mention { .. } | Form::Block(_),
+                form: Form::Choose { .. } | Form::Arm { .. } | Form::Block(_),
                 ..
             },
         ) = &body.tail
@@ -1252,36 +1294,17 @@ impl Frame<'_> {
             }
             self.deliver(result, inner, ty, body.tail.as_ref())?
         };
-        let slots = self.active.split_off(base);
-        for &slot in slots.iter().rev() {
-            self.destroy(slot, end, Cause::Exit(slot));
-            if slot >= self.f.parameters && self.f.bindings[slot].ty.is_mutable_reference() {
-                self.emit(end, Retire { slot });
-            }
-        }
-        // Input lifetimes run through Return. Its boundary is
-        // after every local storage end and every parameter drop.
-        // A direct reference result carries its loan into the caller.
-        if outer && !self.f.result.is_reference() {
-            for slot in (0..self.f.parameters).rev() {
-                let b = &self.f.bindings[slot];
-                if b.mutable && b.ty.is_mutable_reference() {
-                    self.emit(end, Retire { slot });
-                }
-            }
-        }
-        self.closes.push(Close {
-            block: body.block,
-            statements: body
-                .statements
+        self.close(
+            base,
+            body.block,
+            false,
+            outer,
+            body.statements
                 .iter()
                 .map(|s| s.site)
                 .chain(body.tail_extent())
                 .collect(),
-            slots,
-            cut: self.events.len(),
-            outer,
-        });
+        );
         // The supplying occurrence keeps its own date. Its consumer
         // cannot run until after the block's last effect.
         if let Some(p) = &mut pending {

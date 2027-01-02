@@ -72,3 +72,60 @@ fn installed_from_left_to_right_with_the_inner_names_first() {
         .iter()
         .all(|v| v["drawn"] == true));
 }
+
+#[test]
+fn the_arm_receives_after_selection_and_ends_after_its_body() {
+    let rows = checked("111/arms");
+    assert!(
+        rows.iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    let history = |n: &str| &rows.iter().find(|r| r["name"] == n).unwrap()["values"]["Ok"];
+    let receipt = history("receipt").as_array().unwrap();
+    assert_eq!(receipt.len(), 2);
+    for (i, v) in receipt.iter().enumerate() {
+        let h = &v["value"];
+        let t = &h["turns"][0];
+        let e = &h["events"];
+        let start = t["start"].as_u64().unwrap() as usize;
+        assert_eq!(e[start - 1]["op"], "Read");
+        assert_eq!(e[start]["op"], "Borrow");
+        let source = &e[start]["source"];
+        assert_eq!(source["token"], e[start - 1]["source"]["token"]);
+        assert_eq!(source["receiver"], e[start + 1]["target"]["token"]);
+        assert_eq!(e[start]["row"], source["arrival"]["first"]);
+        assert_ne!(source["token"]["first"], e[start]["row"]);
+        assert_eq!(e[start + 1]["target"]["slot"], i + 2);
+        let closes = &h["closes"];
+        assert_eq!(closes[0]["slots"], json!([i + 2]));
+        assert_eq!(closes[0]["cut"], t["end"]);
+        assert_eq!(
+            closes[0]["block"]["end"],
+            t["fork"]["arms"][i]["body"]["end"]
+        );
+    }
+    let h = history("open");
+    let closes = &h["closes"];
+    assert_eq!(closes[0]["slots"], json!([3]));
+    assert_eq!(closes[1]["slots"], json!([1, 2]));
+    assert_eq!(closes[0]["block"]["end"], closes[1]["block"]["end"]);
+    for i in 0..2 {
+        let cut = closes[i]["cut"].as_u64().unwrap() as usize;
+        assert_eq!(h["events"][cut - 1]["cause"]["Exit"], [3, 1][i]);
+    }
+    let h = history("renamed");
+    let end = h["closes"][0]["cut"].as_u64().unwrap() as usize;
+    assert_eq!(h["events"][end - 1]["op"], "Return");
+    for visit in history("caption").as_array().unwrap() {
+        let e = visit["value"]["events"].as_array().unwrap();
+        assert_eq!(e[e.len() - 2]["op"], "Return");
+        assert_eq!(e[e.len() - 1]["op"], "Retire");
+    }
+    let page = page::draw("111/arms");
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["drawn"] == true));
+}

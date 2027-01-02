@@ -118,6 +118,10 @@ impl<'tcx> Scan<'_, 'tcx> {
     }
 
     fn pattern(&mut self, p: &hir::Pat<'_>) {
+        // An @ name and its subpattern have different source extents.
+        if let P::Binding(_, _, _, Some(inner)) = p.kind {
+            self.pattern(inner)
+        }
         if !self.at(p.span) {
             return;
         }

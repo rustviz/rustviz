@@ -38,6 +38,7 @@ pub(super) struct Var {
     pub declared: Site,
     pub scope: Site,
     pub entered: bool,
+    pub arm: bool,
     pub uninitialized: bool,
     pub local: Local,
 }
@@ -131,12 +132,12 @@ impl Binding {
     pub fn store(self) -> Store {
         Store {
             target: Target::direct(self.dest),
-            rhs: self.rhs,
+            rhs: self.base.arrival.unwrap_or(self.rhs),
             transfers: vec![],
             receipt: Receipt {
                 // Each implicit projection precedes any enclosing
                 // parentheses, even the first of many installations.
-                point: self.base.token.end,
+                point: self.base.date().end,
                 brace: None,
                 arm_value: None,
             },
@@ -162,6 +163,7 @@ pub(super) struct Outline {
     pub mentions: VecDeque<Mention>,
     pub block: Site,
     pub blocks: Vec<(Site, Vec<Site>)>,
+    pub frames: Vec<Site>,
     pub intervals: Vec<Between>,
     pub tail: Option<Tail>,
     pub vars: Vec<Var>,
@@ -349,6 +351,23 @@ impl<'tcx> Route<'tcx> {
     // from a constant path with the same value. Check the form
     // against the recovered case, including the constructor ID
     // when a named path is allowed.
+    fn candidate(file: &File, p: &hir::Pat<'tcx>) -> Check<Site> {
+        let span = match p.kind {
+            hir::PatKind::Binding(_, _, ident, _) => p.span.with_hi(ident.span.hi()),
+            _ => p.span,
+        };
+        site(file, span)
+    }
+
+    fn fallback(mut p: &hir::Pat<'tcx>) -> bool {
+        while let hir::PatKind::Binding(_, _, _, Some(q)) = p.kind {
+            p = q;
+        }
+        matches!(
+            p.kind,
+            hir::PatKind::Wild | hir::PatKind::Binding(_, _, _, None)
+        )
+    }
     fn pattern(
         types: &rustc_middle::ty::TypeckResults<'tcx>,
         p: &hir::Pat<'tcx>,
@@ -359,8 +378,11 @@ impl<'tcx> Route<'tcx> {
         let (Label::Case { selector, .. } | Label::Let { selector, .. }) = label else {
             return Err(Error::Choices);
         };
+        if let hir::PatKind::Binding(_, _, _, Some(inner)) = p.kind {
+            return Self::pattern(types, inner, label);
+        }
         let hir::PatKind::Expr(e) = p.kind else {
-            return if matches!(p.kind, hir::PatKind::Wild) && selector == Selector::Rest {
+            return if Self::fallback(p) && selector == Selector::Rest {
                 Ok(())
             } else {
                 Err(Error::Choices)
@@ -415,19 +437,22 @@ impl<'tcx> Route<'tcx> {
                 let Res::Local(id) = types.qpath_res(q, input.hir_id) else {
                     return Err(Error::Binding);
                 };
-                if !matches!(arm.pat.kind, hir::PatKind::Wild)
-                    || arm.guard.is_some()
-                    || !types.expr_ty(e).is_unit()
-                    || !types.expr_ty(arm.body).is_unit()
-                    || !types.expr_adjustments(input).is_empty()
-                {
+                if arm.guard.is_some() || !types.expr_adjustments(input).is_empty() {
                     return Err(Error::Choices);
                 }
-                route.mentions.push((
-                    id,
-                    site(file, input.span)?,
-                    token(file, arm.pat.span, false)?,
-                ));
+                let mut names = Names::default();
+                names.visit_pat(arm.pat);
+                if names.0.is_empty() {
+                    if !matches!(arm.pat.kind, hir::PatKind::Wild)
+                        || !types.expr_ty(e).is_unit()
+                        || !types.expr_ty(arm.body).is_unit()
+                    {
+                        return Err(Error::Choices);
+                    }
+                    route
+                        .mentions
+                        .push((id, site(file, input.span)?, site(file, arm.pat.span)?));
+                }
                 route.selected.insert(e.hir_id, Some(arm.body));
                 continue;
             }
@@ -443,7 +468,15 @@ impl<'tcx> Route<'tcx> {
                     let (label, input) = match (cond.kind, table) {
                         (E::Let(l), Some(table)) => {
                             let at = site(file, l.pat.span)?;
-                            let label = table.accept(at).ok_or(Error::Choices)?;
+                            let Some(Label::Let { selector, .. }) =
+                                table.accept(Self::candidate(file, l.pat)?)
+                            else {
+                                return Err(Error::Choices);
+                            };
+                            let label = Label::Let {
+                                pattern: at,
+                                selector,
+                            };
                             Self::pattern(types, l.pat, label)?;
                             (label, l.init)
                         }
@@ -483,8 +516,17 @@ impl<'tcx> Route<'tcx> {
                 (E::Match(cond, arms, hir::MatchSource::Normal), Some(table)) => {
                     for (index, a) in arms.iter().enumerate() {
                         let at = site(file, a.pat.span)?;
-                        let wildcard = matches!(a.pat.kind, hir::PatKind::Wild);
-                        let label = table.label(index, at, wildcard).ok_or(Error::Choices)?;
+                        let Some(Label::Case { selector, .. }) = table.label(
+                            index,
+                            Self::candidate(file, a.pat)?,
+                            Self::fallback(a.pat),
+                        ) else {
+                            return Err(Error::Choices);
+                        };
+                        let label = Label::Case {
+                            pattern: at,
+                            selector,
+                        };
                         Self::pattern(types, a.pat, label)?;
                         if a.guard.is_some() {
                             return Err(Error::Choices);
@@ -811,6 +853,77 @@ impl Outline {
             );
         }
         let mut blocks = Vec::new();
+        // This inventory is over the entire function. A skipped arm
+        // reserves its names but cannot require a mention or a transfer.
+        let mut frames = Vec::new();
+        let mut decisions = BTreeMap::new();
+        let mut collect = |pat: &'tcx hir::Pat<'tcx>,
+                           subject: &'tcx hir::Expr<'tcx>,
+                           arm: &'tcx hir::Expr<'tcx>,
+                           conditional: bool,
+                           single: bool|
+         -> Check<()> {
+            let mut names = Names::default();
+            names.visit_pat(pat);
+            if names.0.is_empty() {
+                return Ok(());
+            }
+            let head = site(file, pat.span)?;
+            let body = site(file, arm.span.source_callsite())?;
+            let scope = file.range(head.start, body.end).ok_or(Error::Scope)?;
+            let declared = if conditional {
+                let brace = file
+                    .range(body.start, body.start + 1)
+                    .ok_or(Error::Source)?;
+                if file.original_text(brace) != Some("{") {
+                    return Err(Error::Source);
+                }
+                brace
+            } else {
+                use rustc_lexer::{tokenize, FrontmatterAllowed};
+                let text = file.original_text(head).ok_or(Error::Source)?;
+                let len = tokenize(text, FrontmatterAllowed::No)
+                    .last()
+                    .ok_or(Error::Source)?
+                    .len as usize;
+                file.range((head.end - len).max(file.lines[head.last - 1]), head.end)
+                    .ok_or(Error::Source)?
+            };
+            let entered = route.entered(arm.span);
+            if entered {
+                frames.push(scope)
+            }
+            for p in names.0 {
+                let hir::PatKind::Binding(_, _, ident, _) = p.kind else {
+                    return Err(Error::Binding);
+                };
+                let name = site(file, ident.span)?;
+                if !implicit.insert(name.start)
+                    || declarations
+                        .insert(name.start, (p, declared, scope, Some(subject)))
+                        .is_some()
+                    || decisions.insert(name.start, (entered, single)).is_some()
+                {
+                    return Err(Error::Binding);
+                }
+            }
+            Ok(())
+        };
+        for e in &syntax.branches {
+            match e.kind {
+                E::If(test, yes, _) => {
+                    if let E::Let(l) = test.kind {
+                        collect(l.pat, l.init, yes, true, false)?
+                    }
+                }
+                E::Match(input, arms, hir::MatchSource::Normal) => {
+                    for a in arms {
+                        collect(a.pat, input, a.body, false, arms.len() == 1)?
+                    }
+                }
+                _ => return Err(Error::Choices),
+            }
+        }
         for frame in syntax.blocks {
             let scope = site(file, frame.span)?;
             let entered = route.entered(frame.span);
@@ -1020,7 +1133,8 @@ impl Outline {
             if local.index() <= b.arg_count && local.index() != index + 1 {
                 return Err(Error::Binding);
             }
-            let entered = route.entered(pat.span);
+            let decision = decisions.get(&token.start);
+            let entered = decision.map_or_else(|| route.entered(pat.span), |p| p.0);
             if let Some(rhs) = init.filter(|_| entered) {
                 let target = Target::direct(Place::named(index, token));
                 if implicit.contains(&token.start) {
@@ -1032,7 +1146,7 @@ impl Outline {
                     };
                     let slot = *ids.get(&old).ok_or(Error::Binding)?;
                     let source = vars.get(slot).ok_or(Error::Binding)?;
-                    let base = Place::named(
+                    let mut base = Place::named(
                         slot,
                         site(file, p.segments.last().ok_or(Error::Binding)?.ident.span)?,
                     )
@@ -1040,7 +1154,11 @@ impl Outline {
                     let rhs = site(file, rhs.span)?;
                     let at = site(file, pat.span.with_hi(ident.span.hi()))?;
                     let input = (rhs, source.local);
-                    if *subjects.entry(rhs.start).or_insert(input) != input
+                    if decision.is_some() {
+                        base.arrival = Some(declared);
+                    }
+                    if decision.is_none_or(|p| p.1)
+                        && *subjects.entry(rhs.start).or_insert(input) != input
                         || patterns
                             .insert(
                                 local,
@@ -1082,6 +1200,7 @@ impl Outline {
                 declared,
                 scope,
                 entered,
+                arm: decision.is_some(),
                 uninitialized,
                 local,
             });
@@ -1515,6 +1634,7 @@ impl Outline {
             builds: builds.into(),
             block: outer,
             blocks,
+            frames,
             intervals,
             tail,
             vars,

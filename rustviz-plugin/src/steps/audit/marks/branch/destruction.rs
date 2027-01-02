@@ -114,7 +114,7 @@ pub(super) fn check(
                     bail!("missing move source")
                 };
                 ensure!(source.slot == s, "lost a different name");
-                cited.insert(source.token.start);
+                cited.insert(source.occurrence().start);
             } else {
                 all_lost = false;
             }
@@ -259,7 +259,7 @@ pub(super) fn check(
             h.events[..k].iter().any(|e| {
                 matches!(e.action,
             Action::Read {source, mode:Mode::Move, ..}
-                if source.slot == s && cited.contains(&source.token.start))
+                if source.slot == s && cited.contains(&source.occurrence().start))
             })
         });
     if refilled {

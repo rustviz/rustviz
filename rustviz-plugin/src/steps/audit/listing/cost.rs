@@ -29,6 +29,15 @@ impl Rows {
         *cost = cost.saturating_add(price);
     }
 
+    fn unpack(&mut self, plan: &crate::steps::written::Unpack) {
+        if plan.bindings.is_empty() {
+            self.add(plan.subject.token.first, 1)
+        }
+        for b in &plan.bindings {
+            self.term(&b.input, false)
+        }
+    }
+
     fn block(&mut self, b: &Scope, arithmetic: bool) {
         let mut next = b.tail_extent().map(|at| at.first);
         for stmt in b.statements.iter().rev() {
@@ -40,14 +49,7 @@ impl Rows {
         for stmt in &b.statements {
             match &stmt.action {
                 Action::Let { value: Some(e), .. } | Action::Evaluate(e) => self.term(e, false),
-                Action::Unpack(plan) => {
-                    if plan.bindings.is_empty() {
-                        self.add(plan.subject.token.first, 1)
-                    }
-                    for b in &plan.bindings {
-                        self.term(&b.input, false)
-                    }
-                }
+                Action::Unpack(plan) => self.unpack(plan),
                 Action::Let { value: None, .. } => {}
             }
         }
@@ -58,8 +60,8 @@ impl Rows {
 
     fn term(&mut self, e: &Expr, arithmetic: bool) {
         match &e.form {
-            Form::Mention { source, body, .. } => {
-                self.add(source.token.first, 1);
+            Form::Arm { plan, body, .. } => {
+                self.unpack(plan);
                 self.term(body, false);
             }
             Form::Choose {
@@ -80,10 +82,10 @@ impl Rows {
             Form::Read { source: p, field }
                 if field.is_some() || !arithmetic || self.exposed.contains(&p.slot) =>
             {
-                self.add(p.token.first, 1)
+                self.add(p.date().first, 1)
             }
             Form::Load { source: p, .. } | Form::Share { source: p, .. } => {
-                self.add(p.token.first, 1)
+                self.add(p.date().first, 1)
             }
             Form::Slice(inner) | Form::Element(inner) => self.term(inner, arithmetic),
             Form::BorrowTemporary(inner) => {
@@ -96,7 +98,7 @@ impl Rows {
                 forward,
                 ..
             } => {
-                self.add(source.token.first, 1);
+                self.add(source.date().first, 1);
                 if !access.through
                     && access.kind == BorrowKind::Mutable
                     && !forward.is_some_and(|f| f.kind == BorrowKind::Reserved)

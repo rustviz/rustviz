@@ -286,7 +286,10 @@ impl<'a> Inside<'a> {
                 mode: Mode::Move,
                 ..
             } => {
-                let key = field.as_ref().map(|s| s.token);
+                let key = field
+                    .as_ref()
+                    .map(|s| s.token)
+                    .or(source.receiver.filter(|_| source.arrival.is_some()));
                 let ancestor = field.as_ref().is_some_and(|fm| {
                     subject
                         .field
@@ -302,7 +305,7 @@ impl<'a> Inside<'a> {
                         _ => None,
                     };
                     let what = Stretch::Moved {
-                        moves: crate::steps::words::Movement::local(source.token.first),
+                        moves: crate::steps::words::Movement::local(source.date().first),
                         call: call.map(|(n, _)| n.clone()),
                     };
                     let (_, moved, _) = c.operand(source, field.as_ref());

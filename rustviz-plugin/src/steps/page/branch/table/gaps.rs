@@ -436,7 +436,7 @@ impl Table<'_> {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             unreachable!()
                         };
-                        sources.insert(source.token.start, source.token);
+                        sources.insert(source.occurrence().start, source);
                     }
                 }
             }
@@ -447,8 +447,8 @@ impl Table<'_> {
                 }
             }
             if sources.len() > 1 {
-                for token in sources.into_values() {
-                    word = word.also(token);
+                for source in sources.into_values() {
+                    word = word.also(source.token).also(source.occurrence());
                 }
             }
         }
@@ -592,9 +592,7 @@ impl Table<'_> {
                 word.pieces.truncate(header);
             }
         }
-        for &s in states.losses.values() {
-            word = word.also(s);
-        }
+        word = states.links(word);
         Ok(Interval {
             inline: first.inline,
             first: first.first,

@@ -79,6 +79,34 @@ fn even_two_agreeing_readers_must_identify_the_pattern_receiver() {
 }
 
 #[test]
+fn a_pattern_frame_is_neither_the_inner_block_nor_the_subject() {
+    with_compiler("111/arms", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let i = records.iter().position(|r| r.name == "open").unwrap();
+        facts(tcx, &file, &records[i]).unwrap();
+        both(&mut records[i], |h| h.closes.swap(0, 1));
+        assert!(facts(tcx, &file, &records[i]).is_err());
+        both(&mut records[i], |h| h.closes.swap(0, 1));
+        both(&mut records[i], |h| {
+            let history::Action::Read { source, .. } = &mut h.events[1].action else {
+                panic!()
+            };
+            let day = source.token;
+            source.arrival = Some(day);
+            h.events[1].row = day.first;
+            h.events[2].row = day.first;
+            let history::Action::Write { rhs, .. } = &mut h.events[2].action else {
+                panic!()
+            };
+            *rhs = day;
+        });
+        assert!(listing::inspect(tcx, &file, &records).is_err());
+    });
+}
+
+#[test]
 fn record_answers_from_operations_and_definitions_alone() {
     for lesson in [
         "110/catalogue",

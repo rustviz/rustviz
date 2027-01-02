@@ -2943,7 +2943,7 @@ impl Notice {
             Self::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
             }
-            Self::PatternBinding => "this version doesn’t show patterns that bind a name",
+            Self::PatternBinding => "this version doesn’t show a name bound this way",
             Self::PatternFields => {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"
             }
@@ -3674,8 +3674,8 @@ mod tests {
             ),
             (
                 Notice::PatternBinding,
-                "Not drawn, because this version doesn’t show patterns that bind a name: `a`.",
-                "Not drawn, because this version doesn’t show patterns that bind a name: `a`, `m::b`.",
+                "Not drawn, because this version doesn’t show a name bound this way: `a`.",
+                "Not drawn, because this version doesn’t show a name bound this way: `a`, `m::b`.",
             ),
             (
                 Notice::PatternFields,

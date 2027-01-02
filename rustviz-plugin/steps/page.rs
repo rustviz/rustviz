@@ -2981,7 +2981,7 @@ fn a_specific_reason_needs_a_source_obstruction() {
         json!([
             "Not drawn, because RustViz doesn't cover everything used here yet: `repeat`.",
             "Not drawn, because a `let` statement uses a destructuring pattern: `array`.",
-            "Not drawn, because this version doesn’t show patterns that bind a name: `inspect`.",
+            "Not drawn, because this version doesn’t show a name bound this way: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])
     );
@@ -4360,7 +4360,7 @@ fn a_grey_heading_explains_occupancy_while_a_triangle_tells_of_a_drop() {
 fn the_notice_distinguishes_a_field_pattern_from_a_binding() {
     let p = draw("29/with_a_field");
     assert_eq!(p["notes"],json!([
-        "Not drawn, because this version doesn’t show patterns that bind a name: `read`.",
+        "Not drawn, because this version doesn’t show a name bound this way: `read`.",
         "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `some`, `choose`."
     ]));
     assert_eq!(p["inventory"][1]["drawn"], true);
@@ -4956,8 +4956,26 @@ fn refused_hides_keep_the_source_and_print_advice_only_for_authors() {
 }
 
 #[test]
-fn same_path_notices_distinguish_visible_declarations_even_with_one_refusal() {
+fn an_arm_name_in_two_visible_declarations_does_not_hide_another_notice() {
     let page = draw("15/notice_names");
+    let notes = page["notes"].as_array().unwrap();
+    let notice = notes
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|s| s.contains("block on the right"))
+        .unwrap();
+    assert!(notice.contains("f::g (L6)") && notice.contains("same::g (L9, C41)"));
+    let columns = page["timeline_panel"].as_str().unwrap();
+    assert!(columns.contains("value: bool,"), "{notes:?}");
+    assert!(notes
+        .iter()
+        .filter_map(Value::as_str)
+        .all(|s| !s.contains("f::g (L5)") && !s.contains("same::g (L9, C6)")));
+}
+
+#[test]
+fn same_path_notices_distinguish_visible_declarations_even_with_one_refusal() {
+    let page = draw("111/homonyms");
     let notes = page["notes"].as_array().unwrap();
     let find = |why: &str| {
         notes
@@ -4966,7 +4984,7 @@ fn same_path_notices_distinguish_visible_declarations_even_with_one_refusal() {
             .find(|s| s.contains(why))
             .unwrap()
     };
-    let a = find("patterns that bind a name");
+    let a = find("show loops");
     let b = find("block on the right");
     for dated in [
         "f::g (L5)",

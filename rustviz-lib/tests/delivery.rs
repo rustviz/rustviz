@@ -1656,6 +1656,11 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "arms",
+            include_str!("../../rustviz-plugin/steps/111/arms.rs"),
+            (11, 0, 0),
+        ),
+        (
             "catalogue",
             include_str!("../../rustviz-plugin/steps/110/catalogue.rs"),
             (12, 0, 0),
@@ -2973,6 +2978,11 @@ fn moves_and_omissions_reach_the_library() {
         (
             "notice_names",
             include_str!("../../rustviz-plugin/steps/15/notice_names.rs"),
+            (5, 2, 6),
+        ),
+        (
+            "homonyms",
+            include_str!("../../rustviz-plugin/steps/111/homonyms.rs"),
             (1, 2, 10),
         ),
         (

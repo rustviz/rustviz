@@ -290,7 +290,7 @@ impl Wording<'_> {
                 };
                 let verb = match access.kind {
                     BorrowKind::Mutable => Why::Borrow(part(i)),
-                    BorrowKind::Shared if source.token.first != events[i].row => {
+                    BorrowKind::Shared if source.date().first != events[i].row => {
                         let call = self
                             .h
                             .shared
@@ -327,7 +327,7 @@ impl Wording<'_> {
                                 return None;
                             };
                             (source.slot == owner && access.kind == BorrowKind::Reserved)
-                                .then_some((access.through, source.token.first, part(k)))
+                                .then_some((access.through, source.date().first, part(k)))
                         })
                         .context("missing earlier reservation")?;
                 let end = events[i - 1].row;

@@ -215,10 +215,10 @@ fn demand(f: &Function, h: &History, id: Id) -> Demand {
             source,
             implicit: false,
             ..
-        } => source.token,
+        } => source.date(),
         Write { target, .. } | Store { target, .. } => target.token,
         Inspect { slot, .. } => f.bindings[slot].token,
-        Retire { slot } => last_byte(f.bindings[slot].scope),
+        Retire { slot } => f.bindings[slot].last,
         Complete { call } => {
             let Call { path, .. } = h.events[call].action else {
                 unreachable!()
@@ -525,7 +525,7 @@ impl Book<'_> {
                 State::Partial(_) => unreachable!("separate explanation of the parts"),
                 State::Full(_) => Hidden::Full,
                 State::Empty => Hidden::Empty,
-                State::Moved(id) => Hidden::Moved(argument(h, id).first),
+                State::Moved(id) => Hidden::Moved(h.events[id].row),
             };
             Line::Shadow {
                 name,
@@ -599,7 +599,7 @@ impl Book<'_> {
                 State::Empty => Line::Empty(name),
                 State::Moved(id) => Line::Lost {
                     name,
-                    line: argument(h, id).first,
+                    line: h.events[id].row,
                 },
             }
         };
@@ -691,7 +691,7 @@ fn unsettled(
                 ..
             } => full[source.slot] = false,
             Borrow { source, .. } if mutable(source.slot) => {
-                rows[source.slot].push((source.token.first, e.row));
+                rows[source.slot].push((source.date().first, e.row));
             }
             WriteField { target, .. } => {
                 if !full[target.slot] {
@@ -827,7 +827,10 @@ pub(super) fn body(
                 && v.declared.end <= var.declared.start
                 && var.declared.start < v.scope.end
         }) {
-            let restore = (var.scope != f.bindings[old].scope).then_some(var.scope);
+            // A braced body and its pattern frame can finish on
+            // the very same token. No source position intervenes
+            // at which the old name would be visible.
+            let restore = (var.scope.end < f.bindings[old].scope.end).then_some(var.scope);
             b.columns[old].hidden.push((var.declared, restore));
         }
         let scope = (slot >= f.parameters && var.declared.first < var.declared.last).then(|| {
@@ -1248,7 +1251,7 @@ impl Book<'_> {
             owner: label,
             still,
             issued: if matches!(why, EndCause::Reassigned(None)) {
-                vec![source.token.first]
+                vec![source.date().first]
             } else {
                 vec![]
             },
@@ -1757,13 +1760,13 @@ impl Book<'_> {
         } else {
             Claim::FromBlock {
                 name,
-                line: source.token.first,
+                line: source.date().first,
             }
         };
         let word = self
             .link_field(k, Word::new(Fact::Event(id), claim, source.token))
             .also(p.token)
-            .also(last_byte(close.block));
+            .also(self.file.final_token(close.block));
         Some(if id == k {
             let after = if loan.is_some() {
                 self.access(col, (k, None))
@@ -1795,7 +1798,7 @@ impl Book<'_> {
                     let mut dots = vec![];
                     for &slot in &end.slots {
                         let reason = match h.exit[slot] {
-                            State::Moved(k) => Exit::Moved(argument(h, k).first),
+                            State::Moved(k) => Exit::Moved(h.events[k].row),
                             State::Partial(_) => self.partial_exit(slot, self.view.exit(slot)),
                             _ if self.view.exit(slot).is_some() => Exit::Dropped,
                             _ => Exit::Plain,
@@ -1816,7 +1819,7 @@ impl Book<'_> {
                             words: std::iter::once(Word::new(
                                 Fact::End(slot),
                                 claim,
-                                last_byte(end.block),
+                                f.bindings[slot].last,
                             ))
                             .chain(self.view.storage(f, slot))
                             .collect(),

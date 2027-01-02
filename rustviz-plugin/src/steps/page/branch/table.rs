@@ -211,7 +211,7 @@ struct States {
     partial: Ways,
     full: bool,
     empty: bool,
-    losses: BTreeMap<usize, Site>,
+    losses: BTreeMap<usize, crate::steps::written::Place>,
     vacant: Ways,
     occurred: Ways,
 }
@@ -231,7 +231,7 @@ impl States {
                 else {
                     unreachable!()
                 };
-                self.losses.insert(source.token.start, source.token);
+                self.losses.insert(source.occurrence().start, source);
                 self.vacant |= r.bit();
                 self.occurred |= t.crossing(t.date(r, Local::Event(k))?);
             }
@@ -239,11 +239,21 @@ impl States {
         Ok(())
     }
 
+    fn links(&self, mut word: crate::steps::page::model::Word) -> crate::steps::page::model::Word {
+        for loss in self.losses.values() {
+            word = word.also(loss.token);
+            if loss.arrival.is_some() {
+                word = word.also(loss.occurrence())
+            }
+        }
+        word
+    }
+
     fn moves(&self, arrivals: Ways) -> Option<Movement> {
         if self.losses.is_empty() {
             return None;
         }
-        let mut lines: Vec<_> = self.losses.values().map(|s| s.first).collect();
+        let mut lines: Vec<_> = self.losses.values().map(|s| s.date().first).collect();
         lines.dedup();
         Some(Movement {
             lines,

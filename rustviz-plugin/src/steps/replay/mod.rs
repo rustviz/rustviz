@@ -366,9 +366,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                 (
                     source,
                     f,
-                    source.token.end,
-                    source.token.end,
-                    source.token.last,
+                    source.date().end,
+                    source.date().end,
+                    source.date().last,
                 )
             } else if lowered::member(self.tcx, self.body, p).is_some() {
                 let (token, f) = self.projection(p, span, None)?;
@@ -431,7 +431,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             let (base, f) = self.projection(p, span, None)?;
             (Place::named(slot, base), Some(f))
         };
-        let token = source.token;
+        let token = source.date();
         let part = field
             .as_ref()
             .filter(|_| source.receiver.is_none())
@@ -1051,9 +1051,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         let part = field
             .as_ref()
             .filter(|_| source.receiver.is_none())
-            .map_or(source.token.end, |f| f.token.end);
+            .map_or(source.date().end, |f| f.token.end);
         let receipt = self.available(source.slot, field.as_ref())?;
-        let row = source.token.first;
+        let row = source.date().first;
         let action = if share {
             Read {
                 source,
@@ -1164,7 +1164,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                         if end.end != v.scope.end || end.last != v.scope.last {
                             return Err(Error::Scope);
                         }
-                        self.record(end.start, end.last, Retire { slot });
+                        self.record(
+                            if v.arm { end.end } else { end.start },
+                            end.last,
+                            Retire { slot },
+                        );
                     }
                 }
                 if let Some(value) = self.scratch[local.index()].take() {
@@ -1363,9 +1367,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                     return Err(Error::Order);
                 }
             } else if let Some(value) = live {
-                let scope = self.outline.vars[slot].scope;
+                let var = &self.outline.vars[slot];
+                let scope = var.scope;
                 self.record(
-                    scope.end - 1,
+                    scope.end - usize::from(!var.arm),
                     scope.last,
                     Drop {
                         value,

@@ -1294,7 +1294,7 @@ impl Contract {
                             .iter()
                             .find(|c| c.marks(k))
                             .context("missing shared borrow dot")?;
-                        rows.push((source.token.first, dot.row));
+                        rows.push((source.date().first, dot.row));
                     }
                     Some(Loss::Replace(k) | Loss::Update(k)) => {
                         let (row, target, _) = self.assignment(h, k)?;
@@ -1338,7 +1338,7 @@ impl Contract {
                             if source.slot == slot
                                 && (b.mutable || matches!(b.ty, Kind::Mutable(_))) =>
                         {
-                            rows.push((source.token.first, e.row))
+                            rows.push((source.date().first, e.row))
                         }
                         _ => {}
                     }
@@ -1415,7 +1415,7 @@ impl Contract {
             for e in h.events {
                 if let Action::Borrow { source, .. } = e.action {
                     if source.slot == slot && b.mutable {
-                        rows.push((source.token.first, e.row));
+                        rows.push((source.date().first, e.row));
                     }
                 }
             }
@@ -2077,7 +2077,7 @@ impl Contract {
                     ..
                 } => {
                     ensure!(
-                        source.token.first == row
+                        source.date().first == row
                             && ((source.token.end <= pattern.start
                                 && file.snippet(*pattern) == "_")
                                 || pattern.end <= source.token.start
@@ -2240,10 +2240,14 @@ impl Contract {
         let mut survivors = c.loans(file, member, h, grid)?;
         c.unused_signs(h)?;
         for end in &h.closes {
-            let brace = end_token(file, end.block, "}")?;
+            let brace = if end.arm {
+                grid.ending(end.block)?
+            } else {
+                end_token(file, end.block, "}")?
+            };
             for &s in &end.slots {
                 let b = &f.bindings[s];
-                ensure!(b.scope == end.block, "wrong closing brace");
+                ensure!(b.scope == end.block && brace == b.last, "wrong scope end");
                 let destruction = h.destruction[s];
                 let why = match h.exit[s] {
                     State::Moved(id) => Exit::Moved(h.moved(id)?),

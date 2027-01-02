@@ -60,6 +60,19 @@ impl Scan<'_> {
         // even on a skip. That brace can also end an outer else-if.
         let limit = e.ungrouped.end;
         let mut end = points.partition_point(|&p| p < limit);
+        // An if-let without else ends at its body. Include its
+        // pattern frame, which follows that body's own close.
+        for close in self
+            .result
+            .closes
+            .iter()
+            .rev()
+            .take_while(|c| c.block.end == limit)
+        {
+            if close.arm && close.block.start > e.site.start {
+                end = end.max(close.cut)
+            }
+        }
         if points.get(end) == Some(&limit) {
             if let Action::Drop {
                 cause: Cause::Test { turn, completed },
@@ -154,7 +167,7 @@ impl Scan<'_> {
         loop {
             e = match &e.form {
                 Form::Block(b) => b.tail.as_ref().context("missing tail of selected block")?,
-                Form::Mention { body, .. } => body,
+                Form::Arm { body, .. } => body,
                 Form::Choose { arms, .. } => {
                     let turn = self
                         .result

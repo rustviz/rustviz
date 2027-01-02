@@ -184,6 +184,9 @@ fn outer_only(ends: &[Close]) -> bool {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Close {
+    /// A pattern frame ends after the last operation of its body.
+    #[serde(skip)]
+    pub arm: bool,
     pub block: Site,
     /// Complete lexical extents in this block, final expression included.
     /// Already in the source trace. Compare even on a single row.
@@ -353,6 +356,22 @@ pub(super) struct Selection {
 }
 
 impl Action {
+    /// A transfer to the caller can precede storage ends and the
+    /// destruction of locals and match temporaries. Those exits are
+    /// checked against the enclosing frames and turns separately.
+    pub fn last_operation(events: &[Event]) -> Option<&Self> {
+        events.iter().rev().map(|event| &event.action).find(|a| {
+            !matches!(
+                a,
+                Self::Retire { .. }
+                    | Self::Drop {
+                        cause: Cause::Exit(_) | Cause::Test { .. },
+                        ..
+                    }
+            )
+        })
+    }
+
     /// A field change always leaves the owner in place. The result
     /// lists in Parts are indexed by precisely these events.
     pub fn field_change(&self) -> Option<(Place, &Selection)> {

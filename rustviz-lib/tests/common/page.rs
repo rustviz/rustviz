@@ -2136,7 +2136,7 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
             Notice::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
             }
-            Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
+            Notice::PatternBinding => "this version doesn’t show a name bound this way",
             Notice::PatternFields => {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"
             }
