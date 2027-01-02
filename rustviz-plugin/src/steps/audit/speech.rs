@@ -2246,12 +2246,10 @@ impl Reader<'_> {
                             self.target(owner, access.through)?;
                             self.take(", because ")?;
                         }
-                        ensure!(
-                            !holders.is_empty()
-                                && *loans > 0
-                                && (*lifetime || *loans <= holders.len()),
-                            "loan count"
-                        );
+                        // Application::readers counts the intervals covering
+                        // this reservation. Copies can share one loan, and
+                        // one result can require several loans.
+                        ensure!(!holders.is_empty() && *loans > 0, "loan count");
                         match *loans {
                             1 => self.take("this immutable borrow ends")?,
                             2 => self.take("both immutable borrows end")?,

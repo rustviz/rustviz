@@ -229,13 +229,16 @@ adjustments and the installation. An address supplied instead
 to a call has the argument rule above.
 
 Thus the witnesses at this cut are exactly the installed
-shared references to P with a use still to come. By the
-shared-base case of A, each carries its issue as origin.
-A copy may be used after the name it came from has had its
-last use. Count receipts for the list of names and distinct
-origins for the number of loans. In [two and copied](19/activation.rs)
-there are two names in each case but respectively two loans
-and one. In [in_argument](19/earlier.rs), q is installed
+shared references to P with a use still to come. A copy
+may be used after the name it came from has had its last
+use. A result can require several inputs at once. Count
+the names of installed receipts and the distinct issues
+separately. In [two and copied](19/activation.rs) there are
+two names in each case but respectively two loans and one.
+In [add](113/two_borrows.rs), only p keeps c borrowed
+at the reservation. Either input to larger can supply p,
+so both loans of c must last until the read of `*p`.
+In [in_argument](19/earlier.rs), q is installed
 later and the shared loan lasts beyond r's last use. This
 is why the sentence dates the **end of the loan**.
 
@@ -427,6 +430,11 @@ links to their declarations, the exact number of distinct
 loans and their order relative to activation. No reader
 means no such second sentence. Neither a later reader
 nor a reservation on a different place qualifies.
+The [sentence check](../src/steps/audit/contract/references/claims/basic.rs)
+counts the covering intervals once per issue. The
+[regression test](../src/steps/audit/tests/answers/sentences.rs)
+changes two to one or three on both marks in add, including
+the claims behind the words. Each change fails this check.
 
 In [push_after_choice](111/push_after_choice.rs),
 `c.push(if b { 1 } else { *p })` reserves c before b.

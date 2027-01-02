@@ -50,6 +50,17 @@ starts with the written suppliers on each visit. The
 traverses the contributing positions and reconstructs the
 intervals before comparing every demand and end.
 
+In [show](113/literal_arm.rs) rustc uses the same temporary
+for q on two visits and for `"hi"` on the third. The temporary
+becomes live inside the insertion before the literal. On
+this visit it can supply no holder. Its [only definition](../src/steps/replay/loans/definitions.rs)
+is private, with literal origin, no operand from a name
+and no loans from adjustments. Passing a literal through a
+name would record the read of that name as an operand.
+The loan of b still needs a witness. The [edit test](page/both.rs)
+checks that q supplies it for the second argument and that
+moving b becomes legal after the call.
+
 ## D–F · Count occurrences before combining visits
 
 During the third argument of `wait`, `b` has one waiting

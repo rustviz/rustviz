@@ -4,6 +4,23 @@ use super::super::{check_compiler, check_edit, checked, gap};
 use super::*;
 
 #[test]
+fn a_literal_in_a_shared_argument_slot_does_not_carry_the_other_arms_loan() {
+    let src = include_str!("../113/literal_arm.rs");
+    let rows = checked("113/literal_arm");
+    let literal = &rows[1]["values"]["Ok"][2]["value"];
+    // q is still needed by the second argument. The first
+    // argument will be a literal on this visit.
+    let why = &gap(literal, 11)[1]["demands"];
+    assert_eq!(
+        why,
+        &json!([{"issue":2,"by":{"Named":{"slot":2,"receipt":5}}}])
+    );
+    let take = "let moved = b;";
+    check_edit(src, literal, 11, 1, "take", take, &[("E0505", 11, 6)]);
+    check_edit(src, literal, 14, 1, "take", take, &[]);
+}
+
+#[test]
 fn the_requirement_on_q_can_predate_the_loan_on_a() {
     let src = include_str!("../112/at_generation.rs");
     let rows = checked("112/at_generation");

@@ -4450,6 +4450,16 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "two_borrows",
+            include_str!("../../rustviz-plugin/steps/113/two_borrows.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "literal_arm",
+            include_str!("../../rustviz-plugin/steps/113/literal_arm.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

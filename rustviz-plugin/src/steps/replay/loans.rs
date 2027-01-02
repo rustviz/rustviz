@@ -2133,6 +2133,19 @@ impl<'tcx> Walk<'_, 'tcx> {
                 if self.formats.private.contains_key(&local) || indices.is_disjoint(&before) {
                     continue;
                 }
+                // A private join local can acquire an issue from a
+                // different arm in the whole-body transfer graph.
+                // On this visit a literal and its private adjustments
+                // supply no holder, even if the temporary becomes live
+                // inside the bracket. Still account for every live issue.
+                if self.carriers.first(local).is_some_and(|c| {
+                    c.receipt.is_none()
+                        && c.operand.is_none()
+                        && c.origin == Origin::Literal
+                        && c.trail.is_empty()
+                }) {
+                    continue;
+                }
                 let live = self.live.needed(local, self.path[lo]);
                 if (lo..=hi).any(|i| self.live.needed(local, self.path[i]) != live) {
                     return Err(bad(lo, "carrier changes within insertion"));
