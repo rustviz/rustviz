@@ -212,7 +212,7 @@ impl<'tcx> Visitor<'tcx> for Search<'_, 'tcx> {
         let outer = self.part;
         // A whole written list input is delivered to the list,
         // even when the list itself occurs inside an argument.
-        if holders::branch(e)
+        if !e.span.from_expansion()
             && !self.types.expr_ty(e).is_unit()
             && matches!(self.tcx.parent_hir_node(e.hir_id), hir::Node::Expr(p)
                 if p.span.from_expansion()

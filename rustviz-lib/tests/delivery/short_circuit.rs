@@ -35,6 +35,8 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/storing_a_slice", 7),
         lesson!("84/written_in_macros", 3),
         lesson!("84/choosing_scores", 13),
+        lesson!("84/choosing_the_ending", 10),
+        lesson!("84/the_third_name", 12),
         lesson!("84/choosing_books", 8),
         lesson!("84/getting_ready", 6),
         lesson!("84/packing_supplies", 15),
@@ -108,6 +110,28 @@ fn short_circuit_expressions_reach_the_library() {
                 let text = rv.timeline_panel_string();
                 assert!(text.contains("The immutable reference that first returns is passed to println!. Using it keeps red borrowed."));
                 assert!(text.contains("The immutable reference that either returns is passed to println!. Using it keeps red and blue borrowed."));
+            }
+            "84/choosing_the_ending" => {
+                // In += the reservation still permits shared reads.
+                for row in [9, 11] {
+                    let place = r
+                        .gaps
+                        .iter()
+                        .find(|g| g.name == "msg" && g.row == row)
+                        .unwrap();
+                    assert!(place.full);
+                    assert!(!place.exclusive);
+                }
+                assert!(gap(r, "msg", 13));
+                // By the time Rust reaches the choice in +, msg has moved.
+                for row in [18, 20] {
+                    assert!(!gap(r, "msg", row));
+                }
+            }
+            "84/the_third_name" => {
+                let text = rv.timeline_panel_string();
+                assert!(text.contains("The immutable reference from pick goes into ◇1, a new Vec&lt;&amp;String&gt; (element 0). Using it keeps blue borrowed and may also keep red borrowed."));
+                assert!(text.contains("The immutable reference from first goes into ◇1, a new Vec&lt;&amp;String&gt; (element 0). Using it keeps blue or red borrowed."));
             }
             "84/getting_ready" => {
                 // Rows 5, 15 and 25 are the same edit in the first

@@ -433,13 +433,28 @@ pub(super) fn chosen_input<'h>(
             && (i < turn.end
                 || (i == turn.end
                     && reference(kind)
-                    && source.is_some_and(|k| turn.start <= k && k < turn.end)
+                    && match source {
+                        Some(k) => turn.start <= k && k < turn.end,
+                        None =>
+                            *kind == Kind::STR
+                                && matches!(
+                                    h.events[i].action,
+                                    Action::Save {
+                                        input: Input::Constant,
+                                        ..
+                                    }
+                                ),
+                    }
                     && h.positions[i] == choice.end))
             && turn.end <= call
             && seen.insert(i)
             && arm.start <= leaf.start
             && leaf.end <= arm.end
-            && head.end <= choice.start,
+            && (head.end <= choice.start
+                || (choice.end <= head.start
+                    && !reference(kind)
+                    && matches!(&h.events[call].action, Action::Call { args, .. }
+                        if args.first() == Some(&Input::From(i))))),
         "misplaced argument"
     );
     Ok((kind, leaf, source))

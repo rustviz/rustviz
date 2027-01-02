@@ -56,6 +56,11 @@ impl Search<'_, '_> {
                 }
                 self.nesting.tests.insert(t.hir_id);
             }
+            E::Binary(..) | E::AssignOp(..)
+                if self.types.type_dependent_def_id(e.hir_id).is_some() =>
+            {
+                ()
+            }
             E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _) | E::Binary(..) => {
                 self.nesting.enter(CalculationChoice)
             }

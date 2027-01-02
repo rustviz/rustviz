@@ -6,6 +6,32 @@ use super::*;
 use crate::steps::vectors::instructions::{Arm, Program};
 use rustc_middle::mir::TerminatorKind as T;
 
+/// A waiting address occupies a field, even for a literal and even
+/// on a visit on which its set of local obligations is empty.
+pub(super) struct Position {
+    build: Id,
+    index: usize,
+    consume: usize,
+}
+
+impl Position {
+    pub(super) fn waits_for(
+        &self,
+        h: &History,
+        last: usize,
+        contains: impl Fn(Site) -> bool,
+    ) -> bool {
+        let Build { ref fields, .. } = h.events[self.build].action else {
+            return false;
+        };
+        self.consume == last
+            && fields
+                .iter()
+                .skip(self.index + 1)
+                .any(|f| contains(f.field.expression))
+    }
+}
+
 pub(super) struct Period {
     pub local: Local,
     pub first: usize,
@@ -278,15 +304,44 @@ impl Walk<'_, '_> {
                     if args.len() != fields.len() {
                         return Err(bad(i, "assembly arity"));
                     }
-                    for part in fields {
-                        let Element::Produced(operand) = part.element else {
+                    for (index, part) in fields.iter().enumerate() {
+                        let arg = *args.get(part.field.index).ok_or(bad(i, "saved field"))?;
+                        let Operand::Move(place) = arg else {
+                            if matches!(part.element, Element::Produced(_)) {
+                                return Err(bad(i, "saved input"));
+                            }
                             continue;
                         };
-                        let Some(Operand::Move(p)) = args.get(part.field.index) else {
-                            return Err(bad(i, "saved input"));
-                        };
-                        let local = p.as_local().ok_or(bad(i, "position projection"))?;
-                        saved.push((local, consumer, Holder::Contribution { operand, build: id }));
+                        let local = place.as_local().ok_or(bad(i, "position projection"))?;
+                        if let Some(c) = self.carriers.first(local) {
+                            let supplied = match part.element {
+                                Element::Produced(k) => Input::From(k),
+                                Element::Constant { .. } if c.origin == Some(Origin::Literal) => {
+                                    Input::Constant
+                                }
+                                _ => return Err(bad(i, "saved literal")),
+                            };
+                            let position = Position {
+                                build: id,
+                                index,
+                                consume: consumer,
+                            };
+                            if c.last != Some(consumer)
+                                || c.operand.map_or(Input::Constant, Input::From)
+                                    != *supplied.address(&h.events)
+                                || self.outline.named(local).is_some()
+                                || self.contributions.insert(local, position).is_some()
+                            {
+                                return Err(bad(i, "address in wrong position"));
+                            }
+                        }
+                        if let Element::Produced(operand) = part.element {
+                            saved.push((
+                                local,
+                                consumer,
+                                Holder::Contribution { operand, build: id },
+                            ));
+                        }
                     }
                 }
                 Call {
@@ -335,14 +390,7 @@ impl Walk<'_, '_> {
             }
             let (operand, last) = match by {
                 Holder::Contribution { operand, build } => {
-                    if let Some(c) = self.carriers.first(local) {
-                        let value = Input::From(operand);
-                        let source = value.address(&h.events);
-                        if c.last != Some(i)
-                            || c.operand.map_or(Input::Constant, Input::From) != *source
-                        {
-                            return Err(bad(i, "address in wrong position"));
-                        }
+                    if self.contributions.contains_key(&local) {
                         // This position can require an address from
                         // another assignment to the same private place.
                         indices.extend(self.origins.get(&local).into_iter().flatten().copied());

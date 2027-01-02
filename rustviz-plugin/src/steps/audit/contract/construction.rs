@@ -432,6 +432,7 @@ impl Contract {
                                         call: call.clone(),
                                         element,
                                         owners: owners.clone(),
+                                        alternatives: Vec::new(),
                                         mutable: matches!(result, Kind::Mutable(_)),
                                         slice: matches!(
                                             form,

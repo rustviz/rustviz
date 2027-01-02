@@ -47,7 +47,7 @@ impl<'tcx> Index<'_, 'tcx> {
                 if from_vec
                     && matches!(call.kind, E::Array(..) | E::Call(..))
                     && matches!(self.tcx.hir_node(within), Node::Expr(v)
-                        if decision(v) && !self.types.expr_ty(v).is_unit())
+                        if !v.span.from_expansion() && !self.types.expr_ty(v).is_unit())
                 {
                     break;
                 }
@@ -61,39 +61,45 @@ impl<'tcx> Index<'_, 'tcx> {
             let Some(arg) = application.operands().find(|x| below.contains(&x.hir_id)) else {
                 continue;
             };
-            let restricted = application.restricted_position(self.types, arg);
-            if !decision(arg) || restricted || self.types.expr_ty(arg).is_unit() {
-                use super::super::application::Head;
-                let prefix = application.prefix.hir_id == arg.hir_id;
-                match application.head {
-                    Head::Method(_) if prefix => self.add(ReceiverChoice, e.span),
-                    Head::Index(..) if prefix => self.add(IndexedChoice, e.span),
-                    Head::Index(..) => self.add(IndexChoice, e.span),
-                    _ => {}
-                }
-            }
-            if !decision(arg) {
-                self.add(
+            use super::super::application::Head;
+            use crate::steps::roles::choices::{Form, Place, Rule};
+            let place = match (&application.head, application.prefix.hir_id == arg.hir_id) {
+                (Head::Index(..), true) => Place::Object,
+                (Head::Index(..), false) => Place::Index,
+                (Head::Method(_), true) => Place::Receiver,
+                (Head::Operator(_), true) => Place::Left,
+                (Head::Operator(_), false) => Place::Right,
+                (Head::Function, _) | (Head::Method(_), false) => Place::Argument,
+            };
+            let form = match decision(arg) {
+                false => Form::Part,
+                true if self.types.expr_ty(arg).is_unit() => Form::Unit,
+                true if self.types.expr_ty_adjusted(arg).is_ref() => Form::Reference,
+                true => Form::Value,
+            };
+            match place.rule(form) {
+                Rule::Whole => (),
+                Rule::Inside => self.add(
                     if conditional {
                         IfArgument
                     } else {
                         MatchArgument
                     },
                     e.span,
-                );
-            } else if arg.hir_id == e.hir_id {
-                if restricted {
-                    self.add(
-                        if conditional {
-                            IfWithReference
-                        } else {
-                            MatchWithReference
-                        },
-                        e.span,
-                    );
-                } else if self.types.expr_ty(e).is_unit() {
-                    self.add(UnitArgument, e.span)
+                ),
+                Rule::Borrowed => {
+                    if e.hir_id == arg.hir_id {
+                        self.add(
+                            if conditional {
+                                IfWithReference
+                            } else {
+                                MatchWithReference
+                            },
+                            e.span,
+                        );
+                    }
                 }
+                Rule::Stop(why) => self.add(why, e.span),
             }
         }
     }

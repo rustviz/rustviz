@@ -186,6 +186,8 @@ impl Book<'_> {
                     Call { path, result, .. } => (
                         *path,
                         if result.is_reference() {
+                            let (owners, alternatives) =
+                                result_inputs(&self.view.names().inputs[&path.start]);
                             Supply::Reference {
                                 call: self.body.calls[k].0.clone(),
                                 element: self.reads_reference(*k).then(|| {
@@ -198,7 +200,8 @@ impl Book<'_> {
                                 }),
                                 mutable: result.is_mutable_reference(),
                                 slice: self.h.shared.slices.contains(k),
-                                owners: result_owners(self.f, self.h, *k),
+                                owners,
+                                alternatives,
                             }
                         } else {
                             Supply::Call(self.body.calls[k].0.clone(), result.clone())

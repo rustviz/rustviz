@@ -20,14 +20,18 @@ impl<'tcx> Application<'tcx> {
         types: &ty::TypeckResults<'tcx>,
         e: &hir::Expr<'tcx>,
     ) -> Option<Self> {
-        // Macro expansions have their own readers. Arithmetic
-        // operators have operands of a calculation in this lesson.
+        // Macro expansions have their own readers. Only built-in
+        // arithmetic is a calculation. A resolved operator is a call.
         if e.span.from_expansion() {
             return None;
         }
         match e.kind {
             E::Call(path, args) => Some(Self::Function(path, args)),
             E::MethodCall(_, object, args, _) => Some(Self::Method(object, args)),
+            E::Binary(_, left, right) | E::AssignOp(_, left, right) => {
+                types.type_dependent_def_id(e.hir_id)?;
+                Some(Self::Method(left, std::slice::from_ref(right)))
+            }
             E::Index(object, key, brackets) => {
                 // Built-in array indexing has no call to witness.
                 types.type_dependent_def_id(e.hir_id)?;

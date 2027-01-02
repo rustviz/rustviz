@@ -402,8 +402,12 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             let mut cost = Cost::ONE;
             for input in fields {
                 let at = match shape.constructor {
-                    Constructor::List | Constructor::Repeat { .. } => {
-                        Position::Result.input(&input.value, position.operand())
+                    // The array store or repeat call supplies a destination
+                    // for the whole input, including a call taking a choice.
+                    Constructor::List | Constructor::Repeat { .. }
+                        if input.value.ty != Kind::UNIT =>
+                    {
+                        Position::Result
                     }
                     _ => position.operand(),
                 };

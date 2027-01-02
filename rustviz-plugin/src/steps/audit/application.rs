@@ -8,6 +8,7 @@ use rustc_span::{DesugaringKind, Span};
 pub(super) enum Head<'tcx> {
     Function,
     Method(Span),
+    Operator(Span),
     Index(Span, &'tcx hir::Expr<'tcx>),
 }
 
@@ -28,10 +29,10 @@ impl<'tcx> Application<'tcx> {
                 (Head::Method(seg.ident.span), base, args.iter().collect())
             }
             E::Binary(op, base, rhs) if types.type_dependent_def_id(e.hir_id).is_some() => {
-                (Head::Method(op.span), base, vec![rhs])
+                (Head::Operator(op.span), base, vec![rhs])
             }
             E::AssignOp(op, base, rhs) if types.type_dependent_def_id(e.hir_id).is_some() => {
-                (Head::Method(op.span), base, vec![rhs])
+                (Head::Operator(op.span), base, vec![rhs])
             }
             E::Index(base, key, span) if types.type_dependent_def_id(e.hir_id).is_some() => {
                 let args = match key.kind {
@@ -55,7 +56,7 @@ impl<'tcx> Application<'tcx> {
 
     pub fn restricted_position(&self, types: &TypeckResults<'tcx>, arg: &hir::Expr<'tcx>) -> bool {
         matches!(self.head, Head::Index(..))
-            || (matches!(self.head, Head::Method(_))
+            || (matches!(self.head, Head::Method(_) | Head::Operator(_))
                 && self.prefix.hir_id == arg.hir_id
                 && types.expr_ty_adjusted(arg).is_ref())
     }

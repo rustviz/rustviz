@@ -332,7 +332,7 @@ receiver used through a named mutable reference.
 
 ## Shared with steps/71-joined
 
-These 188 files already existed at a63b46805. Each differs
+These 189 files already existed at a63b46805. Each differs
 in this branch. Source paths below are relative to
 `rustviz-plugin/src/steps/` unless they start with a crate name
 or `README`. Earlier sections trace the successive integrations.
@@ -341,7 +341,7 @@ The obsolete file `audit/choices/reassign.rs` is removed.
 
 | Files | Why |
 | --- | --- |
-| `arithmetic.rs`, `roles.rs`, `roles/rules.rs`, `whole.rs`, `written.rs`, `written/borrowing.rs`, `written/branches.rs`, `written/construction.rs`, `written/format.rs`, `written/indexing.rs`, `written/interface.rs`, `written/vector.rs` | Read each operation in its expression position, with the type and rules for the written operands, arguments, addresses and lists. |
+| `arithmetic.rs`, `roles.rs`, `roles/rules.rs`, `whole.rs`, `written.rs`, `written/application.rs`, `written/borrowing.rs`, `written/branches.rs`, `written/construction.rs`, `written/format.rs`, `written/indexing.rs`, `written/interface.rs`, `written/vector.rs` | Read each operation in its expression position, with the type and rules for the written operands, arguments, addresses and lists. |
 | `answer.rs`, `history.rs`, `paths.rs`, `values.rs`, `values/carriers.rs`, `values/choices.rs` | Retain the value and address at each switch. Follow actual inputs, contained lifetimes, saved operands and their separate ends on later assignments. |
 | `lowered.rs`, `lowered/aggregate.rs`, `lowered/borrowing.rs`, `lowered/flow.rs`, `lowered/flow/conditions.rs`, `lowered/indexing.rs`, `lowered/interface.rs`, `lowered/invocation.rs`, `lowered/transfers.rs`, `lowered/types.rs` | Identify control edges and storage in unoptimised MIR. Keep compiler identities for typed operations, conversions and subscript calls. |
 | `replay/loans.rs`, `replay/loans/activation.rs`, `replay/loans/calls.rs`, `replay/loans/conflicts.rs`, `replay/loans/departures.rs`, `replay/loans/format.rs`, `replay/loans/instance.rs`, `replay/loans/invalidations.rs`, `replay/loans/pointers.rs`, `replay/loans/relations.rs`, `replay/loans/storage.rs` | Verify issued addresses, typed positions, moves, reservations and deaths against MIR loans and liveness on each visit. |

@@ -256,7 +256,7 @@ impl Program {
                         id,
                     )
                 }
-                Head::Method(name) => (
+                Head::Method(name) | Head::Operator(name) => (
                     site(name)?,
                     types
                         .type_dependent_def_id(e.hir_id)

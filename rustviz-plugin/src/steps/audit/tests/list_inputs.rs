@@ -220,3 +220,65 @@ fn a_chosen_number_must_link_both_the_value_and_the_list() {
         }
     });
 }
+
+#[test]
+fn the_second_argument_only_counts_when_it_has_the_result_lifetime() {
+    for (right, wrong) in [
+        (
+            "Using it keeps blue borrowed and may also keep red borrowed.",
+            "Using it keeps blue or red borrowed.",
+        ),
+        (
+            "Using it keeps blue or red borrowed.",
+            "Using it keeps blue borrowed and may also keep red borrowed.",
+        ),
+    ] {
+        reject_word_change("84/the_third_name", right, wrong);
+    }
+}
+
+#[test]
+fn the_saved_literal_still_has_to_come_from_the_selected_arm() {
+    paths::refused(
+        "84/the_third_name",
+        "from_a_parameter",
+        |visit, h| {
+            if visit == 0 {
+                let e = h
+                    .events
+                    .iter_mut()
+                    .find(|e| matches!(e.action, history::Action::Save { .. }))
+                    .unwrap();
+                // Offer the other three-letter name to both readers.
+                let leaf = e.arm_value.as_mut().unwrap();
+                leaf.start += 15;
+                leaf.end += 15;
+            }
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+}
+
+#[test]
+fn the_operand_before_the_plus_cannot_pay_for_the_one_after_it() {
+    paths::refused(
+        "84/choosing_the_ending",
+        "two_choices",
+        |visit, h| {
+            if visit == 1 {
+                let args = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        history::Action::Call { args, .. } if args.len() == 2 => Some(args),
+                        _ => None,
+                    })
+                    .unwrap();
+                args.swap(0, 1);
+            }
+            None
+        },
+        "wrong call or operand producer",
+    );
+}

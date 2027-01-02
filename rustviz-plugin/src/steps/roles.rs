@@ -11,6 +11,7 @@ use rustc_hir::{
 };
 use std::collections::HashMap;
 
+pub(super) mod choices;
 mod rules;
 pub(super) use rules::{Entry, Input};
 

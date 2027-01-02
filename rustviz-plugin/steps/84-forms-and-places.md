@@ -97,3 +97,47 @@ Move title at an editable position in the second argument. Read
 the compiler evidence again after changing which actual operand
 or position is offered. Losing a proof must never manufacture an
 explanation for leaving the function out.
+
+## A common delivery after a chosen argument
+
+One more check becomes possible once a call inside a list can
+receive a choice. In the following example both inputs to pick
+and its output have the same lifetime. The body returns x.
+
+```rust
+let names = vec![pick(if ready { &red } else { &blue }, &blue)];
+```
+
+A single occurrence of pick gives the list one address. On the
+first visit its requirements include red and blue. On the other
+they include blue twice. Combining **names** takes the intersection
+and groups of remainders at that call, exactly as for a result saved
+in a binding. Hence “Using it keeps blue borrowed and may also keep
+red borrowed.” The two **positions** and the separate loans of blue
+remain distinct. The result sign and delivery must link the same
+required arguments, even on the visit where they name one book.
+
+The destination changes only the first sentence. Derive the groups
+once for every call, regardless of its destination. Independently
+check the contribution against the call on one visit, then group
+the proven obligations by their actual source occurrence before
+reading the common words. Check that a nearby example tying only
+the first input has different groups.
+
+## Checking both sides of the token
+
+Two nearby examples matter. A saved first operand of an operator
+can finish before the operator token. Check the whole span on
+either side. Only the first actual input to a call may precede
+the token. Its exact HIR operand, including the entire choice,
+was already checked before this ordering check. A list has no
+such input before its opening token.
+
+Replace the second literal above with a parameter of type
+`&str`. The compiler now reborrows the selected third string
+at the common destination. The existing rule for a conversion
+after the arm still applies. What supplies the reborrow? A read
+or loan has an event on that arm. A literal has its own source
+occurrence there and no event. Check the constant against the
+selected tail and its type. Require the same adjacent save at
+the existing arm boundary in either case.

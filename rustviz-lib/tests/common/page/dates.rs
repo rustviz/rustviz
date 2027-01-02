@@ -12,6 +12,7 @@ pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
     entries: BTreeMap<usize, usize>,
     assignments: BTreeMap<usize, Assignment>,
+    left_operands: BTreeMap<(usize, usize), usize>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
     initializers: BTreeMap<usize, Bytes>,
@@ -169,7 +170,23 @@ impl<'a> Visit<'a> for Ends {
         // A write includes the complete right operand. Record it
         // after visiting the dereference on the left.
         syn::visit::visit_expr(self, e);
+        if let Expr::Binary(b) = e {
+            // For an overloaded operation the token denotes completion.
+            // && and || mark the decision before their right operand.
+            if !matches!(b.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) {
+                self.inputs(b.op, e, [b.left.as_ref(), b.right.as_ref()].into_iter());
+            }
+        }
         if let Some((left, right)) = assignment(e) {
+            if let Expr::Binary(b) = e {
+                // A reservation cites the input and its operator.
+                // The write to that place can happen much later.
+                let place = operand(left).span();
+                self.left_operands.insert(
+                    (place.byte_range().start, b.op.span().byte_range().start),
+                    place.end().line,
+                );
+            }
             self.write(left, right);
             return;
         }
@@ -571,6 +588,9 @@ impl Transfers {
                 }
                 if let [_, second, rest @ ..] = links.as_slice() {
                     let to = second[0];
+                    if let Some(&input) = ends.left_operands.get(&(start, key(to))) {
+                        date = input;
+                    }
                     // Event numbers distinguish the two stops on a
                     // straight page. In a family the second stop has
                     // its own StoreAt. A reference supplied in

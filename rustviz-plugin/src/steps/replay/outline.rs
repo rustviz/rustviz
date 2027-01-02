@@ -144,7 +144,7 @@ pub(super) struct Outline {
     pub elements: BTreeMap<usize, Site>,
     // A resolved operator has the extent of its entire expression
     // as the constant operand of its call instruction.
-    operators: BTreeMap<(usize, usize), Site>,
+    operators: inputs::Operators,
     pub discards: VecDeque<Site>,
     /// Match expression start to full compiled statement.
     pub match_statements: BTreeMap<usize, Site>,
@@ -1075,7 +1075,7 @@ impl Outline {
             E::Unary(hir::UnOp::Deref, _) => true,
             _ => false,
         };
-        let mut operators = BTreeMap::new();
+        let mut operators = inputs::Operators::default();
         for &(e, _) in &syntax.calculations {
             if types.type_dependent_def_id(e.hir_id).is_none() {
                 continue;
@@ -1085,6 +1085,7 @@ impl Outline {
             };
             let at = site(file, e.span)?;
             if operators
+                .0
                 .insert((at.start, at.end), site(file, token)?)
                 .is_some()
             {
@@ -1495,7 +1496,7 @@ impl Outline {
             projection,
             loads,
             stores: stores.into(),
-            stages: stages(tcx, file, b, program, &slot, choices, arguments)?,
+            stages: stages(tcx, file, b, program, &slot, choices, &operators, arguments)?,
             slot,
             calculations: calculations.into(),
             calls,
@@ -1509,23 +1510,16 @@ impl Outline {
     }
 
     pub fn callee(
-        &mut self,
+        &self,
         file: &File,
         span: Span,
         source: rustc_middle::mir::CallSource,
     ) -> Check<Site> {
-        let expression = site(file, span)?;
-        match self.operators.remove(&(expression.start, expression.end)) {
-            Some(operator) if source == rustc_middle::mir::CallSource::OverloadedOperator => {
-                Ok(operator)
-            }
-            None if source == rustc_middle::mir::CallSource::Normal => token(file, span, true),
-            _ => Err(Error::Operand),
-        }
+        self.operators
+            .callee(file, span, source)?
+            .ok_or(Error::Operand)
     }
 
-    // A printed name alone cannot identify a trait item. Check the
-    // actual function operand against this particular occurrence.
     pub fn take_call(&mut self, path: Site, definition: Option<DefId>) -> Check<Call> {
         self.calls
             .remove(&path.start)
@@ -1565,6 +1559,7 @@ fn stages<'tcx>(
     program: &lowered::Program,
     slots: &[Option<Slot>],
     choices: Vec<Assignment>,
+    operators: &inputs::Operators,
     arguments: Vec<Argument>,
 ) -> Check<BTreeMap<Local, Stage>> {
     use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind};
@@ -1581,7 +1576,7 @@ fn stages<'tcx>(
         }
     }
     let expected = choices.len() + arguments.len();
-    inputs::stages(file, b, program, slots, arguments, &mut stages)?;
+    inputs::stages(file, b, program, slots, operators, arguments, &mut stages)?;
     let mut seen = std::collections::BTreeSet::new();
     for (block, data) in b.basic_blocks.iter_enumerated() {
         if data.is_cleanup {

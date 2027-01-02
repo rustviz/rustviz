@@ -627,6 +627,8 @@ struct Walk<'a, 'tcx> {
     // Whole-body requirements, including those with no installation
     // or no corresponding actual ancestor on this visit.
     origins: BTreeMap<Local, BTreeSet<usize>>,
+    // The compiler can save an address that carries no local loan.
+    contributions: BTreeMap<Local, enclosed::Position>,
     saved: BTreeMap<Local, Holder>,
     interior: BTreeMap<Local, BTreeSet<usize>>,
     lifetimes: Vec<enclosed::Period>,
@@ -758,6 +760,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         carriers: definitions::Definitions::default(),
         universal: BTreeMap::new(),
         origins: BTreeMap::new(),
+        contributions: BTreeMap::new(),
         saved: BTreeMap::new(),
         interior: BTreeMap::new(),
         lifetimes: Vec::new(),
@@ -1819,20 +1822,8 @@ impl<'tcx> Walk<'_, 'tcx> {
         let extent = h.turns[turn].fork.extent;
         let contains = |site: Site| site.start <= extent.start && extent.end <= site.end;
         let address = c.operand.map_or(Input::Constant, Input::From);
-        if let Some(&Holder::Contribution { operand, build }) = self.saved.get(&local) {
-            // The carrier and its last use at the actual array store or
-            // repetition call were checked when this holder was made.
-            let Build { ref fields, .. } = h.events[build].action else {
-                return false;
-            };
-            let Some(n) = fields
-                .iter()
-                .position(|f| f.element == Element::Produced(operand))
-            else {
-                return false;
-            };
-            return Input::From(operand).address(&h.events) == &address
-                && fields[n + 1..].iter().any(|f| contains(f.field.expression));
+        if let Some(position) = self.contributions.get(&local) {
+            return position.waits_for(h, last, contains);
         }
         self.evidence.formals.iter().any(|f| {
             if f.local() != Some(local.index()) || !self.events(last).contains(&f.call) {

@@ -597,6 +597,7 @@ pub enum Supply {
         slice: bool,
         element: Option<CopiedElement>,
         owners: Vec<String>,
+        alternatives: Vec<Vec<String>>,
     },
     Calculation,
     Value,
@@ -2202,9 +2203,11 @@ impl Claim {
                 } else {
                     format!("{action} into {recipient}.")
                 };
-                if let Supply::Reference{owners,element:None,..}=from {
-                    if !owners.is_empty() {
-                        text.push_str(&format!(" Using it keeps {} borrowed.",conjunction(owners)));
+                if let Supply::Reference{owners, alternatives, element:None,..}=from {
+                    if !owners.is_empty() || !alternatives.is_empty() {
+                        text.push_str(" Using it");
+                        text.push_str(&requirements(owners, alternatives, false));
+                        text.push('.');
                     }
                 }
                 text

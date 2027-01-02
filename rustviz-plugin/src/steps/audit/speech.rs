@@ -957,14 +957,14 @@ impl Reader<'_> {
         self.take(")")?;
         if let Supply::Reference {
             owners,
+            alternatives,
             element: None,
             ..
         } = from
         {
-            if !owners.is_empty() {
-                self.take(". Using it keeps ")?;
-                self.list(owners)?;
-                self.take(" borrowed")?;
+            if !owners.is_empty() || !alternatives.is_empty() {
+                self.take(". Using it")?;
+                self.requirements(owners, alternatives, false)?;
             }
         }
         Ok(())

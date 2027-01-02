@@ -2,7 +2,31 @@
 //! it. In particular an array store precedes the final vector call.
 use super::*;
 use crate::steps::vectors::instructions::Arm;
-use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::mir::{CallSource, Location, Operand, Rvalue, StatementKind, TerminatorKind};
+
+/// The compiler names a normal call by its path and an operator by
+/// the span of the whole expression. Only the latter needs a lookup.
+/// Both the earlier fill and the final use must use this same key.
+/// take_call consumes the corresponding occurrence exactly once.
+#[derive(Default)]
+pub(super) struct Operators(pub(super) BTreeMap<(usize, usize), Site>);
+
+impl Operators {
+    pub(super) fn callee(
+        &self,
+        file: &File,
+        span: Span,
+        source: CallSource,
+    ) -> Check<Option<Site>> {
+        let expression = site(file, span)?;
+        let op = self.0.get(&(expression.start, expression.end));
+        match source {
+            CallSource::OverloadedOperator => Ok(op.copied()),
+            CallSource::Normal if op.is_none() => token(file, span, true).map(Some),
+            _ => Err(Error::Operand),
+        }
+    }
+}
 
 pub(super) struct Argument {
     call: Site,
@@ -45,6 +69,7 @@ pub(super) fn stages<'tcx>(
     b: &Body<'tcx>,
     program: &lowered::Program,
     slots: &[Option<Slot>],
+    operators: &Operators,
     arguments: Vec<Argument>,
     stages: &mut BTreeMap<Local, Stage>,
 ) -> Check<()> {
@@ -96,6 +121,7 @@ pub(super) fn stages<'tcx>(
         }
         let TerminatorKind::Call {
             func: Operand::Constant(callee),
+            call_source,
             args,
             ..
         } = &data.terminator().kind
@@ -123,7 +149,10 @@ pub(super) fn stages<'tcx>(
                 Arm::Empty(_) => continue,
             }
         } else if program.invocation(loc).is_none() {
-            token(file, callee.span, true)?
+            let Some(path) = operators.callee(file, callee.span, *call_source)? else {
+                continue;
+            };
+            path
         } else {
             continue;
         };

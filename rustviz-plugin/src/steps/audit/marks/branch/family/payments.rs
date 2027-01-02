@@ -372,6 +372,15 @@ impl Family<'_> {
                     owners,
                     alternatives,
                     ..
+                }
+                | Claim::Contribute {
+                    from:
+                        crate::steps::words::Supply::Reference {
+                            owners,
+                            alternatives,
+                            ..
+                        },
+                    ..
                 } = &mut w.claim
                 {
                     let first = w.sites.first().context("missing result expression")?;

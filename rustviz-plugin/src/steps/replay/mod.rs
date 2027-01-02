@@ -427,8 +427,16 @@ impl<'tcx> Machine<'_, 'tcx> {
             (stage.supply.point, row)
         } else {
             let t = &self.turns[turn];
+            let on_arm = match value.input {
+                Input::From(i) => t.start <= i && i < t.end,
+                // supplier() checked the literal against this arm's tail.
+                Input::Constant => {
+                    result == Kind::STR && matches!(value.constant, Some(Immediate::String { .. }))
+                }
+                Input::Computed(_) => false,
+            };
             if !result.is_reference()
-                || !matches!(value.input, Input::From(i) if t.start<=i && i<t.end)
+                || !on_arm
                 || t.end != self.events.len()
                 || site(self.file, span)? != stage.choice
             {

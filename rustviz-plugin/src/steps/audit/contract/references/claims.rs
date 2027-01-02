@@ -95,10 +95,15 @@ impl Application<'_> {
                         mutable,
                         slice,
                         owners,
+                        alternatives,
                         element,
                     },
                 ..
             } => {
+                ensure!(
+                    alternatives.is_empty(),
+                    "alternative at a single contribution"
+                );
                 let form = match (mutable, slice) {
                     (false, false) => &ResultForm::Original,
                     (true, false) => &ResultForm::Mutable,

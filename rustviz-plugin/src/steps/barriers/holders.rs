@@ -23,10 +23,10 @@ impl<'tcx> Search<'_, 'tcx> {
         match call {
             Function(path, args) => {
                 self.visit_expr(path);
-                self.arguments(args.iter(), false);
+                self.arguments(args.iter());
             }
             Method(object, args) => {
-                self.arguments(std::iter::once(object).chain(args), false);
+                self.arguments(std::iter::once(object).chain(args));
             }
             Index {
                 object,
@@ -36,53 +36,54 @@ impl<'tcx> Search<'_, 'tcx> {
             } => {
                 let first = std::iter::once(object);
                 if let Some(fields) = bounds {
-                    self.arguments(first.chain(fields.iter().map(|f| f.expr)), true);
+                    self.arguments(first.chain(fields.iter().map(|f| f.expr)));
                 } else {
-                    self.arguments(first.chain([key]), true);
+                    self.arguments(first.chain([key]));
                 }
             }
         }
     }
 
-    // A direct argument can be a complete decision. Beneath a
-    // non-decision argument that privilege is gone, including in
-    // further calls. A decision argument may itself have decisions
-    // in its result positions.
-    fn arguments(&mut self, args: impl Iterator<Item = &'tcx hir::Expr<'tcx>>, index: bool) {
+    fn arguments(&mut self, args: impl Iterator<Item = &'tcx hir::Expr<'tcx>>) {
+        use crate::steps::roles::{
+            choices::{Form, Place, Rule},
+            Role,
+        };
         let outer = self.part;
         for a in args {
-            let direct = branch(a);
-            let reference = index
-                || (self.types.expr_ty_adjusted(a).is_ref()
-                    && matches!(
-                        self.positions.edges.get(&a.hir_id).map(|edge| edge.role),
-                        Some(crate::steps::roles::Role::Receiver)
-                    ));
             let enclosing = self.nesting.inside;
-            if !direct || reference || self.types.expr_ty(a).is_unit() {
-                use crate::steps::roles::Role;
-                match self.positions.edges.get(&a.hir_id).map(|edge| edge.role) {
-                    Some(Role::Receiver) => self.nesting.enter(ReceiverChoice),
-                    Some(Role::Key | Role::Bound) => self.nesting.enter(IndexChoice),
-                    Some(Role::Object) => self.nesting.enter(IndexedChoice),
-                    _ => {}
-                }
+            let place = match self.positions.edges[&a.hir_id].role {
+                Role::Receiver => Place::Receiver,
+                Role::Left | Role::UpdateTarget => Place::Left,
+                Role::Right | Role::Increment => Place::Right,
+                Role::Key | Role::Bound => Place::Index,
+                Role::Object => Place::Object,
+                Role::Argument(_) | Role::MethodArgument(_) => Place::Argument,
+                _ => unreachable!("not an application operand"),
+            };
+            let form = if !branch(a) {
+                Form::Part
+            } else if self.types.expr_ty(a).is_unit() {
+                Form::Unit
+            } else if self.types.expr_ty_adjusted(a).is_ref() {
+                Form::Reference
+            } else {
+                Form::Value
+            };
+            self.part = outer;
+            match place.rule(form) {
+                Rule::Whole => (),
+                Rule::Inside => self.part = true,
+                Rule::Borrowed => self.record(
+                    a.span,
+                    if matches!(a.kind, E::If(..)) {
+                        IfWithReference
+                    } else {
+                        MatchWithReference
+                    },
+                ),
+                Rule::Stop(why) => self.nesting.enter(why),
             }
-            if direct {
-                if reference {
-                    self.record(
-                        a.span,
-                        if matches!(a.kind, E::If(..)) {
-                            IfWithReference
-                        } else {
-                            MatchWithReference
-                        },
-                    );
-                } else if self.types.expr_ty(a).is_unit() {
-                    self.record(a.span, UnitArgument);
-                }
-            }
-            self.part = outer || !direct;
             self.visit_expr(a);
             self.nesting.inside = enclosing;
         }
