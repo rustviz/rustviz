@@ -72,13 +72,7 @@ impl Scan<'_> {
             );
             for a in args {
                 let k = self.operand(a)?;
-                inputs.push(match k {
-                    Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
-                        Input::Computed(i)
-                    }
-                    Some(i) => Input::From(i),
-                    None => Input::Constant,
-                });
+                inputs.push(self.input(k));
             }
         }
         let mut source = None;

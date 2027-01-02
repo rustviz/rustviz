@@ -150,8 +150,8 @@ impl<'tcx> Scan<'_, 'tcx> {
                 Field | Tuple(_) | Left | Right | Negated | Inverted | Increment | Condition
                 | Matched | Tested => return true,
                 Assigned => {
-                    // A named destination can take a whole call or decision,
-                    // and only when the assignment itself has unit position.
+                    // A binding or dereferenced name can take the
+                    // complete call or decision in a statement.
                     let hir::Node::Expr(store) = self.tcx.parent_hir_node(outer.hir_id) else {
                         return false;
                     };
@@ -159,7 +159,9 @@ impl<'tcx> Scan<'_, 'tcx> {
                         return false;
                     };
                     if needs_statement
-                        || !matches!(target.kind, E::Path(_))
+                        || !(matches!(target.kind, E::Path(_))
+                            || matches!(target.kind, E::Unary(hir::UnOp::Deref, p)
+                                if matches!(p.kind, E::Path(_))))
                         || self.types.expr_ty(outer).is_unit()
                         || !matches!(
                             outer.kind,

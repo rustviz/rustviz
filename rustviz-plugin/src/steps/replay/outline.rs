@@ -68,7 +68,7 @@ pub(super) enum Transfer {
 }
 
 pub(super) enum Receiver {
-    Assignment(Place),
+    Assignment(Target),
     Argument { call: Site, index: usize },
 }
 
@@ -1010,12 +1010,8 @@ impl Outline {
             }
             if let E::Assign(_, rhs, _) = e.kind {
                 if route.selected.contains_key(&rhs.hir_id) {
-                    if target.through {
-                        return Err(Error::Destination);
-                    }
-                    let place = target.place;
-                    let slot = place.slot;
-                    if vars[slot].kind.is_reference() {
+                    let slot = target.place.slot;
+                    if !target.through && vars[slot].kind.is_reference() {
                         // Even for a replacement the RHS crosses
                         // the join in its own private operand. Check
                         // its whole transfer chain at this store.
@@ -1029,12 +1025,15 @@ impl Outline {
                         )?);
                         continue;
                     }
+                    // A drop uses just the place span. Ask about the
+                    // type of *p here, not the pointer in p's slot.
+                    let env = rustc_middle::ty::TypingEnv::post_analysis(tcx, def.to_def_id());
                     choices.push(Assignment {
                         local: vars[slot].local,
-                        target: place,
+                        target,
                         install: site(
                             file,
-                            if vars[slot].kind.needs_drop() {
+                            if types.expr_ty(left).needs_drop(tcx, env) {
                                 left.span
                             } else {
                                 e.span
@@ -1318,7 +1317,7 @@ impl Outline {
 
 struct Assignment {
     local: Local,
-    target: Place,
+    target: Target,
     install: Site,
     choice: Site,
     supply: Receipt,
@@ -1370,9 +1369,7 @@ fn stages(
             let StatementKind::Assign(pair) = &s.kind else {
                 continue;
             };
-            let Some(dst) = pair.0.as_local() else {
-                continue;
-            };
+            let dst = pair.0.local;
             if slots[dst.index()].is_none() {
                 continue;
             }
@@ -1388,8 +1385,9 @@ fn stages(
             let src = p.as_local().ok_or(Error::Destination)?;
             if slots[src.index()].is_some()
                 || src == rustc_middle::mir::RETURN_PLACE
-                || b.local_decls[src].ty != b.local_decls[dst].ty
-                || !seen.insert(a.target.token.start)
+                || a.target.through != !pair.0.projection.is_empty()
+                || lowered::place_type(b, pair.0, true) != Some(b.local_decls[src].ty)
+                || !seen.insert(a.target.place.token.start)
             {
                 return Err(Error::Destination);
             }

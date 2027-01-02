@@ -10,6 +10,7 @@ pub(in crate::steps::audit) struct ResultPlace {
     pub(super) anchor: Site,
     kind: Kind,
     target: written::Place,
+    through: bool,
     // A nonempty list witnesses occupancy strictly inside a choice
     // that starts with the destination empty on every visit.
     inner: Vec<Site>,
@@ -27,10 +28,15 @@ pub(in crate::steps::audit) fn results(
     for h in visits {
         let mut used = BTreeSet::new();
         for (i, e) in h.events.iter().enumerate() {
-            let Action::Write {
+            let (Action::Write {
                 target,
                 input: Input::From(k),
-            } = e.action
+            }
+            | Action::Store {
+                target,
+                input: Input::From(k),
+                ..
+            }) = e.action
             else {
                 continue;
             };
@@ -55,7 +61,16 @@ pub(in crate::steps::audit) fn results(
                     && used.insert(choice.start),
                 "result outside assignment"
             );
-            let kind = f.bindings[target.slot].ty.clone();
+            let through = h.indirect.contains_key(&i);
+            ensure!(
+                through == matches!(e.action, Action::Store { .. }),
+                "wrong assignment path"
+            );
+            let kind = match (&f.bindings[target.slot].ty, through) {
+                (Kind::Mutable(base), true) => Kind::Value(base.clone()),
+                (_, true) => bail!("store by a nonmutable reference"),
+                (ty, false) => ty.clone(),
+            };
             ensure!(
                 kind == *result && !reference(&kind) && kind != Kind::UNIT,
                 "wrong result place"
@@ -66,39 +81,41 @@ pub(in crate::steps::audit) fn results(
                 _ => bail!("unknown choice"),
             };
             let anchor = grid.control(file, choice.start, root.fork.test.start, keyword)?;
-            // Find the occupant at entry. A move during the expression
-            // cannot undo that witness. Count every inner write too,
-            // even one followed by an immediate move.
-            let mut occupied = false;
-            for event in &h.events[..k] {
-                match event.action {
-                    Action::Enter { slot } if slot == target.slot => occupied = true,
-                    Action::Write { target: p, .. } if p.slot == target.slot => {
-                        if p.token.end <= choice.start {
-                            occupied = true;
-                        } else {
-                            ensure!(
-                                choice.start <= p.token.start && p.token.end <= choice.end,
-                                "write outside choice"
-                            );
-                            inside
-                                .entry(choice.start)
-                                .or_default()
-                                .insert(p.token.start, p.token);
+            if !through {
+                // Find the occupant at entry. A move during the expression
+                // cannot undo that witness. Count every inner write too,
+                // even one followed by an immediate move.
+                let mut occupied = false;
+                for event in &h.events[..k] {
+                    match event.action {
+                        Action::Enter { slot } if slot == target.slot => occupied = true,
+                        Action::Write { target: p, .. } if p.slot == target.slot => {
+                            if p.token.end <= choice.start {
+                                occupied = true;
+                            } else {
+                                ensure!(
+                                    choice.start <= p.token.start && p.token.end <= choice.end,
+                                    "write outside choice"
+                                );
+                                inside
+                                    .entry(choice.start)
+                                    .or_default()
+                                    .insert(p.token.start, p.token);
+                            }
                         }
+                        Action::Read {
+                            source,
+                            mode: Mode::Move,
+                            ..
+                        } if source.slot == target.slot && source.token.end <= choice.start => {
+                            occupied = false
+                        }
+                        _ => {}
                     }
-                    Action::Read {
-                        source,
-                        mode: Mode::Move,
-                        ..
-                    } if source.slot == target.slot && source.token.end <= choice.start => {
-                        occupied = false
-                    }
-                    _ => {}
                 }
-            }
-            if occupied {
-                initial.insert(choice.start);
+                if occupied {
+                    initial.insert(choice.start);
+                }
             }
             let expected = ResultPlace {
                 slot: target.slot,
@@ -107,6 +124,7 @@ pub(in crate::steps::audit) fn results(
                 anchor,
                 kind,
                 target,
+                through,
                 inner: vec![],
             };
             if let Some(prior) = places.get(&choice.start) {
@@ -124,7 +142,7 @@ pub(in crate::steps::audit) fn results(
                 place.inner.extend(writes.into_values());
             }
         }
-        if initial.contains(&start) || !place.inner.is_empty() {
+        if place.through || initial.contains(&start) || !place.inner.is_empty() {
             place.slot = next;
             next += 1;
         }
@@ -148,10 +166,17 @@ impl ResultPlace {
         }
         let mut title = Sentence::at(
             Fact::ResultColumn(self.choice.start),
-            Claim::ResultColumn {
-                name: f.bindings[self.target.slot].label.clone(),
-                keyword: self.keyword,
-                still: self.inner.is_empty(),
+            if self.through {
+                Claim::StoreColumn {
+                    pointer: f.bindings[self.target.slot].label.clone(),
+                    keyword: self.keyword,
+                }
+            } else {
+                Claim::ResultColumn {
+                    name: f.bindings[self.target.slot].label.clone(),
+                    keyword: self.keyword,
+                    still: self.inner.is_empty(),
+                }
             },
             self.target.token,
         )
@@ -199,13 +224,23 @@ impl ResultPlace {
         i: Id,
         old: Option<Id>,
     ) -> Result<()> {
-        let Action::Write {
+        let (Action::Write {
             target,
             input: Input::From(k),
-        } = h.events[i].action
+        }
+        | Action::Store {
+            target,
+            input: Input::From(k),
+            ..
+        }) = h.events[i].action
         else {
             bail!("missing assignment")
         };
+        ensure!(
+            target == self.target
+                && self.through == matches!(h.events[i].action, Action::Store { .. }),
+            "different assignment"
+        );
         let col = &c.columns[self.slot];
         ensure!(
             col.changes
@@ -213,17 +248,28 @@ impl ResultPlace {
                 .is_some_and(|change| change.marks(k) && change.after == Some(Access::Waiting))
                 && h.events[k + 1..i]
                     .iter()
-                    .all(|e| matches!(e.action, Action::Drop { .. })),
+                    .all(|e| matches!(e.action, Action::Drop { .. } | Action::DropThrough { .. })),
             "missing or interrupted result"
         );
         let row = h.events[i].row;
         let moves = takes(&self.kind);
-        let claim = Claim::Install {
-            name: c.columns[target.slot].label.clone(),
-            keyword: self.keyword,
-            moved: moves,
+        let word = if let Some((pointer, owners)) = h.indirect.get(&i) {
+            let claim = Claim::IndirectWrite(
+                pointer.clone(),
+                self.kind.clone(),
+                WriteFrom::Choice(self.keyword),
+            );
+            Sentence::event(i, claim, target.token)
+                .to(Some(self.anchor))
+                .with_sites(owners)
+        } else {
+            let claim = Claim::Install {
+                name: c.columns[target.slot].label.clone(),
+                keyword: self.keyword,
+                moved: moves,
+            };
+            Sentence::event(i, claim, target.token).to(Some(self.anchor))
         };
-        let word = Sentence::event(i, claim, target.token).to(Some(self.anchor));
         if self.slot == target.slot {
             ensure!(
                 old.is_none() && !col.result(),
@@ -233,7 +279,7 @@ impl ResultPlace {
             return Ok(());
         }
         c.columns[self.slot].close(i, row, vec![word.clone()], None);
-        c.columns[target.slot].install(i, row, word.clone(), old.map(|j| (j, target.token)));
+        c.write_change(h, i, target, row, word.clone(), old);
         ensure!(
             c.transfers
                 .insert(
@@ -283,6 +329,7 @@ fn supply<'h>(
         ensure!(k < i && h.events[k].row == e.row, "wrong supplying row");
         let (kind, source) = match &h.events[k].action {
             Action::Read { source, .. } => (&c.columns[source.slot].kind, source.token),
+            Action::Load { source, result, .. } => (result, source.token),
             Action::Call { path, result, .. } => (result, *path),
             Action::Build { shape, result, .. } => (result, shape.head),
             _ => bail!("wrong supplier"),

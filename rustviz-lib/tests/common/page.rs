@@ -1164,13 +1164,34 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         source.token(token).trim_start_matches("r#")
                     );
                 }
-                assert_eq!(
-                    details.items[0].text.contains("can still have a value"),
-                    details.pieces.len() == 2
-                );
-                assert!(details.items[0].text.ends_with(&format!(
-                    "the result of the {word} expression has a column of its own."
-                )));
+                let sentence = &details.items[0].text;
+                if sentence.starts_with(&format!("The {word} expression finishes ")) {
+                    assert_eq!(details.pieces.len(), 2);
+                    let arrow = group.children().find(|m| {
+                        m.attribute("data-rv-kind") == Some("arrow")
+                            && m.attribute("data-rv-var") == Some(slot)
+                            && matches!(m.attribute("data-rv-event"), Some("copy" | "move"))
+                    }).expect("result without a store");
+                    let pointer = arrow.attribute("data-rv-to-label").unwrap();
+                    assert!(group.children().any(|m| {
+                        m.attribute("data-rv-kind") == Some("header")
+                            && m.attribute("data-rv-label") == Some(pointer)
+                            && m.attribute("data-tooltip-text")
+                                .is_some_and(|s| s.starts_with(&format!("{pointer}: &mut ")))
+                    }));
+                    assert_eq!(caption(arrow, source).pieces[..2], details.pieces);
+                    assert_eq!(sentence, &format!(
+                        "The {word} expression finishes before Rust writes through {pointer}. Its result has a column of its own."
+                    ));
+                } else {
+                    assert_eq!(
+                        details.items[0].text.contains("can still have a value"),
+                        details.pieces.len() == 2
+                    );
+                    assert!(details.items[0].text.ends_with(&format!(
+                        "the result of the {word} expression has a column of its own."
+                    )));
+                }
             }
             "header" => {
                 assert_eq!((a, b), (f.heading.first, f.heading.first));
@@ -1581,8 +1602,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     kind @ (Notice::ReceiverChoice
                     | Notice::IndexChoice
                     | Notice::IndexedChoice
-                    | Notice::FieldChoice
-                    | Notice::StoreChoice),
+                    | Notice::FieldChoice),
                 ) => {
                     let site = f.notice_site.as_ref().expect("missing choice");
                     let choice = &normalized[site.start..site.end];
@@ -1710,7 +1730,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 "the expression before the brackets contains an `if` or `match`"
             }
             Notice::FieldChoice => "a field value contains an `if` or `match`",
-            Notice::StoreChoice => "the value written through `*` contains an `if` or `match`",
             Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Notice::FormatArgument => {
                 "this version needs a variable name for each formatting argument"

@@ -2282,6 +2282,11 @@ impl Book<'_> {
                 Write {
                     target,
                     input: Input::From(k),
+                }
+                | Store {
+                    target,
+                    input: Input::From(k),
+                    ..
                 } => {
                     let Save {
                         choice, ref result, ..
@@ -2292,16 +2297,25 @@ impl Book<'_> {
                     let r = self.plan.places[&choice.start];
                     let s = r.slot;
                     let moved = result.moves();
-                    let word = Word::new(
-                        fact,
-                        Claim::Install {
-                            name: f.bindings[target.slot].label.clone(),
-                            keyword: r.keyword,
-                            moved,
-                        },
-                        target.token,
-                    )
-                    .also(r.token);
+                    let word = if matches!(e.action, Store { .. }) {
+                        let claim = Claim::IndirectWrite(
+                            self.pointed(id, target.slot),
+                            result.clone(),
+                            WriteFrom::Choice(r.keyword),
+                        );
+                        self.link_owner(id, Word::new(fact, claim, target.token).also(r.token))
+                    } else {
+                        Word::new(
+                            fact,
+                            Claim::Install {
+                                name: f.bindings[target.slot].label.clone(),
+                                keyword: r.keyword,
+                                moved,
+                            },
+                            target.token,
+                        )
+                        .also(r.token)
+                    };
                     let enter = self.receipt(id, *target, word.clone());
                     if s == target.slot {
                         self.body.moments.push(Moment::dots(row, vec![enter]));
@@ -2407,12 +2421,9 @@ impl Book<'_> {
                 }
                 // The supplying transfer, replacement dot or closing
                 // dot already accounts for these instructions.
-                Compute { .. }
-                | Save { .. }
-                | Return { .. }
-                | Drop { .. }
-                | Store { .. }
-                | DropThrough { .. } => continue,
+                Compute { .. } | Save { .. } | Return { .. } | Drop { .. } | DropThrough { .. } => {
+                    continue
+                }
             };
             self.body.moments.push(Moment::dots(row, vec![dot]));
         }

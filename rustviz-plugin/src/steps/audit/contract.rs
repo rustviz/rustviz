@@ -920,23 +920,7 @@ impl Contract {
                 } else {
                     ensure!(row == h.events[write].row, "transfer dates differ");
                 }
-                if h.indirect.contains_key(&write) {
-                    let col = &mut self.columns[p.slot];
-                    col.changes.push(Change {
-                        order: write,
-                        row,
-                        words: vec![word.clone()],
-                        destruction: drop,
-                        after: Some(col.full),
-                    });
-                } else {
-                    self.columns[p.slot].install(
-                        write,
-                        row,
-                        word.clone(),
-                        drop.map(|d| (d, p.token)),
-                    );
-                }
+                self.write_change(h, write, p, row, word.clone(), drop);
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             Destination::Saving(i, r) => {
@@ -956,6 +940,30 @@ impl Contract {
             },
         );
         Ok(())
+    }
+
+    // A store changes the object and leaves the pointer installed.
+    fn write_change(
+        &mut self,
+        h: &Facts<'_>,
+        write: Id,
+        p: written::Place,
+        row: usize,
+        word: Sentence,
+        drop: Option<Id>,
+    ) {
+        if h.indirect.contains_key(&write) {
+            let col = &mut self.columns[p.slot];
+            col.changes.push(Change {
+                order: write,
+                row,
+                words: vec![word],
+                destruction: drop,
+                after: Some(col.full),
+            });
+        } else {
+            self.columns[p.slot].install(write, row, word, drop.map(|d| (d, p.token)));
+        }
     }
 
     fn declarations(&mut self, file: &File, f: &Function) -> Result<()> {

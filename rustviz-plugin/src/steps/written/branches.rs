@@ -406,9 +406,11 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         Form::FieldAddress { .. } | Form::Element(_) | Form::BorrowTemporary(_) => {
             Err((Branch, e.site))
         }
-        Form::Assign { value, target }
+        // Both an ordinary assignment and a write through a
+        // reference finish the right side before selecting the
+        // place. Neither has a saved address across this choice.
+        Form::Assign { value, .. }
             if position == Position::Unit
-                && !target.through
                 && matches!(value.form, Form::Choose { .. } | Form::Call { .. })
                 && value.ty != Kind::UNIT =>
         {

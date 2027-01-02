@@ -112,13 +112,16 @@ fn a_receiver_and_the_two_sides_of_the_brackets_are_distinct() {
     for (fixture, wrong) in [
         (
             "75/before_dot",
-            vec![(1, IndexedChoice), (2, FieldChoice), (3, StoreChoice)],
+            vec![(1, IndexedChoice), (2, FieldChoice), (3, IndexChoice)],
         ),
         (
             "75/before_brackets",
             vec![(1, IndexChoice), (2, IndexedChoice)],
         ),
-        ("75/in_a_field", vec![(1, StoreChoice), (3, ReceiverChoice)]),
+        (
+            "75/in_a_field",
+            vec![(1, IndexedChoice), (3, ReceiverChoice)],
+        ),
     ] {
         with_compiler(fixture, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
@@ -147,26 +150,32 @@ fn a_receiver_and_the_two_sides_of_the_brackets_are_distinct() {
 }
 
 #[test]
-fn a_call_assigning_a_local_is_no_witness_for_the_indirect_store() {
+fn assignments_with_the_same_operand_have_different_parents() {
     with_compiler("75/through_a_star", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
-        let r = &records[1];
-        let actual = r.obstacle.unwrap();
-        let good = actual.site;
-        assert_eq!(actual.kind, Notice::StoreChoice);
-        let text = file.snippet(good);
-        let other = r.heading.end + file.text[r.heading.end..good.start].find(text).unwrap();
-        let earlier = file.range(other, other + text.len()).unwrap();
-        assert_eq!(text, file.snippet(earlier));
-        let why = records[1].written.as_mut().err().unwrap();
-        assert_eq!(why.reason, crate::steps::Reason::IfArgument);
-        assert_eq!(why.site, Some(good));
-        why.site = Some(earlier);
-        rejects(tcx, &file, &records, "no source witness");
-        records[1].written.as_mut().err().unwrap().site = Some(good);
-        records[1].obstacle.as_mut().unwrap().site = earlier;
-        rejects(tcx, &file, &records, "wrong obstacle");
+        let r = &mut records[1];
+        let root = tcx.hir_body_owned_by(r.def).value;
+        let E::Block(block, _) = root.kind else {
+            panic!()
+        };
+        let input = |i: usize| {
+            let S::Semi(expr) = block.stmts[i].kind else {
+                panic!()
+            };
+            let E::Assign(_, value, _) = expr.kind else {
+                panic!()
+            };
+            value.hir_id
+        };
+        let (first, second) = (input(1), input(2));
+        let a = r.positions.edges[&first];
+        let b = r.positions.edges[&second];
+        assert_eq!(a.role, Role::Assigned);
+        assert_eq!(b.role, a.role);
+        assert_ne!(a.parent, b.parent);
+        r.positions.edges.insert(second, a);
+        rejects(tcx, &file, &records, "wrong expression parent");
     });
 }

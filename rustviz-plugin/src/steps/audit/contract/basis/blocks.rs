@@ -343,6 +343,13 @@ impl Scan<'_> {
                 let installed = self.store(*target)?;
                 if reference(&value.ty) || matches!(value.form, Form::Element(_)) {
                     self.deliver(supplied, installed)?;
+                } else {
+                    let (Action::Write { input, .. } | Action::Store { input, .. }) =
+                        &self.basis.events[installed].action
+                    else {
+                        bail!("missing assignment")
+                    };
+                    ensure!(*input == self.input(supplied), "wrong assignment supplier");
                 }
                 return Ok(None);
             }

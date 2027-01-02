@@ -145,7 +145,10 @@ impl Basis<'_> {
                             input: Input::From(k),
                             ..
                         } => ensure!(
-                            supply(f, self.events, *k)? == &ty,
+                            match &self.events.get(*k).context("unknown store input")?.action {
+                                Save { result, .. } => *result == ty,
+                                _ => supply(f, self.events, *k)? == &ty,
+                            },
                             "wrong contents delivered"
                         ),
                         DropThrough { .. } => ensure!(drops(&ty), "unnecessary indirect drop"),

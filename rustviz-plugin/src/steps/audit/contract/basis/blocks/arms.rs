@@ -27,14 +27,8 @@ impl Scan<'_> {
         ensure!(self.result.turns.len() == n, "dispatch inside a test");
         let points = self.basis.positions;
         let start = points.partition_point(|&p| p <= subject_site.end);
-        let input = match subject {
-            Some(k) if k >= start => bail!("late test result"),
-            Some(k) if matches!(self.basis.events[k].action, Action::Compute { .. }) => {
-                Input::Computed(k)
-            }
-            Some(k) => Input::From(k),
-            None => Input::Constant,
-        };
+        ensure!(subject.is_none_or(|k| k < start), "late test result");
+        let input = self.input(subject);
         self.boundary(start, None)?;
         let fork = Fork {
             extent: e.site,
@@ -130,12 +124,30 @@ impl Scan<'_> {
         Ok(supplied)
     }
 
+    // Follow the syntax to its own supplying event. A literal has
+    // no producer and a calculated value has its own operation.
+    pub(super) fn input(&self, source: Option<Id>) -> Input {
+        match source {
+            Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
+                Input::Computed(i)
+            }
+            Some(i) => Input::From(i),
+            None => Input::Constant,
+        }
+    }
+
     // An immediate value argument or assignment can require
     // a visible temporary. A reference has its own private chain.
     pub(super) fn operand(&mut self, value: &Expr) -> Result<Option<Id>> {
         let producer = self.expression(value)?;
         if matches!(value.form, Form::Choose { .. }) && !reference(&value.ty) {
-            return Ok(Some(self.need(At::Save(value.site))?));
+            let saved = self.need(At::Save(value.site))?;
+            ensure!(
+                matches!(&self.basis.events[saved].action, Action::Save { input, result, .. }
+    if *input == self.input(producer) && *result == value.ty),
+                "wrong arm supplier"
+            );
+            return Ok(Some(saved));
         }
         Ok(producer)
     }

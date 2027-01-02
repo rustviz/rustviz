@@ -17,6 +17,7 @@ mod releases;
 mod result_copies;
 mod results_at_choices;
 mod stops;
+mod stores;
 
 pub(super) fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

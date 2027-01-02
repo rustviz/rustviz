@@ -146,13 +146,17 @@ impl Dot {
                     "wrong end of discarded result"
                 );
             } else if visit.c.columns[s].result() {
-                let installed = matches!(word.claim, Claim::Install { .. });
+                let installed = matches!(
+                    word.claim,
+                    Claim::Install { .. }
+                        | Claim::IndirectWrite(_, _, crate::steps::words::WriteFrom::Choice(_))
+                );
                 ensure!(
                     change.destruction.is_none()
                         && word.claim == common.claim
                         && change.after == (!installed).then_some(Access::Waiting)
                         && match visit.history.events[change.order].action {
-                            Action::Write { .. } => installed,
+                            Action::Write { .. } | Action::Store { .. } => installed,
                             Action::Save { .. } => !installed,
                             _ => false,
                         },

@@ -19,10 +19,10 @@ consumer of each occurrence.
   have to span the choice. Both a named field and a tuple element
   demand an operand. In `Number(id(...))` the inner call stands
   inside the argument of a tuple constructor.
-* [When assigning](75/through_a_star.rs), the destination matters.
-  The first `id(if ...)` supplies a local in a statement. The second
-  supplies a write through `*out`. Only the first call is in result
-  position. Even a local assignment loses that privilege when
+* [When assigning](75/through_a_star.rs), both occurrences of
+  `id(if ...)` provide the right operand of an assignment statement.
+  [Step 78](78-stores.md) also draws the second, which writes through
+  `*out`. A different rule applies when
   [the assignment itself initializes a variable](49/used_by.rs).
 
 ## Checks
@@ -31,8 +31,8 @@ consumer of each occurrence.
 position down the tree. [The witness](../src/steps/audit/choices.rs)
 checks the reported bytes, includes the receiver when checking the
 inputs, and climbs from the call through previously verified roles.
-A block tail or an arm can pass along its consumer. A field or an
-indirect write requires an operand even inside such a block.
+A block tail or an arm can pass along its consumer. A field in
+such a block still needs an operand.
 
 The first [notice search](../src/steps/barriers/holders.rs) carries
 the enclosing positions into the children. The [independent

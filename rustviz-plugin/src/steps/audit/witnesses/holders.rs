@@ -766,6 +766,9 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
                 .context("call extent")?;
             super::super::end_row(file, site, path.start)
         }
+        // The stored arm's value waits until the closing brace, even
+        // when the replacement drops the old object first.
+        Save { choice, .. } if matches!(events[receipt].action, Store { .. }) => Ok(choice.last),
         Read { source, .. } | Borrow { source, .. } | Mention { source, .. } => {
             Ok(source.token.first)
         }

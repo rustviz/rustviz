@@ -67,7 +67,7 @@ fn choices_in_receivers_fields_and_stores_leave_the_other_functions_drawn() {
         include_str!("../75/through_a_star.rs"),
         &[
             ("id", "", ""),
-            ("store", "StoreChoice", choice),
+            ("store", "", ""),
             ("local", "", ""),
         ],
     );

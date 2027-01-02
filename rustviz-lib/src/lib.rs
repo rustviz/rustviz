@@ -529,7 +529,6 @@ pub enum Notice {
     IndexChoice,
     IndexedChoice,
     FieldChoice,
-    StoreChoice,
     UnitArgument,
     FormatArgument,
     VectorRepeat,

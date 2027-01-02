@@ -1426,6 +1426,12 @@ impl Reader<'_> {
                         self.take(if takes(t) { " moves" } else { " is copied" })?;
                     }
                     WriteFrom::Call(f) if drop => self.take(format!("the result of {f} moves"))?,
+                    WriteFrom::Choice(keyword) => {
+                        ensure!(matches!(*keyword, "if" | "match"), "wrong stored choice");
+                        self.take(if drop { "the" } else { "The" })?;
+                        self.take(format!(" result of the {keyword} expression "))?;
+                        self.take(if takes(t) { "moves" } else { "goes" })?;
+                    }
                     _ if drop => bail!("wrong supplier of replacement"),
                     WriteFrom::Through(source) => self.copied(source, None)?,
                     WriteFrom::Call(f) if takes(t) => {
@@ -1536,6 +1542,13 @@ impl Reader<'_> {
             TestEnd(call) => self.take(format!(
                 "The temporary holding the result of {call} is dropped here"
             ))?,
+            StoreColumn { pointer, keyword } => {
+                ensure!(matches!(*keyword, "if" | "match"), "wrong choice for store");
+                self.take(format!(
+                    "The {keyword} expression finishes before Rust writes through {pointer}"
+                ))?;
+                self.take(". Its result has a column of its own")?;
+            }
             ResultColumn {
                 name,
                 keyword,
@@ -1972,7 +1985,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::IndexChoice => "an `if` or `match` occurs inside the brackets of an index or slice",
         Notice::IndexedChoice => "the expression before the brackets contains an `if` or `match`",
         Notice::FieldChoice => "a field value contains an `if` or `match`",
-        Notice::StoreChoice => "the value written through `*` contains an `if` or `match`",
         Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
         Notice::FormatArgument => "this version needs a variable name for each formatting argument",
         Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",

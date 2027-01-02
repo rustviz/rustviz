@@ -20,10 +20,7 @@ impl Index<'_, '_> {
                 self.add(FieldChoice, site)
             }
             E::Tup(_) => self.add(FieldChoice, site),
-            E::Assign(lhs, rhs, _) if rhs.hir_id == child => {
-                if matches!(lhs.kind, E::Unary(hir::UnOp::Deref, _)) {
-                    self.add(StoreChoice, site)
-                }
+            E::Assign(_, rhs, _) if rhs.hir_id == child => {
                 if let Node::LetStmt(l) = self.tcx.parent_hir_node(outer.hir_id) {
                     if l.init.is_some_and(|v| v.hir_id == outer.hir_id) {
                         self.add(AssignmentValue, site)

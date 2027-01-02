@@ -124,7 +124,7 @@ struct Value {
 
 struct Installation {
     turn: usize,
-    place: Place,
+    target: Target,
     point: mir::Location,
     value: Id,
 }
@@ -398,10 +398,10 @@ impl<'tcx> Machine<'_, 'tcx> {
         self.events[saved].arm_value = Some(leaf);
         let point = stage.consume;
         match stage.receiver {
-            outline::Receiver::Assignment(place) => {
+            outline::Receiver::Assignment(target) => {
                 self.install = Some(Installation {
                     turn,
-                    place,
+                    target,
                     point,
                     value: saved,
                 })
@@ -472,7 +472,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             if let Some(install) = self.install.take() {
                 if self.open.contains(&install.turn)
-                    || target != install.place
+                    || store.target != install.target
                     || self.path.last() != Some(&install.point)
                     || value.input != Input::From(install.value)
                 {

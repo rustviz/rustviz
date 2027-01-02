@@ -3668,7 +3668,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "through_a_star",
             include_str!("../../rustviz-plugin/steps/75/through_a_star.rs"),
-            (2, 0, 1),
+            (3, 0, 0),
         ),
         (
             "before_brackets",
@@ -3788,6 +3788,21 @@ fn moves_and_omissions_reach_the_library() {
         (
             "swapped_titles",
             include_str!("../../rustviz-plugin/steps/77/swapped_titles.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "fill_number",
+            include_str!("../../rustviz-plugin/steps/78/fill_number.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "replace_title",
+            include_str!("../../rustviz-plugin/steps/78/replace_title.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "which_target",
+            include_str!("../../rustviz-plugin/steps/78/which_target.rs"),
             (2, 0, 0),
         ),
         (

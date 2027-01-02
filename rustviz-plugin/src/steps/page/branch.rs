@@ -473,49 +473,59 @@ impl Plan {
                     let last = result.last_read.entry(source.slot).or_default();
                     *last = (*last).max(source.token.first);
                 }
-                let Action::Write {
-                    target,
-                    input: history::Input::From(k),
-                } = e.action
-                else {
-                    continue;
+                let (target, k, through) = match e.action {
+                    Action::Write {
+                        target,
+                        input: history::Input::From(k),
+                    } => (target, k, false),
+                    Action::Store {
+                        target,
+                        input: history::Input::From(k),
+                        ..
+                    } => (target, k, true),
+                    _ => continue,
                 };
                 let Action::Save { choice, .. } = h.events[k].action else {
                     continue;
                 };
                 let slot = target.slot;
-                // Walk back through changes inside the choice before
-                // asking the last change on its approach. If it was
-                // empty then, only a write can make the name necessary.
-                let before = h.events[..k]
-                    .iter()
-                    .rev()
-                    .find_map(|e| match e.action {
-                        Action::Write { target, .. } if target.slot == slot => {
-                            if target.token.start < choice.start {
-                                Some(true)
-                            } else {
-                                supplied
-                                    .entry(choice.start)
-                                    .or_default()
-                                    .insert(target.token.start, target.token);
-                                None
+                // A write through a reference never installs the result in
+                // the reference itself. It needs a separate column even
+                // when the reference is first assigned inside the choice.
+                if !through {
+                    // Walk back through changes inside the choice before
+                    // asking the last change on its approach. If it was
+                    // empty then, only a write can make the name necessary.
+                    let before = h.events[..k]
+                        .iter()
+                        .rev()
+                        .find_map(|e| match e.action {
+                            Action::Write { target, .. } if target.slot == slot => {
+                                if target.token.start < choice.start {
+                                    Some(true)
+                                } else {
+                                    supplied
+                                        .entry(choice.start)
+                                        .or_default()
+                                        .insert(target.token.start, target.token);
+                                    None
+                                }
                             }
-                        }
-                        Action::Read {
-                            source,
-                            mode: history::Mode::Move,
-                            ..
-                        } if source.slot == slot && source.token.start < choice.start => {
-                            Some(false)
-                        }
-                        Action::Enter { slot: s } if s == slot => Some(true),
-                        Action::Empty { slot: s } if s == slot => Some(false),
-                        _ => None,
-                    })
-                    .expect("declared before assignment");
-                if before {
-                    occupied.insert(choice.start);
+                            Action::Read {
+                                source,
+                                mode: history::Mode::Move,
+                                ..
+                            } if source.slot == slot && source.token.start < choice.start => {
+                                Some(false)
+                            }
+                            Action::Enter { slot: s } if s == slot => Some(true),
+                            Action::Empty { slot: s } if s == slot => Some(false),
+                            _ => None,
+                        })
+                        .expect("declared before assignment");
+                    if before {
+                        occupied.insert(choice.start);
+                    }
                 }
                 sites.entry(choice.start).or_insert_with(|| {
                     let t = h.turns.iter().find(|t| t.fork.extent == choice).unwrap();
@@ -530,6 +540,7 @@ impl Plan {
                     (
                         choice,
                         target,
+                        through,
                         ResultSlot {
                             slot,
                             token,
@@ -539,23 +550,31 @@ impl Plan {
                 });
             }
         }
-        for (start, (choice, target, mut place)) in sites {
+        for (start, (choice, target, through, mut place)) in sites {
             let still = occupied.contains(&start);
-            if still || supplied.contains_key(&start) {
+            if through || still || supplied.contains_key(&start) {
                 let i = result.columns.len();
                 let mut label = format!("{} result", place.keyword);
                 if i > 0 {
                     label.push_str(&crate::steps::words::number(i + 1));
                 }
                 place.slot = f.bindings.len() + i;
-                let claim = Claim::ResultColumn {
-                    name: f.bindings[target.slot].label.clone(),
-                    keyword: place.keyword,
-                    still,
+                let name = f.bindings[target.slot].label.clone();
+                let claim = if through {
+                    Claim::StoreColumn {
+                        pointer: name,
+                        keyword: place.keyword,
+                    }
+                } else {
+                    Claim::ResultColumn {
+                        name,
+                        keyword: place.keyword,
+                        still,
+                    }
                 };
                 let mut heading =
                     Word::new(Fact::ResultColumn(start), claim, target.token).also(place.token);
-                if !still {
+                if !through && !still {
                     heading.pieces.extend(supplied[&start].values().copied());
                 }
                 result.columns.push(ResultColumn {

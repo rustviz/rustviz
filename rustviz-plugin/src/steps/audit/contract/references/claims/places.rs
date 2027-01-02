@@ -158,6 +158,22 @@ impl Application<'_> {
                         (Action::Call { .. }, WriteFrom::Call(name)) if k == *i => {
                             *name == self.name(*i)?
                         }
+                        (Action::Save { choice, result, .. }, WriteFrom::Choice(keyword))
+                            if k == write =>
+                        {
+                            result == ty
+                                && matches!(*keyword, "if" | "match")
+                                && self.h.turns.iter().any(|t| {
+                                    t.fork.extent == *choice
+                                        && t.start <= *i
+                                        && *i < t.end
+                                        && t.end <= write
+                                        && self
+                                            .file
+                                            .keyword(choice.start, t.fork.test.start, keyword)
+                                            .is_some_and(|site| word.sites.contains(&site))
+                                })
+                        }
                         _ => false,
                     },
                     _ => false,

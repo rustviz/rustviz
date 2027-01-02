@@ -1325,3 +1325,74 @@ fn one_result_can_need_two_inputs_from_the_same_column() {
         ],
     );
 }
+
+#[test]
+fn a_store_uses_the_address_after_evaluating_the_right_operand() {
+    refused(
+        "78/which_target",
+        "write",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let first = h
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, Action::Write { .. }))
+                    .unwrap();
+                let receipt = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        Action::Store { receipt, .. } => Some(receipt),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(*receipt > first);
+                *receipt = first;
+            }
+            None
+        },
+        "wrong reaching receipt",
+    );
+    refused(
+        "78/replace_title",
+        "replace_here",
+        |_, h| {
+            // The moved string supplies the choice. The store
+            // must then receive that choice's saved result.
+            let mut saved = None;
+            for event in &mut h.events {
+                use crate::steps::history::Input;
+                match &mut event.action {
+                    Action::Save {
+                        input: Input::From(k),
+                        ..
+                    } => saved = Some(*k),
+                    Action::Store { input, .. } => *input = Input::From(saved.unwrap()),
+                    _ => {}
+                }
+            }
+            None
+        },
+        "wrong assignment supplier",
+    );
+    refuse_phrases(
+        "78/which_target",
+        &[
+            ("writes through p", "changes p"),
+            ("what p points to (a or b)", "a through p"),
+        ],
+    );
+    refuse_phrases(
+        "78/replace_title",
+        &[
+            (
+                "The old value of title is dropped. Then",
+                "Before the old value is dropped,",
+            ),
+            (
+                "the result of the match expression moves into title",
+                "left moves into title",
+            ),
+        ],
+    );
+}

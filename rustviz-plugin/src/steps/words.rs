@@ -559,6 +559,7 @@ pub enum WriteFrom {
     Literal,
     Calculation,
     Saved(String),
+    Choice(&'static str),
 }
 
 /// The names holding shared references and the number of
@@ -876,6 +877,10 @@ pub enum Claim {
         keyword: &'static str,
     },
     TestEnd(String),
+    StoreColumn {
+        pointer: String,
+        keyword: &'static str,
+    },
     ResultColumn {
         name: String,
         keyword: &'static str,
@@ -1397,6 +1402,11 @@ impl Claim {
                     WriteFrom::Literal => "This value goes".into(),
                     WriteFrom::Calculation => "The result of this calculation goes".into(),
                     WriteFrom::Saved(q) => format!("The copy read through {q} goes"),
+                    WriteFrom::Choice(keyword) => {
+                        let article = if drop { "the" } else { "The" };
+                        let verb = if ty.moves() { "moves" } else { "goes" };
+                        format!("{article} result of the {keyword} expression {verb}")
+                    }
                 };
                 target.receive(&how, drop)
             }
@@ -1755,6 +1765,9 @@ impl Claim {
                 ty.noun()
             ),
             TestEnd(call) => format!("The temporary holding the result of {call} is dropped here."),
+            StoreColumn { pointer, keyword } => format!(
+                "The {keyword} expression finishes before Rust writes through {pointer}. Its result has a column of its own."
+            ),
             ResultColumn {
                 name,
                 keyword,
@@ -1916,7 +1929,6 @@ pub enum Notice {
     IndexChoice,
     IndexedChoice,
     FieldChoice,
-    StoreChoice,
     UnitArgument,
     FormatArgument,
     VectorRepeat,
@@ -1982,7 +1994,6 @@ impl Notice {
             }
             Self::IndexedChoice => "the expression before the brackets contains an `if` or `match`",
             Self::FieldChoice => "a field value contains an `if` or `match`",
-            Self::StoreChoice => "the value written through `*` contains an `if` or `match`",
             Self::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Self::FormatArgument => {
                 "this version needs a variable name for each formatting argument"
@@ -2687,11 +2698,6 @@ mod tests {
                 Notice::FieldChoice,
                 "Not drawn, because a field value contains an `if` or `match`: `a`.",
                 "Not drawn, because a field value contains an `if` or `match`: `a`, `m::b`.",
-            ),
-            (
-                Notice::StoreChoice,
-                "Not drawn, because the value written through `*` contains an `if` or `match`: `a`.",
-                "Not drawn, because the value written through `*` contains an `if` or `match`: `a`, `m::b`.",
             ),
             (
                 Notice::IfArgument,

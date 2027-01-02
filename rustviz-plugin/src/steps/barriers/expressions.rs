@@ -48,12 +48,7 @@ impl Search<'_, '_> {
                 (Role::Tuple(_), hir::Node::Expr(p)) if !p.span.from_expansion() => {
                     self.nesting.enter(FieldChoice)
                 }
-                (Role::Assigned, hir::Node::Expr(p)) if !p.span.from_expansion() => {
-                    if matches!(p.kind, E::Assign(lhs, ..) if matches!(lhs.kind, E::Unary(hir::UnOp::Deref, _)))
-                    {
-                        self.nesting.enter(StoreChoice);
-                    }
-                }
+
                 _ => {}
             }
         }
