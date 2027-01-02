@@ -3142,6 +3142,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "whole_initializer",
+            include_str!("../../rustviz-plugin/steps/69/whole_initializer.rs"),
+            (6, 0, 0),
+        ),
+        (
             "another_arm",
             include_str!("../../rustviz-plugin/steps/69/another_arm.rs"),
             (4, 0, 0),
@@ -3310,8 +3315,10 @@ fn the_receipt_must_belong_to_this_program() {
         ("discard()", "String::from(\n        \"Rust\""),
     ] {
         let program = |close| format!("fn {signature} {{\n    {body}\n{close}\n    ;\n}}\n");
-        let first = program("    )\n");
-        let last = program("\n    )");
+        // A link to ')' still finds ')' on the other page.
+        // Only one of the two belongs to the expression.
+        let first = program("    )\n//  )");
+        let last = program("//  )\n    )");
         let a = common::plugin::render(&first).unwrap();
         let b = common::plugin::render(&last).unwrap();
         assert_eq!(a.height(), b.height());
@@ -3324,6 +3331,24 @@ fn the_receipt_must_belong_to_this_program() {
                 "{signature}"
             );
         }
+    }
+}
+
+#[test]
+fn the_date_and_the_underlined_operand_must_agree() {
+    let source = include_str!("../../rustviz-plugin/steps/69/whole_initializer.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 6);
+    let timeline = page.timeline_panel_string();
+    // Both these links reach a real closing delimiter.
+    // Leave the sentence and the date of the contact unchanged.
+    for (from, to) in [("[[6,4,5]]", "[[4,4,5]]"), ("[[46,8,9]]", "[[21,4,5]]")] {
+        let changed = timeline.replace(from, to);
+        assert_ne!(changed, timeline);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
     }
 }
 

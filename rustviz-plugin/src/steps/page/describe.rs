@@ -63,11 +63,24 @@ fn argument(h: &History, operand: Id) -> Site {
     }
 }
 
-// The link identifies the operand. The row of the operation is
-// both the date in the sentence and the position of the release.
+// Keep the identifying name even when a write or inspection
+// finishes later. The last token of its right side supplies
+// the second link on the row the sentence actually names.
 struct Demand {
     site: Site,
     end: usize,
+    operand: Option<Site>,
+}
+
+impl Demand {
+    fn finish(&self, file: &File) -> Option<Site> {
+        self.operand.map(|rhs| file.final_token(rhs))
+    }
+
+    fn release(&self, file: &File, id: Id, claim: Claim, issue: Site) -> Word {
+        let word = Word::new(Fact::Release(id), claim, self.site).also(issue);
+        self.finish(file).into_iter().fold(word, Word::also)
+    }
 }
 
 fn demand(f: &Function, h: &History, id: Id) -> Demand {
@@ -91,7 +104,25 @@ fn demand(f: &Function, h: &History, id: Id) -> Demand {
         }
         _ => unreachable!("last demand for a local reference"),
     };
-    Demand { site, end: e.row }
+    let operand = if site.last == e.row {
+        None
+    } else {
+        match e.action {
+            Inspect { receipt, .. } => {
+                let Write { rhs, .. } = h.events[receipt].action else {
+                    unreachable!("receipt of a completed initializer")
+                };
+                Some(rhs)
+            }
+            Write { rhs, .. } | Store { rhs, .. } => Some(rhs),
+            _ => None,
+        }
+    };
+    Demand {
+        site,
+        end: e.row,
+        operand,
+    }
 }
 
 impl Book<'_> {
@@ -197,7 +228,9 @@ impl Book<'_> {
             if h.turns.is_empty() {
                 links.push(self.f.bindings[r.slot].token);
             } else {
-                links.extend([reads[&receipt], demand(self.f, h, last.after).site]);
+                let use_ = demand(self.f, h, last.after);
+                links.extend([reads[&receipt], use_.site]);
+                links.extend(use_.finish(self.file));
             }
         }
         self.suppliers(earlier, links);
@@ -260,22 +293,21 @@ impl Book<'_> {
                 }
             }
             let last = &h.shared.ends[end];
-            let (site, date) = match last.requirement() {
+            let date = match last.requirement() {
                 history::Requirement::Use(k) => {
                     let last = demand(f, h, k);
-                    (last.site, last.end)
+                    links.push(last.site);
+                    links.extend(last.finish(self.file));
+                    last.end
                 }
                 history::Requirement::Entrance { turn } => {
                     let t = &h.turns[turn];
-                    (
-                        branch::entrance(self.file, &t.fork, t.arm).1,
-                        t.fork.arms[t.arm]
-                            .body
-                            .map_or(t.fork.test.last, |b| b.first),
-                    )
+                    links.push(branch::entrance(self.file, &t.fork, t.arm).1);
+                    t.fork.arms[t.arm]
+                        .body
+                        .map_or(t.fork.test.last, |b| b.first)
                 }
             };
-            links.push(site);
             self.suppliers(&answer.demands, &mut links);
             Line::Borrowed {
                 restrictions,
@@ -985,8 +1017,8 @@ impl Book<'_> {
                 } else {
                     EndCause::Lifetime
                 };
-                let mut word = Word::new(Fact::Release(id), release(why), witness.site)
-                    .also(source.token)
+                let mut word = witness
+                    .release(self.file, id, release(why), source.token)
                     .also(self.f.bindings[slot].token);
                 if let Some(target) = receiver {
                     word = word.also(target.token);
@@ -1006,8 +1038,8 @@ impl Book<'_> {
                     || last(slot),
                     |(_, call)| EndCause::Call(self.body.calls[&call].0.clone()),
                 );
-                let mut word = Word::new(Fact::Release(id), release(why), witness.site)
-                    .also(source.token)
+                let mut word = witness
+                    .release(self.file, id, release(why), source.token)
                     .also(self.f.bindings[slot].token);
                 if let Some((operand, _)) = input {
                     word = word.also(argument(self.h, operand));
@@ -1026,7 +1058,7 @@ impl Book<'_> {
                 release(EndCause::Call(self.body.calls[&call].0.clone())),
             ),
         };
-        let mut word = Word::new(Fact::Release(id), claim, witness.site).also(source.token);
+        let mut word = witness.release(self.file, id, claim, source.token);
         if let Some(token) = write {
             word = word.also(token);
         }

@@ -88,13 +88,49 @@ even when there was no arrow.
 In particular the [installed reader](../../rustviz-lib/tests/common/page/dates.rs)
 can decide between one stop and two without consulting the
 coordinates it is testing. On a branching page a separate receipt
-has its own `StoreAt` with the same two links. Otherwise a single
-transfer from an operand of an assignment to its target denotes
-the delivery, including for a call result. Locate the target
-and the extent of its right operand in the syntax. In
+has its own `StoreAt` with the same two links. Locate the target
+and its whole right operand in the syntax. If the operand itself
+is a choice, a supplier linked directly to the assignment token
+still belongs to its own arm. An address selected in that arm
+needs no waiting column. See [first_pointer](31/first_pointer.rs).
+A result using a waiting column links the choice keyword instead.
+For an ordinary single transfer into an assignment use the
+delivery row, including for a call result. In
 [the swap test](../../rustviz-lib/tests/delivery.rs), moving just
 the outer parenthesis down a row changes the receiving date in
 both cases. With two stops the supply keeps its earlier date.
+
+An end can identify a name and still need a second position.
+In [choose](69/whole_initializer.rs) the declaration is on L2.
+The last use of the new reference is rustc's inspection at
+the end of the initializer, on L6. In `later` the last use
+of the pointer is a store. Its identifying name and the end
+of its right side again occupy different rows.
+
+**Endpoint lemma.** For an inspection take the input span of
+the write supplying that receipt. For the last write itself,
+including a write through a pointer, take its own right span.
+The block order check identifies the write, checks the complete
+span against the operand and requires the final row of that
+span for the act in question. In particular an inspection can
+follow an earlier delivery in an arm. The last token in the
+span is unique by lexical partition. Keep its part on that row
+if the named link ends earlier. Do this on each visit before
+taking unions for strokes, answers and reservation readers, or
+concatenating lists of payments. The link can coincide with an
+issue already present. It cannot repeat the anchor, by the
+difference of rows. Thus the rule for splitting a payment list
+still applies.
+
+The listing and the inverse grid index token boundaries during
+their respective lexical scans. The latter recovers the operand
+from the checked demand, verifies its last boundary and compares
+the actual links after conversion to browser columns. Each index
+costs one offset per token. Repeated inquiries cost a binary
+search apiece. The installed reader independently checks the
+end byte of each such payment against the syntax, including
+when the question, date and both ends of the arrow all agree
+on a different highlight.
 
 Use the marked date of each change before gathering equal
 reasons. A formatting borrow grouped at the end of a call names

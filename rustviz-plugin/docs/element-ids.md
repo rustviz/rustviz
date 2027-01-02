@@ -313,6 +313,15 @@ call at 1, the two issues at 2 and 4 and the argument at 3.
 Recover a return to a name by its arrow destination. A call
 sign at this height has precisely the mask of the arrow.
 
+When the last use is the [inspection of an initializer or
+a write](../steps/69-joined.md), the name can be on an earlier
+row. The payment keeps the anchor and issue first. If the last
+token of the right side is on a later row, it follows them
+unless already linked. For a multiline token use its last row.
+Further links, including any next assignment, follow as before.
+A stroke or answer citing this use keeps both the name and
+the ending when they are on different rows.
+
 In the [two fresh suppliers](../steps/28-fresh.md) example with
 distinct owners the final call has one common `stem` with an open ring.
 Its `OneEnd` lists the call offset and both issuing offsets in

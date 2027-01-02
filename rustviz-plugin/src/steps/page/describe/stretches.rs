@@ -132,15 +132,15 @@ impl Book<'_> {
             };
             let s = source.slot;
             let name = f.bindings[s].label.clone();
-            let (last, until) = match end.requirement() {
+            let (last, until, finish) = match end.requirement() {
                 history::Requirement::Use(id) => {
                     let last = demand(f, h, id);
-                    (last.site, last.end)
+                    (last.site, last.end, last.finish(self.file))
                 }
                 history::Requirement::Entrance { turn } => {
                     let t = &h.turns[turn];
                     let at = branch::entrance(self.file, &t.fork, t.arm).1;
-                    (at, at.first)
+                    (at, at.first, None)
                 }
             };
             let what = if access.kind == BorrowKind::Reserved {
@@ -163,6 +163,7 @@ impl Book<'_> {
                 source.token,
             )
             .also(last);
+            let word = finish.into_iter().fold(word, Word::also);
             self.body.columns[s].inside.loans.push(Loan {
                 issue: k,
                 end: match end.last().map(|u| u.by) {

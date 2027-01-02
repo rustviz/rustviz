@@ -966,6 +966,22 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
 }
 
 #[test]
+fn the_end_of_an_operand_has_its_own_link() {
+    refuse_phrases(
+        "69/whole_initializer",
+        &[
+            // Another brace or an interior part of the same token
+            // would still leave the printed dates intact.
+            ("[[6,4,5]]", "[[4,4,5]]"),
+            ("[[14,4,5]]", "[[16,0,1]]"),
+            ("[[21,4,5]]", "[[21,5,6]]"),
+            ("[[34,8,14]]", "[[34,10,14]]"),
+            ("[[42,12,16]]", "[[42,13,16]]"),
+        ],
+    );
+}
+
+#[test]
 fn every_release_incidence_keeps_its_own_evidence_and_cause() {
     // Swap the order without removing a single highlight, even
     // consistently on both dots and their arrow.
