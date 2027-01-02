@@ -507,12 +507,7 @@ impl Contract {
         let Action::Borrow { source, access, .. } = h.events[id].action else {
             bail!("missing borrowed argument")
         };
-        let Action::Call {
-            ref args,
-            ref format,
-            ..
-        } = h.events[call].action
-        else {
+        let Action::Call { ref format, .. } = h.events[call].action else {
             bail!("missing destination")
         };
         if format.is_some() || access.kind != BorrowKind::Shared {
@@ -528,11 +523,19 @@ impl Contract {
         if !another {
             return Ok(None);
         }
-        let i = args
-            .iter()
-            .position(|a| *a.address(h.events) == Input::From(id))
-            .context("no position for this borrow")?;
-        Ok(Some(i + 1))
+        Ok(Some(Self::input_number(h, call, id)?))
+    }
+
+    pub(super) fn input_number(h: &Facts<'_>, call: Id, id: Id) -> Result<usize> {
+        let Action::Call { ref args, .. } = h.events[call].action else {
+            bail!("expected an argument list")
+        };
+        let mut positions = args.iter().enumerate().filter_map(|(i, input)| {
+            (*input.address(h.events) == Input::From(id)).then_some(i + 1)
+        });
+        let number = positions.next().context("no position for this borrow")?;
+        ensure!(positions.next().is_none(), "repeated direct operand");
+        Ok(number)
     }
 
     // Recover the complete use from the operation and the checked

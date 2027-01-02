@@ -1405,6 +1405,45 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
 }
 
 #[test]
+fn a_direct_end_follows_its_argument_even_when_the_other_owner_varies() {
+    for (file, name) in [("97/choice_first", "first"), ("97/choice_last", "last")] {
+        refused(
+            file,
+            name,
+            |visit, h| {
+                if visit == 0 {
+                    // Both borrows of a end at the same call. Leave both
+                    // issues and their date alone, exchange the suppliers.
+                    let [a, b] = h.shared.ends.as_mut_slice() else {
+                        unreachable!()
+                    };
+                    assert_ne!(a.point, b.point);
+                    std::mem::swap(&mut a.point, &mut b.point);
+                }
+                None
+            },
+            "wrong last demand",
+        );
+    }
+    refuse_phrases(
+        "97/choice_first",
+        &[
+            ("used for argument 1", "used for argument 2"),
+            ("for argument 1 until", "for argument 2 until"),
+            ("[[6,34,35]]", "[[6,16,17]]"),
+        ],
+    );
+    refuse_phrases(
+        "97/choice_last",
+        &[
+            ("used for argument 2", "used for argument 1"),
+            ("for argument 2 until", "for argument 1 until"),
+            ("[[6,9,10]]", "[[6,20,21]]"),
+        ],
+    );
+}
+
+#[test]
 fn the_argument_number_belongs_to_the_address() {
     refuse_phrases(
         "69/same_return",

@@ -150,7 +150,9 @@ struct Charge {
     site: usize,
     owner: Slot,
     access: history::Access,
-    sender: (u8, Slot),
+    // Tie by the name for a named end and by the argument
+    // position for a direct borrow. Other senders use zero.
+    sender: (u8, usize),
     parents: BTreeSet<usize>,
 }
 
@@ -193,7 +195,9 @@ impl Charge {
                     argument: None,
                     ..
                 } => (0, slot),
-                Holder::Argument { operand, .. } if operand == k => (3, 0),
+                Holder::Argument { operand, call } if operand == k => {
+                    (3, Contract::input_number(h, call, k)?)
+                }
                 Holder::Argument { .. }
                 | Holder::Lifetime {
                     argument: Some(_), ..

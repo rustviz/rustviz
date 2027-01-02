@@ -170,7 +170,7 @@ impl Table<'_> {
                 };
                 self.dates[i][&local]
             },
-        );
+        )?;
         // Extend the local orders separately at each written
         // position. An earlier cost on just one arrival cannot
         // break a tie between unrelated releases at this one.
