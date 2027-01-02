@@ -152,6 +152,42 @@ pub(super) struct Expr {
     pub form: Form,
 }
 
+impl Expr {
+    // The exact &String to &str adjustment can sit on braces.
+    // The block delivers its tail, and that expression still owns
+    // the source token, the loan and any written call signature.
+    fn into_slice(mut self, at: Span) -> Check<Self> {
+        if self.ty != Kind::Shared(Ground::String) {
+            return Err((Adjustment, at));
+        }
+        match &mut self.form {
+            Form::Block(block) => {
+                let tail = block.tail.take().ok_or((Adjustment, at))?;
+                block.tail = Some(tail.into_slice(at)?);
+            }
+            // One leaf supplies the block on each visit. The test
+            // and statements on the way keep their own types.
+            Form::Choose { arms, .. } => {
+                for arm in arms {
+                    let tail = arm.body.take().ok_or((Adjustment, at))?;
+                    arm.body = Some(tail.into_slice(at)?);
+                }
+            }
+            Form::Borrow { .. } | Form::Read(_) | Form::Call { .. } | Form::FieldAddress { .. } => {
+                return Ok(Self {
+                    site: self.site,
+                    ungrouped: self.ungrouped,
+                    ty: Kind::STR,
+                    form: Form::Slice(Box::new(self)),
+                });
+            }
+            _ => return Err((Adjustment, at)),
+        }
+        self.ty = Kind::STR;
+        Ok(self)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Place {
     pub slot: Slot,
@@ -1416,7 +1452,11 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return self.reference(e, ty);
         }
-        let outgoing = if enclosing && !self.types.expr_adjustments(e).is_empty() {
+        // A slice on a block still delays delivery until the
+        // closing brace. Only its supplier moves to the tail.
+        let outgoing = if enclosing && slice {
+            Some(Outgoing::Shared)
+        } else if enclosing && !self.types.expr_adjustments(e).is_empty() {
             Some(self.outgoing(e, &ty)?)
         } else {
             None
@@ -1640,18 +1680,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             form,
         };
         if slice {
-            if !matches!(
-                value.form,
-                Form::Borrow { .. } | Form::Read(_) | Form::Call { .. } | Form::FieldAddress { .. }
-            ) {
-                return Err((Adjustment, e.span));
-            }
-            Ok(Expr {
-                site,
-                ungrouped,
-                ty: Kind::STR,
-                form: Form::Slice(Box::new(value)),
-            })
+            value.into_slice(e.span)
         } else {
             Ok(value)
         }

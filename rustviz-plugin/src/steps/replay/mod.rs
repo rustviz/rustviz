@@ -514,7 +514,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             };
             let row = match (store.receipt.brace, &value.input) {
                 (Some(b), _) if !store.transfers.is_empty() => {
-                    self.delivery(dst, &store.transfers)?;
+                    self.delivery(dst, &store.transfers, &value.input)?;
                     b.last
                 }
                 _ if target.token != self.outline.vars[slot].token => store.rhs.last,

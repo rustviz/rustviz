@@ -4137,6 +4137,26 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "trim_or_keep",
+            include_str!("../../rustviz-plugin/steps/86/trim_or_keep.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "the_last_line",
+            include_str!("../../rustviz-plugin/steps/86/the_last_line.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "label_or_none",
+            include_str!("../../rustviz-plugin/steps/86/label_or_none.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "saved_text",
+            include_str!("../../rustviz-plugin/steps/86/saved_text.rs"),
+            (3, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

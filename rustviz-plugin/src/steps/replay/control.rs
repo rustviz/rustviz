@@ -313,12 +313,17 @@ impl<'tcx> Machine<'_, 'tcx> {
     // reborrow. Only exits and bookkeeping can separate these
     // transfers. Machine::borrow and operand consumed those exact
     // locals, and the loan checker accounts for their full regions.
-    pub(super) fn delivery(&self, mut dst: Local, steps: &[outline::Transfer]) -> Check<()> {
+    pub(super) fn delivery(
+        &self,
+        mut dst: Local,
+        steps: &[outline::Transfer],
+        supplier: &Input,
+    ) -> Check<()> {
         use outline::Transfer;
-        let mut path = self.path.iter().rev();
-        for step in steps {
+        let mut path = self.path.iter().enumerate().rev();
+        'transfers: for step in steps {
             let (a, span) = loop {
-                let loc = *path.next().ok_or(Error::Destination)?;
+                let (i, &loc) = path.next().ok_or(Error::Destination)?;
                 let bb = &self.body[loc.block];
                 if let Some(stmt) = bb.statements.get(loc.statement_index) {
                     match &stmt.kind {
@@ -326,6 +331,32 @@ impl<'tcx> Machine<'_, 'tcx> {
                         S::StorageLive(_) | S::StorageDead(_) => continue,
                         _ => return Err(Error::Destination),
                     }
+                } else if let (
+                    Transfer::Slice,
+                    T::Call {
+                        call_source: mir::CallSource::OverloadedOperator,
+                        args,
+                        destination,
+                        ..
+                    },
+                ) = (step, &bb.terminator().kind)
+                {
+                    let [input] = &args[..] else {
+                        return Err(Error::Destination);
+                    };
+                    let Operand::Move(source) = input.node else {
+                        return Err(Error::Destination);
+                    };
+                    if destination.as_local() != Some(dst)
+                        || !matches!(supplier, Input::From(id) if self.slices.get(&i) == Some(id))
+                    {
+                        return Err(Error::Destination);
+                    }
+                    dst = source.as_local().ok_or(Error::Destination)?;
+                    if self.outline.named(dst).is_some() {
+                        return Err(Error::Destination);
+                    }
+                    continue 'transfers;
                 } else if !matches!(bb.terminator().kind, T::Drop { .. } | T::Goto { .. }) {
                     return Err(Error::Destination);
                 }

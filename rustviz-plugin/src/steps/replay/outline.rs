@@ -65,6 +65,7 @@ pub(super) struct Store {
 
 pub(super) enum Transfer {
     Move(Site),
+    Slice,
     Reborrow { mutable: bool },
 }
 
@@ -546,6 +547,18 @@ fn address<'tcx>(
             transfers.push(Transfer::Reborrow {
                 mutable: m.is_mut(),
             });
+            // The private conversion has one more input reborrow
+            // before the overloaded Deref call. Both sides of it
+            // must be checked even if the arm ends in another choice.
+            use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
+            if types
+                .expr_adjustments(rhs)
+                .iter()
+                .any(|s| matches!(s.kind, Adjust::Deref(DerefAdjustKind::Overloaded(_))))
+            {
+                transfers.push(Transfer::Slice);
+                transfers.push(Transfer::Reborrow { mutable: false });
+            }
         }
         rhs = next;
     }

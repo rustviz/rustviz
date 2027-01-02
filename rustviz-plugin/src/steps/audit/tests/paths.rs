@@ -994,6 +994,47 @@ fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
 }
 
 #[test]
+fn converting_the_tail_preserves_the_block_boundary_and_exact_supplier() {
+    refused(
+        "86/the_last_line",
+        "print",
+        |_, h| {
+            if h.turns[0].arm == 1 {
+                let close = h.closes.iter_mut().find(|c| c.block.last == 14).unwrap();
+                assert_eq!(close.cut, 12);
+                close.cut += 1;
+            }
+            None
+        },
+        "wrong block close",
+    );
+    refused(
+        "86/label_or_none",
+        "two_flags",
+        |_, h| {
+            if h.turns.len() == 2 && h.turns[1].arm == 0 {
+                assert!(h.shared.slices.remove(&6));
+            }
+            None
+        },
+        "wrong slice adjustments",
+    );
+    refused(
+        "86/saved_text",
+        "read",
+        |_, h| {
+            if h.turns[0].arm == 1 {
+                let (&call, issues) = h.shared.results.iter().next().unwrap();
+                assert!(h.shared.slices.remove(&call));
+                assert!(h.shared.slices.insert(issues[0]));
+            }
+            None
+        },
+        "wrong slice adjustments",
+    );
+}
+
+#[test]
 fn replacing_group_boundaries_changes_the_claim() {
     refuse_phrases(
         "85/which_names",

@@ -279,6 +279,85 @@ fn two_applications_of_view_have_distinct_origins_and_conflicts() {
 }
 
 #[test]
+fn the_borrow_stays_on_the_tail_when_the_block_supplies_a_slice() {
+    for (path, lines) in [
+        ("86/trim_or_keep", [("4", 38), ("9", 44)]),
+        ("86/label_or_none", [("6", 16), ("14", 14)]),
+    ] {
+        let p = draw(path);
+        let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        for (row, start) in lines {
+            let transfer = marks(&doc, "arrow")
+                .find(|n| at(*n, row, "a") && n.attribute("data-rv-to-label") == Some("r"))
+                .unwrap();
+            assert_eq!(transfer.attribute("data-rv-ways"), Some("2"));
+            assert_eq!(
+                transfer.attribute("data-tooltip-text"),
+                Some("r borrows a immutably as a string slice.")
+            );
+            assert_eq!(
+                details(transfer)["pieces"][0],
+                json!([[row.parse::<usize>().unwrap(), start, start + 1]])
+            );
+        }
+    }
+    let p = draw("86/the_last_line");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let dot = marks(&doc, "dot").find(|n| at(*n, "13", "r")).unwrap();
+    assert_eq!(details(dot)["pieces"], json!([[[13, 9, 10]], [[8, 8, 9]]]));
+    assert_eq!(dot.attribute("data-rv-ways"), Some("2"));
+    let p = draw("86/saved_text");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, expected) in [
+        ("7", "A slice of the String that saved refers to goes into r."),
+        ("15", "page returns an immutable reference to a String. r is assigned a slice of that String. By page’s signature, using r keeps a borrowed."),
+    ] {
+        assert!(marks(&doc, "dot").any(|n| at(n, line, "r")
+            && n.attribute("data-tooltip-text") == Some(expected)));
+    }
+}
+
+#[test]
+fn the_two_sides_of_a_join_can_supply_one_conversion() {
+    let p = draw("86/label_or_none");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let dots: Vec<_> = marks(&doc, "dot")
+        .filter(|n| at(*n, "21", "r"))
+        .map(|n| {
+            (
+                n.attribute("data-rv-ways").unwrap(),
+                details(n)["pieces"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        dots,
+        [
+            ("1", json!([[[21, 20, 21]], [[20, 8, 9]]])),
+            ("2", json!([[[21, 32, 33]], [[20, 8, 9]]])),
+        ]
+    );
+    let rows = checked("86/label_or_none");
+    let visits = rows[2]["proof"]["Ok"].as_array().unwrap();
+    assert_eq!(visits.len(), 3);
+    for (i, visit) in visits[..2].iter().enumerate() {
+        let proof = &visit["value"];
+        assert_eq!(proof["loans"]["slices"].as_object().unwrap().len(), 1);
+        let path = &rows[2]["values"]["Ok"][i];
+        assert_eq!(path["via"], visit["via"]);
+        let transfer = &path["value"]["events"][7];
+        assert_eq!(transfer["op"], "Write");
+        assert_eq!(transfer["row"], 22);
+        assert_eq!(transfer["arm_value"]["last"], 21);
+    }
+    assert_eq!(
+        visits[0]["value"]["loans"]["slices"],
+        visits[1]["value"]["loans"]["slices"]
+    );
+    assert!(visits[2]["value"]["loans"].get("slices").is_none());
+}
+
+#[test]
 fn an_owner_list_keeps_each_whole_alternative() {
     let p = draw("85/which_names");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
