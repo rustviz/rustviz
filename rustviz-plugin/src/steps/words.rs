@@ -1304,7 +1304,6 @@ pub fn number(n: usize) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum FieldLimit {
     Pattern,
-    Number,
     Update,
     Reference,
     Through,
@@ -1352,7 +1351,6 @@ impl Notice {
             Self::Match if one => "it has a `match`",
             Self::Match => "each has a `match`",
             Self::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
-            Self::Field(FieldLimit::Number) => "a field is named by number",
             Self::Field(FieldLimit::Update) => "an update takes fields from another value",
             Self::Field(FieldLimit::Reference) => "a struct has a reference field",
             Self::Field(FieldLimit::Through) => {
@@ -1371,9 +1369,7 @@ impl Notice {
             Self::Method(MethodLimit::Parameters) => {
                 "the `impl` or its type has parameters or bounds"
             }
-            Self::Method(MethodLimit::Record) => {
-                "the `impl` must name a local struct with named fields"
-            }
+            Self::Method(MethodLimit::Record) => "the `impl` must name a local struct",
             Self::DropCall if one => "it calls `drop`",
             Self::DropCall => "each calls `drop`",
             Self::VectorElements if one => "it uses `vec!` with elements",

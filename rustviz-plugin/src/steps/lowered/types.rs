@@ -268,36 +268,51 @@ pub(in crate::steps) fn members<'tcx>(
     let mut queue = std::collections::VecDeque::from([(record, Vec::new(), String::new(), true)]);
     let mut bytes = 0usize;
     while let Some((t, path, prefix, accessible)) = queue.pop_front() {
-        if let ty::Adt(d, args) = *t.kind() {
-            if d.is_struct()
-                && d.did().is_local()
-                && !d.repr().packed()
-                && d.non_enum_variant().ctor.is_none()
-            {
+        let mut push = |i: usize,
+                        inner: Ty<'tcx>,
+                        definition: Option<DefId>,
+                        component: String,
+                        visible: bool|
+         -> Check<()> {
+            bytes = bytes
+                .saturating_add(Member::OVERHEAD + base.as_str().len())
+                .saturating_add(prefix.len())
+                .saturating_add(component.trim_start_matches("r#").len());
+            if bytes > Member::BYTES {
+                return Err((MembersLimit(bytes), at));
+            }
+            let name = format!("{prefix}{component}");
+            let mut next = path.clone();
+            next.push(i);
+            let visible = accessible && visible;
+            queue.push_back((inner, next.clone(), format!("{name}."), visible));
+            result.push(Member {
+                path: next,
+                definition: definition.map(|id| id.index.as_u32()),
+                name,
+                transfer: transfer(tcx, inner, at)?,
+                visible,
+            });
+            Ok(())
+        };
+        match *t.kind() {
+            ty::Adt(d, args) if d.is_struct() && d.did().is_local() && !d.repr().packed() => {
                 for (i, field) in d.all_fields().enumerate() {
-                    bytes = bytes
-                        .saturating_add(Member::OVERHEAD + base.as_str().len())
-                        .saturating_add(prefix.len())
-                        .saturating_add(field.name.as_str().len());
-                    if bytes > Member::BYTES {
-                        return Err((MembersLimit(bytes), at));
-                    }
-                    let name = prefix.clone() + &spelling(tcx, field.did, field.name);
-                    let inner = field.ty(tcx, args);
-                    let visible =
-                        accessible && field.vis.is_accessible_from(owner.to_def_id(), tcx);
-                    let mut next = path.clone();
-                    next.push(i);
-                    queue.push_back((inner, next.clone(), format!("{name}."), visible));
-                    result.push(Member {
-                        path: next,
-                        definition: field.did.index.as_u32(),
-                        name,
-                        transfer: transfer(tcx, inner, at)?,
-                        visible,
-                    });
+                    push(
+                        i,
+                        field.ty(tcx, args),
+                        Some(field.did),
+                        spelling(tcx, field.did, field.name),
+                        field.vis.is_accessible_from(owner.to_def_id(), tcx),
+                    )?;
                 }
             }
+            ty::Tuple(parts) => {
+                for (i, part) in parts.iter().enumerate() {
+                    push(i, part, None, i.to_string(), true)?;
+                }
+            }
+            _ => {}
         }
     }
     result.sort_unstable_by(|a, b| a.path.cmp(&b.path));

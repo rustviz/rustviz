@@ -204,18 +204,10 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
         let mut levels = vec![ty];
         let mut count = 0;
         while let Some(parent) = levels.pop() {
-            if let ty::Adt(d, args) = *parent.kind() {
-                if d.did().is_local()
-                    && d.is_struct()
-                    && d.non_enum_variant().ctor.is_none()
-                    && !d.repr().packed()
-                {
-                    let next = &d.non_enum_variant().fields;
-                    count += next.len();
-                    ensure!(count <= root.members.len(), "family cost understated");
-                    levels.extend(next.iter().map(|m| m.ty(tcx, args)));
-                }
-            }
+            let next = super::fields::components(tcx, parent, false);
+            count += next.len();
+            ensure!(count <= root.members.len(), "family cost understated");
+            levels.extend(next.map(|c| c.ty));
         }
         ensure!(count == root.members.len(), "family cost overstated");
         fields = fields.saturating_add(count);

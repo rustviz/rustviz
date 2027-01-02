@@ -392,7 +392,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             } else {
                 members.index_of(&path).ok_or(bad(i, "field position"))?
             };
-            Some((definition.index.as_u32(), index))
+            Some((definition.map(|id| id.index.as_u32()), index))
         } else {
             None
         };

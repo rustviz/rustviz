@@ -118,11 +118,10 @@ fn every_exclusion_here_has_its_own_written_witness() {
     for r in &rows {
         let why = match r["name"].as_str().unwrap() {
             "before" | "after" | "make" | "size" | "take" | "lend" | "write" | "earlier"
-            | "method" | "lend_mut" | "nested" => {
+            | "method" | "lend_mut" | "nested" | "number" => {
                 assert_eq!(r["decision"], "Inside");
                 continue;
             }
-            "number" => "Number",
             "through" => {
                 assert_eq!(r["decision"], "Inside");
                 let operand = &r["values"]["Ok"]["events"][1];
@@ -153,7 +152,7 @@ fn every_exclusion_here_has_its_own_written_witness() {
             .iter()
             .filter(|r| r["drawn"] == true)
             .count(),
-        12
+        13
     );
 }
 

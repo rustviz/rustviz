@@ -538,7 +538,6 @@ pub enum MethodLimit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 pub enum FieldLimit {
     Pattern,
-    Number,
     Update,
     Reference,
     Through,

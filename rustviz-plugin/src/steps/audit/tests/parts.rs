@@ -51,6 +51,11 @@ fn record_answers_from_operations_and_definitions_alone() {
         "73/routes",
         "73/scores",
         "73/subjects",
+        "positions/parcel",
+        "positions/corners",
+        "positions/numbers_owed",
+        "positions/labels_by_number",
+        "positions/number_limits",
         "74/atlas",
         "74/outside_path",
         "74/district",
@@ -571,46 +576,45 @@ fn field_sentences_keep_all_the_surviving_subjects() {
 
 #[test]
 fn the_last_definition_alone_cannot_identify_a_field_path() {
-    with_compiler("74/district", |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Page);
-        listing::inspect(tcx, &file, &records).unwrap();
-        for edit in 0..3 {
-            let r = records.iter_mut().find(|r| r.name == "distance").unwrap();
-            let damage = |h: &mut History| {
-                let (a, b) = h.events.split_at_mut(2);
-                let history::Action::Read {
-                    field: Some(left), ..
-                } = &mut a[1].action
-                else {
-                    panic!()
+    for (lesson, name) in [("74/district", "distance"), ("positions/corners", "width")] {
+        with_compiler(lesson, |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            listing::inspect(tcx, &file, &records).unwrap();
+            for edit in 0..3 {
+                let r = records.iter_mut().find(|r| r.name == name).unwrap();
+                let damage = |h: &mut History| {
+                    let (a, b) = h.events.split_at_mut(2);
+                    let history::Action::Read {
+                        field: Some(left), ..
+                    } = &mut a[1].action
+                    else {
+                        panic!()
+                    };
+                    let history::Action::Read {
+                        field: Some(right), ..
+                    } = &mut b[0].action
+                    else {
+                        panic!()
+                    };
+                    assert_eq!(left.definition, right.definition);
+                    assert_eq!(left.path.last(), right.path.last());
+                    assert_ne!(left.path[0], right.path[0]);
+                    match edit {
+                        0 => std::mem::swap(&mut left.path, &mut right.path),
+                        1 => std::mem::swap(&mut left.prefix, &mut right.prefix),
+                        _ => std::mem::swap(&mut left.index, &mut right.index),
+                    }
                 };
-                let history::Action::Read {
-                    field: Some(right), ..
-                } = &mut b[0].action
-                else {
-                    panic!()
-                };
-                assert_eq!(left.definition, right.definition);
-                assert_eq!(left.path.last(), right.path.last());
-                assert_ne!(left.path[0], right.path[0]);
-                match edit {
-                    0 => std::mem::swap(&mut left.path, &mut right.path),
-                    1 => std::mem::swap(&mut left.prefix, &mut right.prefix),
-                    _ => std::mem::swap(&mut left.index, &mut right.index),
-                }
-            };
-            both(r, damage);
-            let err = listing::inspect(tcx, &file, &records).unwrap_err();
-            assert!(
-                format!("{err:#}").contains("wrong field identity"),
-                "{err:#}"
-            );
-            both(
-                records.iter_mut().find(|r| r.name == "distance").unwrap(),
-                damage,
-            );
-        }
-        listing::inspect(tcx, &file, &records).unwrap();
-    })
+                both(r, damage);
+                let err = listing::inspect(tcx, &file, &records).unwrap_err();
+                assert!(
+                    format!("{err:#}").contains("wrong field identity"),
+                    "{err:#}"
+                );
+                both(records.iter_mut().find(|r| r.name == name).unwrap(), damage);
+            }
+            listing::inspect(tcx, &file, &records).unwrap();
+        })
+    }
 }

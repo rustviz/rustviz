@@ -7,6 +7,62 @@ use rustc_span::{BytePos, FileName, RelativeBytePos, SourceFile};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// A decimal field is an identifier to the parser. In `t.0.1` the
+/// lexer can hand it both names as one literal, or just `0.` if a
+/// space follows. Refine only after one field dot. A floating point
+/// literal, including one after a range operator, keeps its own token.
+/// The three pieces partition the original UTF-8 byte range.
+pub(super) fn selector_tokens(
+    text: &str,
+    front: FrontmatterAllowed,
+) -> impl Iterator<Item = rustc_lexer::Token> + '_ {
+    use rustc_lexer::Token;
+    let mut pos = 0;
+    let mut dots = 0usize;
+    tokenize(text, front).flat_map(move |token| {
+        let start = pos;
+        pos += token.len as usize;
+        let kind = token.kind;
+        let mut pieces = [Some(token), None, None];
+        match kind {
+            K::Dot => dots += 1,
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+            K::Literal { .. } if dots == 1 => {
+                dots = 0;
+                let raw = &text[start..pos];
+                let (first, rest) = raw.split_once('.').unwrap_or((raw, ""));
+                if !first.is_empty()
+                    && first
+                        .bytes()
+                        .chain(rest.bytes())
+                        .all(|c| c.is_ascii_digit())
+                {
+                    pieces[0] = Some(Token {
+                        kind: K::Ident,
+                        len: first.len() as u32,
+                    });
+                    if first.len() != raw.len() {
+                        pieces[1] = Some(Token {
+                            kind: K::Dot,
+                            len: 1,
+                        });
+                        if rest.is_empty() {
+                            dots = 1;
+                        } else {
+                            pieces[2] = Some(Token {
+                                kind: K::Ident,
+                                len: rest.len() as u32,
+                            });
+                        }
+                    }
+                }
+            }
+            _ => dots = 0,
+        }
+        pieces.into_iter().flatten()
+    })
+}
+
 pub(super) struct File {
     starts: Vec<BytePos>,
     // The instruction reader uses rustc's own byte and row index.
@@ -282,7 +338,7 @@ impl File {
         let text = self.original_text(self.original_site(span)?)?;
         let mut at = span.lo();
         let mut tokens = vec![];
-        for t in tokenize(text, FrontmatterAllowed::No) {
+        for t in selector_tokens(text, FrontmatterAllowed::No) {
             let here = span.with_lo(at).with_hi(at + BytePos(t.len));
             at = here.hi();
             match t.kind {
@@ -331,7 +387,7 @@ impl File {
         let text = self.original_text(self.range(pos, last.end)?)?;
         let mut dot = true;
         let mut fields = vec![];
-        for t in tokenize(text, FrontmatterAllowed::No) {
+        for t in selector_tokens(text, FrontmatterAllowed::No) {
             let start = pos;
             pos += t.len as usize;
             match t.kind {
@@ -499,4 +555,24 @@ fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
             ));
         }
     });
+}
+
+#[test]
+fn split_decimal_selectors_but_leave_other_literals_intact() {
+    let input = "é.0.10.2 + v.0. /* here */ 1 + f(0.1, 1e-2, 1..2.3, \"v.0.1\")";
+    let mut at = 0;
+    let mut names = vec![];
+    let mut numbers = vec![];
+    for t in selector_tokens(input, FrontmatterAllowed::No) {
+        let start = at;
+        at += t.len as usize;
+        match t.kind {
+            K::Ident => names.push(&input[start..at]),
+            K::Literal { .. } => numbers.push(&input[start..at]),
+            _ => (),
+        }
+    }
+    assert_eq!(at, input.len());
+    assert_eq!(names, ["é", "0", "10", "2", "v", "0", "1", "f"]);
+    assert_eq!(numbers, ["0.1", "1e-2", "1", "2.3", "\"v.0.1\""]);
 }

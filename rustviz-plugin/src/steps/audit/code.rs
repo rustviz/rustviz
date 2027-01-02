@@ -346,7 +346,8 @@ impl Links {
 fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
     let mut offset = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
     let mut row = 0;
-    for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
+    for token in crate::steps::file::selector_tokens(&file.text[offset..], FrontmatterAllowed::Yes)
+    {
         let end = offset + token.len as usize;
         let raw = &file.text[offset..end];
         if offset == grid.rows[row].end && matches!(token.kind, K::LineComment { doc_style: None })

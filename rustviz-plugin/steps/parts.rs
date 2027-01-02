@@ -159,9 +159,28 @@ fn a_replacement_can_cost_the_last_reader_even_without_dropping_anything() {
 #[test]
 fn count_every_child_even_when_there_are_no_projections() {
     let records = checked("61/records");
-    for (n, fields) in [(0, 4), (2, 2), (5, 4)] {
+    // Tag adds a numbered child under each occurrence, even in
+    // untouched. Check its position among the later siblings too.
+    for (n, fields) in [
+        (0, &["title", "note", "r#type", "r#type.0", "count"][..]),
+        (2, &["name", "secret"][..]),
+        (5, &["first", "tag", "tag.0", "second", "spare"][..]),
+    ] {
+        let members = records[n]["written"]["Ok"]["bindings"][0]["members"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            members
+                .iter()
+                .map(|m| m["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            fields
+        );
         let h = &records[n]["values"]["Ok"];
-        assert_eq!(h["parts"]["exit"]["0"].as_array().unwrap().len(), fields);
+        assert_eq!(
+            h["parts"]["exit"]["0"].as_array().unwrap().len(),
+            fields.len()
+        );
         assert_eq!(
             h["events"]
                 .as_array()

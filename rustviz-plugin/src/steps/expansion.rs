@@ -1,12 +1,13 @@
 //! A direct invocation has a resolved definition and a written
 //! envelope. Both readers account for the bang of each envelope.
 use super::{formatting, vectors, Check, File, Reason::Expansion, Site, Span, TyCtxt};
+use crate::steps::file::selector_tokens;
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
     ExprKind as E,
 };
-use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+use rustc_lexer::{FrontmatterAllowed, TokenKind as K};
 use rustc_span::BytePos;
 
 // Re-enter written subtrees under the generated tuple. Keep all
@@ -66,7 +67,7 @@ impl Tokens {
         let range = file.written(span)?;
         let mut at = span.lo();
         let mut words = Vec::new();
-        for t in tokenize(file.snippet(range), FrontmatterAllowed::No) {
+        for t in selector_tokens(file.snippet(range), FrontmatterAllowed::No) {
             let start = at;
             at = at + BytePos(t.len);
             if !matches!(

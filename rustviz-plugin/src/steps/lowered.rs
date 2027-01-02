@@ -299,7 +299,6 @@ fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span, body: bool) -> C
         };
         if !d.is_struct()
             || !d.did().is_local()
-            || d.non_enum_variant().ctor.is_some()
             || !args.is_empty()
             || !tcx.associated_item(id).is_method()
         {
@@ -383,7 +382,7 @@ pub(super) fn member<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     p: Place<'tcx>,
-) -> Option<(Vec<usize>, DefId, Ty<'tcx>)> {
+) -> Option<(Vec<usize>, Option<DefId>, Ty<'tcx>)> {
     let d = b.local_decls.get(p.local)?;
     if !d.is_user_variable() && !(1..=b.arg_count).contains(&p.local.index()) {
         return None;
@@ -398,31 +397,33 @@ pub(super) fn member<'tcx>(
         }
         fields => (d.ty, fields),
     };
+    if fields.is_empty() {
+        return None;
+    }
     let mut path = vec![];
     let mut leaf = None;
     for projection in fields {
         let Field(i, projected) = projection else {
             return None;
         };
-        let ty::Adt(def, args) = *t.kind() else {
-            return None;
+        (t, leaf) = match *t.kind() {
+            ty::Adt(def, args)
+                if def.is_struct()
+                    && def.did().is_local()
+                    && (!def.repr().packed() || (!d.ty.is_ref() && fields.len() == 1)) =>
+            {
+                let field = def.non_enum_variant().fields.get(*i)?;
+                (field.ty(tcx, args), Some(field.did))
+            }
+            ty::Tuple(parts) => (*parts.get(i.index())?, None),
+            _ => return None,
         };
-        if !def.is_struct()
-            || !def.did().is_local()
-            || def.non_enum_variant().ctor.is_some()
-            || (def.repr().packed() && (d.ty.is_ref() || fields.len() != 1))
-        {
-            return None;
-        }
-        let field = def.non_enum_variant().fields.get(*i)?;
-        t = field.ty(tcx, args);
         if t != *projected || t.is_ref() {
             return None;
         }
         path.push(i.index());
-        leaf = Some(field.did);
     }
-    Some((path, leaf?, t))
+    Some((path, leaf, t))
 }
 
 pub(super) fn selection<'tcx>(
@@ -455,7 +456,7 @@ pub(super) fn selection<'tcx>(
     Some(super::history::Selection {
         path,
         prefix,
-        definition: definition.index.as_u32(),
+        definition: definition.map(|id| id.index.as_u32()),
         index,
         token,
         spelling,

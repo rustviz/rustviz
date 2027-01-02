@@ -450,7 +450,7 @@ mod tests {
                 false,
                 vec![history::Member {
                     path: vec![0],
-                    definition: 1,
+                    definition: Some(1),
                     name: "s".into(),
                     visible: true,
                     transfer: words::Transfer::Copy,

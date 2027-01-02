@@ -1245,9 +1245,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Method(MethodLimit::Parameters) => {
             "the `impl` or its type has parameters or bounds"
         }
-        Notice::Method(MethodLimit::Record) => {
-            "the `impl` must name a local struct with named fields"
-        }
+        Notice::Method(MethodLimit::Record) => "the `impl` must name a local struct",
         Notice::DropCall if several => "each calls `drop`",
         Notice::DropCall => "it calls `drop`",
         Notice::VectorElements if several => "each uses `vec!` with elements",
@@ -1259,7 +1257,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::MutableBlock => "a block gives a mutable reference",
         Notice::BlockAssignment => "an assignment has a block on the right",
         Notice::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
-        Notice::Field(FieldLimit::Number) => "a field is named by number",
         Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
         Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
         Notice::Field(FieldLimit::Through) => {

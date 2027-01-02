@@ -191,7 +191,6 @@ fn a_reference_does_not_admit_a_smart_pointer_or_an_arbitrary_method_body() {
                 ("Message::new", "NoSelf"),
                 ("<Message as Inspect>::see", "Trait"),
                 ("Group::<T>::look", "Parameters"),
-                ("Number::field", "Record"),
             ],
         ),
     ] {

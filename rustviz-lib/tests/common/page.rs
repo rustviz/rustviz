@@ -1219,7 +1219,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
         let reason = match kind {
             Notice::Outside => "RustViz doesn't cover everything used here yet",
             Notice::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
-            Notice::Field(FieldLimit::Number) => "a field is named by number",
             Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
             Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
             Notice::Field(FieldLimit::Through) => {
@@ -1244,9 +1243,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Method(MethodLimit::Parameters) => {
                 "the `impl` or its type has parameters or bounds"
             }
-            Notice::Method(MethodLimit::Record) => {
-                "the `impl` must name a local struct with named fields"
-            }
+            Notice::Method(MethodLimit::Record) => "the `impl` must name a local struct",
             Notice::DropCall if names.len() == 1 => "it calls `drop`",
             Notice::DropCall => "each calls `drop`",
             Notice::VectorElements if names.len() == 1 => "it uses `vec!` with elements",

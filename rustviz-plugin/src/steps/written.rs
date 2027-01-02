@@ -623,7 +623,7 @@ fn signature(
             let Res::Def(DefKind::Struct, adt) = p.res else {
                 return Err(outside(MethodLimit::Record));
             };
-            if !adt.is_local() || tcx.adt_def(adt).non_enum_variant().ctor.is_some() {
+            if !adt.is_local() {
                 return Err(outside(MethodLimit::Record));
             }
             if tcx.generics_of(adt).count() != 0 {
@@ -892,9 +892,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut base = e;
         while let E::Field(inner, name) = base.kind {
             source(self.cx, base.hir_id, base.span)?;
-            if name.name.as_str().starts_with(|c: char| c.is_ascii_digit()) {
-                return Err((FieldUse(FieldLimit::Number), base.span));
-            }
             if !links.is_empty() && !self.types.expr_adjustments(base).is_empty() {
                 return Err(self.field_limit(links.last().map(|&(outer, _)| outer).unwrap()));
             }
@@ -914,7 +911,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             (E::Path(hir::QPath::Resolved(_, p)), steps) if matches!(p.res, Res::Local(_)) => {
                 let raw = self.types.expr_ty(base);
                 match (*raw.kind(), steps) {
-                    (ty::Adt(..), []) => (self.place(base)?, raw),
+                    (ty::Adt(..) | ty::Tuple(..), []) => (self.place(base)?, raw),
                     (
                         ty::Ref(_, inner, m),
                         [Step {
@@ -944,30 +941,21 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut path = Vec::new();
         let mut prefix = Vec::new();
         let mut spelling = String::new();
-        let mut definition = 0;
+        let mut definition = None;
         let direct_format =
             links.len() == 1 && role == FieldRole::Format && !binding.ty.is_reference();
         for (link, name) in links.into_iter().rev() {
-            let ty::Adt(def, args) = *parent.kind() else {
-                return Err(self.field_limit(link));
-            };
-            if !def.is_struct() || !def.did().is_local() || def.non_enum_variant().ctor.is_some() {
-                return Err(self.field_limit(link));
-            }
-            if def.repr().packed() && !direct_format {
+            if !direct_format && matches!(*parent.kind(),ty::Adt(d,_) if d.repr().packed()) {
                 return Err((FieldUse(FieldLimit::Packed), link.span));
             }
             let index = self.types.field_index(link.hir_id);
-            let member = def
-                .non_enum_variant()
-                .fields
-                .get(index)
-                .ok_or((Projection, link.span))?;
+            let member = super::whole::component(self.cx, parent, index.index())
+                .ok_or_else(|| self.field_limit(link))?;
             parent = self.types.expr_ty(link);
-            if member.name != name.name || member.ty(self.cx, args) != parent || parent.is_ref() {
+            if member.name != name.name || member.ty != parent || parent.is_ref() {
                 return Err((Projection, link.span));
             }
-            definition = member.did.index.as_u32();
+            definition = member.declaration.map(|d| d.index.as_u32());
             path.push(index.index());
             let token = self.file.written(name.span)?;
             if !prefix.is_empty() {
@@ -1011,15 +999,13 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn field_limit(&self, e: &hir::Expr<'tcx>) -> (super::Reason, Span) {
-        let E::Field(base, name) = e.kind else {
+        let E::Field(base, _) = e.kind else {
             return (Projection, e.span);
         };
         if e.span.from_expansion() {
             return (Expansion, e.span);
         }
-        let why = if name.name.as_str().starts_with(|c: char| c.is_ascii_digit()) {
-            FieldLimit::Number
-        } else if matches!(base.kind, E::Unary(hir::UnOp::Deref, _))
+        let why = if matches!(base.kind, E::Unary(hir::UnOp::Deref, _))
             || self
                 .types
                 .expr_adjustments(base)
@@ -1027,7 +1013,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                 .any(|a| matches!(a.kind, ty::adjustment::Adjust::Deref(_)))
         {
             FieldLimit::Through
-        } else if matches!(base.kind, E::Call(..) | E::MethodCall(..) | E::Struct(..)) {
+        } else if matches!(
+            base.kind,
+            E::Call(..) | E::MethodCall(..) | E::Struct(..) | E::Tup(..)
+        ) {
             FieldLimit::Temporary
         } else if !matches!(base.kind, E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res, Res::Local(_)))
         {

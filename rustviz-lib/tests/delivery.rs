@@ -837,12 +837,12 @@ fn moves_and_omissions_reach_the_library() {
         (
             "interfaces",
             include_str!("../../rustviz-plugin/steps/methods/interfaces.rs"),
-            (5, 0, 3),
+            (7, 0, 1),
         ),
         (
             "method_limits",
             include_str!("../../rustviz-plugin/steps/methods/method_limits.rs"),
-            (3, 0, 14),
+            (5, 0, 12),
         ),
         (
             "taking",
@@ -882,7 +882,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "field_limits",
             include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
-            (12, 0, 6),
+            (13, 0, 5),
         ),
         (
             "through_account",
@@ -927,12 +927,37 @@ fn moves_and_omissions_reach_the_library() {
         (
             "through_receiving",
             include_str!("../../rustviz-plugin/steps/73/receiving.rs"),
-            (5, 0, 5),
+            (6, 0, 4),
         ),
         (
             "through_field_routes",
             include_str!("../../rustviz-plugin/steps/73/field_routes.rs"),
             (5, 0, 7),
+        ),
+        (
+            "positions_parcel",
+            include_str!("../../rustviz-plugin/steps/positions/parcel.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "positions_corners",
+            include_str!("../../rustviz-plugin/steps/positions/corners.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "positions_labels_by_number",
+            include_str!("../../rustviz-plugin/steps/positions/labels_by_number.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "positions_numbers_owed",
+            include_str!("../../rustviz-plugin/steps/positions/numbers_owed.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "positions_number_limits",
+            include_str!("../../rustviz-plugin/steps/positions/number_limits.rs"),
+            (2, 0, 3),
         ),
         (
             "paths_atlas",

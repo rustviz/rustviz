@@ -349,6 +349,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 [] => (operand, None, self.ty(source)),
                 [P::Field(..), ..] | [P::Deref, P::Field(..), ..] if named => {
                     if before_call
+                        && !matches!(self.ty(source).peel_refs().kind(), ty::Tuple(_))
                         && !matches!(self.ty(source).peel_refs().kind(),ty::Adt(d,_) if d.is_struct() && !d.repr().packed())
                     {
                         return None;

@@ -92,6 +92,62 @@ impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
     fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
 }
 
+// Independently enumerate one layer of the product. A tuple
+// supplies types in order, with no declaration or visibility gate.
+// For a tuple struct the numbered component has both, just like
+// any named field. Only the direct formatting exception allows packed.
+pub(super) struct Component<'tcx> {
+    index: usize,
+    name: rustc_span::Symbol,
+    id: Option<rustc_hir::def_id::DefId>,
+    pub ty: ty::Ty<'tcx>,
+}
+
+impl Component<'_> {
+    fn spelling(&self, tcx: TyCtxt<'_>) -> String {
+        self.id.map_or_else(
+            || self.index.to_string(),
+            |id| crate::steps::lowered::types::spelling(tcx, id, self.name),
+        )
+    }
+    fn visible(&self, tcx: TyCtxt<'_>, record: &Record) -> bool {
+        self.id
+            .is_none_or(|id| tcx.visibility(id).is_accessible_from(record.def, tcx))
+    }
+}
+
+pub(super) fn components<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    t: ty::Ty<'tcx>,
+    packed: bool,
+) -> impl DoubleEndedIterator<Item = Component<'tcx>> + ExactSizeIterator {
+    let count = match *t.kind() {
+        ty::Tuple(parts) => parts.len(),
+        ty::Adt(d, _) if d.is_struct() && d.did().is_local() && (packed || !d.repr().packed()) => {
+            d.non_enum_variant().fields.len()
+        }
+        _ => 0,
+    };
+    (0..count).map(move |index| match *t.kind() {
+        ty::Tuple(parts) => Component {
+            index,
+            name: rustc_span::Symbol::intern(&index.to_string()),
+            id: None,
+            ty: parts[index],
+        },
+        ty::Adt(d, args) => {
+            let m = &d.non_enum_variant().fields.raw[index];
+            Component {
+                index,
+                name: m.name,
+                id: Some(m.did),
+                ty: m.ty(tcx, args),
+            }
+        }
+        _ => unreachable!(),
+    })
+}
+
 // The set of selections, even if independently reconstructed, is
 // insufficient. A sibling can be live without a mention or a move
 // path. Recover the entire exposed tree from each declaration.
@@ -101,7 +157,7 @@ fn families<'tcx>(
     observed: &Selections<'tcx>,
     locate: &impl Fn(Span) -> Option<Site>,
 ) -> Result<()> {
-    use crate::steps::{lowered::types::spelling, words::Transfer};
+    use crate::steps::words::Transfer;
     let f = record.written.as_ref().ok().context("missing program")?;
     let types = tcx.typeck(record.def);
     let mut declarations = BTreeMap::new();
@@ -127,20 +183,10 @@ fn families<'tcx>(
             true,
         )];
         while let Some((parent, path, prefix, visible)) = pending.pop() {
-            let ty::Adt(d, args) = *parent.kind() else {
-                continue;
-            };
-            if !d.did().is_local()
-                || !d.is_struct()
-                || d.repr().packed()
-                || d.non_enum_variant().ctor.is_some()
-            {
-                continue;
-            }
-            let fields = &d.non_enum_variant().fields;
+            let fields = components(tcx, parent, false);
             ensure!(fields.len() <= b.members.len(), "missing subtree");
-            for (i, field) in fields.iter().enumerate().rev() {
-                let t = field.ty(tcx, args);
+            for field in fields.rev() {
+                let t = field.ty;
                 let transfer = match (
                     t.needs_drop(tcx, env),
                     tcx.type_is_copy_modulo_regions(env, t),
@@ -151,16 +197,13 @@ fn families<'tcx>(
                     _ => bail!("Copy with drop glue"),
                 };
                 let mut route = path.clone();
-                route.push(i);
-                let name = format!("{prefix}{}", spelling(tcx, field.did, field.name));
-                let allowed = visible
-                    && tcx
-                        .visibility(field.did)
-                        .is_accessible_from(record.def, tcx);
+                route.push(field.index);
+                let name = format!("{prefix}{}", field.spelling(tcx));
+                let allowed = visible && field.visible(tcx, record);
                 ensure!(expected.len() < b.members.len(), "missing child");
                 expected.push(history::Member {
                     path: route.clone(),
-                    definition: field.did.index.as_u32(),
+                    definition: field.id.map(|id| id.index.as_u32()),
                     name: name.clone(),
                     visible: allowed,
                     transfer,
@@ -485,41 +528,28 @@ fn selections(
         let mut sites = vec![];
         let mut last = None;
         for (link, member) in chain.into_iter().rev() {
-            let ty::Adt(def, args) = *selected.kind() else {
-                bail!("field outside record")
-            };
-            ensure!(
-                def.did().is_local()
-                    && def.is_struct()
-                    && def.non_enum_variant().ctor.is_none()
-                    && (!def.repr().packed()
-                        || (!through
-                            && link.hir_id == e.hir_id
-                            && path.is_empty()
-                            && observed.operands.contains_key(&e.hir_id))),
-                "ineligible record"
-            );
-            let (i, d) = def
-                .non_enum_variant()
-                .fields
-                .iter()
-                .enumerate()
-                .find(|(_, f)| f.name == member.name)
+            let packed = !through
+                && link.hir_id == e.hir_id
+                && path.is_empty()
+                && observed.operands.contains_key(&e.hir_id);
+            let component = components(tcx, selected, packed)
+                .find(|c| c.name == member.name)
                 .context("undeclared member")?;
-            selected = d.ty(tcx, args);
+            let i = component.index;
+            selected = component.ty;
             let site = locate(member.span).context("missing selector")?;
             ensure!(
                 site.start > previous.end
                     && !member.span.from_expansion()
                     && types.field_index(link.hir_id).index() == i
                     && types.expr_ty(link) == selected
-                    && tcx.visibility(d.did).is_accessible_from(record.def, tcx),
+                    && component.visible(tcx, record),
                 "field type, access or order"
             );
             path.push(i);
             sites.push(site);
             names.push(fragment(file, site).context("field name")?);
-            last = Some(d.did.index.as_u32());
+            last = Some(component.id.map(|d| d.index.as_u32()));
             previous = site;
         }
         let index = if owner.members.is_empty() && path.len() == 1 {
@@ -723,20 +753,10 @@ pub(super) fn over_budget<'tcx>(
     root: ty::Ty<'tcx>,
     owner: usize,
 ) -> Option<usize> {
-    use crate::steps::{history::Member, lowered::types::spelling};
-    let children = |t: ty::Ty<'tcx>, prefix: usize| {
-        let ty::Adt(d, args) = *t.kind() else {
-            return None;
-        };
-        (d.is_struct()
-            && d.did().is_local()
-            && !d.repr().packed()
-            && d.non_enum_variant().ctor.is_none())
-        .then(|| (d.all_fields(), args, prefix))
-    };
-    let mut pending = vec![children(root.peel_refs(), 0)?];
+    use crate::steps::history::Member;
+    let mut pending = vec![(components(tcx, root.peel_refs(), false), 0)];
     let mut bytes = 0usize;
-    while let Some((fields, args, prefix)) = pending.last_mut() {
+    while let Some((fields, prefix)) = pending.last_mut() {
         let Some(field) = fields.next() else {
             pending.pop();
             continue;
@@ -745,10 +765,8 @@ pub(super) fn over_budget<'tcx>(
         if bytes > Member::BYTES {
             return Some(bytes);
         }
-        let width = *prefix + spelling(tcx, field.did, field.name).len() + 1;
-        if let Some(list) = children(field.ty(tcx, *args), width) {
-            pending.push(list);
-        }
+        let width = *prefix + field.spelling(tcx).len() + 1;
+        pending.push((components(tcx, field.ty, false), width));
     }
     None
 }

@@ -153,12 +153,13 @@ impl Subject {
     }
 }
 
-/// All named descendants in preorder, including ones with no written
+/// All exposed descendants in preorder, including ones with no written
 /// occurrence or MIR move path. Path components are declaration indices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Member {
     pub path: Vec<usize>,
-    pub definition: u32,
+    /// Tuple positions have an index but no declaration.
+    pub definition: Option<u32>,
     pub name: String,
     pub visible: bool,
     pub transfer: super::words::Transfer,
@@ -231,7 +232,8 @@ pub(super) struct Selection {
     pub path: Vec<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prefix: Vec<Site>,
-    pub definition: u32,
+    /// Tuple positions have an index but no declaration.
+    pub definition: Option<u32>,
     pub index: usize,
     pub token: Site,
     pub spelling: String,

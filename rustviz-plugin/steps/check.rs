@@ -2104,6 +2104,7 @@ mod methods;
 mod parts;
 mod paths;
 mod pointers;
+mod positions;
 mod reborrows;
 mod stores;
 mod through_fields;
@@ -2177,7 +2178,8 @@ fn no_separate_body_belongs_to_a_derive() {
     "#,
     );
     assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(rows[0]["decision"], "Outside");
+    assert_eq!(rows[0]["name"], "X::f");
+    assert_eq!(rows[0]["decision"], "Inside");
     assert_eq!(rows[1]["name"], "actual");
     assert_eq!(rows[1]["decision"], "Inside");
 }

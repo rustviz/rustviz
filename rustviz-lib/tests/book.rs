@@ -61,6 +61,14 @@ fn book_corpus() {
             );
         }
         let expected = match id {
+            "c5_05_tuple_struct" => Some((
+                "black.0 is copied into r.",
+                "println! borrows black.2 immutably until it returns.",
+            )),
+            "x04_tuple_field_simple" => Some((
+                "t.0 is copied into a.",
+                "println! borrows a immutably until it returns.",
+            )),
             "c4_14_partial_move_field" => Some((
                 "p.name moves into n.",
                 "You can’t use p as a whole. You can still read p.age.",

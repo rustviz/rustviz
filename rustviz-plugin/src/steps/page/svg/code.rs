@@ -1,7 +1,8 @@
 //! Render the normalized file exactly once, with one text element per
 //! visible source line. Binding identity comes from compiler tokens.
 use super::*;
-use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+use crate::steps::file::selector_tokens;
+use rustc_lexer::{FrontmatterAllowed, TokenKind as K};
 use unicode_width::UnicodeWidthStr;
 
 use crate::steps::style::keyword;
@@ -55,7 +56,7 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
     let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or(0);
     contents[0] = xml(&file.text[..at]);
     let mut line = 0;
-    for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
+    for t in selector_tokens(&file.text[at..], FrontmatterAllowed::Yes) {
         let end = at + t.len as usize;
         while links.peek().is_some_and(|((_, b), _)| *b <= at) {
             links.next();

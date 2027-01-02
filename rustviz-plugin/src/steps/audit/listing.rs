@@ -324,7 +324,7 @@ fn method_limit(
                 if matches!(
                     tcx.hir_node_by_def_id(local),
                     hir::Node::Item(hir::Item {
-                        kind: ItemKind::Struct(_, _, hir::VariantData::Struct { .. }),
+                        kind: ItemKind::Struct(_, _, _),
                         ..
                     })
                 ) {
@@ -401,8 +401,7 @@ fn expression(
             use FieldLimit::*;
             match (why, e.kind) {
                 (Update, E::Struct(_, _, hir::StructTailExpr::Base(_))) => self.at(e),
-                (_, E::Field(base, ident)) if self.at(e) => match why {
-                    Number => ident.name.as_str().parse::<usize>().is_ok(),
+                (_, E::Field(base, _)) if self.at(e) => match why {
                     Packed => {
                         matches!(self.types.expr_ty_adjusted(base).kind(), rustc_middle::ty::Adt(d,_) if d.repr().packed())
                     }
@@ -433,7 +432,10 @@ fn expression(
                         }
                     }
                     Temporary => {
-                        matches!(base.kind, E::Call(..) | E::MethodCall(..) | E::Struct(..))
+                        matches!(
+                            base.kind,
+                            E::Call(..) | E::MethodCall(..) | E::Struct(..) | E::Tup(..)
+                        )
                     }
                     Base => {
                         !matches!(base.kind,E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res, hir::def::Res::Local(_)))
