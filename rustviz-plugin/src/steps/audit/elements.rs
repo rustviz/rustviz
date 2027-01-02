@@ -87,10 +87,7 @@ pub(super) fn copy(f: &Function, events: &[Event], id: Id) -> Result<Option<(Id,
         }
         _ => false,
     };
-    ensure!(
-        call < id && call + 1 == id && right_type,
-        "wrong element delivery"
-    );
+    ensure!(call < id && right_type, "wrong element delivery");
     Ok(Some((call, target)))
 }
 

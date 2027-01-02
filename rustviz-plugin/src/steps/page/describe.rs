@@ -592,7 +592,13 @@ impl Book<'_> {
                             };
                             links.push(path);
                             use crate::steps::words::{ElementRead, ElementUse, Ground};
-                            let stored = match &h.events[k + 1].action {
+                            let read = self.view.reference_read(k).unwrap_or_else(|| {
+                                let Destination::Store(write, _) = self.to[k] else {
+                                    unreachable!("reference without an installation")
+                                };
+                                write
+                            });
+                            let stored = match &h.events[read].action {
                                 Compute { result, .. } => result,
                                 Write { target, .. } => &self.f.bindings[target.slot].ty,
                                 _ => unreachable!("missing element read"),

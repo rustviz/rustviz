@@ -335,8 +335,7 @@ impl Loans<'_> {
                 let Action::Call { path, .. } = h.events[k].action else {
                     bail!("missing brackets")
                 };
-                let (_, dest) =
-                    elements::copy(f, &h.events, k + 1)?.context("missing reference copy")?;
+                let (read, dest) = h.element_read(f, k)?;
                 let (crate::steps::words::Receipt::Element(item), _) =
                     h.element_receipt(self.file, f, k, dest)?
                 else {
@@ -344,7 +343,7 @@ impl Loans<'_> {
                 };
                 ensure!(
                     !matches!(item.use_as, crate::steps::words::ElementUse::Scalar(_))
-                        && h.element_binding(k, dest).is_some_and(|p| {
+                        && h.element_binding(read, dest).is_some_and(|p| {
                             let t = &f.bindings[p.slot].ty;
                             *t == b.ty || *t == Kind::Shared(Ground::String) && b.ty == Kind::STR
                         }),
@@ -352,7 +351,7 @@ impl Loans<'_> {
                 );
                 links.push(path);
                 use crate::steps::words::ElementRead;
-                let input = match &h.events[k + 1].action {
+                let input = match &h.events[read].action {
                     Action::Compute { result, .. } => result,
                     Action::Write { target, .. } => &f.bindings[target.slot].ty,
                     _ => bail!("missing element consumer"),

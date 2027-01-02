@@ -183,7 +183,7 @@ impl Drafts {
                 self.breaks.entry((at, s)).or_default().put(r, item)?;
             }
         }
-        let word = |w: &mut Word| {
+        let word = |w: &mut Word| -> Result<()> {
             let at = w.pieces[0].start;
             w.fact = match w.fact {
                 Fact::Event(_) if matches!(w.claim, Claim::Replaced(..)) => Fact::Prior(at),
@@ -192,8 +192,9 @@ impl Drafts {
                     let op = &h.events[k].action;
                     match op {
                         Action::EndTemporary { value, end, .. } => {
-                            let Action::Lend { site, .. } = h.events[*value + 1].action else {
-                                unreachable!("temporary without an owner")
+                            let loan = t.delivery.temporary(r, *value)?;
+                            let Action::Lend { site, .. } = h.events[loan].action else {
+                                bail!("temporary without an owner")
                             };
                             let leg = h
                                 .turns
@@ -235,6 +236,7 @@ impl Drafts {
                 }
                 other => other,
             };
+            Ok(())
         };
 
         for mut m in std::mem::take(&mut b.moments) {
@@ -250,7 +252,7 @@ impl Drafts {
                 for mut d in m.dots {
                     let s = d.slot;
                     ensure!(d.payment() == Fact::End(s), "mixed close");
-                    d.words.iter_mut().for_each(word);
+                    d.words.iter_mut().try_for_each(word)?;
                     let key = Departure(t.structure.closing[&s], s);
                     self.points
                         .entry(key)
@@ -262,7 +264,7 @@ impl Drafts {
             let key = t.anchor(r, &m)?;
             t.check_local(r, key, &m)?;
             if let Some(a) = &mut m.arrow {
-                word(&mut a.word);
+                word(&mut a.word)?;
                 a.from = port(h, a.from);
                 a.to = port(h, a.to);
                 for (s, k) in &mut a.returns {
@@ -276,10 +278,10 @@ impl Drafts {
                 }
             }
             for d in &mut m.dots {
-                d.words.iter_mut().for_each(word);
+                d.words.iter_mut().try_for_each(word)?;
             }
             for sign in &mut m.signs {
-                sign.words.iter_mut().for_each(word);
+                sign.words.iter_mut().try_for_each(word)?;
                 sign.port = port(h, sign.port);
             }
             self.points.entry(key).or_default().put(r, m)?;

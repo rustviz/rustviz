@@ -200,6 +200,9 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
     }
     fn set(&mut self, dest: Local) -> Option<&'a R<'tcx>> {
         let loc = self.pop()?;
+        self.definition(dest, loc)
+    }
+    fn definition(&mut self, dest: Local, loc: Location) -> Option<&'a R<'tcx>> {
         let (l, r) = assigned(self.body, loc)?;
         if l != dest {
             return None;
@@ -208,7 +211,11 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         Some(r)
     }
     fn address(&mut self, dest: Local) -> Option<mir::Place<'tcx>> {
-        let R::Ref(_, mir::BorrowKind::Shared, place) = self.set(dest)? else {
+        let loc = self.pop()?;
+        self.address_at(dest, loc)
+    }
+    fn address_at(&mut self, dest: Local, loc: Location) -> Option<mir::Place<'tcx>> {
+        let R::Ref(_, mir::BorrowKind::Shared, place) = self.definition(dest, loc)? else {
             return None;
         };
         Some(*place)
@@ -309,9 +316,14 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         let mut before_call = false;
         for (i, (val, ty)) in fields.iter().zip(parts.iter()).enumerate().rev() {
             let local = moved(val)?;
-            let loc = *self.before.last()?;
-            let place = self.address(local)?;
-            let position = self.before.len();
+            // The aggregate names its input. Find the definition
+            // of that particular address. Leave all operations
+            // between fields for the ordinary instruction walk.
+            let (position, loc) = self.definitions.single(local)?;
+            if position >= self.before.len() || self.body.source_info(loc).span.ctxt() != self.ctx {
+                return None;
+            }
+            let place = self.address_at(local, loc)?;
             let source = place.local;
             let storage = self.storage_for(place, local)?;
             if !self.same(ty, self.ty(local)) {
@@ -344,15 +356,12 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 ));
                 continue;
             }
-            let (token, producers) = if matches!(storage, InputStorage::Element)
-                && self.before.last().is_some_and(|&p| {
-                    matches!(assigned(self.body,p),
-                    Some((dst, R::Use(O::Constant(_)))) if dst == source)
-                }) {
-                // Through a freshly loaded constant address. Demand the
-                // entire promoted body before accepting the expansion.
-                let (&load, rest) = self.before.split_last()?;
-                self.before = rest;
+            let promotion = self.definitions.single(source).filter(|&(at, load)| {
+                at < position && matches!(storage, InputStorage::Element)
+                    && matches!(assigned(self.body, load), Some((dst, R::Use(O::Constant(_)))) if dst == source)
+            });
+            let (token, producers) = if let Some((_, load)) = promotion {
+                // Demand the whole promoted body at that load.
                 if !self.private.insert(source)
                     || self
                         .promoted
@@ -404,17 +413,6 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 }
             }
             before_call = true;
-            if i != 0 {
-                // Leave the ordinary evaluation to the main walk.
-                // The previous field must have exactly the generated
-                // address we encounter next in reverse order.
-                while let Some((&op, rest)) = self.before.split_last() {
-                    if self.body.source_info(op).span.ctxt() == self.ctx {
-                        break;
-                    }
-                    self.before = rest;
-                }
-            }
         }
         inputs.reverse();
         Some(inputs)
@@ -775,10 +773,14 @@ impl Program {
                     end += 1;
                 }
             }
-            let mut start = reader.before.len();
+            // The private suffix begins with the tuple construction.
+            // Only the exact addresses, and any separately checked
+            // constant loads, belong to this package before that.
+            let start = reader.before.len();
+            let mut first = 0;
             for (n, pos) in issues.into_iter().enumerate() {
-                if pos < start
-                    || pos >= i
+                if pos < first
+                    || pos >= start
                     || program
                         .steps
                         .insert(ops[pos], (index, Role::Address(n)))
@@ -786,7 +788,7 @@ impl Program {
                 {
                     return Err((Call, at));
                 }
-                start = pos + 1;
+                first = pos + 1;
             }
             for &loc in &ops[start..=end] {
                 let role = if loc == sink {

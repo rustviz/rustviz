@@ -144,10 +144,9 @@ impl Wording<'_> {
                     }
             }
             Base::Element(call) => {
-                let (_, p) =
-                    elements::copy(f, &h.events, call + 1)?.context("no projected assignment")?;
+                let (read, p) = h.element_read(f, call)?;
                 let root = h
-                    .element_binding(call, p)
+                    .element_binding(read, p)
                     .context("no receiver for a reference")?;
                 let (crate::steps::words::Receipt::Element(copy), _) =
                     h.element_receipt(self.file, f, call, p)?

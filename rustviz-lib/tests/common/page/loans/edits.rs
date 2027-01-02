@@ -361,17 +361,23 @@ impl Question<'_> {
                 if let Some(site) = self.transfer.as_ref().filter(|_| code == "E0382") {
                     if !secondary(site) {
                         assert!(annotation.is_none());
-                        assert!(
-                            spans.iter().any(|s| s["is_primary"] == false
-                                && s["label"]
-                                    .as_str()
-                                    .is_some_and(|l| l.ends_with("moved due to this method call"))),
-                            "{}",
-                            context()
-                        );
-                        super::super::dates::braced(
-                            source, site, offset, &stmt, &inserted, &errors,
-                        );
+                        let mut methods = spans
+                            .iter()
+                            .filter(|s| {
+                                s["is_primary"] == false
+                                    && s["label"].as_str().is_some_and(|l| {
+                                        l.ends_with("moved due to this method call")
+                                    })
+                            })
+                            .peekable();
+                        assert!(methods.peek().is_some(), "{}", context());
+                        if !methods.any(|span| {
+                            super::super::dates::receiver_move(source, site, offset, span)
+                        }) {
+                            super::super::dates::braced(
+                                source, site, offset, &stmt, &inserted, &errors,
+                            );
+                        }
                     }
                 }
                 if self.self_conflict.as_ref().is_some_and(secondary)

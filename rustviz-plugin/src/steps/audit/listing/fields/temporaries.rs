@@ -29,6 +29,31 @@ fn lent<'tcx>(
     Some(owner)
 }
 
+/// Follow the loan back to this product. Scope actions between
+/// the two have their own instruction positions.
+fn producer<'a>(
+    h: &'a history::History,
+    positions: &[usize],
+    value: usize,
+    loan: usize,
+    site: Site,
+) -> Result<&'a Kind> {
+    ensure!(
+        value < loan && positions.get(value) == Some(&site.end),
+        "wrong temporary producer"
+    );
+    let (head, result) = match &h.events[value].action {
+        Call { path, result, .. } => (*path, result),
+        Build { shape, result, .. } => (shape.head, result),
+        _ => bail!("temporary without a product"),
+    };
+    ensure!(
+        site.start <= head.start && head.end <= site.end,
+        "wrong temporary producer"
+    );
+    Ok(result)
+}
+
 pub(super) fn inspect<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
@@ -105,13 +130,10 @@ pub(super) fn inspect<'tcx>(
                     continue;
                 };
                 ensure!(
-                    loans.remove(&k) && access == history::Access::SHARED && value + 1 == k,
+                    loans.remove(&k) && access == history::Access::SHARED && k < by,
                     "wrong printed temporary"
                 );
-                let ty = match &h.events[value].action {
-                    Call { result, .. } | Build { result, .. } => result,
-                    _ => bail!("no owner of printed input"),
-                };
+                let ty = producer(h, positions, value, k, site)?;
                 let consume = h.events[..by]
                     .iter()
                     .rposition(|e| matches!(e.action,Complete{call} if call==by))
@@ -166,8 +188,7 @@ pub(super) fn inspect<'tcx>(
                 !access.through
                     && locate(owner.span.source_callsite()) == Some(site)
                     && h.events[k].row == site.last
-                    && value.checked_add(1) == Some(k)
-                    && matches!(&h.events[value].action, Call {result,..}|Build{result,..} if *result == ty),
+                    && *producer(h, positions, value, k, site)? == ty,
                 "wrong temporary producer"
             );
 

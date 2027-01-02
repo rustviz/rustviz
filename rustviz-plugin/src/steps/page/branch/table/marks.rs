@@ -201,9 +201,7 @@ impl Marks {
             }
             Lend { .. } => (Temporary(at), false),
             EndTemporary { value, .. } => {
-                let Use::Temporary(loan) = d.consumers[row.0][*value] else {
-                    bail!("missing temporary owner")
-                };
+                let loan = d.temporary(row, *value)?;
                 return Ok(Some(At(Temporary(event(loan)?))));
             }
             Mention { source, .. } => return dot(source.slot),

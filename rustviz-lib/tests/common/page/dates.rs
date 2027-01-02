@@ -25,7 +25,7 @@ pub(super) struct Ends {
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
     blocks: BTreeMap<usize, usize>,
     selected: BTreeMap<Extent, Vec<lists::Input>>,
-    receivers: BTreeMap<usize, Bytes>,
+    receivers: BTreeMap<usize, (Bytes, usize)>,
     calculations: BTreeMap<(usize, usize), usize>,
     tails: BTreeMap<usize, Tail>,
 }
@@ -318,7 +318,10 @@ impl<'a> Visit<'a> for Ends {
                 self.inputs(&m.method, e, m.args.iter());
                 self.receivers.insert(
                     m.method.span().byte_range().start,
-                    m.receiver.span().byte_range(),
+                    (
+                        ungroup(&m.receiver).span().byte_range(),
+                        m.span().byte_range().end,
+                    ),
                 );
             }
             Expr::Index(i) => {
@@ -984,7 +987,11 @@ fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
     let position = |call, operand| {
         let head = byte(call);
         let at = byte(operand);
-        if ends.receivers.get(&head).is_some_and(|r| r.contains(&at)) {
+        if ends
+            .receivers
+            .get(&head)
+            .is_some_and(|(r, _)| r.contains(&at))
+        {
             return Input::Receiver;
         }
         let args = &ends.fields[&head];
@@ -1157,6 +1164,67 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
         assert_eq!(line, expected, "{text} {links:?}");
     }
     transfer
+}
+
+// A by-value method can be labelled on the method through the
+// closing parenthesis. Require that exact call on this exact place.
+pub(super) fn receiver_move(
+    source: &Source<'_>,
+    site: &Bytes,
+    offset: usize,
+    span: &serde_json::Value,
+) -> bool {
+    let (prefix, ends) = index(source);
+    let at = span["byte_start"].as_u64().unwrap() as usize;
+    let end = span["byte_end"].as_u64().unwrap() as usize;
+    end <= offset
+        && at
+            .checked_sub(*prefix)
+            .and_then(|i| ends.receivers.get(&i))
+            .is_some_and(|(receiver, close)| {
+                *site == (receiver.start + prefix..receiver.end + prefix) && close + prefix == end
+            })
+}
+
+#[test]
+fn the_move_label_needs_the_receiver_of_that_call() {
+    let text = "fn read(a: String, b: String) { a.into_bytes(); b.into_bytes(); }";
+    let source = Source {
+        text,
+        physical: vec![0],
+        visible: vec![text.to_owned()],
+        tracks: Default::default(),
+        ends: Default::default(),
+    };
+    let a = text.find("a.").unwrap();
+    let b = text.find("b.").unwrap();
+    let method = b + 2;
+    let close = method + "into_bytes()".len();
+    let at = |start: usize, end: usize| serde_json::json!({"byte_start":start,"byte_end":end});
+    assert!(receiver_move(
+        &source,
+        &(b..b + 1),
+        close,
+        &at(method, close)
+    ));
+    assert!(!receiver_move(
+        &source,
+        &(a..a + 1),
+        close,
+        &at(method, close)
+    ));
+    assert!(!receiver_move(
+        &source,
+        &(b..b + 1),
+        close,
+        &at(method, close - 1)
+    ));
+    assert!(!receiver_move(
+        &source,
+        &(b..b + 1),
+        close,
+        &at(method + 1, close)
+    ));
 }
 
 // Rustc can label a later method on the recipient of a move

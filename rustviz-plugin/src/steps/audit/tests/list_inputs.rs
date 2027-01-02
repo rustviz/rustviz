@@ -386,3 +386,34 @@ fn a_search_of_a_book_requires_the_slice_of_that_book() {
         reject_word_change("84/looking_at_a_title", printed, changed);
     }
 }
+
+#[test]
+fn two_identical_keys_still_have_two_addresses() {
+    use history::{Action, Input, Operator};
+    paths::refused(
+        "84/waiting_for_a_number",
+        "two_copies",
+        |_, h| {
+            let mut copied = h.events.iter_mut().filter_map(|e| match &mut e.action {
+                Action::Compute {
+                    operator: Operator::CopyElement,
+                    args,
+                    ..
+                } => {
+                    let [Input::From(k)] = args.as_mut_slice() else {
+                        panic!()
+                    };
+                    Some(k)
+                }
+                _ => None,
+            });
+            let earlier = *copied.next().unwrap();
+            let later = copied.next().unwrap();
+            assert_ne!(*later, earlier);
+            *later = earlier;
+            assert!(copied.next().is_none());
+            None
+        },
+        "wrong calculation input",
+    );
+}

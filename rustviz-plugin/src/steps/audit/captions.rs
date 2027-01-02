@@ -75,9 +75,7 @@ impl Sentence {
             }
             Fact::Event(id) => match h.events[id].action {
                 Action::EndTemporary { value, .. } => {
-                    let Action::Lend { site, .. } = h.events[value + 1].action else {
-                        unreachable!("checked loan")
-                    };
+                    let site = h.lent[&value];
                     let at = self.sites[0].end;
                     let leg = h
                         .turns

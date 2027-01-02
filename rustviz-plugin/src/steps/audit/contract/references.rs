@@ -673,16 +673,35 @@ impl Facts<'_> {
         }
     }
 
+    /// The use of the private address was recorded at the written
+    /// recipient. Require the reverse edge and its exact type as well.
+    pub(super) fn element_read(
+        &self,
+        f: &Function,
+        call: Id,
+    ) -> Result<(Id, Option<written::Place>)> {
+        let read = self
+            .recipients
+            .get(&call)
+            .copied()
+            .flatten()
+            .context("missing element consumer")?;
+        let (source, direct) =
+            elements::copy(f, self.events, read)?.context("missing copy at subscript consumer")?;
+        ensure!(source == call, "copy of another address");
+        Ok((read, direct))
+    }
+
     // A direct installation is its own read. For a stored reference
     // passed on through an expression, get the unique user found by
     // descending the source, including through a selected argument.
     pub(super) fn element_binding(
         &self,
-        call: Id,
+        read: Id,
         direct: Option<written::Place>,
     ) -> Option<written::Place> {
         direct.or_else(|| {
-            let user = (*self.readings.get(&(call + 1))?)?;
+            let user = (*self.readings.get(&read)?)?;
             match self.events[user].action {
                 Action::Write { target, .. } => Some(target),
                 _ => None,
@@ -699,7 +718,9 @@ impl Facts<'_> {
     ) -> Result<(Receipt, Option<Site>)> {
         use crate::steps::words::{CopiedElement, ElementUse};
         let (owner, expression) = elements::expression(file, f, self.events, call)?;
-        let (use_as, link) = if let Some(p) = self.element_binding(call, target) {
+        let (read, direct) = self.element_read(f, call)?;
+        ensure!(direct == target, "different direct element receipt");
+        let (use_as, link) = if let Some(p) = self.element_binding(read, direct) {
             let b = &f.bindings[p.slot];
             let kind = if !reference(&b.ty) {
                 ElementUse::Scalar(Some(b.label.clone()))
@@ -709,7 +730,7 @@ impl Facts<'_> {
                 ElementUse::Binding(b.label.clone())
             };
             (kind, Some(p.token))
-        } else if let Some(user) = self.readings.get(&(call + 1)) {
+        } else if let Some(user) = self.readings.get(&read) {
             match user.map(|i| (i, &self.events[i].action)) {
                 Some((i, Action::Call { path, .. })) => {
                     (ElementUse::Argument(callee(file, f, self, i)?), Some(*path))
@@ -722,7 +743,7 @@ impl Facts<'_> {
         } else {
             ensure!(
                 matches!(
-                    self.events[call + 1].action,
+                    self.events[read].action,
                     Action::Compute {
                         result: Kind::Value(_),
                         ..
@@ -737,8 +758,7 @@ impl Facts<'_> {
                 owner,
                 expression,
                 use_as,
-                as_slice: self.readings.contains_key(&(call + 1))
-                    && self.shared.slices.contains(&(call + 1)),
+                as_slice: self.readings.contains_key(&read) && self.shared.slices.contains(&read),
             }),
             link,
         ))

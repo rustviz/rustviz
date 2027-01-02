@@ -123,10 +123,7 @@ pub(in crate::steps::audit::contract) fn elements(
         if !found.insert(receipt) {
             continue;
         }
-        ensure!(
-            elements::copy(f, &h.events, call + 1)?.is_some(),
-            "missing list selection"
-        );
+        h.element_read(f, call)?;
         let held = h
             .shared
             .enclosed

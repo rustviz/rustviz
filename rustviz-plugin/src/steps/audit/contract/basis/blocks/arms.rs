@@ -166,13 +166,11 @@ impl Scan<'_> {
                         })
                 }
                 Action::EndTemporary { value, .. } => {
-                    let Some(history::Event {
-                        action: Action::Lend { site, .. },
-                        ..
-                    }) = value.checked_add(1).and_then(|i| self.basis.events.get(i))
-                    else {
-                        bail!("temporary without its address")
-                    };
+                    let site = self
+                        .result
+                        .lent
+                        .get(&value)
+                        .context("temporary without its address")?;
                     self.result.turns[n..].iter().any(|t| {
                         let a = t.fork.arms[0];
                         matches!(a.label, Label::Let { .. })

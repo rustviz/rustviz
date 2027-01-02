@@ -76,6 +76,9 @@ pub(super) struct Address {
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub consumers: Vec<Vec<Use>>,
+    // A read of a stored reference shares the port of its Index
+    // call. Keep the reading operation when forwarding its recipient.
+    pub reference_reads: BTreeMap<(Row, Id), Id>,
     pub objects: BTreeMap<Date, BTreeMap<(Option<Slot>, Option<Span>), Address>>,
     pub results: BTreeMap<Span, Waiting>,
     // A horizontal arrow commits both columns at one height.
@@ -135,6 +138,13 @@ impl Waiting {
 }
 
 impl Deliveries {
+    pub(super) fn temporary(&self, row: Row, value: Id) -> Result<Id> {
+        let Use::Temporary(loan) = self.consumers[row.0][value] else {
+            bail!("missing temporary owner")
+        };
+        Ok(loan)
+    }
+
     // With a temporary receiver, completing a unit call can
     // precede both the temporary's drop and the block result.
     // The binding has a value only at the actual installation.
@@ -313,7 +323,12 @@ impl Deliveries {
             // this after the enclosing argument or field has its use.
             for (i, e) in h.events.iter().enumerate().skip(a.first) {
                 if let Some(call) = e.action.reference_element() {
-                    ensure!(matches!(to[call], Use::Calculation), "missing element read");
+                    ensure!(
+                        call < i
+                            && matches!(to[call], Use::Calculation)
+                            && d.reference_reads.insert((row, call), i).is_none(),
+                        "missing or repeated element read"
+                    );
                     to[call] = std::mem::replace(&mut to[i], Use::Calculation);
                 }
             }

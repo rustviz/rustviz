@@ -240,7 +240,7 @@ pub(super) fn predict(
                     } = e.action
                     {
                         if shared.results.contains_key(&call) {
-                            if call + 1 != id
+                            if call >= id
                                 || target.token != f.bindings[slot].token
                                 || !matches!((&events[call].action,&f.bindings[slot].ty),
                                 (Call { result: Kind::Shared(t), .. }, Kind::Value(v)) if t == v)
@@ -271,7 +271,7 @@ pub(super) fn predict(
                             if result.inner_lifetimes().len()
                                 == 1 + f.bindings[slot].ty.inner_lifetimes().len() =>
                         {
-                            if k + 1 != id || !result.is_reference() {
+                            if k >= id || !result.is_reference() {
                                 return Err(Error::Carrier);
                             }
                             Origin::Element(k)

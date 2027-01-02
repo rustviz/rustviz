@@ -15,6 +15,30 @@ pub(super) fn read<'tcx>(
     inputs: &mut pointers::Program,
 ) -> Check<()> {
     let body = &facts.body;
+    if facts.promoted.is_empty() {
+        return Ok(());
+    }
+    // Find the use of the loaded pointer. Its only other
+    // occurrence must be its definition, including cleanup.
+    let mut addresses = BTreeMap::new();
+    for &n in normal {
+        let block = mir::BasicBlock::from_usize(n);
+        for (statement_index, s) in body[block].statements.iter().enumerate() {
+            let S::Assign(pair) = &s.kind else { continue };
+            let Rvalue::Ref(_, mir::BorrowKind::Shared, p) = &pair.1 else {
+                continue;
+            };
+            if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) {
+                addresses.insert(
+                    p.local,
+                    mir::Location {
+                        block,
+                        statement_index,
+                    },
+                );
+            }
+        }
+    }
     for &n in normal {
         let block = mir::BasicBlock::from_usize(n);
         let statements = &body[block].statements;
@@ -41,21 +65,10 @@ pub(super) fn read<'tcx>(
                 block,
                 statement_index: i,
             };
-            let address = mir::Location {
-                block,
-                statement_index: i + 1,
-            };
-            let Some(S::Assign(next)) = statements.get(i + 1).map(|s| &s.kind) else {
-                return Err(bad);
-            };
-            if counts[src.index()] != 2
-                || !matches!(&next.1,
-                Rvalue::Ref(_,mir::BorrowKind::Shared,p)
-                if p.local==src && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]))
-                || !same(tcx, body.local_decls[next.0.as_local().ok_or(bad)?].ty, ty)
-            {
+            if counts[src.index()] != 2 {
                 return Err(bad);
             }
+            let &address = addresses.get(&src).ok_or(bad)?;
             let value = Promotion::read(tcx, file, facts, load, address, src, Address::Written)
                 .ok_or(bad)?;
             if !inputs.promotions.insert(load) || inputs.constants.insert(load, value).is_some() {

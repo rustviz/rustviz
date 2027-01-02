@@ -854,8 +854,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             else {
                 return Err(Error::Operand);
             };
-            if *k + 1 != self.events.len()
-                || self.parts[*k] != site.end
+            if self.parts[*k] != site.end
                 || self.path.get(self.points[*k] - 1) != Some(&producer)
                 || !matches!(self.events[*k].action, Call { .. } | Build { .. })
             {

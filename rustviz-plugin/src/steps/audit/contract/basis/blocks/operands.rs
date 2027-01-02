@@ -126,7 +126,8 @@ impl Scan<'_> {
         let loan = self.need(At::Lend(k))?;
         let event = &self.basis.events[loan];
         ensure!(
-            loan == k + 1
+            k < loan
+                && self.result.lent.insert(k, at).is_none()
                 && event.row == at.last
                 && self.basis.positions[loan] == at.end
                 && matches!(event.action,Lend{value,site,access:a} if value==k && site==at && a==access),

@@ -90,6 +90,16 @@ impl Promotion {
             return None;
         };
         let body = facts.promoted.get(u.promoted?)?;
+        let (to, R::Ref(_, mir::BorrowKind::Shared, place)) = set(outer[address.block]
+            .statements
+            .get(address.statement_index)?)?
+        else {
+            return None;
+        };
+        if place.local != dest || !matches!(place.projection.as_ref(), [mir::ProjectionElem::Deref])
+        {
+            return None;
+        }
         let at = outer.source_info(address).span;
         // In an assertion all instructions for &$left (or &$right)
         // must share that definition-site span. Its argument comes
@@ -113,6 +123,7 @@ impl Promotion {
             || outer.local_decls[dest].is_user_variable()
             || dest.index() <= outer.arg_count
             || !same(outer.local_decls[dest].ty)
+            || !same(outer.local_decls[to].ty)
             || !same(body.return_ty())
             || !same_borrow(body.span)
             || !same_borrow(outer.source_info(load).span)
@@ -273,7 +284,7 @@ pub(super) fn diagnostics<'a>(
     // A statement is selected by containment, never by its first byte.
     let mut sites = BTreeMap::new();
     for p in promotions {
-        if sites.insert(p.token.start, p).is_some() {
+        if sites.insert(p.token.bounds(), p).is_some() {
             return Err((UnsupportedValue, b.span));
         }
     }
@@ -304,7 +315,7 @@ pub(super) fn diagnostics<'a>(
         let Some(site) = file.original_site(at) else {
             continue;
         };
-        let Some((_, &input)) = sites.range(..=site.start).next_back() else {
+        let Some((_, &input)) = sites.range(..=(site.start, usize::MAX)).next_back() else {
             continue;
         };
         if site.end > input.token.end {

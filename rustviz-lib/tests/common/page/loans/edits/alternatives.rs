@@ -80,22 +80,22 @@ fn alternatives<'a>(
                 return Err("tied issues");
             }
         }
-        // The first issue must be linked. On different calls
-        // supplying one name, a single conflicting change can also
-        // need the subsequent inputs of that call, in order.
-        let mut actual_order = visit.iter().copied();
-        for site in printed
-            .iter()
-            .filter(|s| visit.iter().any(|&(_, k)| k == s.start))
-        {
-            if actual_order.next().map(|(_, k)| k) != Some(site.start) {
-                return Err("no visit with this first obstacle");
+        // Each visit must have its first conflict linked. The
+        // merged list can start with a link justified by another
+        // visit, even one that borrows this owner here too.
+        let mut order = visit.iter().peekable();
+        for site in printed {
+            if order.peek().is_some_and(|(_, k)| *k == site.start) {
+                order.next();
+                first.insert(site.start);
             }
-            first.insert(site.start);
+        }
+        if order.len() == visit.len() {
+            return Err("no visit with this first obstacle");
         }
     }
     for site in printed {
-        if !issues.contains(site) || !first.contains(&site.start) {
+        if !issues.contains(site) || !first.remove(&site.start) {
             return Err("no visit with this first obstacle");
         }
     }
@@ -397,6 +397,27 @@ fn a_second_argument_cannot_replace_the_first() {
         alternatives(&actual, &sites, &[y, z], 60),
         Err("no visit with this first obstacle")
     );
+}
+
+#[test]
+fn a_common_input_can_be_first_on_only_one_visit() {
+    // choose(p, &b) where p comes from either a or b.
+    let actual = BTreeMap::from([
+        (10, BTreeMap::from([(1, Some(20))])),
+        (12, BTreeMap::from([(0, Some(30)), (1, Some(30))])),
+    ]);
+    let sites = [10..11, 12..13];
+    let [earlier, common] = sites.each_ref();
+    assert_eq!(
+        alternatives(&actual, &sites, &[common, earlier], 60).unwrap(),
+        [earlier, common]
+    );
+    for bad in [&[common][..], &[common, earlier, common][..]] {
+        assert_eq!(
+            alternatives(&actual, &sites, bad, 60),
+            Err("no visit with this first obstacle")
+        );
+    }
 }
 
 #[test]

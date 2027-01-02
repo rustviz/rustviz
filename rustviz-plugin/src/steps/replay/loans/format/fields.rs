@@ -48,7 +48,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             };
             if load != value.load
                 || at != value.address
-                || slots.steps[&load] + 1 != start
+                || slots.steps[&load] >= start
                 || events.len() != value.steps.len()
                 || events.end != k + 1
                 || self.facts.borrow_set.location_map().contains_key(&at)
@@ -73,7 +73,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             // &(*p) reborrows the element. In particular there
             // is no issue on p, the private receiver of Index.
             if !events.is_empty()
-                || events.start != k + 1
+                || k >= events.start
                 || self.facts.borrow_set.location_map().contains_key(&at)
                 || !matches!(&h.events[k].action, Call {result, ..} if result.is_reference())
             {
@@ -95,9 +95,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 // to reach this field of the tuple.
                 let expected = if t.whole() {
                     events == (k..k + 1)
-                        && matches!(h.events[k].action, Lend{value,..} if value+1==k)
+                        && matches!(h.events[k].action, Lend{value,..} if value < k && self.points[value] <= start)
                 } else {
-                    events.is_empty() && events.start == k + 1
+                    events.is_empty() && k < events.start
                 };
                 let witnesses = if t.whole() {
                     &mut proof.temporaries

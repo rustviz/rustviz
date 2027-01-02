@@ -155,3 +155,24 @@ fn the_right_side_owes_the_temporary_and_its_own_borrow_and_drop() {
         }
     });
 }
+
+#[test]
+fn a_clone_between_fields_cannot_supply_both_addresses() {
+    paths::refused(
+        "84/waiting_for_a_number",
+        "a_temporary_before_a_number",
+        |_, h| {
+            let mut owners = h.events.iter_mut().filter_map(|e| match &mut e.action {
+                Action::Lend { value, .. } => Some(value),
+                _ => None,
+            });
+            let first = *owners.next().unwrap();
+            let second = owners.next().unwrap();
+            assert_ne!(*second, first);
+            *second = first;
+            assert!(owners.next().is_none());
+            None
+        },
+        "wrong occurrence on selected way",
+    );
+}

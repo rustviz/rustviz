@@ -633,9 +633,21 @@ fn subscript<'tcx>(
     }
     let borrowed = indexed_borrow(tcx, types, proof, e, call, locate)?;
     let raw = &proof.loans.instructions;
-    let copied = raw.elements.values().any(|(date, _, span)| {
-        raw.points.get(call + 1) == Some(date)
-            && locate(*span).is_some_and(|a| a.start <= object.start && a.end >= path.end)
+    // Ask which private pointer the call defined. Its use date
+    // belongs to that pointer even across storage ends in the key.
+    let defined = raw.points.get(call).context("missing subscript date")?;
+    let copied = raw.pointers.iter().any(|pointer| {
+        pointer.defined == *defined
+            && pointer.slot.is_none()
+            && raw
+                .elements
+                .get(&pointer.local)
+                .is_some_and(|&(date, _, span)| {
+                    pointer.used == Some(date)
+                        && *defined < date
+                        && locate(span)
+                            .is_some_and(|a| a.start <= object.start && a.end >= path.end)
+                })
     });
     ensure!(borrowed != copied, "wrong handling of index result");
     Ok(())

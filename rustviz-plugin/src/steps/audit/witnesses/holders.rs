@@ -105,6 +105,19 @@ fn event(proof: &Proof, date: usize, test: impl Fn(&Action) -> bool) -> Result<I
 
 // Several uses can be paid by one instruction, e.g. a dereference
 // on each side of a copy. Read it from the last effect backwards.
+// A direct copy is the installation itself. On a selected arm
+// the read and the eventual delivery can share an instruction.
+// Only the read consumes the private address.
+fn element_read(proof: &Proof, date: usize, slot: Option<Slot>, call: Id) -> Result<Id> {
+    let read = event(proof, date, |a| {
+        matches!(a, Write {target, input: Input::From(k), ..}
+                    if Some(target.slot) == slot && *k == call)
+            || elements::operand(a) == Some(call)
+    })?;
+    ensure!(call < read, "element read before its address");
+    Ok(read)
+}
+
 fn last_use(proof: &Proof, date: usize, slot: Slot, receipt: Id) -> Result<Id> {
     let points = &proof.loans.instructions.points;
     let first = points.partition_point(|&n| n < date);
@@ -281,7 +294,8 @@ fn names(
                 let origin = if let Lend { value, .. } = h.events[k].action {
                     let loan = proof.loans.lent.get(&k).context("missing private issue")?;
                     ensure!(
-                        value + 1 == k
+                        value < k
+                            && d.points[value] < at
                             && loan.owner.is_none()
                             && loan.reserve == location(d, k)?
                             && used_lent.insert(k),
@@ -334,13 +348,8 @@ fn names(
                 );
                 // Direct installation consumes the address. A distinct
                 // read produces the reference passed on to its consumer.
-                let read = k + 1;
-                let source = if h
-                    .events
-                    .get(read)
-                    .and_then(|e| elements::operand(&e.action))
-                    == Some(k)
-                {
+                let read = element_read(proof, at, ptr.slot, k)?;
+                let source = if elements::operand(&h.events[read].action).is_some() {
                     ensure!(
                         matches!(
                             h.events[read].action,
@@ -945,7 +954,7 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
                 bail!("missing subscript")
             };
             ensure!(
-                call + 1 == id && file.snippet(path).starts_with('['),
+                call < id && file.snippet(path).starts_with('['),
                 "missing element copy"
             );
             Ok(path.last)
@@ -960,7 +969,7 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
             let Call { path, .. } = events[call].action else {
                 bail!("missing subscript")
             };
-            ensure!(call + 1 == id, "wrong date of copied element");
+            ensure!(call < id, "wrong date of copied element");
             Ok(path.last)
         }
         _ => bail!("undated delivery"),
@@ -1204,11 +1213,7 @@ pub(super) fn verify(
         let Some(Origin::Result(call)) = locals[&local].origin else {
             bail!("element supplier")
         };
-        let write = event(proof, date, |a| {
-            matches!(a, Write { target, input: Input::From(k), .. }
-                if Some(target.slot) == slot && *k == call)
-                || elements::operand(a) == Some(call)
-        })?;
+        let write = element_read(proof, date, slot, call)?;
         let Call { path, .. } = h.events[call].action else {
             bail!("missing index")
         };
@@ -1218,7 +1223,6 @@ pub(super) fn verify(
                 && ptr.slot.is_none()
                 && ptr.used == Some(date)
                 && ptr.defined < date
-                && call + 1 == write
                 && expression.start < path.start
                 && path.end <= expression.end
                 && file.snippet(path).starts_with('[')

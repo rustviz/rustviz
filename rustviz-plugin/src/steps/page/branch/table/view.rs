@@ -185,6 +185,14 @@ impl<'a> View<'a> {
             .map(|(&(slot, _), address)| (slot, address.call))
     }
 
+    pub fn reference_read(self, index: Id) -> Option<Id> {
+        self.table
+            .delivery
+            .reference_reads
+            .get(&(self.row, index))
+            .copied()
+    }
+
     pub fn destinations(self) -> Vec<Destination> {
         let labels = self.names();
         self.table.delivery.consumers[self.row.0]

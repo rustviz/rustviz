@@ -52,7 +52,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         at: mir::Location,
     ) -> Check<Input> {
         let p = &self.program.formats.promotions[&source];
-        if p.token != token || p.address != at || self.path.iter().rev().nth(1) != Some(&p.load) {
+        if p.token != token || p.address != at || !self.path.contains(&p.load) {
             return Err(Error::Order);
         }
         let mut operands = Vec::new();

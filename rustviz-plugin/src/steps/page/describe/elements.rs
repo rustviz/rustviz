@@ -59,11 +59,7 @@ impl Book<'_> {
     }
 
     pub(super) fn reads_reference(&self, index: Id) -> bool {
-        self.h
-            .events
-            .get(index + 1)
-            .and_then(|e| e.action.reference_element())
-            == Some(index)
+        self.view.reference_read(index).is_some()
     }
 
     pub(super) fn copies_element(&self, index: Id) -> bool {
@@ -111,7 +107,10 @@ impl Book<'_> {
         };
         let copy = CopiedElement {
             use_as,
-            as_slice: self.reads_reference(index) && self.h.shared.slices.contains(&(index + 1)),
+            as_slice: self
+                .view
+                .reference_read(index)
+                .is_some_and(|read| self.h.shared.slices.contains(&read)),
             expression: expression(self.file, source.token, path),
             owner: self.body.columns[source.slot].label.clone(),
         };

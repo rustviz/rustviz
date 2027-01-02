@@ -4,12 +4,15 @@
 use super::*;
 
 #[derive(Default)]
-pub(super) struct Definitions(BTreeMap<Local, Vec<Location>>);
+pub(super) struct Definitions {
+    writes: BTreeMap<Local, Vec<Location>>,
+    positions: BTreeMap<Location, usize>,
+}
 
 impl Definitions {
     pub(super) fn read(b: &Body<'_>, ops: &[Location]) -> Self {
-        let mut writes = Self::default();
-        for &loc in ops {
+        let mut index = Self::default();
+        for (i, &loc) in ops.iter().enumerate() {
             let bb = &b[loc.block];
             let dest = match bb.statements.get(loc.statement_index).map(|s| &s.kind) {
                 Some(S::Assign(a))
@@ -35,10 +38,20 @@ impl Definitions {
                 _ => None,
             };
             if let Some(local) = dest {
-                writes.0.entry(local).or_default().push(loc);
+                index.writes.entry(local).or_default().push(loc);
+                index.positions.insert(loc, i);
             }
         }
-        writes
+        index
+    }
+
+    // Generated tuple fields and the loads of promoted addresses
+    // have one definition. An ordinary bool can have several.
+    pub(super) fn single(&self, local: Local) -> Option<(usize, Location)> {
+        let &[at] = self.writes.get(&local)?.as_slice() else {
+            return None;
+        };
+        Some((self.positions[&at], at))
     }
 }
 
@@ -74,7 +87,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         address: Span,
         storage: &InputStorage,
     ) -> Option<(Site, Vec<Location>)> {
-        let writes = self.definitions.0.get(&local)?;
+        let writes = self.definitions.writes.get(&local)?;
         if matches!(storage, InputStorage::Element) {
             let [at] = writes[..] else { return None };
             let span = self.body.source_info(at).span;

@@ -255,9 +255,11 @@ impl Evidence {
                         return None;
                     }
                     let at = d.path.get(pointer.defined.checked_sub(1)?)?;
-                    let a = self.instances.iter().find(|a| &a.at == at)?;
-                    if d.points.get(a.call) != Some(&pointer.defined)
-                        || d.points.get(a.call + 1) != Some(&date)
+                    let mut calls = self.instances.iter().filter(|a| &a.at == at);
+                    let a = calls.next()?;
+                    if calls.next().is_some()
+                        || d.points.get(a.call) != Some(&pointer.defined)
+                        || pointer.used != Some(date)
                     {
                         return None;
                     }
@@ -1096,7 +1098,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
             } else if !access.through && self.outline.named(place.local).is_none() {
                 let k = self.events(i).find(|&k|
-                    matches!(h.events[k].action,Lend{access:actual,value,..} if actual==access && value+1==k)
+                    matches!(h.events[k].action,Lend{access:actual,value,..} if actual==access && value < k && self.points[value] <= i)
                 ).ok_or(bad(i,"temporary receiver"))?;
                 if self
                     .evidence

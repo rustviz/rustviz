@@ -68,6 +68,8 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub recipients: BTreeMap<Id, Option<Id>>,
     /// Consumer of a reference read through an element address.
     pub readings: BTreeMap<Id, Option<Id>>,
+    /// Written owner, keyed by its particular producing operation.
+    pub lent: BTreeMap<Id, Site>,
     pub(super) last: BTreeMap<Id, Id>,
     pub(super) value_last: BTreeMap<Id, Id>,
     pub weakened: BTreeSet<Id>,
@@ -422,6 +424,7 @@ impl<'a> Basis<'a> {
             discards,
             recipients,
             readings,
+            lent,
             slices,
         } = syntax;
         let mut sources = self.sources()?;
@@ -503,6 +506,7 @@ impl<'a> Basis<'a> {
                 returned_by,
                 recipients,
                 readings,
+                lent,
                 shared: Shared {
                     caller_bound,
                     slices,
