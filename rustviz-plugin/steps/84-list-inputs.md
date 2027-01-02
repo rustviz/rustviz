@@ -59,9 +59,10 @@ fn first_score(flag: bool) {
 }
 ```
 
-Rustc accepts this program. The writer finds the written `if`
-inside the generated array. Its refusal is an ordinary one for
-that body. The page check used to look for the `if` down paths
+Rustc accepts this program. In the earlier version the writer
+found the written `if` inside the generated array and refused
+that body. It now [draws the chosen input](84-chosen-inputs.md).
+The page check used to look for the `if` down paths
 consisting entirely of written expressions. It hit a generated
 parent first, so even neighbouring functions disappeared.
 
