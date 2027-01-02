@@ -3137,6 +3137,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "lost_input",
+            include_str!("../../rustviz-plugin/steps/71/lost_input.rs"),
+            (2, 0, 4),
+        ),
+        (
             "first_kept",
             include_str!("../../rustviz-plugin/steps/69/first_kept.rs"),
             (4, 0, 0),

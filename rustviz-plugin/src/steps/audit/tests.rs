@@ -4130,3 +4130,41 @@ fn an_omission_accounts_for_the_entire_interval() {
         assert!(publish(tcx, &file, &records, bad).is_err());
     });
 }
+
+#[test]
+fn a_whole_call_and_a_call_in_a_field_do_not_give_the_same_evidence() {
+    use crate::steps::Reason;
+    with_compiler("71/lost_input", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let original = page::render(&file, &records);
+        assert!(original
+            .inventory
+            .iter()
+            .map(|v| v.drawn)
+            .eq([true, false, false, false, false, true]));
+        publish(tcx, &file, &records, original).unwrap();
+        for (index, reason) in [
+            (1, Reason::IfArgument),
+            (2, Reason::MatchArgument),
+            (3, Reason::IfArgument),
+            (4, Reason::MatchArgument),
+        ] {
+            assert_eq!(
+                records[index].written.as_ref().err().unwrap().reason,
+                reason
+            );
+        }
+        let pair = &mut records[1];
+        let text = "if c { 1 } else { 2 }";
+        let earlier = file.text.find(text).unwrap();
+        let why = pair.written.as_mut().err().unwrap();
+        let site = why.site.unwrap();
+        assert_eq!(file.snippet(site), text);
+        assert!(earlier < site.start);
+        why.site = file.range(earlier, earlier + text.len());
+        let draft = page::render(&file, &records);
+        let err = publish(tcx, &file, &records, draft).unwrap_err();
+        assert!(format!("{err:#}").contains("no source witness for IfArgument"));
+    });
+}

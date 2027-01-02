@@ -1,8 +1,10 @@
 //! A construct-specific notice is a positive claim even without a
 //! history. Recover the exact HIR occurrence at the reported bytes.
 //! No source Positions, slot numbers or lowered exclusions enter.
+mod arguments;
 use super::*;
 use crate::steps::Reason;
+use arguments::Objection;
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -87,8 +89,6 @@ struct Scan<'a, 'tcx> {
     site: Site,
     reason: Reason,
     types: &'tcx TypeckResults<'tcx>,
-    argument: bool,
-    direct: Option<(hir::HirId, bool)>,
     found: bool,
 }
 
@@ -131,43 +131,6 @@ impl<'tcx> Scan<'_, 'tcx> {
         };
     }
 
-    // A whole argument loses its result position when the call
-    // is already an operand. Check that enclosing role, including
-    // the difference between x = f(...); and let t = x = f(...);.
-    fn operand(&self, e: &hir::Expr<'_>) -> bool {
-        let mut child = e.hir_id;
-        let mut assignment = false;
-        for (id, node) in self.tcx.hir_parent_iter(e.hir_id) {
-            match node {
-                hir::Node::Expr(x) => match x.kind {
-                    E::Binary(..) | E::Unary(..) | E::AssignOp(..) => return true,
-                    E::If(test, ..) | E::Match(test, ..) if child == test.hir_id => return true,
-                    E::Assign(_, rhs, _) if child == rhs.hir_id => {
-                        let ty = self.types.expr_ty(rhs);
-                        if ty.is_ref()
-                            || ty.is_unit()
-                            || !matches!(
-                                rhs.kind,
-                                E::Call(..) | E::MethodCall(..) | E::If(..) | E::Match(..)
-                            )
-                        {
-                            return true;
-                        }
-                        assignment = true;
-                    }
-                    E::Ret(..) if assignment => return true,
-                    _ => {}
-                },
-                hir::Node::LetStmt(_) if assignment => return true,
-                hir::Node::Stmt(_) => assignment = false,
-                hir::Node::Item(_) => break,
-                _ => {}
-            }
-            child = id;
-        }
-        false
-    }
-
     fn choice(&mut self, e: &hir::Expr<'_>, keyword: &str) {
         use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
         use Reason::*;
@@ -187,15 +150,13 @@ impl<'tcx> Scan<'_, 'tcx> {
         }) {
             return;
         }
-        let immediate = self.direct == Some((e.hir_id, true));
         self.found |= match (keyword, self.reason) {
             ("if", If) | ("match", Match) => true,
-            ("if", IfWithReference) | ("match", MatchWithReference) => immediate,
+            ("if", IfWithReference) | ("match", MatchWithReference) => {
+                self.objection(e) == Some(Objection::TakesReference)
+            }
             ("if", IfArgument) | ("match", MatchArgument) => {
-                !immediate
-                    && (self.argument
-                        || (self.direct == Some((e.hir_id, false))
-                            && (self.types.expr_ty(e).is_unit() || self.operand(e))))
+                self.objection(e) == Some(Objection::Argument)
             }
             _ => false,
         };
@@ -238,26 +199,9 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
             }
             E::Let(l) => self.pattern(l.pat),
             E::Call(_, args) | E::MethodCall(_, _, args, _) => {
-                let takes_reference = args
-                    .iter()
-                    .any(|arg| self.types.expr_ty_adjusted(arg).is_ref())
-                    || matches!(e.kind,E::MethodCall(_,base,..)if self.types.expr_ty_adjusted(base).is_ref());
-                let saved = (self.argument, self.direct);
                 for arg in args {
-                    self.argument = saved.0
-                        || !matches!(
-                            arg.kind,
-                            E::If(..)
-                                | E::Match(
-                                    _,
-                                    _,
-                                    hir::MatchSource::Normal | hir::MatchSource::Postfix
-                                )
-                        );
-                    self.direct = Some((arg.hir_id, takes_reference));
                     self.visit_expr(arg);
                 }
-                (self.argument, self.direct) = saved;
                 return;
             }
             E::Assign(_, rhs, _) | E::AssignOp(_, _, rhs)
@@ -309,8 +253,6 @@ pub(super) fn inspect(
         site: e.site.context("no construct site")?,
         reason: e.reason,
         types: tcx.typeck(r.def),
-        argument: false,
-        direct: None,
         found: false,
     };
     let body = tcx.hir_body_owned_by(r.def);
