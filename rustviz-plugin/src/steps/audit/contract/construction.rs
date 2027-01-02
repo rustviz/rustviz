@@ -220,7 +220,7 @@ impl Contract {
                 match a.element {
                     Element::Produced(k) => {
                         ensure!(k >= cursor && k < id, "input producer out of order");
-                        direct &= cursor == k;
+                        direct &= cursor == k && !matches!(h.events[k].action, Action::Save { .. });
                         cursor = k + 1;
                     }
                     Element::Constant { cut, ref value, .. } => {
@@ -272,7 +272,13 @@ impl Contract {
         Ok(Subject::Build(id, sign.number))
     }
 
-    pub(super) fn fields(&mut self, h: &Facts<'_>, id: Id, seen: &mut BTreeSet<Id>) -> Result<()> {
+    pub(super) fn fields(
+        &mut self,
+        file: &File,
+        h: &Facts<'_>,
+        id: Id,
+        seen: &mut BTreeSet<Id>,
+    ) -> Result<()> {
         let Action::Build { shape, fields, .. } = &h.events[id].action else {
             bail!("no fields")
         };
@@ -321,8 +327,21 @@ impl Contract {
                     )
                 }
                 Element::Produced(k) => {
-                    ensure!(*k < id && seen.insert(*k), "reused field input");
-                    let e = &h.events[*k];
+                    ensure!(*k < id, "late field input");
+                    let supplier = if let Action::Save { choice, .. } = h.events[*k].action {
+                        ensure!(field.expression == choice, "choice in another position");
+                        let (_, _, source) =
+                            results::chosen_input(self, h, *k, id, shape.head, seen)?;
+                        if let Some(v) = source {
+                            ensure!(seen.insert(v), "reused chosen input");
+                        }
+                        source.unwrap_or(*k)
+                    } else {
+                        ensure!(seen.insert(*k), "reused field input");
+                        *k
+                    };
+                    let k = &supplier;
+                    let e = &h.events[supplier];
                     let (origin, supply, port, moves) = match &e.action {
                         Action::Borrow { source, access, .. } => {
                             ensure!(
@@ -415,6 +434,16 @@ impl Contract {
                             )
                         }
                         Action::Compute { site, .. } => (*site, Supply::Calculation, None, false),
+                        Action::Save { input, .. } => (
+                            e.arm_value.context("missing selected field expression")?,
+                            match input {
+                                Input::Constant => Supply::Value,
+                                Input::Computed(_) => Supply::Calculation,
+                                Input::From(_) => bail!("missing selected field transfer"),
+                            },
+                            None,
+                            false,
+                        ),
                         Action::Build { shape, result, .. } => {
                             let port = self.subject(*k)?;
                             let number = self.builds[k].number;
@@ -432,7 +461,15 @@ impl Contract {
                             && origin.end <= field.expression.end,
                         "field supplied by another expression"
                     );
-                    (Fact::Event(*k), *k, e.row, origin, supply, port, moves)
+                    (
+                        Fact::Event(*k),
+                        *k,
+                        results::supplied_row(file, h, *k)?,
+                        origin,
+                        supply,
+                        port,
+                        moves,
+                    )
                 }
             };
             let claim = Claim::Contribute {

@@ -11,23 +11,23 @@ fn a_generated_parent_cannot_stand_for_its_written_child() {
             .inventory
             .iter()
             .map(|f| f.drawn)
-            .eq([false, false, false, false, true]));
+            .eq([true, true, false, false, true]));
         publish(tcx, &file, &records, p).unwrap();
 
-        let original = records[0].written.as_ref().err().unwrap();
-        assert_eq!(original.reason, Reason::If);
+        let original = records[2].written.as_ref().err().unwrap();
+        assert_eq!(original.reason, Reason::DropCall);
         let test = original.site.unwrap();
-        let start = file.text.find("vec!").unwrap();
-        let end = test.end + 1;
+        let start = file.text[..test.start].rfind("println!").unwrap();
+        let end = file.text[start..].find("});").unwrap() + start + 2;
         let outer = file.range(start, end).unwrap();
-        let other_body = records[1].written.as_ref().err().unwrap().site.unwrap();
+        let other_body = records[3].written.as_ref().err().unwrap().site.unwrap();
         for (reason, site) in [
-            (Reason::If, outer),
+            (Reason::DropCall, outer),
             (Reason::IfArgument, test),
             (Reason::Match, test),
-            (Reason::Match, other_body),
+            (Reason::PatternBinding, other_body),
         ] {
-            let err = records[0].written.as_mut().err().unwrap();
+            let err = records[2].written.as_mut().err().unwrap();
             err.site = Some(site);
             err.reason = reason;
             let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
@@ -133,4 +133,90 @@ fn the_tag_uses_the_option_before_the_switch() {
             );
         });
     }
+}
+
+#[test]
+fn the_same_number_in_the_other_arm_has_its_own_position() {
+    use history::Action;
+    paths::refused(
+        "84/choosing_scores",
+        "same_score",
+        |visit, h| {
+            if visit == 0 {
+                // The two occurrences of 2 are eleven bytes apart.
+                let e = h
+                    .events
+                    .iter_mut()
+                    .find(|e| matches!(e.action, Action::Save { .. }))
+                    .unwrap();
+                let site = e.arm_value.as_mut().unwrap();
+                site.start += 11;
+                site.end += 11;
+            }
+            None
+        },
+        "wrong selected tail",
+    );
+    paths::refused(
+        "84/choosing_scores",
+        "another_round",
+        |visit, h| {
+            if visit == 1 {
+                let fields = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        Action::Build { fields, .. } if fields.len() == 2 => Some(fields),
+                        _ => None,
+                    })
+                    .unwrap();
+                fields.swap(0, 1);
+            }
+            None
+        },
+        "wrong expression at construction position",
+    );
+}
+
+#[test]
+fn the_list_being_prepared_keeps_the_other_title_borrowed() {
+    paths::refused(
+        "84/getting_ready",
+        "titles",
+        |visit, h| {
+            if visit == 0 {
+                let saved = h
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, history::Action::PrepareList { .. }))
+                    .unwrap();
+                let list = h.shared.enclosed.get_mut(&saved).unwrap();
+                let blue = list.issues.pop().unwrap();
+                assert_eq!(h.shared.loans[&blue].owner, 2);
+            }
+            None
+        },
+        "wrong lifetime requirements",
+    );
+}
+
+#[test]
+fn a_chosen_number_must_link_both_the_value_and_the_list() {
+    with_compiler("84/choosing_scores", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        publish(tcx, &file, &records, draw()).unwrap();
+        for (good, bad) in [
+            ("[[73,20,21]]", "[[73,31,32]]"),
+            ("[[73,4,8]]", "[[68,13,17]]"),
+            ("(element 0).", "(element 1)."),
+            ("(length).", "(value to repeat)."),
+        ] {
+            let mut p = draw();
+            first(&mut p.timeline_panel, good, bad);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{bad}");
+        }
+    });
 }

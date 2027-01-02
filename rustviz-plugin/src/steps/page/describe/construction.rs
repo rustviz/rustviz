@@ -112,7 +112,7 @@ impl Book<'_> {
         self.body.moments.push(m);
     }
 
-    pub(super) fn contribute(&mut self, id: Id, n: usize) {
+    pub(super) fn contribute(&mut self, id: Id, n: usize, supplier: Option<Id>) {
         let Build {
             shape,
             fields,
@@ -153,7 +153,8 @@ impl Book<'_> {
                 };
                 (*row, Fact::Element(id, n), value.site, supply, None, false)
             }
-            Element::Produced(k) => {
+            Element::Produced(_) => {
+                let k = supplier.as_ref().expect("contributing event");
                 let e = &self.h.events[*k];
                 let (origin, from, source, moved) = match &e.action {
                     Borrow { source, access, .. } => (
@@ -198,6 +199,16 @@ impl Book<'_> {
                         result.moves(),
                     ),
                     Compute { site, .. } => (*site, Supply::Calculation, None, false),
+                    Save { input, .. } => (
+                        e.arm_value.expect("selected input"),
+                        match input {
+                            Input::Constant => Supply::Value,
+                            Input::Computed(_) => Supply::Calculation,
+                            Input::From(_) => unreachable!("transfer has its own mark"),
+                        },
+                        None,
+                        false,
+                    ),
                     Build { shape, result, .. } => {
                         let Mount::Number(n) = self.builds[k] else {
                             unreachable!()
@@ -211,7 +222,14 @@ impl Book<'_> {
                     }
                     _ => unreachable!("a whole field producer"),
                 };
-                (e.row, Fact::Event(*k), origin, from, source, moved)
+                (
+                    self.view.mark_row(self.file, *k),
+                    Fact::Event(*k),
+                    origin,
+                    from,
+                    source,
+                    moved,
+                )
             }
         };
         let claim = Claim::Contribute {

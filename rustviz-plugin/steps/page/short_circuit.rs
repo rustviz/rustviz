@@ -190,3 +190,52 @@ fn two_borrows_of_the_same_book_can_lose_their_later_use_together() {
         json!([1, 2, 3, 4, 2, 5, 4, 6, 7, 8])
     );
 }
+
+#[test]
+fn only_the_chosen_number_supplies_the_first_element() {
+    let page = draw("84/choosing_scores");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let inputs: Vec<_> = marks(&doc, "build")
+        .filter(|m| m.attribute("data-rv-line") == Some("73"))
+        .map(|m| {
+            (
+                m.attribute("data-rv-ways").unwrap(),
+                m.attribute("data-tooltip-text").unwrap(),
+                details(m)["pieces"].clone(),
+            )
+        })
+        .collect();
+    let gives = "This value goes into ◇1, a new Vec<i32> (element 0).";
+    assert_eq!(
+        inputs,
+        [
+            ("1", gives, json!([[[73, 20, 21]], [[73, 4, 8]]])),
+            ("2", gives, json!([[[73, 31, 32]], [[73, 4, 8]]])),
+            (
+                "3",
+                "◇1 is complete. It moves to the caller. ◇1 is a Vec<i32> with 2 elements.",
+                json!([[[73, 4, 8]]])
+            ),
+        ]
+    );
+}
+
+#[test]
+fn only_an_array_already_being_prepared_keeps_blue_borrowed() {
+    let page = draw("84/getting_ready");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let during = |row| marks(&doc, "line").find(|&n| at(n, row, "blue")).unwrap();
+    let array = during("5");
+    assert_eq!(array.attribute("data-rv-ways"), Some("1"));
+    assert_eq!(array.attribute("data-tooltip-text"), Some("◇1 keeps blue borrowed immutably. This borrow ends on L10. While it’s borrowed, you can only read blue or borrow it immutably."));
+    assert_eq!(
+        details(array)["pieces"],
+        json!([[[2, 36, 40]], [[5, 15, 19]], [[10, 4, 12]]])
+    );
+    for row in ["15", "25"] {
+        assert_eq!(
+            during(row).attribute("data-tooltip-text"),
+            Some("blue owns a String.")
+        );
+    }
+}

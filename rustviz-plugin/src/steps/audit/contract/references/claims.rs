@@ -39,7 +39,7 @@ impl Application<'_> {
             (Receipt::Part, Some(Action::Build { shape, fields, .. }))
                 if fields
                     .iter()
-                    .any(|c| matches!(c.element,history::Element::Produced(j) if j==k)) =>
+                    .any(|c| matches!(c.element,history::Element::Produced(j) if *Input::From(j).address(self.h.events)==Input::From(k))) =>
             {
                 Ok(Some(shape.head))
             }

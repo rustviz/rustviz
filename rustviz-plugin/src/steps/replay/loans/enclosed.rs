@@ -172,6 +172,7 @@ impl Walk<'_, '_> {
         let b = &self.facts.body;
         let steps: BTreeMap<_, _> = self.path.iter().enumerate().map(|(i, &l)| (l, i)).collect();
         let mut saved = vec![];
+        let mut storage = BTreeMap::new();
         for (id, e) in h.events.iter().enumerate() {
             let i = self.points[id].saturating_sub(1);
             let Some(&loc) = self.path.get(i) else {
@@ -223,9 +224,41 @@ impl Walk<'_, '_> {
                         )?;
                     }
                 }
+                PrepareList { head } => {
+                    let op = program
+                        .allocating(loc)
+                        .ok_or(bad(i, "wrong list allocation"))?;
+                    if *head != op.path || storage.insert(loc, id).is_some() {
+                        return Err(bad(i, "repeated or misplaced list allocation"));
+                    }
+                }
                 Build { fields, result, .. } if !result.inner_lifetimes().is_empty() => {
                     let at = match program.calls.get(&loc).map(|op| &op.arm) {
-                        Some(Arm::List { store, .. }) => *store,
+                        Some(Arm::List {
+                            alloc,
+                            store,
+                            forward,
+                            ..
+                        }) => {
+                            let operand = storage.remove(alloc).ok_or(bad(i, "no list storage"))?;
+                            let T::Call { destination, .. } = &b[alloc.block].terminator().kind
+                            else {
+                                return Err(bad(i, "no allocation call"));
+                            };
+                            let local = destination
+                                .as_local()
+                                .ok_or(bad(i, "projected list storage"))?;
+                            let last =
+                                *steps.get(forward).ok_or(bad(i, "missing list transfer"))?;
+                            if self.lifetimes.iter().any(|p| {
+                                p.local == local
+                                    && (p.first != self.points[operand] || p.last != last)
+                            }) {
+                                return Err(bad(i, "wrong list storage interval"));
+                            }
+                            saved.push((local, last, Holder::Contribution { operand, build: id }));
+                            *store
+                        }
                         _ => loc,
                     };
                     let consumer = steps[&at];
@@ -281,6 +314,9 @@ impl Walk<'_, '_> {
                 _ => {}
             }
         }
+        if !storage.is_empty() {
+            return Err(bad(0, "unused list storage"));
+        }
         for (local, i, by) in saved {
             let mut indices: Vec<_> = self
                 .interior
@@ -300,10 +336,16 @@ impl Walk<'_, '_> {
             let (operand, last) = match by {
                 Holder::Contribution { operand, build } => {
                     if let Some(c) = self.carriers.first(local) {
-                        if c.last != Some(i) || c.operand != Some(operand) {
+                        let value = Input::From(operand);
+                        let source = value.address(&h.events);
+                        if c.last != Some(i)
+                            || c.operand.map_or(Input::Constant, Input::From) != *source
+                        {
                             return Err(bad(i, "address in wrong position"));
                         }
-                        indices.extend_from_slice(&c.trail);
+                        // This position can require an address from
+                        // another assignment to the same private place.
+                        indices.extend(self.origins.get(&local).into_iter().flatten().copied());
                     }
                     (operand, build)
                 }

@@ -2,7 +2,7 @@
 //! Count completions structurally, before any history is expanded.
 use super::*;
 use crate::steps::{
-    history::{Label, Selector},
+    history::{Constructor, Label, Selector},
     paths::MAX_WAYS,
 };
 
@@ -300,6 +300,15 @@ enum Position {
 }
 
 impl Position {
+    // A whole input can take a value after its arms have joined.
+    fn input(self, arg: &Expr, otherwise: Self) -> Self {
+        if arg.arm_result() && matches!(self, Self::Result | Self::Unit) && arg.ty != Kind::UNIT {
+            Self::Result
+        } else {
+            otherwise
+        }
+    }
+
     fn operand(self) -> Self {
         match self {
             Self::Argument => Self::Argument,
@@ -387,10 +396,16 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             Ok(cost)
         }
-        Form::Build { fields, .. } => {
+        Form::Build { fields, shape } => {
             let mut cost = Cost::ONE;
             for input in fields {
-                cost.then(expression(&input.value, position.operand())?);
+                let at = match shape.constructor {
+                    Constructor::List | Constructor::Repeat { .. } => {
+                        Position::Result.input(&input.value, position.operand())
+                    }
+                    _ => position.operand(),
+                };
+                cost.then(expression(&input.value, at)?);
             }
             Ok(cost)
         }
@@ -411,14 +426,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
                             arg.site,
                         ))
                     }
-                    Form::Choose { .. }
-                        if arg.arm_result()
-                            && matches!(position, Position::Result | Position::Unit)
-                            && arg.ty != Kind::UNIT =>
-                    {
-                        Position::Result
-                    }
-                    _ => Position::Argument,
+                    _ => position.input(arg, Position::Argument),
                 };
                 cost.then(expression(arg, at)?);
             }

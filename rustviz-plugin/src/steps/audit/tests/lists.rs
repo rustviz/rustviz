@@ -103,21 +103,31 @@ fn two_agreeing_histories_cannot_lose_an_inner_loan_or_a_later_conflict() {
             for h in [a, &mut proof.observed] {
                 match name {
                     "add_a_book" => {
-                        assert_eq!(h.shared.enclosed.get_mut(&4).unwrap().issues.pop(), Some(7));
+                        let books = h
+                            .events
+                            .iter()
+                            .position(|e| matches!(e.action, Action::Write { .. }))
+                            .unwrap();
+                        let b = h.events.iter().position(|e| matches!(&e.action, Action::Borrow { source,.. } if source.slot == 1)).unwrap();
+                        assert_eq!(
+                            h.shared.enclosed.get_mut(&books).unwrap().issues.pop(),
+                            Some(b)
+                        );
                     }
                     "take_one" => {
+                        let b = h.events.iter().rposition(|e| matches!(&e.action, Action::Borrow { source,.. } if source.slot == 1)).unwrap();
                         h.shared
                             .ends
                             .iter_mut()
-                            .find(|l| l.issue == 12)
+                            .find(|l| l.issue == b)
                             .unwrap()
                             .last_mut()
-                            .after = 13;
+                            .after = b + 1;
                     }
                     "another_list" => {
                         assert_eq!(
-                            h.shared.blocked.get_mut(&7).unwrap().bridge.take(),
-                            Some(11)
+                            h.shared.blocked.get_mut(&8).unwrap().bridge.take(),
+                            Some(13)
                         );
                     }
                     _ => {

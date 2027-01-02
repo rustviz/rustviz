@@ -1252,8 +1252,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             issues.entry(from).or_default().push(token);
         }
     }
+    let arms = loans::Arms::read(group, source);
+    dates::chosen_list_inputs(group, source, f, &arms);
     let mut loans = loans::Loans {
-        arms: loans::Arms::read(group, source),
+        arms,
         issues,
         exclusive: exclusive_issues,
         suppliers,

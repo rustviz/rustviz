@@ -35,14 +35,19 @@ pub(super) enum Apart {
 // adjustment can put the actual installation after the join. Keep
 // that later date in the history, including for the end of a loan.
 pub(super) fn receipt_row(file: &File, h: &History, id: Id) -> usize {
-    use Action::Write;
     let e = &h.events[id];
-    let (Some(leaf), Write { input, .. }) = (e.arm_value, &e.action) else {
+    let Some(leaf) = e.arm_value else {
         return e.row;
     };
-    if !h.shared.references.contains_key(&id) {
-        return e.row;
-    }
+    let input = match &e.action {
+        Action::Write { input, .. } if h.shared.references.contains_key(&id) => input,
+        Action::Save {
+            input: input @ Input::Constant,
+            result,
+            ..
+        } if result.is_reference() => input,
+        _ => return e.row,
+    };
     match input {
         Input::From(k) => h.events[*k].row,
         Input::Constant => {
@@ -210,7 +215,16 @@ impl Deliveries {
                     Build { fields, .. } => {
                         for (n, field) in fields.iter().enumerate() {
                             if let Element::Produced(k) = field.element {
-                                to[k] = Use::Build(i, n);
+                                // A selected transfer already has its own date.
+                                // Otherwise the save carries the literal or sum.
+                                let supplier = match h.events[k].action {
+                                    Save {
+                                        input: Input::From(p),
+                                        ..
+                                    } => p,
+                                    _ => k,
+                                };
+                                to[supplier] = Use::Build(i, n);
                             }
                         }
                     }
@@ -330,7 +344,12 @@ impl Deliveries {
                         let mut next = i;
                         for item in fields.iter().rev() {
                             match item.element {
-                                Element::Produced(j) if j + 1 == next => next = j,
+                                Element::Produced(j)
+                                    if j + 1 == next
+                                        && !matches!(h.events[j].action, Save { .. }) =>
+                                {
+                                    next = j
+                                }
                                 Element::Constant { cut, .. } if cut == next => {}
                                 _ => return None,
                             }

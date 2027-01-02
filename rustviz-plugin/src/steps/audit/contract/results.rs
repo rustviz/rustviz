@@ -394,13 +394,14 @@ pub(super) fn update(
     Ok(source)
 }
 
-pub(super) fn argument(
-    c: &mut Contract,
-    h: &Facts<'_>,
+pub(super) fn chosen_input<'h>(
+    c: &Contract,
+    h: &'h Facts<'_>,
     i: Id,
     call: Id,
+    head: Site,
     seen: &mut BTreeSet<Id>,
-) -> Result<()> {
+) -> Result<(&'h Kind, Site, Option<Id>)> {
     let Action::Save { choice, .. } = h.events[i].action else {
         bail!("missing argument")
     };
@@ -424,9 +425,31 @@ pub(super) fn argument(
             && seen.insert(i)
             && arm.start <= leaf.start
             && leaf.end <= arm.end
-            && c.calls[&call].1.end <= choice.start,
+            && head.end <= choice.start,
         "misplaced argument"
     );
+    Ok((kind, leaf, source))
+}
+
+pub(super) fn supplied_row(file: &File, h: &Facts<'_>, id: Id) -> Result<usize> {
+    let e = &h.events[id];
+    if matches!(&e.action, Action::Save { input: Input::Constant, result, .. } if reference(result))
+    {
+        Ok(literals::result(file, e.arm_value.context("missing literal")?)?.first)
+    } else {
+        Ok(e.row)
+    }
+}
+
+pub(super) fn argument(
+    file: &File,
+    c: &mut Contract,
+    h: &Facts<'_>,
+    i: Id,
+    call: Id,
+    seen: &mut BTreeSet<Id>,
+) -> Result<()> {
+    let (kind, leaf, source) = chosen_input(c, h, i, call, c.calls[&call].1, seen)?;
     if let Some(k) = source {
         c.use_input(h, k, Destination::Argument(call), seen)?;
         // The receiving sign identifies the argument on this arm.
@@ -454,7 +477,7 @@ pub(super) fn argument(
     .to(Some(*path));
     let sign = FreeSign {
         call,
-        row: h.events[i].row,
+        row: supplied_row(file, h, i)?,
         word,
     };
     ensure!(c.free.insert(i, sign).is_none(), "reused argument sign");

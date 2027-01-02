@@ -908,6 +908,7 @@ impl Reader<'_> {
                 self.take(if *mutable { " moves" } else { " goes" })?;
             }
             Supply::Calculation => self.take("The result of this calculation goes")?,
+            Supply::Value => self.take("This value goes")?,
             Supply::Block => self.take("The result of this block goes")?,
             Supply::Unit => self.take("The unit value () goes")?,
             Supply::Built(n, t) => self.take(format!("◇{n} is complete. It {}", verb(t)))?,

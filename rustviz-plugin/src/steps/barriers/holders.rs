@@ -1,7 +1,7 @@
 use super::*;
 use Notice::*;
 
-fn branch(e: &hir::Expr<'_>) -> bool {
+pub(super) fn branch(e: &hir::Expr<'_>) -> bool {
     !e.span.from_expansion()
         && matches!(
             e.kind,

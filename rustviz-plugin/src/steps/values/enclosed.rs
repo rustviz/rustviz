@@ -170,6 +170,7 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
     let mut receipts = BTreeMap::new();
     let mut last = BTreeMap::new();
     let mut completions = BTreeMap::new();
+    let mut storage = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
         let mut value = Value::default();
         match &e.action {
@@ -284,6 +285,9 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                     flow.transfer(&values[k].cells, &names[target.slot].cells[1..])?;
                 }
             }
+            PrepareList { head } => {
+                storage.insert(head.start, id);
+            }
             Build {
                 fields,
                 shape,
@@ -291,6 +295,25 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 ..
             } => {
                 value = flow.value(result);
+                let array = storage.remove(&shape.head.start);
+                if let Some(k) = array {
+                    // Moving the array into the vector is directional.
+                    // A later push need not constrain the earlier storage.
+                    let array = flow.value(result);
+                    flow.transfer(&array.cells, &value.cells)?;
+                    values[k] = array;
+                    consumers.insert(
+                        k,
+                        (
+                            Holder::Contribution {
+                                operand: k,
+                                build: id,
+                            },
+                            id,
+                        ),
+                    );
+                }
+                let into = array.map_or(&value, |k| &values[k]);
                 let mut offset = 0;
                 for item in fields {
                     // Positions of a tuple concatenate. Every list
@@ -318,10 +341,7 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                     let input = &values[k].cells;
                     offset = start + input.len();
                     if !input.is_empty() {
-                        flow.transfer(
-                            input,
-                            value.cells.get(start..offset).ok_or(Error::Carrier)?,
-                        )?;
+                        flow.transfer(input, into.cells.get(start..offset).ok_or(Error::Carrier)?)?;
                         consumers.insert(
                             k,
                             (

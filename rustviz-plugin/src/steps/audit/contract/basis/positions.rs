@@ -64,7 +64,7 @@ impl Inverse {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Shape {
     outer: usize,
     invariant: Vec<bool>,
@@ -154,6 +154,7 @@ impl Basis<'_> {
         };
         let mut graph = Inverse::default();
         let mut consumers = BTreeMap::new();
+        let mut storage = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate() {
             match &e.action {
                 Save {
@@ -266,10 +267,38 @@ impl Basis<'_> {
                         );
                     }
                 }
+                PrepareList { head } => {
+                    ensure!(
+                        storage.insert(head.start, i).is_none(),
+                        "repeated list storage"
+                    );
+                }
                 Build { shape, fields, .. } => {
                     // Read tuple positions from the right. All written
                     // vector inputs address the single element type.
                     let total = shapes[i].width();
+                    let target = if total > 0 && shape.constructor == Constructor::List {
+                        let at = storage
+                            .remove(&shape.head.start)
+                            .context("list without storage")?;
+                        shapes[at] = shapes[i].clone();
+                        for n in 0..total {
+                            graph.connect(Operand(i, n), Operand(at, n), shapes[i].invariant[n]);
+                        }
+                        consumers.insert(
+                            at,
+                            (
+                                Holder::Contribution {
+                                    operand: at,
+                                    build: i,
+                                },
+                                i,
+                            ),
+                        );
+                        at
+                    } else {
+                        i
+                    };
                     let tuple = matches!(shape.constructor, Constructor::Tuple);
                     let mut cursor = total;
                     for part in fields.iter().rev() {
@@ -297,7 +326,7 @@ impl Basis<'_> {
                         if let Element::Produced(k) = part.element {
                             for j in 0..n {
                                 graph.connect(
-                                    Operand(i, base + j),
+                                    Operand(target, base + j),
                                     Operand(k, j),
                                     shapes[i].invariant[base + j],
                                 );
@@ -383,6 +412,7 @@ impl Basis<'_> {
             }
         }
         body.include(&graph);
+        ensure!(storage.is_empty(), "unused storage");
         Ok(Requirements {
             graph,
             types,

@@ -287,9 +287,12 @@ impl Frame<'_> {
         fields: &[Ingredient],
         replacing: Option<Target>,
     ) -> Check<Pending> {
+        if shape.constructor == Constructor::List && !e.ty.inner_lifetimes().is_empty() {
+            self.emit(shape.head.last, PrepareList { head: shape.head });
+        }
         let mut ready = Vec::with_capacity(fields.len());
         for item in fields {
-            let pending = self.eval(&item.value)?;
+            let pending = self.operand(&item.value)?;
             let element = match (pending.input, &item.constant) {
                 (Input::From(id) | Input::Computed(id), None) => Element::Produced(id),
                 (Input::Constant, Some((value, row))) => Element::Constant {
@@ -1406,6 +1409,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
                 | Retire { .. }
                 | Empty { .. }
                 | Lend { .. }
+                | PrepareList { .. }
                 | InspectResult { .. }
                 | EndTemporary { .. }
                 | Compute { .. }

@@ -585,6 +585,7 @@ pub enum Supply {
         owners: Vec<String>,
     },
     Calculation,
+    Value,
     Block,
     Unit,
     Built(usize, Kind),
@@ -2149,6 +2150,7 @@ impl Claim {
                         format!("{what} from {call} {}",if *mutable {"moves"}else{"goes"})
                     }
                     Supply::Calculation => "The result of this calculation goes".into(),
+                    Supply::Value => "This value goes".into(),
                     Supply::Block => "The result of this block goes".into(),
                     Supply::Unit => "The unit value () goes".into(),
                     Supply::Built(n, ty) => format!("◇{n} is complete. It {}", verb(ty)),

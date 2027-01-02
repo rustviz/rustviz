@@ -3,6 +3,9 @@
 use super::*;
 use syn::{spanned::Spanned, visit::Visit, Expr};
 
+mod lists;
+pub(super) use lists::check as chosen_list_inputs;
+
 #[derive(Default)]
 pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
@@ -14,6 +17,8 @@ pub(super) struct Ends {
     dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
+    blocks: BTreeMap<usize, usize>,
+    selected: BTreeMap<usize, Vec<lists::Input>>,
     calculations: BTreeMap<(usize, usize), usize>,
     tails: BTreeMap<usize, Tail>,
 }
@@ -152,6 +157,12 @@ impl Ends {
 }
 
 impl<'a> Visit<'a> for Ends {
+    fn visit_block(&mut self, block: &'a syn::Block) {
+        let bytes = block.span().byte_range();
+        self.blocks.insert(bytes.start, bytes.end);
+        syn::visit::visit_block(self, block);
+    }
+
     fn visit_expr(&mut self, e: &'a Expr) {
         // A write includes the complete right operand. Record it
         // after visiting the dereference on the left.
@@ -235,6 +246,9 @@ impl<'a> Visit<'a> for Ends {
                     .push((choice.cond.span().byte_range(), arms, false));
                 // A release on entry links to the arm label. On a
                 // bypass the label is the if and only the test ran.
+                let opening = choice.then_branch.brace_token.span.open();
+                self.entries
+                    .insert(opening.byte_range().start, opening.start().line);
                 if let Expr::Let(test) = choice.cond.as_ref() {
                     self.entries.insert(
                         test.pat.span().byte_range().start,
@@ -299,6 +313,7 @@ impl<'a> Visit<'a> for Ends {
         }
         // Keep the original token spans, including nested statements.
         type Arguments = syn::punctuated::Punctuated<Expr, syn::Token![,]>;
+        let mut repetition = false;
         let args = if let Ok(args) = m.parse_body_with(Arguments::parse_terminated) {
             args.into_iter().collect::<Vec<_>>()
         } else if list {
@@ -309,11 +324,13 @@ impl<'a> Visit<'a> for Ends {
             }) else {
                 return;
             };
+            repetition = true;
             vec![value, count]
         } else {
             return;
         };
         if list {
+            self.chosen(m, &args, repetition);
             self.fields.insert(
                 m.path.span().byte_range().start,
                 args.iter()

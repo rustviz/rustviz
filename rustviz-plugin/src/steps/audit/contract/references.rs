@@ -39,7 +39,9 @@ impl Contract {
                 Action::Build { shape, fields, .. } => {
                     for field in fields {
                         if let history::Element::Produced(k) = field.element {
-                            uses.insert(k, (Receipt::Part, Some(shape.head)));
+                            if let Input::From(j) = *Input::From(k).address(h.events) {
+                                uses.insert(j, (Receipt::Part, Some(shape.head)));
+                            }
                         }
                     }
                 }
@@ -572,6 +574,17 @@ impl Contract {
         let token = match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
             Action::Build { ref shape, .. } => shape.head,
+            Action::PrepareList { head } => head,
+            Action::Save {
+                input: Input::From(p),
+                ..
+            } if p < k => {
+                return Self::last_tokens(file, grid, f, h, p);
+            }
+            Action::Save {
+                input: Input::Constant,
+                ..
+            } => h.events[k].arm_value.context("unknown chosen literal")?,
             Action::Borrow { source, .. } => source.token,
             Action::Call { path, .. } => path,
             Action::Lend { site, .. } => site,

@@ -202,6 +202,7 @@ impl Marks {
             }
             Mention { source, .. } => return dot(source.slot),
             Inspect { .. }
+            | PrepareList { .. }
             | Retire { .. }
             | InspectResult { .. }
             | DropThrough { .. }
@@ -259,6 +260,9 @@ impl Marks {
             } => {
                 if matches!(usage, Use::Calculation) {
                     return silent;
+                }
+                if let Use::Build(j, _) = usage {
+                    return Ok(Some(At(assembly(event(j)?))));
                 }
                 if let Use::Call(j) = usage {
                     if let Input::From(k) = *input {

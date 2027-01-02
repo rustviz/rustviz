@@ -101,9 +101,9 @@ pub(super) fn vector<'tcx>(
     file: &File,
     b: &Body<'tcx>,
     types: &ty::TypeckResults<'tcx>,
-    e: &hir::Expr<'_>,
+    e: &'tcx hir::Expr<'tcx>,
     op: &crate::steps::vectors::instructions::Creation,
-) -> Check<SiteOfBuild> {
+) -> Check<(SiteOfBuild, &'tcx [hir::Expr<'tcx>])> {
     use crate::steps::vectors::instructions::Arm;
     let outer = site(file, e.span.source_callsite())?;
     if outer != op.site || e.span.ctxt().outer_expn() != op.invocation.id {
@@ -141,17 +141,20 @@ pub(super) fn vector<'tcx>(
         }
         _ => return Err(Error::Operand),
     };
-    Ok(SiteOfBuild {
-        site: outer,
-        finish: outer.last,
-        head: op.path,
-        named: None,
-        inputs: inputs
-            .iter()
-            .map(|a| argument(file, a, None))
-            .collect::<Check<_>>()?,
-        direct: None,
-    })
+    Ok((
+        SiteOfBuild {
+            site: outer,
+            finish: outer.last,
+            head: op.path,
+            named: None,
+            inputs: inputs
+                .iter()
+                .map(|a| argument(file, a, None))
+                .collect::<Check<_>>()?,
+            direct: None,
+        },
+        inputs,
+    ))
 }
 
 pub(super) fn locate(
@@ -519,7 +522,11 @@ impl<'tcx> Machine<'_, 'tcx> {
             } => {
                 let values = args
                     .iter()
-                    .map(|a| self.argument(&a.node, a.span).map(Some))
+                    .enumerate()
+                    .map(|(i, a)| {
+                        let v = self.argument(&a.node, a.span)?;
+                        self.take_input(v, op.path, i).map(Some)
+                    })
                     .collect::<Check<_>>()?;
                 (
                     Constructor::Repeat {

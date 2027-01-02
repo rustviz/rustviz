@@ -262,7 +262,7 @@ impl Scan<'_> {
             e = match &e.form {
                 Form::Block(b) => b.tail.as_ref().context("missing tail of selected block")?,
                 Form::Mention { body, .. } => body,
-                Form::Choose { arms, .. } => {
+                Form::Choose { arms, .. } if e.arm_result() => {
                     let turn = self
                         .result
                         .turns

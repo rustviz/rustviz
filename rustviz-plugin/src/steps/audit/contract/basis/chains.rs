@@ -407,6 +407,7 @@ impl Basis<'_> {
                     result: _,
                 }
                 | Lend { .. }
+                | PrepareList { .. }
                 | InspectResult { .. }
                 | EndTemporary { .. }
                 | Save {

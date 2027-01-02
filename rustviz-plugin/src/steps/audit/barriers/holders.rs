@@ -32,6 +32,25 @@ impl<'tcx> Index<'_, 'tcx> {
             child = id;
             let Node::Expr(call) = parent else { continue };
             if call.span.from_expansion() {
+                // Stop at the actual input of the standard macro.
+                // An outer application consumes the finished vector.
+                let from_vec = call
+                    .span
+                    .ctxt()
+                    .outer_expn_data()
+                    .macro_def_id
+                    .is_some_and(|d| {
+                        self.tcx
+                            .get_diagnostic_item(rustc_span::Symbol::intern("vec_macro"))
+                            == Some(d)
+                    });
+                if from_vec
+                    && matches!(call.kind, E::Array(..) | E::Call(..))
+                    && matches!(self.tcx.hir_node(within), Node::Expr(v)
+                        if decision(v) && !self.types.expr_ty(v).is_unit())
+                {
+                    break;
+                }
                 continue;
             }
             self.enclosing(e.span, call, within);

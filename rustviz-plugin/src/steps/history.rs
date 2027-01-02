@@ -503,6 +503,11 @@ pub(super) enum Action {
         args: Vec<Input>,
         result: Kind,
     },
+    /// Preparation of list storage whose type already carries
+    /// lifetimes. A private input to the build, never an element.
+    PrepareList {
+        head: Site,
+    },
     Build {
         site: Site,
         shape: Shape,

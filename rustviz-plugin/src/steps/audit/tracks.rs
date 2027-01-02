@@ -23,6 +23,13 @@ enum Phase {
 }
 type Stamp = (Id, usize, Phase);
 
+fn event_stamp(deliveries: &BTreeMap<Id, Stamp>, id: Id) -> Stamp {
+    deliveries
+        .get(&id)
+        .copied()
+        .unwrap_or((id, usize::MAX, Phase::Event))
+}
+
 fn cut(p: Subject) -> Px {
     match p {
         Subject::Call(_) => 10,
@@ -137,8 +144,26 @@ impl Geometry {
                 }
             }
         }
+        let deliveries: BTreeMap<_, _> = c
+            .deliveries
+            .iter()
+            .map(|(&k, &(i, b))| {
+                (
+                    k,
+                    (
+                        i,
+                        b,
+                        if b == usize::MAX {
+                            Phase::Event
+                        } else {
+                            Phase::Literal
+                        },
+                    ),
+                )
+            })
+            .collect();
         let at = |fact| match fact {
-            Fact::Event(i) => Ok((i, usize::MAX, Phase::Event)),
+            Fact::Event(i) => Ok(event_stamp(&deliveries, i)),
             _ => literals.get(&fact).copied().context("unknown input time"),
         };
         let mut reserved = BTreeMap::new();
@@ -150,24 +175,7 @@ impl Geometry {
         }
         Ok(Self {
             literals,
-            deliveries: c
-                .deliveries
-                .iter()
-                .map(|(&k, &(i, b))| {
-                    (
-                        k,
-                        (
-                            i,
-                            b,
-                            if b == usize::MAX {
-                                Phase::Event
-                            } else {
-                                Phase::Literal
-                            },
-                        ),
-                    )
-                })
-                .collect(),
+            deliveries,
             reserved,
             bounds: Bounds {
                 left: width,
@@ -346,10 +354,7 @@ impl Geometry {
         Ok(if let Some(end) = index.checked_sub(self.count) {
             *self.releases.get(end).context("unaccounted release")?
         } else {
-            self.deliveries
-                .get(&index)
-                .copied()
-                .unwrap_or((index, usize::MAX, Phase::Event))
+            event_stamp(&self.deliveries, index)
         })
     }
 

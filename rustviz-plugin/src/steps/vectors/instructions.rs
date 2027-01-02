@@ -21,7 +21,9 @@ pub(in crate::steps) enum Arm {
     Empty(ty::UserTypeAnnotationIndex),
     List {
         allocation: ty::UserTypeAnnotationIndex,
+        alloc: Location,
         store: Location,
+        forward: Location,
     },
     Repeat {
         element: Kind,
@@ -231,7 +233,12 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                     slots,
                 )?;
                 program.arrays.insert(store, end);
-                Arm::List { allocation, store }
+                Arm::List {
+                    allocation,
+                    alloc,
+                    store,
+                    forward,
+                }
             }
             _ => return Err(bad),
         };
@@ -270,6 +277,11 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
 }
 
 impl Program {
+    pub(in crate::steps) fn allocating(&self, at: Location) -> Option<&Creation> {
+        let op = &self.calls[self.visits.get(&at)?];
+        matches!(op.arm, Arm::List { alloc, .. } if alloc == at).then_some(op)
+    }
+
     pub(in crate::steps) fn invocation(&self, at: Location) -> Option<Site> {
         self.visits.get(&at).map(|call| self.calls[call].site)
     }

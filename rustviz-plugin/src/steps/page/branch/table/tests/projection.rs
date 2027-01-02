@@ -17,7 +17,17 @@ pub(super) fn row(t: &Table<'_>, r: Row, file: &File) {
             let Action::Build { ref fields, .. } = h.events[i].action else {
                 unreachable!()
             };
-            assert!(matches!(fields[n].element, history::Element::Produced(j) if j == k));
+            let history::Element::Produced(j) = fields[n].element else {
+                unreachable!()
+            };
+            let expected = match h.events[j].action {
+                Action::Save {
+                    input: history::Input::From(p),
+                    ..
+                } => p,
+                _ => j,
+            };
+            assert_eq!(k, expected);
         }
     }
     let mut bills = actual

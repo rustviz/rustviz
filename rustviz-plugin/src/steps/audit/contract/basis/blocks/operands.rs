@@ -138,13 +138,26 @@ impl Scan<'_> {
     pub(super) fn product_or_calculation(&mut self, e: &Expr) -> Result<Id> {
         match &e.form {
             Form::Build { shape, fields } => {
+                if shape.constructor == history::Constructor::List
+                    && !e.ty.inner_lifetimes().is_empty()
+                {
+                    let start = self.need(At::PrepareList(shape.head))?;
+                    ensure!(
+                        self.basis.events[start].row == shape.head.last
+                            && self.basis.positions[start] == shape.head.end,
+                        "wrong date for list storage"
+                    );
+                }
                 let supply = fields
                     .iter()
-                    .map(|f| self.expression_input(&f.value))
+                    .map(|f| {
+                        let producer = self.operand(&f.value)?;
+                        Ok(self.input(producer))
+                    })
                     .collect::<Result<Vec<_>>>()?;
                 let id = self.need(At::Build(e.site))?;
                 for arg in &supply {
-                    if let Input::From(k) = arg {
+                    if let Input::From(k) = arg.address(self.basis.events) {
                         self.recipient(Some(*k), Some(id))?;
                     }
                 }

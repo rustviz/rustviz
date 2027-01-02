@@ -434,18 +434,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                 {
                     p.as_local().ok_or(Error::Destination)?
                 }
-                (Transfer::Reborrow { mutable }, Rvalue::Ref(_, kind, p))
-                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
-                        && matches!(
-                            (mutable, kind),
-                            (
-                                true,
-                                mir::BorrowKind::Mut {
-                                    kind: mir::MutBorrowKind::Default
-                                }
-                            ) | (false, mir::BorrowKind::Shared)
-                        ) =>
-                {
+                (Transfer::Reborrow { mutable }, Rvalue::Ref(_, kind, p)) => {
+                    let access =
+                        lowered::access(*kind, *p, span).map_err(|_| Error::Destination)?;
+                    if !access.through || *mutable != (access.kind != BorrowKind::Shared) {
+                        return Err(Error::Destination);
+                    }
+                    // The loan replay checks the actual phase, including
+                    // a reservation when the destination is a call input.
                     p.local
                 }
                 _ => return Err(Error::Destination),
@@ -664,6 +660,12 @@ impl Saved {
     fn read(h: &History, operand: Id, call: Id) -> Check<Self> {
         let path = match &h.events[call].action {
             Call { path, args, .. } if args.contains(&Input::From(operand)) => *path,
+            Build { shape, .. }
+                if matches!(h.events[operand].action,
+                PrepareList { head } if head == shape.head) =>
+            {
+                shape.head
+            }
             Build { shape, fields, .. }
                 if fields
                     .iter()
@@ -689,6 +691,11 @@ impl Saved {
             Borrow { source, .. } | Read { source, .. } => source.token,
             Call { path, .. } => path,
             Build { site, .. } | Lend { site, .. } => site,
+            PrepareList { head } => head,
+            Save {
+                input: Input::Constant,
+                ..
+            } => h.events[source].arm_value.ok_or(Error::Operand)?,
             _ => return Err(Error::Operand),
         };
         Ok(Self {

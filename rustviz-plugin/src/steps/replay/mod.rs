@@ -409,6 +409,12 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Destination);
         }
+        let row = if stage.transfers.is_empty() {
+            row
+        } else {
+            self.delivery(dst, &stage.transfers, &value.input)?;
+            stage.supply.brace.ok_or(Error::Destination)?.last
+        };
         // An adjustment of the whole choice can place the actual
         // reference argument in a new local at the join. Its
         // supplier still has to belong to this particular arm.
@@ -625,6 +631,22 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
         }
         Ok(())
+    }
+
+    fn take_input(&mut self, v: Value, path: Site, position: usize) -> Check<Value> {
+        if let Input::From(k) = v.input {
+            if matches!(self.events[k].action, Save { .. }) {
+                let a = self.arguments.remove(&k).ok_or(Error::Operand)?;
+                if self.open.contains(&a.turn)
+                    || a.call != path
+                    || a.index != position
+                    || self.path.last() != Some(&a.point)
+                {
+                    return Err(Error::Operand);
+                }
+            }
+        }
+        Ok(v)
     }
 
     fn argument(&mut self, arg: &Operand<'tcx>, span: Span) -> Check<Value> {
@@ -1377,7 +1399,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.formatting(loc, index, role)?;
         } else if let Some(step) = self.program.arithmetic.steps.get(&loc).cloned() {
             self.arithmetic(loc, step)?;
-        } else if self.program.vectors.arrays.contains_key(&loc) {
+        } else if let Some(end) = self.program.vectors.arrays.get(&loc) {
+            let path = self.program.vectors.calls[end].path;
             let S::Assign(store) = &s.kind else {
                 return Err(Error::Operand);
             };
@@ -1386,7 +1409,11 @@ impl<'tcx> Machine<'_, 'tcx> {
             };
             let values = args
                 .iter()
-                .map(|op| self.argument(op, s.source_info.span).map(Some))
+                .enumerate()
+                .map(|(i, op)| {
+                    let v = self.argument(op, s.source_info.span)?;
+                    self.take_input(v, path, i).map(Some)
+                })
                 .collect::<Check<Vec<_>>>()?;
             if self
                 .pending_array
@@ -1459,6 +1486,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                 continue;
             }
             if self.program.vectors.private.contains(&loc) {
+                if let Some(op) = self.program.vectors.allocating(loc) {
+                    if !op.result.inner_lifetimes().is_empty() {
+                        self.record(op.path.end, op.path.last, PrepareList { head: op.path });
+                    }
+                }
                 let T::Call {
                     target: Some(next), ..
                 } = t.kind
@@ -1611,19 +1643,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             }
                         }
                         let v = self.operand(&arg.node, arg.span)?;
-                        if let Input::From(k) = v.input {
-                            if matches!(self.events[k].action, Save { .. }) {
-                                let a = self.arguments.remove(&k).ok_or(Error::Operand)?;
-                                if self.open.contains(&a.turn)
-                                    || a.call != path
-                                    || a.index != position
-                                    || self.path.last() != Some(&a.point)
-                                {
-                                    return Err(Error::Operand);
-                                }
-                            }
-                        }
-                        inputs.push(v.input);
+                        inputs.push(self.take_input(v, path, position)?.input);
                     }
                     if reference_call {
                         let next = self.events.len() + 1;

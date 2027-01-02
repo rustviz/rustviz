@@ -23,6 +23,7 @@ use crate::steps::{
     history::{Action::*, *},
     lowered::{Definition, Source},
     written::Slot,
+    Site,
 };
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, PoloniusInput};
 use rustc_middle::{
@@ -1768,7 +1769,7 @@ impl<'tcx> Walk<'_, 'tcx> {
     }
 
     // An unnamed address can cross a switch only in the local
-    // already prepared for an earlier argument of this same call.
+    // already prepared for an earlier input to the same operation.
     // call() has checked the MIR operand, its region and last use.
     fn waiting(&self, h: &History, i: usize, local: Local, c: &Carrier) -> bool {
         let Some(last) = c.last.filter(|&end| i < end) else {
@@ -1778,6 +1779,23 @@ impl<'tcx> Walk<'_, 'tcx> {
             return false;
         };
         let extent = h.turns[turn].fork.extent;
+        let contains = |site: Site| site.start <= extent.start && extent.end <= site.end;
+        let address = c.operand.map_or(Input::Constant, Input::From);
+        if let Some(&Holder::Contribution { operand, build }) = self.saved.get(&local) {
+            // The carrier and its last use at the actual array store or
+            // repetition call were checked when this holder was made.
+            let Build { ref fields, .. } = h.events[build].action else {
+                return false;
+            };
+            let Some(n) = fields
+                .iter()
+                .position(|f| f.element == Element::Produced(operand))
+            else {
+                return false;
+            };
+            return Input::From(operand).address(&h.events) == &address
+                && fields[n + 1..].iter().any(|f| contains(f.field.expression));
+        }
         self.evidence.formals.iter().any(|f| {
             if f.local() != Some(local.index()) || !self.events(last).contains(&f.call) {
                 return false;
@@ -1788,13 +1806,12 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Some(sites) = self.outline.inputs.get(&path.start) else {
                 return false;
             };
-            let address = c.operand.map_or(Input::Constant, Input::From);
             args.get(f.argument)
                 .is_some_and(|a| a.address(&h.events) == &address)
                 && sites
                     .iter()
                     .skip(f.argument + 1)
-                    .any(|site| site.start <= extent.start && extent.end <= site.end)
+                    .any(|&site| contains(site))
         })
     }
 

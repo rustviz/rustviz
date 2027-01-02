@@ -4,7 +4,9 @@
 //! All points are byte boundaries. A display row alone cannot order
 //! a receipt, inner drops and a later operation on that same row.
 mod boolean;
+mod inputs;
 pub(super) use boolean::{Boolean, Finish};
+use inputs::Argument;
 
 use super::{Check, Error};
 use crate::steps::{
@@ -86,6 +88,7 @@ pub(super) struct Stage {
     pub receiver: Receiver,
     pub choice: Site,
     pub supply: Receipt,
+    pub transfers: Vec<Transfer>,
     pub consume: rustc_middle::mir::Location,
 }
 
@@ -1302,8 +1305,9 @@ impl Outline {
             if e.span.from_expansion() {
                 let outer = site(file, e.span.source_callsite())?;
                 if let Some(v) = vectors.remove(&outer.start) {
-                    let head = super::construction::vector(file, b, types, e, v)?;
+                    let (head, args) = super::construction::vector(file, b, types, e, v)?;
                     if route.entered(e.span) {
+                        inputs::collect(file, types, &route, v.path, args, &mut arguments)?;
                         builds.push(head);
                     }
                     continue;
@@ -1400,16 +1404,14 @@ impl Outline {
             };
             let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
             let path = token(file, callee, true)?;
-            for (index, arg) in receiver.into_iter().chain(args).enumerate() {
-                if route.selected.contains_key(&arg.hir_id) {
-                    arguments.push(Argument {
-                        call: path,
-                        index,
-                        choice: site(file, arg.span)?,
-                        supply: receipt(file, &route, arg, false, None)?,
-                    });
-                }
-            }
+            inputs::collect(
+                file,
+                types,
+                &route,
+                path,
+                receiver.into_iter().chain(args),
+                &mut arguments,
+            )?;
             let outer = site(file, e.span)?;
             let point = outer.end;
             if calls
@@ -1550,13 +1552,6 @@ struct Assignment {
     supply: Receipt,
 }
 
-struct Argument {
-    call: Site,
-    index: usize,
-    choice: Site,
-    supply: Receipt,
-}
-
 // Work backwards from the actual consuming move. A replacing store
 // has the span of just the left side. The cleanup copy of the
 // store is never an alternative on the normal graph.
@@ -1569,7 +1564,7 @@ fn stages<'tcx>(
     choices: Vec<Assignment>,
     arguments: Vec<Argument>,
 ) -> Check<BTreeMap<Local, Stage>> {
-    use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind, TerminatorKind};
+    use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind};
     let mut stages = BTreeMap::new();
     if choices.is_empty() && arguments.is_empty() {
         return Ok(stages);
@@ -1582,12 +1577,8 @@ fn stages<'tcx>(
             return Err(Error::Destination);
         }
     }
-    let mut by_call = BTreeMap::new();
-    for a in &arguments {
-        if by_call.insert((a.call.start, a.index), a).is_some() {
-            return Err(Error::Operand);
-        }
-    }
+    let expected = choices.len() + arguments.len();
+    inputs::stages(file, b, program, slots, arguments, &mut stages)?;
     let mut seen = std::collections::BTreeSet::new();
     for (block, data) in b.basic_blocks.iter_enumerated() {
         if data.is_cleanup {
@@ -1651,6 +1642,7 @@ fn stages<'tcx>(
                 receiver: Receiver::Assignment(a.target),
                 choice: a.choice,
                 supply: a.supply,
+                transfers: Vec::new(),
                 consume,
             };
             if stages.insert(src, stage).is_some() {
@@ -1660,47 +1652,8 @@ fn stages<'tcx>(
 
         // The same call can receive several selected values. Require
         // the exact operand position as well as the call token.
-        // A generated call has only its expansion's own inputs.
-        // The ordinary consumer must use a written callee.
-        if !by_call.is_empty() && program.invocation(b.terminator_loc(block)).is_none() {
-            let TerminatorKind::Call {
-                func: Operand::Constant(callee),
-                args,
-                ..
-            } = &data.terminator().kind
-            else {
-                continue;
-            };
-            let call = token(file, callee.span, true)?;
-            for (index, arg) in args.iter().enumerate() {
-                let Some(a) = by_call.get(&(call.start, index)) else {
-                    continue;
-                };
-                let Operand::Move(p) = arg.node else {
-                    return Err(Error::Operand);
-                };
-                let src = p.as_local().ok_or(Error::Operand)?;
-                if a.call != call
-                    || site(file, arg.span)? != a.choice
-                    || slots[src.index()].is_some()
-                    || src == rustc_middle::mir::RETURN_PLACE
-                    || !seen.insert(a.choice.start)
-                {
-                    return Err(Error::Operand);
-                }
-                let stage = Stage {
-                    receiver: Receiver::Argument { call, index },
-                    choice: a.choice,
-                    supply: a.supply,
-                    consume: b.terminator_loc(block),
-                };
-                if stages.insert(src, stage).is_some() {
-                    return Err(Error::Operand);
-                }
-            }
-        }
     }
-    if stages.len() != choices.len() + arguments.len() {
+    if stages.len() != expected {
         return Err(Error::Destination);
     }
     Ok(stages)

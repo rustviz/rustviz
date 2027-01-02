@@ -51,7 +51,10 @@ impl Arms {
     }
 
     fn on(&self, source: &Source<'_>, site: Token, ways: u64) -> u64 {
-        let byte = source.bytes(site).start;
+        self.reaching(source.bytes(site).start, ways)
+    }
+
+    pub(in crate::common::page) fn reaching(&self, byte: usize, ways: u64) -> u64 {
         self.0
             .iter()
             .filter(|leg| leg.body.contains(&byte))

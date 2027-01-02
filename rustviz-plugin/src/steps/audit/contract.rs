@@ -1603,7 +1603,7 @@ impl Contract {
                         previous = Some(*k);
                         if let Input::From(k) = arg {
                             if matches!(h.events[*k].action, Save { .. }) {
-                                results::argument(&mut c, h, *k, i, &mut seen)?;
+                                results::argument(file, &mut c, h, *k, i, &mut seen)?;
                             } else {
                                 c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
                             }
@@ -1665,7 +1665,7 @@ impl Contract {
                         }
                     }
                 }
-                Build { .. } => c.fields(h, i, &mut seen)?,
+                Build { .. } => c.fields(file, h, i, &mut seen)?,
                 Save { choice, .. } => {
                     // Other operands are checked when the call or update
                     // consumes them. No unconsumed Save is permitted.
@@ -1998,7 +1998,11 @@ impl Contract {
                     };
                     col.add(i, row, word, after);
                 }
-                Retire { .. } | Inspect { .. } | InspectResult { .. } | Complete { .. } => {}
+                Retire { .. }
+                | Inspect { .. }
+                | InspectResult { .. }
+                | PrepareList { .. }
+                | Complete { .. } => {}
                 Read { .. } | Borrow { .. } | Load { .. } => {} // charged to the consumer, if any
             }
         }

@@ -33,7 +33,11 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/the_last_page", 8),
         lesson!("84/first_title", 6),
         lesson!("84/storing_a_slice", 7),
-        lesson!("84/written_in_macros", 1),
+        lesson!("84/written_in_macros", 3),
+        lesson!("84/choosing_scores", 13),
+        lesson!("84/choosing_books", 8),
+        lesson!("84/getting_ready", 6),
+        lesson!("84/packing_supplies", 15),
         lesson!("84/score_sheet", 6),
         lesson!("84/chosen_title", 5),
         lesson!("84/printing_a_test", 14),
@@ -65,7 +69,13 @@ fn short_circuit_expressions_reach_the_library() {
         if path == "84/written_in_macros" {
             assert_eq!(r.bodies, 5);
             let inventory = rv.inventory();
-            assert!(inventory.iter().take(4).all(|f| f.notice.is_some()));
+            assert!(inventory.iter().take(2).all(|f| f.drawn));
+            assert!(inventory[3].notice.is_some());
+            let panel = rv.timeline_panel_string();
+            assert!(panel.contains("This value goes into ◇1, a new Vec&lt;i32&gt; (element 0)."));
+            assert!(panel.contains(
+                "This value goes into vec! for ◇1, a new Vec&lt;i32&gt; (value to repeat)."
+            ));
             assert_eq!(inventory[2].notice, Some(rustviz_lib::Notice::DropCall));
             assert!(inventory[4].notice.is_none());
         } else if path == "84/replacing_a_receiver" {
@@ -87,6 +97,24 @@ fn short_circuit_expressions_reach_the_library() {
             assert!(rv.notes().is_empty());
         }
         match path {
+            "84/getting_ready" => {
+                // Rows 5, 15 and 25 are the same edit in the first
+                // arm. Only the first array is already being built.
+                let borrowed = |row| {
+                    r.gaps
+                        .iter()
+                        .find(|g| g.name == "blue" && g.row == row)
+                        .unwrap()
+                        .borrowed_immutably
+                };
+                assert!(borrowed(5));
+                assert!(!borrowed(15));
+                assert!(!borrowed(25));
+                for row in [9, 19, 29] {
+                    assert!(borrowed(row));
+                    assert!(!borrowed(row + 1));
+                }
+            }
             "84/storing_a_slice" => {
                 let text = rv.timeline_panel_string();
                 assert!(text.contains("result is passed to push, so this borrow ends on L4."));

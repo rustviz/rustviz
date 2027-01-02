@@ -140,10 +140,15 @@ fn argument(h: &History, operand: Id) -> Site {
         Lend { site, .. } => site,
         Call { path, .. } => path,
         Build { ref shape, .. } => shape.head,
+        PrepareList { head } => head,
         Save {
             input: Input::From(k),
             ..
         } => argument(h, k),
+        Save {
+            input: Input::Constant,
+            ..
+        } => h.events[operand].arm_value.expect("selected literal"),
         _ => unreachable!("saved reference operand"),
     }
 }
@@ -208,6 +213,7 @@ fn demand(f: &Function, h: &History, id: Id) -> Demand {
         }
         Borrow { source, .. } => source.token,
         Build { ref shape, .. } => shape.head,
+        PrepareList { head } => head,
         _ => unreachable!("last demand for a local reference"),
     };
     let operand = if site.last == e.row {
@@ -1718,7 +1724,7 @@ impl Book<'_> {
             let id = match item {
                 branch::Item::Event(k) => k,
                 branch::Item::Constant { build, field } => {
-                    self.contribute(build, field);
+                    self.contribute(build, field, None);
                     continue;
                 }
                 branch::Item::Release { rank, id } => {
@@ -1763,7 +1769,7 @@ impl Book<'_> {
             };
             let e = &h.events[id];
             if let Destination::Field(build, field) = self.to[id] {
-                self.contribute(build, field);
+                self.contribute(build, field, Some(id));
                 continue;
             }
             let row = self.view.mark_row(self.file, id);
@@ -2245,6 +2251,7 @@ impl Book<'_> {
                     continue;
                 }
                 Inspect { .. }
+                | PrepareList { .. }
                 | InspectResult { .. }
                 | Retire { .. }
                 | Unused { .. }

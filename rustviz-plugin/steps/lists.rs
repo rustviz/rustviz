@@ -240,16 +240,17 @@ fn list_inputs_keep_their_own_children_and_closing_rows() {
 fn a_list_keeps_several_loans_until_its_final_use() {
     let rows = inside("20/keeping_books");
     let add = history(&rows, "add");
-    let stored = &add["shared"]["enclosed"]["4"];
-    assert_eq!(stored["issues"], json!([2, 7]));
+    assert_eq!(add["events"][2]["op"], "PrepareList");
+    let stored = &add["shared"]["enclosed"]["5"];
+    assert_eq!(stored["issues"], json!([3, 8]));
     let before = gap(add, 5);
-    assert_eq!(before[0]["demands"][0]["issue"], 2);
+    assert_eq!(before[0]["demands"][0]["issue"], 3);
     assert!(before[1]["demands"].is_null());
-    for (slot, issue) in [(0, 2), (1, 7)] {
+    for (slot, issue) in [(0, 3), (1, 8)] {
         let due = &gap(add, 6)[slot]["demands"];
         assert_eq!(
             due,
-            &json!([{"issue":issue,"by":{"Named":{"slot":2,"receipt":4}}}])
+            &json!([{"issue":issue,"by":{"Named":{"slot":2,"receipt":5}}}])
         );
         let end = add["shared"]["ends"]
             .as_array()
@@ -257,34 +258,37 @@ fn a_list_keeps_several_loans_until_its_final_use() {
             .iter()
             .find(|e| e["issue"] == issue)
             .unwrap();
-        assert_eq!(end["after"], 11);
-        assert_eq!(end["by"], json!({"Argument":{"operand":10,"call":12}}));
+        assert_eq!(end["after"], 12);
+        assert_eq!(end["by"], json!({"Argument":{"operand":11,"call":13}}));
         assert!(gap(add, 7)[slot]["demands"].is_null());
     }
     let later = history(&rows, "later_element");
     assert_eq!(
-        gap(later, 25)[0]["demands"][0]["by"],
-        json!({"Contribution":{"operand":2,"build":8}})
+        gap(later, 25)[0]["demands"],
+        json!([
+            {"issue":3, "by":{"Contribution":{"operand":2,"build":9}}},
+            {"issue":3, "by":{"Contribution":{"operand":3,"build":9}}}
+        ])
     );
     let waiting = history(&rows, "later_argument");
     assert_eq!(
         gap(waiting, 35)[0]["demands"][0]["by"],
-        json!({"Argument":{"operand":2,"call":6}})
+        json!({"Argument":{"operand":3,"call":7}})
     );
     let last = history(&rows, "take_one");
     assert_eq!(
         gap(last, 13)[1]["demands"][0]["by"],
-        json!({"Named":{"slot":3,"receipt":9}})
+        json!({"Named":{"slot":3,"receipt":10}})
     );
     let reserve = history(&rows, "reserve_twice");
     // One installation holds two loans. Activation must wait
     // for both, as well as for the loan in the other value.
     assert_eq!(
-        reserve["shared"]["at_reservation"]["9"],
+        reserve["shared"]["at_reservation"]["10"],
         json!([
-            {"issue": 2, "by": {"Named": {"slot": 1, "receipt": 4}}},
-            {"issue": 1, "by": {"Named": {"slot": 1, "receipt": 4}}},
-            {"issue": 6, "by": {"Named": {"slot": 2, "receipt": 7}}}
+            {"issue": 3, "by": {"Named": {"slot": 1, "receipt": 5}}},
+            {"issue": 2, "by": {"Named": {"slot": 1, "receipt": 5}}},
+            {"issue": 7, "by": {"Named": {"slot": 2, "receipt": 8}}}
         ])
     );
     let xml = panel("20/keeping_books");
@@ -329,9 +333,9 @@ fn a_list_keeps_several_loans_until_its_final_use() {
     // The same syntax for two mutable pointers can mean different
     // transfers. Read both from rustc, including the parent loan.
     let pointers = history(&rows, "mutable_pointers");
-    assert_eq!(pointers["events"][8]["mode"], "Move");
-    assert_eq!(pointers["events"][9]["op"], "Borrow");
-    assert_eq!(pointers["shared"]["loans"]["9"]["parent"], 5);
+    assert_eq!(pointers["events"][9]["mode"], "Move");
+    assert_eq!(pointers["events"][10]["op"], "Borrow");
+    assert_eq!(pointers["shared"]["loans"]["10"]["parent"], 5);
     let mut pair = arrows("119");
     pair.retain(|n| n.attribute("data-rv-to-label") == Some("books"));
     assert_eq!(pair.len(), 2);
@@ -454,12 +458,12 @@ fn printing_borrows_the_result_and_drops_only_what_needs_it() {
     for i in 0..2 {
         assert_eq!(
             editing[i]["demands"],
-            json!([{"issue":i+2,"by":{"Argument":{"operand":10,"call":19}}}])
+            json!([{"issue":i+3,"by":{"Argument":{"operand":11,"call":20}}}])
         );
     }
     assert_eq!(editing[2]["exclusive"], true);
-    assert_eq!(waiting["shared"]["enclosed"]["10"]["last"], 17);
-    assert_eq!(waiting["events"][17]["call"], 19);
+    assert_eq!(waiting["shared"]["enclosed"]["11"]["last"], 18);
+    assert_eq!(waiting["events"][18]["call"], 20);
     assert_eq!(
         rows[2]["proof"]["Ok"]["loans"]["formatting"][0]["temporaries"]
             .as_object()
@@ -489,16 +493,16 @@ fn printing_two_lists_requires_two_owners_and_both_loans() {
     let rows = inside("20/display_lists");
     let two = history(&rows, "two_lists");
     let events = &two["events"];
-    assert_eq!(events[4]["site"], events[3]["site"]);
-    assert_eq!(events[7]["site"], events[6]["site"]);
-    assert_ne!(events[4]["site"], events[7]["site"]);
-    assert_eq!(events[11]["args"], json!([{"From":4},{"From":7}]));
-    assert_eq!(events[9]["value"], 6);
-    assert_eq!(events[10]["value"], 3);
-    for (n, issue, field) in [(0, 2, 4), (1, 5, 7)] {
+    assert_eq!(events[5]["site"], events[4]["site"]);
+    assert_eq!(events[9]["site"], events[8]["site"]);
+    assert_ne!(events[5]["site"], events[9]["site"]);
+    assert_eq!(events[13]["args"], json!([{"From":5},{"From":9}]));
+    assert_eq!(events[11]["value"], 8);
+    assert_eq!(events[12]["value"], 4);
+    for (n, issue, field) in [(0, 3, 5), (1, 7, 9)] {
         assert_eq!(
             two["shared"]["ends"][n],
-            json!({"issue":issue,"after":8,"by":{"Argument":{"operand":field,"call":11}}})
+            json!({"issue":issue,"after":10,"by":{"Argument":{"operand":field,"call":13}}})
         );
     }
     let nested = &history(&rows, "summary")["events"];
@@ -533,21 +537,21 @@ fn borrowing_a_temporary_list_leaves_the_contents_independent() {
     for name in ["later_use", "last_title"] {
         let h = history(&rows, name);
         let events = &h["events"];
-        assert_eq!(events[5]["access"]["kind"], "Reserved");
-        assert_eq!(events[5]["value"], 4);
-        assert_eq!(events[6]["call"], 7);
-        assert_eq!(events[10]["op"], "EndTemporary");
-        assert_eq!(events[10]["value"], 4);
-        assert_eq!(h["shared"]["enclosed"]["8"]["issues"], json!([2, 3]));
+        assert_eq!(events[6]["access"]["kind"], "Reserved");
+        assert_eq!(events[6]["value"], 5);
+        assert_eq!(events[7]["call"], 8);
+        assert_eq!(events[11]["op"], "EndTemporary");
+        assert_eq!(events[11]["value"], 5);
+        assert_eq!(h["shared"]["enclosed"]["9"]["issues"], json!([3, 4]));
         for i in 0..2 {
-            assert_eq!(h["shared"]["ends"][i]["after"], 12);
+            assert_eq!(h["shared"]["ends"][i]["after"], 13);
         }
-        assert_eq!(events[12]["call"], 13);
+        assert_eq!(events[13]["call"], 14);
     }
     let a = history(&rows, "another_title");
     let proof =
         &rows.iter().find(|r| r["name"] == "another_title").unwrap()["proof"]["Ok"]["loans"];
-    let index = proof["lent"]["4"]["index"].as_u64().unwrap().to_string();
+    let index = proof["lent"]["5"]["index"].as_u64().unwrap().to_string();
     assert!(proof["activations"][index].is_array());
     let src = include_str!("20/receiving_books.rs");
     check_edit(src, a, 29, 0, "exclusive", "&mut a;", &[("E0502", 29, 28)]);
@@ -570,7 +574,7 @@ fn borrowing_a_temporary_list_leaves_the_contents_independent() {
 fn a_nested_owner_ends_in_order_of_storage_or_destruction() {
     let rows = inside("20/receiving_books");
     for (name, expected) in [
-        ("last_name", vec![(4, true), (7, false)]),
+        ("last_name", vec![(5, true), (8, false)]),
         ("last_book", vec![(5, true), (2, true)]),
         ("remaining", vec![(8, false), (3, true)]),
         ("two_calls", vec![(6, true), (2, true)]),
@@ -656,7 +660,7 @@ fn an_overwritten_option_cannot_be_read_by_its_old_name() {
     let rows = inside("20/replacing_books");
     for (name, old, current) in [
         ("best_book", "4", "8"),
-        ("last_book", "10", "15"),
+        ("last_book", "11", "16"),
         ("book_and_page", "4", "8"),
         ("choose_again", "4", "11"),
         ("borrowed_twice", "4", "8"),
@@ -754,7 +758,7 @@ fn a_literal_keeps_its_position_without_spending_an_arrow() {
 fn lending_the_contents_still_borrows_the_original_owner() {
     let rows = inside("20/borrowing_contents");
     let sorted = history(&rows, "sort_titles");
-    for i in [7, 10] {
+    for i in [8, 11] {
         let events = &sorted["events"];
         assert_eq!(events[i]["access"]["kind"], "Mutable");
         assert_eq!(
@@ -764,10 +768,10 @@ fn lending_the_contents_still_borrows_the_original_owner() {
         assert_eq!(events[i + 2]["views"], json!({"0":"MutableSlice"}));
     }
     let ends = sorted["shared"]["ends"].as_array().unwrap();
-    for issue in [2, 3] {
+    for issue in [3, 4] {
         let end = ends.iter().find(|e| e["issue"] == issue).unwrap();
-        assert_eq!(end["after"], 11);
-        assert_eq!(end["by"]["Argument"]["operand"], 10);
+        assert_eq!(end["after"], 12);
+        assert_eq!(end["by"]["Argument"]["operand"], 11);
     }
     let proof = &rows.iter().find(|r| r["name"] == "sort_titles").unwrap()["proof"]["Ok"]["loans"];
     assert_eq!(proof["activations"], json!({"3":[4,2],"5":[6,2]}));
@@ -986,34 +990,35 @@ fn a_list_lent_to_a_call_survives_until_the_call_returns() {
         json!([{"kind":"Reserved","cut":8}])
     );
     let joined = history(&rows, "gather");
-    // The temporary drops at 12. Both loans survive into len.
-    for issue in [2, 7] {
+    // Each list is prepared before its element. The temporary
+    // drops at 14. Both loans survive into len.
+    for issue in [3, 9] {
         let end = joined["shared"]["ends"]
             .as_array()
             .unwrap()
             .iter()
             .find(|r| r["issue"] == issue)
             .unwrap();
-        assert_eq!(end["after"], 14);
-        assert_eq!(end["by"]["Argument"]["call"], 15);
+        assert_eq!(end["after"], 16);
+        assert_eq!(end["by"]["Argument"]["call"], 17);
     }
     let counted = history(&rows, "count_and_print");
-    assert_eq!(counted["events"][9]["op"], "EndTemporary");
+    assert_eq!(counted["events"][10]["op"], "EndTemporary");
     assert_eq!(
-        counted["events"][9]["end"],
-        counted["shared"]["forwarded"]["5"][0]["storage"]["end"]
+        counted["events"][10]["end"],
+        counted["shared"]["forwarded"]["6"][0]["storage"]["end"]
     );
     let later = history(&rows, "count_later");
     let gap = later["gaps"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|g| g["cut"] == 6)
+        .find(|g| g["cut"] == 7)
         .unwrap();
     for slot in [0, 1] {
         assert_eq!(
             gap["slots"][slot]["demands"][0]["by"],
-            json!({"Argument":{"operand":5,"call":15}})
+            json!({"Argument":{"operand":6,"call":17}})
         );
     }
     let more = inside("20/borrowing_lists");
@@ -1068,11 +1073,11 @@ fn a_printed_literal_can_leave_no_runtime_argument() {
         assert_eq!(weight[id]["format"]["records"][0]["argument"], 0);
     }
     let notes = &history(&rows, "notes")["events"];
-    assert_eq!(notes[4]["op"], "Build");
-    assert_eq!(notes[5]["op"], "Lend");
-    assert_eq!(notes[7]["op"], "EndTemporary");
-    assert_eq!(notes[8]["args"], json!([{"From":5}]));
-    assert_eq!(notes[8]["format"]["inlined"].as_array().unwrap().len(), 2);
+    assert_eq!(notes[5]["op"], "Build");
+    assert_eq!(notes[6]["op"], "Lend");
+    assert_eq!(notes[8]["op"], "EndTemporary");
+    assert_eq!(notes[9]["args"], json!([{"From":6}]));
+    assert_eq!(notes[9]["format"]["inlined"].as_array().unwrap().len(), 2);
     panel("20/printing_titles");
 }
 
@@ -1085,13 +1090,13 @@ fn a_list_can_keep_both_books_until_the_choice() {
     let skipped = &paths[1]["value"]["shared"]["ends"];
     assert_eq!(active.as_array().unwrap().len(), 3);
     assert_eq!(skipped.as_array().unwrap().len(), 2);
-    for (i, issue) in [3, 4].into_iter().enumerate() {
+    for (i, issue) in [4, 5].into_iter().enumerate() {
         assert_eq!(active[i]["issue"], issue);
-        assert_eq!(active[i]["by"]["Argument"]["call"], 11);
+        assert_eq!(active[i]["by"]["Argument"]["call"], 12);
         assert_eq!(skipped[i]["issue"], issue);
         assert_eq!(skipped[i]["turn"], 0);
         let name = &skipped[i]["departed"][0];
-        assert_eq!(name["receipt"], 6);
+        assert_eq!(name["receipt"], 7);
         assert_eq!(name["slot"], 3);
         assert_eq!(name["uses"].as_array().unwrap().len(), 1);
     }

@@ -416,9 +416,18 @@ fn two_temporary_lists_keep_their_own_arguments() {
         "20/display_lists",
         "two_lists",
         |h| {
-            let history::Action::Call { args, .. } = &mut h.events[11].action else {
-                panic!()
-            };
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    history::Action::Call {
+                        args,
+                        format: Some(_),
+                        ..
+                    } => Some(args),
+                    _ => None,
+                })
+                .unwrap();
             args.swap(0, 1);
         },
         "wrong format argument",
@@ -432,9 +441,14 @@ fn a_temporary_list_cannot_lend_a_shared_address_to_pop() {
         "20/receiving_books",
         "later_use",
         |h| {
-            let history::Action::Lend { access, .. } = &mut h.events[5].action else {
-                panic!()
-            };
+            let access = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    history::Action::Lend { access, .. } => Some(access),
+                    _ => None,
+                })
+                .unwrap();
             *access = history::Access::SHARED;
         },
         "temporary loan",
@@ -458,7 +472,18 @@ fn the_storage_of_a_borrowed_option_ends_after_its_vector() {
     reject(
         "20/receiving_books",
         "last_name",
-        |h| h.events.swap(10, 11),
+        |h| {
+            let close = h
+                .events
+                .iter()
+                .position(|e| matches!(e.action, history::Action::EndTemporary { .. }))
+                .unwrap();
+            assert!(matches!(
+                h.events[close + 1].action,
+                history::Action::EndTemporary { .. }
+            ));
+            h.events.swap(close, close + 1);
+        },
         "wrong temporary end",
         Some("The temporary Option&lt;&amp;String&gt;₂ goes out of scope."),
     );

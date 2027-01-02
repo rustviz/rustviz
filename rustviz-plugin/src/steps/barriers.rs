@@ -209,11 +209,25 @@ impl<'tcx> Visitor<'tcx> for Search<'_, 'tcx> {
 
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         let enclosing = self.nesting.inside;
+        let outer = self.part;
+        // A whole written list input is delivered to the list,
+        // even when the list itself occurs inside an argument.
+        if holders::branch(e)
+            && !self.types.expr_ty(e).is_unit()
+            && matches!(self.tcx.parent_hir_node(e.hir_id), hir::Node::Expr(p)
+                if p.span.from_expansion()
+                    && matches!(p.kind, E::Array(..) | E::Call(..))
+                    && super::vectors::Invocation::read(self.tcx, p.span).is_ok_and(|v| v.is_some()))
+        {
+            self.nesting.inside = None;
+            self.part = false;
+        }
         if e.span.from_expansion() {
             self.expansion(e);
         }
         self.nest(e);
         self.expression(e);
+        self.part = outer;
         self.nesting.inside = enclosing;
     }
 }

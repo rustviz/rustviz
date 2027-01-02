@@ -134,6 +134,7 @@ impl Basis<'_> {
                 | Mention { .. }
                 | Save { .. }
                 | Lend { .. }
+                | PrepareList { .. }
                 | InspectResult { .. }
                 | EndTemporary { .. }
                 | Inspect { .. }

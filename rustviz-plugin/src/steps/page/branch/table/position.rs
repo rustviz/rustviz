@@ -40,6 +40,7 @@ pub(super) enum Operation {
     EndTemporary(Span, usize),
     InspectResult(Span),
     Call(Span),
+    PrepareList(Span),
     Build(Span),
     Save(Span),
     Write(Span),
@@ -98,6 +99,7 @@ fn event(h: &History, k: Id) -> Result<Option<Operation>> {
         EndTemporary { value, end, .. } => O::EndTemporary(producer(h, *value)?, *end),
         Complete { call } => O::Complete(producer(h, *call)?),
         Call { path, .. } => O::Call((*path).into()),
+        PrepareList { head } => O::PrepareList((*head).into()),
         Build { shape, .. } => O::Build(shape.head.into()),
         Save { choice, .. } => O::Save((*choice).into()),
         Write { target, .. } => O::Write(target.token.into()),
@@ -188,6 +190,14 @@ impl Arrival<'_> {
             if let Some(op) = event(h, k)? {
                 let at = match (e.arm_value, &e.action) {
                     (Some(leaf), Action::Return { .. }) => supplied(leaf),
+                    (
+                        Some(leaf),
+                        Action::Save {
+                            input: Input::Constant,
+                            result,
+                            ..
+                        },
+                    ) if result.is_reference() => supplied(leaf),
                     _ => (k, usize::MAX, 0),
                 };
                 sequence.push((at, op, Local::Event(k)));
