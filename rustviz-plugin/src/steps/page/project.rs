@@ -60,14 +60,17 @@ impl Request {
             | Between(s, _)
             | Along(s, _)
             | Departure(s) => s,
-            Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
-                self.events + i
-            }
+            Event(i)
+            | Remaining(i)
+            | Element(i, _)
+            | ResultType(i)
+            | Function(i)
+            | Direct(i, _) => self.events + i,
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
             ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
             At(_) | Calculated(..) | StoreAt(_) | DirectAt(_) | ReleaseAt(..) | ReleaseOn(..)
             | StorageAt(..) | StorageOn(..) | StorageAcross(..) | StorageFor(..) | OneEnd(..)
-            | Prior(_) | Way(..) => {
+            | Prior(_) | RemainingAt(_) | Way(..) => {
                 unreachable!("project from complete visits before common marks are folded")
             }
         }
@@ -252,7 +255,9 @@ impl Request {
             }
         }
         for s in 0..fixed {
-            if g.requested.binary_search(&s).is_err() {
+            let root = b.groups.place(s).slot;
+            g.join(s, root);
+            if g.requested.binary_search(&root).is_err() {
                 g.join(s, fixed);
             }
         }
@@ -333,7 +338,7 @@ impl Request {
 fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> bool, gone: &[bool]) {
     trail.stages.retain_mut(|stage| match stage {
         branch::Stage::Point(m, _, cuts) => {
-            cuts.retain(|&s| !gone[s]);
+            cuts.retain(|&s, _| !gone[s]);
             let kept = keep(m);
             assert!(kept || cuts.is_empty(), "loss without its obstacle");
             kept

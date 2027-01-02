@@ -1,6 +1,7 @@
 //! Verify incidence and separation at the measured coordinates.
 //! No placement search. A routed mark must actually touch the right
 //! endpoints, and there must be room for its whole path.
+mod parts;
 use super::captions::Fact;
 use super::*;
 use crate::steps::words::EndCause;
@@ -31,9 +32,9 @@ fn cut(p: Subject) -> Px {
     }
 }
 
-fn arm(port: Subject, word: &Claim) -> Px {
-    if let Claim::FieldBorrow { place, .. } = word {
-        return 34 + 14 * place.width() as Px;
+fn arm(port: Subject, word: &Claim, name: Option<&str>) -> Px {
+    if let Some(name) = name {
+        return 24 + cut(port).max(10) + 14 * name.width() as Px;
     }
     match port {
         Subject::Call(_)
@@ -68,9 +69,14 @@ impl Bounds {
 pub(super) struct Geometry {
     pub bounds: Bounds,
     pub columns: BTreeMap<Slot, Px>,
+    pub lettering: BTreeMap<Px, Vec<(Px, Px)>>,
     pub rightmost_lane: Option<Px>,
     /// Measured stem ring and tip height for the selected issue.
     pub joint: Option<(Px, Px, Px)>,
+    roots: Vec<Slot>,
+    labels: BTreeMap<Id, (Slot, String)>,
+    arrivals: BTreeMap<Id, (Slot, String)>,
+    dots_only: BTreeSet<Id>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
     order: BTreeMap<Stamp, Px>,
@@ -82,8 +88,11 @@ pub(super) struct Geometry {
     storage: BTreeSet<Stamp>,
     // Last argument -> first direct borrow height on each column.
     joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
-    closed: BTreeMap<Slot, Px>,
+    begins: BTreeMap<Slot, Px>,
+    pub closed: BTreeMap<Slot, Px>,
     closing: BTreeMap<Slot, (usize, usize)>,
+    separate_closes: bool,
+    ordered_closes: BTreeSet<Stamp>,
     barriers: BTreeSet<Id>,
     events: BTreeMap<(Slot, Id), Point>,
     dots: BTreeMap<Px, BTreeSet<Px>>,
@@ -101,7 +110,7 @@ pub(super) struct Geometry {
 impl Geometry {
     fn last_lane(&self) -> Option<Px> {
         self.rightmost_lane
-            .or_else(|| self.columns.last_key_value().map(|(_, &x)| x))
+            .or_else(|| self.columns.values().copied().max())
     }
     pub fn new(width: Px, h: &Facts<'_>, c: &Contract) -> Result<Self> {
         let mut literals = BTreeMap::new();
@@ -131,7 +140,71 @@ impl Geometry {
                 "overlapping payments"
             );
         }
+        let mut labels = BTreeMap::new();
+        let mut arrivals = BTreeMap::new();
+        for (k, e) in h.events.iter().enumerate() {
+            if let Some((p, field)) = e.action.occurrence() {
+                if c.places
+                    .column(history::Subject::member(p.slot, field.index))
+                    == p.slot
+                {
+                    let name = format!("{}.{}", c.columns[p.slot].label, field.spelling);
+                    // The final receipt can share a visible transfer
+                    // or follow the read as a separate dot. Derive the
+                    // two ends independently of the wording on either.
+                    match e.action {
+                        history::Action::Store {
+                            input: history::Input::From(i),
+                            ..
+                        }
+                        | history::Action::WriteField {
+                            input: history::Input::From(i),
+                            ..
+                        } if c.transfers.contains_key(&i) => {
+                            ensure!(
+                                arrivals.insert(i, (p.slot, name)).is_none(),
+                                "two destinations on one arrow"
+                            );
+                        }
+                        // A saved result visits its own column first.
+                        // Only the installation reaches the selected place.
+                        history::Action::Store { .. } | history::Action::WriteField { .. }
+                            if c.transfers.contains_key(&k) =>
+                        {
+                            ensure!(
+                                arrivals.insert(k, (p.slot, name)).is_none(),
+                                "two installations on one arrow"
+                            );
+                        }
+                        // A load through a pointer has a separate star
+                        // even for +=. Its label and the store's label
+                        // must both identify the one written field.
+                        history::Action::Read {
+                            mode: history::Mode::Update,
+                            ..
+                        } => {}
+                        _ => {
+                            labels.insert(k, (p.slot, name));
+                        }
+                    }
+                }
+            }
+        }
+        for (id, end) in h.shared.ends.iter().enumerate() {
+            if let Some(label) = labels.get(&end.issue).cloned() {
+                labels.insert(h.events.len() + id, label);
+            }
+        }
+        let dots_only = labels
+            .keys()
+            .filter(|k| !c.transfers.contains_key(*k))
+            .copied()
+            .collect();
         Ok(Self {
+            labels,
+            arrivals,
+            dots_only,
+            lettering: BTreeMap::new(),
             literals,
             deliveries: c
                 .deliveries
@@ -158,6 +231,9 @@ impl Geometry {
             },
             columns: BTreeMap::new(),
             rightmost_lane: None,
+            roots: (0..c.columns.len())
+                .map(|s| c.places.place(s).slot)
+                .collect(),
             order: BTreeMap::new(),
             count: h.events.len(),
             releases: h
@@ -190,6 +266,7 @@ impl Geometry {
             joint: None,
             storage: BTreeSet::new(),
             joined: BTreeMap::new(),
+            begins: BTreeMap::new(),
             closed: BTreeMap::new(),
             barriers: h
                 .closes
@@ -204,6 +281,8 @@ impl Geometry {
                 )
                 .chain(h.turns.iter().flat_map(|t| [t.start, t.end]))
                 .collect(),
+            separate_closes: h.turns.is_empty() && !h.parts.remaining.is_empty(),
+            ordered_closes: BTreeSet::new(),
             closing: h
                 .closes
                 .iter()
@@ -247,17 +326,13 @@ impl Geometry {
     // change in another column can invalidate this value.
     // A loss at the next dot has an empty interval exactly
     // when that *same transfer* supplied the new value.
-    pub fn losses(
-        &self,
-        h: &Facts<'_>,
-        omitted: &BTreeSet<Slot>,
-    ) -> Result<BTreeMap<Slot, BTreeMap<Px, Px>>> {
+    pub fn losses(&self, h: &Facts<'_>, c: &Contract) -> Result<BTreeMap<Slot, BTreeMap<Px, Px>>> {
         use history::{Action, Input, Loss};
         let mut result = BTreeMap::<_, BTreeMap<_, _>>::new();
         let mut following = BTreeMap::new();
         for (&id, r) in h.shared.references.iter().rev() {
             let s = r.slot;
-            if omitted.contains(&s) {
+            if c.omitted.contains(&s) {
                 continue;
             }
             let y = self.event_height(id)?;
@@ -265,7 +340,7 @@ impl Geometry {
             let end = next.map_or(Px::MAX, |(_, n)| n);
             ensure!(y < end, "coincident receipts");
             let Some(lost) = r.lost else { continue };
-            let at = self.invalid(h, r, lost)?;
+            let at = self.invalid(h, c, r, lost)?;
             if let Some((write, _)) = next.filter(|&(_, n)| n == at) {
                 let (Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Read(k) | Loss::Move(k)) =
                     lost
@@ -285,12 +360,23 @@ impl Geometry {
                 );
             }
         }
+        for (&root, cols) in &c.places.families {
+            if let Some(loss) = result.get(&root).cloned() {
+                for &s in &cols[1..] {
+                    ensure!(
+                        result.insert(s, loss.clone()).is_none(),
+                        "independent reference at child"
+                    );
+                }
+            }
+        }
         Ok(result)
     }
 
     fn invalid(
         &self,
         h: &Facts<'_>,
+        contract: &Contract,
         reference: &history::Reference,
         loss: history::Loss,
     ) -> Result<Px> {
@@ -300,13 +386,14 @@ impl Geometry {
             | Update(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
             Activation(call) => {
                 let k = reference.obstacle().context("no local supplier")?;
-                let owner = h.shared.loans[&k].owner;
+                let place=h.shared.loans[&k].place();
                 // Read either a distinct end dot or the unique direct
                 // arrow on this column. Never use the call result date.
                 let (&id,_)=h.shared.arguments.iter().find(|&(id,w)|w.call==call &&
-                    matches!(h.events[*id].action,history::Action::Borrow {source,access,..}
-                        if source.slot==owner && access.kind==history::BorrowKind::Reserved))
+                    matches!(h.events[*id].action,history::Action::Borrow {access,..}
+                        if h.shared.loans[id].place().overlaps(place,&h.f.bindings[place.slot].members) && access.kind==history::BorrowKind::Reserved))
                     .context("no activating argument")?;
+                let owner = contract.places.column(h.shared.loans[&id].place());
                 let end = h
                     .shared
                     .ends
@@ -322,6 +409,10 @@ impl Geometry {
         }
         .copied()
         .context("missing cause of invalidation")
+    }
+
+    pub fn binding(&self, s: Slot) -> Slot {
+        self.roots[s]
     }
 
     fn stamp(&self, index: Id) -> Result<Stamp> {
@@ -373,13 +464,22 @@ impl Geometry {
 
     pub fn dot(&mut self, s: Slot, x: Px, y: Px, changes: &[Change]) -> Result<()> {
         ensure!(self.dots.entry(y).or_default().insert(x), "overlaid dots");
+        self.begins.entry(s).or_insert(y);
         for effect in changes {
             if let Fact::Release(end) = effect.words[0].fact {
                 self.date(self.release(end)?, y)?;
             } else if matches!(effect.words[0].fact, Fact::End(_)) {
                 self.closed.insert(s, y);
                 let &(end, rank) = self.closing.get(&s).context("missing scope")?;
+                let rank = if self.separate_closes {
+                    effect.destruction.unwrap_or(usize::MAX)
+                } else {
+                    rank
+                };
                 let key = (effect.order, end, Phase::Close(rank));
+                if self.separate_closes {
+                    self.ordered_closes.insert(key);
+                }
                 if let Some(Fact::Storage(first, n)) = effect.words.get(1).map(|w| w.fact) {
                     ensure!(
                         n != 0 && effect.words.len() == 2,
@@ -449,7 +549,7 @@ impl Geometry {
         let stamp = self.releases[index];
         let after = stamp.0;
         let b = if let Some(history::Holder::Storage { slot: s, .. }) = end.last().map(|u| u.by) {
-            ensure!(s == slot, "other pointer closed");
+            ensure!(s == self.binding(slot), "other pointer closed");
             *self.closed.get(&s).context("missing storage end")?
         } else if let Some(&y) = self.order.get(&stamp) {
             y
@@ -539,14 +639,22 @@ impl Geometry {
     // The polyline, its hit area and its polygon must agree. Check
     // even the interior vertices of the self-loop against a simple
     // outline. Counting endpoints would admit a doubled-back stroke.
-    pub fn route(&mut self, el: Element<'_>, id: Id, t: &Transfer) -> Result<Px> {
+    pub fn route(&mut self, el: Element<'_>, id: Id, t: &Transfer) -> Result<(Px, Px, Px)> {
         use Subject::*;
-        let ([hit, shaft, head], field) = if let Claim::FieldBorrow { place, .. } = &t.word.claim {
-            let [hit, shaft, head, label] = children(el)?;
-            ([hit, shaft, head], Some((place, label)))
+        let (start, end) = if id < self.count {
+            (
+                self.labels.get(&id).cloned(),
+                self.arrivals.get(&id).cloned(),
+            )
         } else {
-            (children(el)?, None)
+            (None, self.labels.get(&id).cloned())
         };
+        let field = start.is_some() || end.is_some();
+        let label_name = start.as_ref().or(end.as_ref()).map(|(_, s)| s.as_str());
+        let mut parts = el.children();
+        let hit = parts.next().context("arrow hit area")?;
+        let shaft = parts.next().context("shaft")?;
+        let head = parts.next().context("arrowhead")?;
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
             || matches!(t.word.claim, Claim::ReturnBorrow(_))
@@ -625,7 +733,23 @@ impl Geometry {
             self.bounds.include(to - 6, x + 50);
             self.spans.entry(tip).or_default().push((to, x));
             self.spans.entry(y).or_default().push((x, x + 40));
-            return Ok(tip);
+            ensure!(start.is_none(), "name on the common stem");
+            if let Some((s, name)) = end {
+                ensure!(s == slot, "label at the wrong tip");
+                let (left, right) = self.label(
+                    parts.next().context("missing field on a return")?,
+                    Some(s),
+                    &name,
+                    (tip, tip - 7),
+                    true,
+                )?;
+                ensure!(
+                    left == to + 21 && right + 4 <= x - 36,
+                    "overlapping shoulder"
+                );
+            }
+            ensure!(parts.next().is_none(), "extra shape on a tip");
+            return Ok((tip, if field { 20 } else { 6 }, 6));
         }
         let ((a, y), b) = match (t.from, t.to) {
             (Slot(s), Slot(d)) => {
@@ -636,11 +760,11 @@ impl Geometry {
             }
             (Slot(s), Call(_) | Caller | Build(..)) => {
                 let from = self.axis(s, id)?;
-                (from, from.0 - arm(t.to, &t.word.claim))
+                (from, from.0 - arm(t.to, &t.word.claim, label_name))
             }
             (Call(_) | Caller | Build(..), Slot(d)) => {
                 let (x, y) = self.axis(d, id)?;
-                ((x + arm(t.from, &t.word.claim), y), x)
+                ((x + arm(t.from, &t.word.claim, label_name), y), x)
             }
             (Call(source), Call(target)) => {
                 let [(x, y), (u, v)] = points[..] else {
@@ -669,7 +793,7 @@ impl Geometry {
                     Call(_) => 9,
                     _ => cut(t.from),
                 };
-                let b = a - arm(t.from, &t.word.claim);
+                let b = a - arm(t.from, &t.word.claim, label_name);
                 ensure!(
                     self.last_lane().is_none_or(|c| c + 52 < b),
                     "return among unrelated columns"
@@ -735,34 +859,61 @@ impl Geometry {
                 ),
             ],
         )?;
-        if let Some((name, label)) = field {
-            let Slot(owner) = t.from else {
-                bail!("unowned field name")
-            };
-            let mut ink = Tag::open(label, "text")?;
-            ink.expect("class", "label")?;
-            ink.expect("style", "font-size:12px")?;
-            ink.expect("text-anchor", "middle")?;
-            let x = ink.coord("x")?;
-            let half = 7 * name.width() as Px;
-            // Check the actual clearances. No other column may
-            // intervene, even when it has no event on this row.
-            ensure!(
-                t.to == Caller
-                    && matches!(t.word.fact, Fact::Event(_))
-                    && self
-                        .columns
-                        .range(..owner)
-                        .next_back()
-                        .is_none_or(|(_, p)| *p + 16 < b)
-                    && x - half >= b + 23
-                    && x + half <= a - 11
-                    && ink.coord("y")? + 7 == y
-                    && text(label)? == name,
-                "wrong field name or position"
-            );
-            ink.finish()?;
+        let mut lo = lo;
+        if a == b {
+            if let Some((s, name)) = start.as_ref().or(end.as_ref()) {
+                ensure!(
+                    t.from == Slot(*s) && t.to == Slot(*s),
+                    "loop at another column"
+                );
+                let caption = match (start.as_ref(), end.as_ref()) {
+                    (Some((_, first)), Some((q, last))) if first != last => {
+                        ensure!(q == s, "loop crossing columns");
+                        format!("{first} to {last}")
+                    }
+                    _ => name.clone(),
+                };
+                let (left, right) = self.label(
+                    parts.next().context("missing loop label")?,
+                    None,
+                    &caption,
+                    (y, y + 4),
+                    false,
+                )?;
+                ensure!(right == a - 42, "detached loop label");
+                lo = left;
+            }
+        } else {
+            let mut room = (a - b).abs();
+            for (tag, port, u, v, offset, facing) in [
+                (
+                    start,
+                    t.from,
+                    a,
+                    b,
+                    if b > a { 18 } else { 11 },
+                    cut(t.to) + 12,
+                ),
+                (end, t.to, b, a, 21, cut(t.from) + 2),
+            ] {
+                let Some((s, name)) = tag else { continue };
+                ensure!(port == Slot(s), "field label at another column");
+                let label = parts.next().context("missing field label")?;
+                let (left, right) =
+                    self.label(label, (port == t.to).then_some(s), &name, (y, y - 7), u < v)?;
+                ensure!(
+                    if u < v {
+                        left == u + offset && right + facing <= v
+                    } else {
+                        right == u - offset && left >= v + facing
+                    },
+                    "wrong field name or position"
+                );
+                room -= offset + right - left;
+            }
+            ensure!(room >= 4, "overlapping field labels");
         }
+        ensure!(parts.next().is_none(), "extra shape on arrow");
         self.bounds.include(lo - 6, hi + 6);
         self.spans.entry(y).or_default().push((lo, hi));
         for (port, x) in [(t.from, a), (t.to, b)] {
@@ -770,7 +921,18 @@ impl Geometry {
                 self.anchor(port, id, x, y)?;
             }
         }
-        Ok(y)
+        // Measure the whole target, including any required selectors
+        // at either end. A label on a loop sits beside it.
+        let (up, down) = if a == b {
+            (16, 16)
+        } else if field {
+            (20, 6)
+        } else if t.to == Caller || t.from == Caller {
+            (14, 6)
+        } else {
+            (6, 6)
+        };
+        Ok((y, up, down))
     }
 
     // The two marks adjacent in execution can be far apart on
@@ -798,6 +960,27 @@ impl Geometry {
         use std::ops::Bound::Excluded;
         ensure!(self.pending.is_empty(), "missing sign");
         ensure!(self.joint.is_none(), "unspent return stem");
+        for (&y, spans) in &mut self.lettering {
+            spans.sort_unstable();
+            ensure!(
+                spans.windows(2).all(|w| w[0].1 + 4 <= w[1].0),
+                "overlapping field names"
+            );
+            for &(a, b) in spans.iter() {
+                ensure!(
+                    self.dots
+                        .get(&y)
+                        .is_none_or(|xs| xs.range(a - 10..=b + 10).next().is_none()),
+                    "field name over a dot"
+                );
+                ensure!(
+                    self.signs
+                        .get(&y)
+                        .is_none_or(|xs| xs.iter().all(|(&x, &half)| x + half < a || b < x - half)),
+                    "field name over a sign"
+                );
+            }
+        }
         // Only the final input of a direct construction may share a
         // receipt. A split receipt shares only its own installation
         // and (in the indicated order) the one replacing drop.
@@ -825,7 +1008,8 @@ impl Geometry {
         let mut previous: Option<(Px, bool)> = None;
         for (&key @ (event, _, phase), &y) in &self.order {
             let ended_here = matches!(phase, Phase::Release(_) | Phase::Entrance(_))
-                || self.storage.contains(&key);
+                || self.storage.contains(&key)
+                || self.ordered_closes.contains(&key);
             if let Some((z, ended)) = previous {
                 ensure!(
                     z < y || (!ended_here && !ended),
@@ -835,9 +1019,10 @@ impl Geometry {
             let joined = (phase == Phase::Event || ended_here) && self.joined.contains_key(&event);
             previous = Some((y, ended_here || joined));
         }
-        // The heading check visits retained slots in increasing
-        // order and proves that their positions strictly increase.
-        let positions: Vec<_> = self.columns.values().copied().collect();
+        // Binding numbers are identities. The heading check visits
+        // places in declaration order within each group.
+        let mut positions: Vec<_> = self.columns.values().copied().collect();
+        positions.sort_unstable();
         for (&y, xs) in &self.signs {
             let mut previous = None;
             for (&x, &half) in xs {

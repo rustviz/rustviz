@@ -50,7 +50,7 @@ fn the_result_carries_the_loan_up_to_the_last_store() {
     assert_eq!(s["references"]["4"]["origin"], json!({"Result":3}));
     assert_eq!(s["writable"]["3"], json!([{"root":0,"since":0}]));
     for op in ["6", "8"] {
-        assert_eq!(s["contents"][op], json!({"root":1,"since":4}));
+        assert_eq!(s["contents"][op], json!({"root":1,"call":3,"since":4}));
     }
     assert_eq!(s["ends"][0]["after"], 8);
     assert_eq!(h["events"][8]["op"], "Store");
@@ -98,7 +98,7 @@ fn a_second_reborrow_keeps_the_loan_but_has_no_known_address() {
 fn the_caller_does_not_need_the_field_access_in_the_body() {
     let rows = checked("54/first_number");
     assert_eq!(rows[0]["decision"], "Outside");
-    assert_eq!(rows[0]["written"]["Err"]["reason"], "Projection");
+    assert_eq!(rows[0]["written"]["Err"]["reason"], "Adjustment");
     assert_eq!(rows[1]["decision"], "Inside");
     let h = &rows[1]["values"]["Ok"];
     assert_eq!(h["shared"]["contents"]["6"]["root"], 1);
@@ -126,7 +126,7 @@ fn a_move_transfers_the_result_and_the_obligation() {
     assert_eq!(s["references"]["8"]["origin"], json!({"Result":4}));
     assert_eq!(h["events"][11]["op"], "DropThrough");
     assert_eq!(h["events"][12]["op"], "Store");
-    assert_eq!(s["contents"]["11"], json!({"root":1,"since":5}));
+    assert_eq!(s["contents"]["11"], json!({"root":1,"call":4,"since":5}));
     assert_eq!(s["contents"]["12"], s["contents"]["11"]);
     let src = include_str!("54/replace_label.rs");
     check_edit(

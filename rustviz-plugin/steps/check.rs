@@ -1609,7 +1609,13 @@ fn check_edit(
 ) {
     let permitted = key
         .split('.')
-        .fold(&gap(h, row)[slot], |field, k| &field[k])
+        .fold(&gap(h, row)[slot], |field, k| {
+            if field.is_array() {
+                &field[k.parse::<usize>().unwrap()]
+            } else {
+                &field[k]
+            }
+        })
         .as_bool()
         .unwrap();
     check_insertion(src, row, edit, permitted, denials)
@@ -1791,7 +1797,7 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
             ("replace", "Inside"),
             ("compare", "Inside"),
             ("reference", "Inside"),
-            ("number", "Outside")
+            ("number", "Inside")
         ]
     );
     let replace = &methods[3]["values"]["Ok"];
@@ -1807,6 +1813,11 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
     );
     assert_eq!(replace["shared"]["ends"][1]["after"], 6);
     assert_eq!(replace["shared"]["loans"]["10"]["receipt"], 9);
+    // The method rule includes Clone on a scalar. Its receiver
+    // is borrowed just as for String, even though the result copies.
+    let scalar = &methods[6]["values"]["Ok"];
+    assert_eq!(scalar["shared"]["loans"].as_object().unwrap().len(), 1);
+    assert_eq!(scalar["shared"]["ends"].as_array().unwrap().len(), 1);
     let reader = &methods[5]["values"]["Ok"];
     assert_eq!(reader["events"][1]["mode"], "Share");
     assert_eq!(reader["shared"]["loans"], json!({}));
@@ -1944,9 +1955,11 @@ fn formatting_an_owned_result_keeps_the_borrow_before_the_drop() {
             ("expression", "Outside")
         ]
     );
-    for r in &rows[4..] {
+    // The wrapper fails at expansion identity. With call operands
+    // the MIR reader can inspect x + 1 and reject its producer.
+    for (r, reason) in rows[4..].iter().zip(["Expansion", "UnsupportedValue"]) {
         assert_eq!(r["written"]["Err"]["reason"], "Expansion");
-        assert_eq!(r["lowered"]["Err"]["reason"], "Expansion");
+        assert_eq!(r["lowered"]["Err"]["reason"], reason);
     }
     let h = &rows[1]["values"]["Ok"];
     assert_eq!(
@@ -2194,17 +2207,25 @@ mod coercions;
 mod constraints;
 mod construction;
 mod dereference;
+mod everyday;
 mod exclusive;
+mod field_loans;
 mod fields;
 mod indexing;
 mod joined;
+mod methods;
 mod mutable_results;
+mod parts;
+mod paths;
 mod pointers;
+mod positions;
 mod reborrows;
 mod receivers;
 mod shared_results;
 mod slices;
+mod stores;
 mod temporary;
+mod through_fields;
 mod trim;
 mod vectors;
 mod views;
@@ -2278,7 +2299,8 @@ fn no_separate_body_belongs_to_a_derive() {
     "#,
     );
     assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(rows[0]["decision"], "Outside");
+    assert_eq!(rows[0]["name"], "X::f");
+    assert_eq!(rows[0]["decision"], "Inside");
     assert_eq!(rows[1]["name"], "actual");
     assert_eq!(rows[1]["decision"], "Inside");
 }

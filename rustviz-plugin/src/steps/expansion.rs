@@ -1,8 +1,37 @@
 //! A direct invocation has a resolved definition and a written
 //! envelope. Both readers account for the bang of each envelope.
 use super::{formatting, vectors, Check, File, Reason::Expansion, Site, Span, TyCtxt};
-use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+use crate::steps::file::selector_tokens;
+use rustc_hir::{
+    self as hir,
+    intravisit::{self, Visitor},
+    ExprKind as E,
+};
+use rustc_lexer::{FrontmatterAllowed, TokenKind as K};
 use rustc_span::BytePos;
+
+// Re-enter written subtrees under the generated tuple. Keep all
+// generated bindings, calls and blocks out of the lexical visitors.
+// The two readers separately establish which operands are legal.
+pub(super) fn visit_written_calls<'tcx>(
+    outer: &'tcx hir::Expr<'tcx>,
+    visitor: &mut impl Visitor<'tcx, Result = ()>,
+) {
+    struct Roots<'a, V>(&'a mut V);
+    impl<'tcx, V: Visitor<'tcx, Result = ()>> Visitor<'tcx> for Roots<'_, V> {
+        fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+            if e.span.from_expansion() {
+                intravisit::walk_expr(self, e);
+            } else if matches!(e.kind, E::Call(..) | E::MethodCall(..)) {
+                self.0.visit_expr(e);
+            }
+        }
+
+        fn visit_ty(&mut self, _: &'tcx hir::Ty<'tcx, hir::AmbigArg>) {}
+        fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
+    }
+    intravisit::walk_expr(&mut Roots(visitor), outer);
+}
 
 pub(super) enum Invocation {
     Format(formatting::Invocation),
@@ -38,7 +67,7 @@ impl Tokens {
         let range = file.written(span)?;
         let mut at = span.lo();
         let mut words = Vec::new();
-        for t in tokenize(file.snippet(range), FrontmatterAllowed::No) {
+        for t in selector_tokens(file.snippet(range), FrontmatterAllowed::No) {
             let start = at;
             at = at + BytePos(t.len);
             if !matches!(

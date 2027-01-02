@@ -115,7 +115,9 @@ fn insertions(proofs: &Paths<Proof>, program: &lowered::Program) -> Check<Insert
         let proof = &p.value;
         for (g, &at) in proof.observed.gaps.iter().zip(&proof.cuts) {
             for (&slot, a) in g.active.iter().zip(&g.slots) {
-                if a.read && program.roots[slot].ty.is_reference() {
+                if program.roots[slot].ty.is_reference()
+                    && (a.read || a.fields.iter().any(|f| f.read))
+                {
                     let group = all.entry(slot).or_default().entry(g.key()).or_default();
                     if group.insert(visit, at).is_some() {
                         return Err(Error::Order);
@@ -215,6 +217,7 @@ pub(in crate::steps::replay) fn check(
                     source,
                     access,
                     receipt,
+                    ..
                 } = h.events[issue].action
                 else {
                     return Err(Error::Operand);
@@ -278,18 +281,31 @@ pub(in crate::steps::replay) fn check(
         for g in &mut p.observed.gaps {
             for (&s, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(&(_, why)) = refused.get(&((g.first, g.inline), s)) {
-                    if !a.read || a.interference.is_some() {
+                    if !a.read && a.fields.iter().all(|f| !f.read) {
                         return Err(Error::Order);
                     }
-                    a.interference = Some(Box::new(why));
-                    a.read = false;
-                    a.exclusive = false;
-                    if let Some(t) = &mut a.take {
-                        *t = false
-                    }
-                    if let Some(t) = &mut a.through {
-                        t.read = false;
-                        t.write = false;
+                    let inhibit = |a: &mut Answer| -> Check<()> {
+                        if a.interference.is_some() {
+                            return Err(Error::Order);
+                        }
+                        if a.read {
+                            a.interference = Some(Box::new(why));
+                            a.read = false;
+                            a.exclusive = false;
+                            if let Some(t) = &mut a.take {
+                                *t = false;
+                            }
+                            if let Some(t) = &mut a.through {
+                                t.read = false;
+                                t.write = false;
+                            }
+                        }
+                        Ok(())
+                    };
+                    inhibit(a)?;
+                    for f in &mut a.fields {
+                        inhibit(f)?;
+                        f.assign = false;
                     }
                 }
             }

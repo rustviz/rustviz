@@ -1,12 +1,12 @@
 //! Check the sentence on each end after grouping, including ends
 //! folded into an argument. Simultaneous ends all leave together.
 use super::*;
-use crate::steps::words::{Alternative, BorrowedPlace, Coverage, NextValue, Remaining};
+use crate::steps::words::{BorrowedPlace, Coverage, NextValue, Remaining};
 
 impl Application<'_> {
-    fn remaining(&self, end: &history::LoanEnd, slot: Slot) -> Result<Option<BorrowedPlace>> {
+    fn remaining(&self, end: &history::LoanEnd, slot: Slot) -> Result<Option<Remaining>> {
         let at = completion(self.h, end);
-        let mut remaining = None;
+        let mut remaining = BTreeMap::new();
         // Membership in an interval is independent of display order.
         // A loan passed back to the caller has no local end.
         for (&issue, loan) in &self.h.shared.loans {
@@ -16,20 +16,39 @@ impl Application<'_> {
             {
                 continue;
             }
+            // Activation excludes every overlapping loan. A sibling
+            // can still be owed when the method has returned.
+            if matches!(self.h.events[end.issue].action, Action::Borrow { access, .. } if access.kind == history::BorrowKind::Reserved)
+            {
+                let fields = &self.f.bindings[slot].members;
+                let a = self.h.shared.loans[&end.issue].field;
+                ensure!(
+                    matches!((a,loan.field),(Some(i),Some(j))
+                    if !fields[i].path.starts_with(&fields[j].path) && !fields[j].path.starts_with(&fields[i].path)),
+                    "overlapping loan through activation"
+                );
+            }
             let Action::Borrow { access, .. } = self.h.events[issue].action else {
                 bail!("no borrow behind continuing restriction")
             };
-            let place = if access.through {
-                BorrowedPlace::Referent
-            } else {
-                BorrowedPlace::Binding
-            };
-            ensure!(
-                *remaining.get_or_insert(place) == place,
-                "different remaining places"
-            );
+            remaining
+                .entry((loan.place(), access.through))
+                .or_insert(issue);
         }
-        Ok(remaining)
+        let mut claims = Vec::new();
+        for ((subject, through), id) in remaining {
+            let place = match (
+                self.h.shared.loans[&end.issue].field,
+                subject.field,
+                through,
+            ) {
+                (None, None, true) => BorrowedPlace::Referent,
+                (None, None, false) => BorrowedPlace::Binding,
+                _ => BorrowedPlace::Named(self.h.borrowed_label(self.f, id)?),
+            };
+            claims.push((place, Coverage::LOCAL));
+        }
+        Ok((!claims.is_empty()).then_some(Remaining(claims)))
     }
 
     // A last use on this walk can precede a different assignment on
@@ -95,28 +114,9 @@ impl Application<'_> {
         else {
             bail!("no borrow behind end")
         };
-        let label = &self.columns[source.slot].label;
-        let qualifier = |t: &history::Turn| {
-            if matches!(t.fork.arms[t.arm].label, history::Label::Case { .. }) {
-                Alternative::Arm
-            } else {
-                Alternative::Branch
-            }
-        };
-        // A qualifier needs a competing arm with a later read
-        // of one of the same names on an actual visit.
-        let elsewhere = |turn: &history::Turn, slot: Slot, line: usize| {
-            self.peers
-                .iter()
-                .zip(self.reads_through)
-                .any(|(peer, reads)| {
-                    reads[slot] > line
-                        && peer
-                            .turns
-                            .iter()
-                            .any(|t| t.fork.extent == turn.fork.extent && t.arm != turn.arm)
-                })
-        };
+        let field = h.events[end.issue].action.selection().map(|(_, s)| s);
+        let kind = kind.named(field.is_some());
+        let label = &crate::steps::audit::selected_name(&self.columns[source.slot].label, field);
         let mut detached = false;
         if let history::End::Entry { departed, .. } = &end.point {
             for name in departed {
@@ -226,16 +226,16 @@ impl Application<'_> {
                     detached == !self.transfers.contains_key(&(h.events.len() + i))
                         && *access == kind
                         && *here
-                            == departed
-                                .iter()
-                                .any(|d| elsewhere(
-                                    &h.turns[*turn],
-                                    d.slot,
-                                    h.turns[*turn].fork.arms[h.turns[*turn].arm]
-                                        .body
-                                        .map_or(h.turns[*turn].fork.test.last, |b| b.first)
-                                ))
-                                .then(|| qualifier(&h.turns[*turn]))
+                            == alternative(
+                                h,
+                                self.peers,
+                                self.reads_through,
+                                completion(h, end),
+                                h.turns[*turn].fork.arms[h.turns[*turn].arm]
+                                    .body
+                                    .map_or(h.turns[*turn].fork.test.last, |b| b.first),
+                                departed.iter().map(|d| d.slot)
+                            )
                         && names
                             .iter()
                             .eq(departed.iter().map(|r| &self.f.bindings[r.slot].label)),
@@ -314,13 +314,14 @@ impl Application<'_> {
                             )
                         && *access == kind
                         && *here
-                            == h.turns
-                                .iter()
-                                .rev()
-                                .find(|t| t.start <= *after
-                                    && *after < t.end
-                                    && elsewhere(t, *slot, *line))
-                                .map(qualifier),
+                            == alternative(
+                                h,
+                                self.peers,
+                                self.reads_through,
+                                completion(h, end),
+                                *line,
+                                std::iter::once(*slot)
+                            ),
                     "wrong reference at last use"
                 );
                 (owner, still)
@@ -360,6 +361,7 @@ impl Application<'_> {
                     owner,
                     still,
                     joined: true,
+                    field,
                     ..
                 },
             ) => {
@@ -369,17 +371,17 @@ impl Application<'_> {
                         && matches!(h.events[*after].action, Action::Complete {call:k} if k==*call),
                     "wrong end joined with argument"
                 );
-                (owner, still)
+                ensure!(
+                    owner == &self.columns[source.slot].label,
+                    "wrong owner of argument"
+                );
+                (field.as_ref().unwrap_or(owner), still)
             }
             _ => bail!("wrong reason for end"),
         };
         ensure!(owner == label, "wrong owner at end");
         ensure!(
-            *still
-                == self.remaining(end, source.slot)?.map(|place| Remaining {
-                    place,
-                    coverage: Coverage::LOCAL,
-                }),
+            *still == self.remaining(end, source.slot)?,
             "wrong continuing borrow at end"
         );
         Ok(())

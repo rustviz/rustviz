@@ -837,9 +837,19 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
         for g in &report.gaps {
             // This fixture language specifies the break after the
             // whole row. The compiler oracle tests the inline edits too.
-            if g.inline.is_some() || g.function != a.func || g.row != row as usize || g.name != place {
+            if g.inline.is_some()
+                || g.function != a.func
+                || g.row != row as usize
+                || g.name != place
+            {
                 continue;
             }
+            assert_eq!(
+                g.partial,
+                matches!(is.as_str(), "partly" | "partly*"),
+                "{}",
+                a.what
+            );
             let full = match is.as_str() {
                 "own" => {
                     assert!(!g.borrowed_immutably && !g.borrowed_mutably, "{}", a.what);
@@ -861,8 +871,12 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
                     assert!(g.may_be_empty && !g.exclusive, "{}", a.what);
                     false
                 }
+                "partly" | "partly*" => {
+                    assert!(!g.exclusive, "{}", a.what);
+                    false
+                }
                 "moved" | "moved*" | "unassigned" | "unassigned*" => false,
-                _ => panic!("unexpected state for a simple binding: {}", a.what),
+                _ => panic!("unexpected state for this binding: {}", a.what),
             };
             assert_eq!(g.full, full, "{} in {} ({})", a.what, a.func, a.src);
             matched += 1;
@@ -975,6 +989,46 @@ fn three_returns(case: &Case, rv: &rustviz_lib::Rustviz) {
     returns.sort_unstable();
     owed.sort_unstable();
     assert_eq!(returns, owed);
+}
+
+/// #1804. A move leaves two bools in f. In g a value of NC
+/// remains on just one way. Neither remainder needs a drop.
+fn nested_remainder(case: &Case, rv: &rustviz_lib::Rustviz) {
+    let panel = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&panel).unwrap();
+    assert_eq!(case.drop.len(), 2);
+    for (d, (function, row, answer)) in case.drop.iter().zip([
+        ("f", 6, "t goes out of scope. t.0.1 and t.1 need no drop."),
+        (
+            "g",
+            14,
+            "t goes out of scope. t.0 may have a value. No remaining field needs a drop.",
+        ),
+    ]) {
+        let f = rv.inventory().iter().find(|f| f.name == function).unwrap();
+        assert!(f.drawn);
+        assert!(d.absent && d.place == "t" && d.how == "any" && d.row == row);
+        let at = row.to_string();
+        let closing = |label: &str| {
+            let mut dots = doc.descendants().filter(|n| {
+                n.attribute("data-rv-kind") == Some("dot")
+                    && n.attribute("data-rv-line") == Some(at.as_str())
+                    && n.attribute("data-rv-label") == Some(label)
+            });
+            let close = dots.next().unwrap();
+            assert!(dots.next().is_none());
+            close
+        };
+        let string = closing("_s");
+        assert_eq!(string.attribute("data-rv-drop"), Some("true"));
+        let whole = closing("t");
+        assert!(!matches!(
+            whole.attribute("data-rv-drop"),
+            Some("true" | "may")
+        ));
+        assert!(!whole.has_attribute("data-rv-drop-ways"));
+        assert_eq!(whole.attribute("data-tooltip-text"), Some(answer));
+    }
 }
 
 /// #1620. Read the events in *visual* order. Three receipts, two
@@ -1238,6 +1292,12 @@ fn rv3_issue_cases_against_pages() {
             "1621_two_phase_push_len_b" => {
                 assert_eq!(matched, 5);
                 two_phase(&case, rv);
+            }
+            "1804_rest_needs_no_drop_nested" => {
+                let all = &case.oracle.as_ref().unwrap().states;
+                assert_eq!(all.len(), 13);
+                assert_eq!(matched, all.len());
+                nested_remainder(&case, rv);
             }
             "1781_user_string_from" => {
                 assert_eq!(

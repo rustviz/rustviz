@@ -6,6 +6,7 @@ use syn::{spanned::Spanned, visit::Visit, Expr};
 #[derive(Default)]
 pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
+    selectors: BTreeSet<usize>,
     entries: BTreeMap<usize, usize>,
     assignments: BTreeMap<usize, Assignment>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
@@ -65,6 +66,13 @@ fn operand(mut e: &Expr) -> &Expr {
             _ => return e,
         };
     }
+}
+
+fn base(mut e: &Expr) -> &Expr {
+    while let Expr::Field(f) = operand(e) {
+        e = &f.base;
+    }
+    operand(e)
 }
 
 fn assignment(e: &Expr) -> Option<(&Expr, &Expr)> {
@@ -138,7 +146,7 @@ impl Ends {
     }
 
     fn write(&mut self, left: &Expr, right: &Expr) {
-        let place = operand(left);
+        let place = base(left);
         self.add(place, right);
         self.assignments.insert(
             place.span().byte_range().start,
@@ -207,13 +215,20 @@ impl<'a> Visit<'a> for Ends {
                 self.calculations
                     .insert((bytes.start, bytes.end), e.span().end().line);
                 // Taking the address of *p uses p without a load.
+                let base = base(&r.expr);
+                // A nested call can take this address inside a
+                // macro. Its date is still that of the base name.
+                let start = base.span().start().line;
                 self.operations
-                    .remove(&operand(&r.expr).span().byte_range().start);
+                    .insert(base.span().byte_range().start, start);
             }
             Expr::Call(c) => self.inputs(operand(&c.func), e, c.args.iter()),
             Expr::Struct(s) => self.inputs(&s.path, e, s.fields.iter().map(|f| &f.expr)),
             Expr::Tuple(t) => self.inputs(e, e, t.elems.iter()),
             Expr::Path(_) => self.add(e, e),
+            Expr::Field(f) => {
+                self.selectors.insert(f.member.span().byte_range().start);
+            }
             Expr::If(choice) => {
                 self.add(e, e);
                 let mut arms = vec![choice.then_branch.span().byte_range()];
@@ -269,8 +284,34 @@ impl<'a> Visit<'a> for Ends {
 
     fn visit_macro(&mut self, m: &'a syn::Macro) {
         self.add(&m.path, m);
-        // An implicit borrow linked inside an invocation belongs
-        // to the whole invocation, also for an imported macro.
+        // Open explicit format operands, including a named one.
+        // Work backwards. A final sequence of places can be
+        // addressed together when the invocation is complete.
+        // A call to their right requires their addresses earlier.
+        use syn::punctuated::Punctuated;
+        if let Ok(args) = m.parse_body_with(Punctuated::<Expr, syn::Token![,]>::parse_terminated) {
+            if matches!(args.first().map(ungroup), Some(Expr::Lit(l)) if matches!(l.lit, syn::Lit::Str(_)))
+            {
+                let mut later_call = false;
+                for e in args.iter().skip(1).rev() {
+                    let value = match e {
+                        Expr::Assign(a) => ungroup(&a.right),
+                        _ => ungroup(e),
+                    };
+                    self.visit_expr(value);
+                    match value {
+                        Expr::Call(_) | Expr::MethodCall(_) => later_call = true,
+                        Expr::Field(_) | Expr::Path(_) if !later_call => {
+                            let base = base(value);
+                            self.add(base, m);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // A capture linked inside the template belongs to the
+        // whole invocation, also for an imported macro.
         self.macros
             .push((m.span().byte_range(), m.span().end().line));
     }
@@ -405,15 +446,70 @@ fn close(mark: Node<'_, '_>, source: &Source<'_>, d: &Details, row: usize, at: u
 pub(super) struct Transfers {
     last: BTreeMap<([usize; 3], [usize; 3]), u64>,
     separate: BTreeSet<([usize; 3], [usize; 3])>,
+    ends: BTreeMap<[usize; 3], ([usize; 3], usize)>,
+    borrowed: BTreeMap<[usize; 3], (u64, String)>,
+    storage: BTreeMap<[usize; 3], usize>,
+    recipients: BTreeMap<[usize; 3], String>,
+    inputs: BTreeMap<String, BTreeSet<[usize; 3]>>,
 }
 
 impl Transfers {
-    pub(super) fn record(&mut self, d: &Details) {
+    pub(super) fn record(&mut self, source: &Source<'_>, mark: Node<'_, '_>, d: &Details) {
         for item in &d.items {
-            let &[a, b, ..] = item.pieces.as_slice() else {
+            let parts = operands(source, d, item);
+            let &[a, b, ..] = parts.as_slice() else {
                 continue;
             };
             let pair = (d.pieces[a - 1][0], d.pieces[b - 1][0]);
+            if mark.attribute("data-rv-kind") == Some("arrow") {
+                let from = mark
+                    .attribute("data-rv-label")
+                    .unwrap()
+                    .split('.')
+                    .next()
+                    .unwrap();
+                self.inputs
+                    .entry(from.to_owned())
+                    .or_default()
+                    .extend(parts.iter().map(|&i| d.pieces[i - 1][0]));
+            }
+            if mark.attribute("data-rv-event") == Some("borrow") {
+                self.recipients.insert(
+                    pair.0,
+                    mark.attribute("data-rv-to-label").unwrap().to_owned(),
+                );
+                if let Some(id) = item.fact["Event"].as_u64() {
+                    let name = mark
+                        .attribute("data-rv-label")
+                        .unwrap()
+                        .split('.')
+                        .next()
+                        .unwrap();
+                    assert!(self
+                        .borrowed
+                        .insert(pair.0, (id, name.to_owned()))
+                        .is_none());
+                }
+            }
+            if item.fact["Storage"].is_array() {
+                // A use after the pointer closes keeps its loan,
+                // even though the arrow cannot reach this column.
+                let name = mark.attribute("data-rv-label").unwrap();
+                for &n in &parts {
+                    let at = d.pieces[n - 1][0];
+                    if self.borrowed.get(&at).is_some_and(|(_, b)| b == name) {
+                        self.storage.insert(at, number(mark, "data-rv-line"));
+                    }
+                }
+            }
+            if item.fact["Release"].is_number() && mark.attribute("data-rv-kind") == Some("dot") {
+                let date = (pair.0, number(mark, "data-rv-line"));
+                assert_eq!(
+                    *self.ends.entry(pair.1).or_insert(date),
+                    date,
+                    "two ends of one loan"
+                );
+            }
             if let Some(id) = item.fact["Event"].as_u64() {
                 let last = self.last.entry(pair).or_default();
                 *last = (*last).max(id);
@@ -433,7 +529,8 @@ impl Transfers {
         let (prefix, ends) = index(source);
         let key = |at| source.bytes(at).start - prefix;
         for item in &d.items[..stop.unwrap_or(d.items.len())] {
-            let links: Vec<_> = item.pieces.iter().map(|&i| &d.pieces[i - 1]).collect();
+            let parts = operands(source, d, item);
+            let links: Vec<_> = parts.iter().map(|&i| &d.pieces[i - 1]).collect();
             let first = links[0];
             let at = first[0];
             let fact = &item.fact;
@@ -480,6 +577,69 @@ impl Transfers {
                     }
                 }
                 date
+            } else if let Some(id) = fact["RemainingAt"].as_u64() {
+                // The final selector distinguishes the outgoing source
+                // from an installation on the same dot. Check the pair
+                // against the already dated transfer. An overwritten
+                // value can have its own drop there as well.
+                assert_eq!(mark.attribute("data-rv-kind"), Some("dot"));
+                let &last = item.pieces.last().unwrap();
+                let selector = &d.pieces[last - 1];
+                assert_eq!(source.bytes(*selector.last().unwrap()).start, id as usize);
+                assert!(selector.iter().all(|&s| ends.selectors.contains(&key(s))));
+                let pairs = item.pieces.chunks_exact(2);
+                assert!(pairs.remainder().is_empty());
+                for pair in pairs {
+                    let base = d.pieces[pair[0] - 1][0];
+                    if ends.assignments.contains_key(&key(base)) {
+                        assert_eq!(row, assignment_end(source, base));
+                    }
+                    assert!(
+                        d.items.iter().take_while(|i| i.fact != *fact).any(|i| {
+                            (i.fact["At"].is_number()
+                                || i.fact["StoreAt"].is_number()
+                                || i.fact["Element"].is_array())
+                                && i.pieces.contains(&pair[0])
+                                && i.pieces.contains(&pair[1])
+                        }),
+                        "missing source or receipt for {} in {:?}",
+                        item.text,
+                        item.pieces
+                    );
+                }
+                continue;
+            } else if let Some(id) = fact["Remaining"].as_u64() {
+                // The balance belongs to this very change. The
+                // move inside a record can wait for the installation.
+                assert_eq!(mark.attribute("data-rv-kind"), Some("dot"));
+                let prior = d.items.iter().take_while(|i| i.fact != *fact);
+                if let Some(target) = links
+                    .iter()
+                    .find(|link| ends.assignments.contains_key(&key(link[0])))
+                {
+                    // The arrow can carry the source event. The
+                    // additional installation follows any old drop.
+                    let dest = target[0];
+                    assert_eq!(row, assignment_end(source, dest));
+                    assert!(
+                        prior
+                            .filter_map(|i| i.fact["Event"].as_u64().map(|k| (i, k)))
+                            .any(|(i, k)| k <= id
+                                && i.pieces.iter().any(|&j| d.pieces[j - 1][0] == dest)),
+                        "balance without its receipt in {}",
+                        item.text
+                    );
+                } else {
+                    assert!(
+                        prior
+                            .into_iter()
+                            .any(|i| i.fact["Event"].as_u64() == Some(id)
+                                && i.pieces.starts_with(&item.pieces)),
+                        "balance without its source in {}",
+                        item.text
+                    );
+                }
+                continue;
             } else if let Some(id) = fact["StoreAt"].as_u64().or_else(|| fact["Prior"].as_u64()) {
                 // On a branching drawing a separate installation
                 // names its destination, even if its first link goes
@@ -575,6 +735,20 @@ pub(super) fn links(source: &Source<'_>, d: &Details, i: &Item) -> Vec<[usize; 3
     sites
 }
 
+// The root and all its projections form one operand. Fields
+// have their own link so that every selector can be checked.
+fn operands(source: &Source<'_>, d: &Details, item: &Item) -> Vec<usize> {
+    let (prefix, ends) = index(source);
+    item.pieces
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let start = source.bytes(d.pieces[i - 1][0]).start - prefix;
+            !ends.selectors.contains(&start)
+        })
+        .collect()
+}
+
 // A format string can repeat a capture or use explicit names
 // in a different order. The linked sites are the actual inputs.
 fn formatted(source: &Source<'_>, d: &Details, item: &Item) {
@@ -621,7 +795,7 @@ fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
         return;
     };
     let (prefix, ends) = index(source);
-    let parts = item.pieces.as_slice();
+    let parts = operands(source, d, item);
     let byte = |i: usize| source.bytes(d.pieces[i - 1][0]).start - prefix;
     let position = |call, operand| {
         ends.fields[&byte(call)]
@@ -675,7 +849,13 @@ fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
     }
 }
 
-pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> Option<Bytes> {
+pub(super) fn inspect(
+    mark: Node<'_, '_>,
+    source: &Source<'_>,
+    d: &Details,
+    transfers: &Transfers,
+    places: &fields::Places<'_>,
+) -> Option<Bytes> {
     // Read the operand anew, even for the first contact of
     // a payment with different issues on different visits.
     for item in &d.items {
@@ -751,6 +931,67 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
         };
         let links = links(source, d, i);
         let name = mark.attribute("data-rv-label").unwrap();
+        // A record answer names each missing place and each
+        // outstanding loan separately. A selector in a heading
+        // can even refer to an occurrence later than this answer.
+        let record = i.fact["Gap"].is_array()
+            && (text.contains(" as a whole.")
+                || text.matches("This borrow ends on L").count() > 1
+                || name.contains('.') && text.contains("This borrow ends on L"));
+        if record {
+            let mut dates = vec![];
+            for sentence in text.split(". ") {
+                if let Some(date) = sentence.strip_prefix("This borrow ends on L") {
+                    dates.push(date.trim_end_matches('.').parse::<usize>().unwrap());
+                } else if let Some((subject, date)) = sentence.split_once(" moved on L") {
+                    let row: usize = date.trim_end_matches('.').parse().unwrap();
+                    assert!(
+                        links.iter().any(|base| {
+                            places.selected.get(base).is_some_and(|(suffix, place)| {
+                                subject == place && base[0] == row && d.pieces.contains(suffix)
+                            })
+                        }),
+                        "no move of {subject} on {row} in {text}"
+                    );
+                }
+            }
+            // An occurrence used for the heading is linked once,
+            // possibly before the other issues. Recover issue order
+            // from the transfers, independent of both link order
+            // and the order of the ends.
+            let mut charges = BTreeMap::new();
+            for base in &links {
+                let Some((id, owner)) = transfers.borrowed.get(base) else {
+                    continue;
+                };
+                // A second, shorter loan can have the same end
+                // and supply a holder of this field (e.g. println!
+                // borrowing the reference r). Its issue belongs to
+                // r's answer. Here count only issues of this root.
+                if owner != name.split('.').next().unwrap() {
+                    continue;
+                }
+                if let Some((last, row)) = transfers.ends.get(base) {
+                    if links.contains(last) {
+                        charges.insert(id, *row);
+                    }
+                } else if let Some(close) = transfers.storage.get(base) {
+                    let later: BTreeSet<_> = links
+                        .iter()
+                        .filter(|t| {
+                            t[0] > *close
+                                && transfers.inputs[&transfers.recipients[base]].contains(*t)
+                        })
+                        .map(|t| end(source, *t))
+                        .collect();
+                    assert_eq!(later.len(), 1, "missing final use after storage in {text}");
+                    charges.insert(id, *later.first().unwrap());
+                }
+            }
+            let actual = charges.into_values().collect::<Vec<_>>();
+            assert_eq!(dates, actual, "{text} {links:?}");
+            continue;
+        }
         let expected = if text.contains(" would make the ") {
             let (_, conflict) = text.split_once(" conflict with the ").unwrap();
             let last = end(source, links[3]);
@@ -786,7 +1027,12 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
         } else if text.contains(" ends on L") {
             // Repeated borrowers can have a shared final call. Its
             // link occurs only once among the participating holders.
-            links[1..].iter().map(|&at| end(source, at)).max().unwrap()
+            operands(source, d, i)
+                .into_iter()
+                .skip(1)
+                .map(|n| end(source, d.pieces[n - 1][0]))
+                .max()
+                .unwrap()
         } else if text.contains(" used after L") {
             assert_eq!(number(mark, "data-rv-line"), line, "{text}");
             end(source, links[0])
@@ -810,8 +1056,9 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
 
 // Rustc can label a later method on the recipient of a move
 // even when the rejected use precedes that call (17/handoff).
-// Keep both uses, put braces around the alleged move, and require
-// an explicit span on the same operand in the new diagnostic.
+// Keep both uses. Give the alleged move its own let inside
+// a block and require a span on that very operand. Bare braces
+// can still leave the method's name as the only secondary span.
 pub(super) fn braced(
     source: &Source<'_>,
     site: &Bytes,
@@ -822,10 +1069,17 @@ pub(super) fn braced(
 ) {
     assert!(site.end <= offset);
     let mut code = source.text.to_owned();
-    code.insert(site.end, '}');
-    code.insert(site.start, '{');
+    let mut fresh = "__rv_moved".to_owned();
+    while source.text.contains(&fresh) {
+        fresh.push('_');
+    }
+    let before = format!("{{let {fresh} = ");
+    let after = format!("; {fresh}}}");
+    let shift = before.len() + after.len();
+    code.insert_str(site.end, &after);
+    code.insert_str(site.start, &before);
     assert!(diagnostics(&code).unwrap().is_empty());
-    code.insert_str(offset + 2, stmt);
+    code.insert_str(offset + shift, stmt);
     let errors = diagnostics(&code).unwrap();
     let codes = |items: &[serde_json::Value]| {
         let mut codes: Vec<_> = items
@@ -843,8 +1097,8 @@ pub(super) fn braced(
     let spans = error["spans"].as_array().unwrap();
     assert!(spans
         .iter()
-        .any(|s| s["is_primary"] == true && covers(s, &(inserted.start + 2..inserted.end + 2))));
-    assert!(spans
-        .iter()
-        .any(|s| s["is_primary"] == false && covers(s, &(site.start + 1..site.end + 1))));
+        .any(|s| s["is_primary"] == true
+            && covers(s, &(inserted.start + shift..inserted.end + shift))));
+    assert!(spans.iter().any(|s| s["is_primary"] == false
+        && covers(s, &(site.start + before.len()..site.end + before.len()))));
 }

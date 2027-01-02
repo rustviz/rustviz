@@ -419,3 +419,352 @@ fn two_identical_sentences_on_one_row_cannot_trade_evidence() {
         assert!(format!("{err:#}").contains("wrong fact"), "{err:#}");
     });
 }
+
+#[test]
+fn equal_scalar_formats_cannot_exchange_their_producers() {
+    reject(
+        "everyday/printing_calls",
+        "label",
+        |h| {
+            // Both inputs are usize. Only the format tuple sees
+            // them directly, so the two histories can still draw
+            // all the same arrows after exchanging them.
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    history::Action::Call {
+                        args,
+                        format: Some(_),
+                        ..
+                    } => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(args.len(), 3);
+            args.swap(0, 1);
+        },
+        "wrong formatting call",
+        Some("len borrows data immutably until it returns."),
+    );
+}
+
+#[test]
+fn a_format_address_before_a_block_cannot_wait_for_the_closing_row() {
+    reject(
+        "everyday/measure",
+        "waiting",
+        |h| {
+            assert_eq!(h.events[5].row, 20);
+            h.events[5].row = 25;
+        },
+        "wrong address or borrow dot",
+        None,
+    );
+}
+
+// Same type, owner, invocation, row and end. Neither address can
+// pay for the other, even when the accounts and the page agree.
+#[test]
+fn a_field_selection_needs_its_own_operand_and_definition() {
+    use crate::steps::written;
+    for (change, reason) in [
+        (0, "wrong count of field selections"),
+        (1, "wrong field identity, spelling or type"),
+        (2, "wrong field identity, spelling or type"),
+        (3, "wrong format position for field"),
+    ] {
+        with_compiler("60/field_prints", move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let r = records.iter_mut().find(|r| r.name == "point").unwrap();
+            let f = r.written.as_mut().ok().unwrap();
+            let written::Action::Evaluate(x) = &mut f.body.statements[0].action else {
+                panic!()
+            };
+            let written::Form::Format { args, .. } = &mut x.form else {
+                panic!()
+            };
+            let alter = |field: &mut Option<history::Selection>| match change {
+                0 => *field = None,
+                1 => field.as_mut().unwrap().index = 1,
+                2 => field.as_mut().unwrap().spelling = "y".into(),
+                _ => (),
+            };
+            let written::FormatInput::Address { field, .. } = &mut args[0] else {
+                panic!()
+            };
+            alter(field);
+            let a = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            let b = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed;
+            for h in [a, b] {
+                let history::Action::Borrow { field, .. } = &mut h.events[1].action else {
+                    panic!()
+                };
+                alter(field);
+                if change == 3 {
+                    let history::Action::Call { args, .. } = &mut h.events[4].action else {
+                        panic!()
+                    };
+                    args.swap(0, 1);
+                }
+            }
+            let p = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{err:#}");
+        });
+    }
+}
+
+#[test]
+fn the_whole_loan_does_not_make_a_sibling_the_conflicting_field() {
+    use crate::steps::words::Line;
+    wrong_words(
+        "60/field_prints",
+        "expires",
+        |c| {
+            let member = c.columns[1]
+                .intervals
+                .iter_mut()
+                .find_map(|g| match &mut g.word.claim {
+                    Claim::AtBreak(
+                        Line::Invalid {
+                            cause: crate::steps::words::Change::Formatting(Some(name)),
+                            ..
+                        },
+                        _,
+                    ) => Some(name),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(member, "name");
+            *member = "age".into();
+        },
+        "user.age was borrowed immutably by the call that ended on L40",
+        "sentence contradicts the answer",
+    );
+}
+
+#[test]
+fn the_declaration_supplies_even_the_fields_neither_reader_mentioned() {
+    use crate::steps::words::Transfer;
+    for change in 0..4 {
+        with_compiler("61/records", move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let r = records.iter_mut().find(|r| r.name == "untouched").unwrap();
+            assert!(matches!(r.decision, Decision::Inside));
+            let a = &mut r.written.as_mut().ok().unwrap().bindings[0].members;
+            let b = &mut r.lowered.as_mut().ok().unwrap().roots[0].members;
+            assert_eq!(a, b);
+            for members in [a, b] {
+                match change {
+                    0 => {
+                        members.remove(1);
+                    }
+                    1 => members.swap(0, 1),
+                    2 => members[2].transfer = Transfer::Copy,
+                    _ => members[3].visible = false,
+                }
+            }
+            let p = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(
+                format!("{err:#}").contains(if change == 0 {
+                    "family cost understated"
+                } else {
+                    "wrong list of children"
+                }),
+                "{err:#}"
+            );
+        });
+    }
+}
+
+#[test]
+fn matching_accounts_still_owe_the_actual_occupant_of_each_field() {
+    // Omit the intervening installation in the charge for a
+    // field, and in the account of a subsequent whole drop.
+    reject(
+        "71/mail",
+        "twice",
+        |h| {
+            let history::Action::Drop { value, .. } = &mut h.events[7].action else {
+                panic!()
+            };
+            assert_eq!(*value, 5);
+            *value = 0;
+            h.parts.drops.get_mut(&7).unwrap()[0].receipt = 0;
+        },
+        "wrong old field",
+        None,
+    );
+    reject(
+        "71/mail",
+        "below",
+        |h| {
+            let email = &mut h.parts.drops.get_mut(&5).unwrap()[1];
+            assert_eq!(email.receipt, 4);
+            email.receipt = 0;
+        },
+        "wrong remainder",
+        None,
+    );
+    // Both receipts have the same type, declaration and owner.
+    reject(
+        "71/mail",
+        "replace",
+        |h| {
+            let history::Action::Read { receipt, .. } = &mut h.events[6].action else {
+                panic!()
+            };
+            assert_eq!(*receipt, 5);
+            *receipt = 0;
+        },
+        "wrong or already destroyed field",
+        None,
+    );
+}
+
+#[test]
+fn a_field_repair_cannot_release_the_owner_for_a_move() {
+    reject(
+        "71/mail",
+        "below",
+        |h| {
+            let user = &mut h.gaps[0].slots[0];
+            assert_eq!(user.take, Some(false));
+            assert_eq!(user.fields[1].take, Some(true));
+            user.take = Some(true);
+        },
+        "wrong permissions at break",
+        None,
+    );
+    reject(
+        "71/mail",
+        "empty",
+        |h| {
+            let before = h.parts.remaining[&10].clone();
+            assert_eq!(before.len(), 2);
+            // Claim both fields present after filling just the email.
+            h.parts.remaining.insert(8, before);
+        },
+        "wrong remainder",
+        None,
+    );
+}
+
+#[test]
+fn an_opaque_write_can_change_a_field_without_a_new_local_receipt() {
+    reject(
+        "71/versions",
+        "send",
+        |h| {
+            let title = h.shared.loans.get_mut(&5).unwrap();
+            assert_eq!(title.receipt, 4);
+            title.receipt = 0;
+        },
+        "wrong loan ancestry",
+        None,
+    );
+    reject(
+        "71/versions",
+        "send",
+        |h| {
+            let c = h.shared.contents.get_mut(&14).unwrap();
+            assert_eq!(c.since, 13);
+            c.since = 4;
+        },
+        "wrong current contents",
+        None,
+    );
+    reject(
+        "71/versions",
+        "erase",
+        |h| {
+            let c = h.shared.contents.get_mut(&15).unwrap();
+            assert_eq!(c.object.path, vec![1]);
+            c.object.path = vec![0];
+        },
+        "wrong current contents",
+        None,
+    );
+}
+
+#[test]
+fn a_sibling_cannot_discharge_an_obligation_on_a_field() {
+    fn substitute(h: &mut History) {
+        let readers = h.shared.at_reservation.get_mut(&10).unwrap();
+        assert!(matches!(
+            readers.as_slice(),
+            [
+                Demand {
+                    by: Holder::Named { receipt: 2, .. },
+                    ..
+                },
+                Demand {
+                    by: Holder::Named { receipt: 8, .. },
+                    ..
+                },
+            ]
+        ));
+        readers[1].by = Holder::Named {
+            slot: 2,
+            receipt: 5,
+        };
+    }
+    reject(
+        "72/field_calls",
+        "waiting",
+        substitute,
+        "incomplete group of readers",
+        None,
+    );
+    // Also try a drawable substitution. Here both siblings are
+    // really used in the arguments, but only one must release
+    // its borrow for activation.
+    reject(
+        "100/earlier_readers",
+        "waiting",
+        |h| {
+            substitute(h);
+            // The proposed supply chain really does reach old.
+            // It keeps a different field borrowed.
+            h.shared.at_reservation.get_mut(&10).unwrap()[1].issue = 4;
+        },
+        "incomplete group of readers",
+        Some("all borrows p immutably. old borrows p.old immutably."),
+    );
+    reject(
+        "72/side_by_side",
+        "direct",
+        |h| h.shared.writable.get_mut(&4).unwrap()[1].object.path = vec![0],
+        "wrong mutable arguments",
+        None,
+    );
+    reject(
+        "72/side_by_side",
+        "split",
+        |h| h.shared.contents.get_mut(&9).unwrap().since = 7,
+        "wrong current contents",
+        None,
+    );
+    reject(
+        "72/contacts",
+        "send",
+        |h| {
+            let row = h.gaps.iter_mut().find(|g| g.first == 10).unwrap();
+            assert!(!row.slots[0].fields[1].read);
+            row.slots[0].fields[1].read = true;
+        },
+        "wrong permissions at break",
+        None,
+    );
+}

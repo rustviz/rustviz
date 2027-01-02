@@ -3,6 +3,7 @@
 mod destruction;
 mod family;
 mod lane;
+mod products;
 mod strokes;
 use strokes::Readings;
 
@@ -93,7 +94,7 @@ impl Mark<'_> {
         self.tag.expect("fill", "var(--rv-bg)")?;
         self.tag.expect("stroke-width", "2")?;
         self.tag.finish()?;
-        let (upper, lower) = if fork.fresh == Some(s) {
+        let (upper, lower) = if fork.starts(family, s) {
             let [join] = children(self.el)?;
             (None, Some(join))
         } else if fork.spent == Some(s) {
@@ -149,6 +150,7 @@ enum Use {
 #[derive(Default)]
 struct Ink<'a> {
     marks: BTreeMap<Px, (Use, Ways)>,
+    crossings: BTreeMap<Px, Ways>,
     drops: BTreeSet<Px>,
     rings: BTreeMap<(Slot, usize), Ring>,
     legs: BTreeMap<(Slot, Ways), (Px, Mark<'a>)>,
@@ -211,6 +213,7 @@ impl<'a> Ink<'a> {
                         | Fact::StorageOn(..)
                         | Fact::StorageAcross(..)
                         | Fact::StorageFor(..)
+                        | Fact::RemainingAt(_)
                 )
             })
             .context("missing dot occurrence")?
@@ -252,14 +255,31 @@ impl<'a> Ink<'a> {
         ensure!(waits.all(|w| w == waiting), "dot with different roles");
         let mut stars = due.changes.iter().map(|&(v, i)| {
             let visit = &family.visits[v];
-            visit.c.columns[s].changes[i].through(&visit.history, s)
+            visit.c.columns[s].changes[i].through(&visit.history, &visit.c.places, s)
         });
         let star = stars.next().context("dot with no visit")?;
         ensure!(
             stars.all(|mark| mark == star),
             "different accesses on one dot"
         );
-        let y = dot(m.el, x, destruction, waiting, star)?;
+        let mut labels = due.changes.iter().map(|&(v, i)| {
+            let v = &family.visits[v];
+            v.geo
+                .dot_label(s, std::slice::from_ref(&v.c.columns[s].changes[i]))
+        });
+        let label = labels.next().context("no label visit")??;
+        for l in labels {
+            ensure!(l? == label, "different field labels on one dot");
+        }
+        let y = dot(
+            m.el,
+            x,
+            destruction,
+            waiting,
+            star,
+            &mut family.visits[due.changes[0].0].geo,
+            label,
+        )?;
         grid.use_track(row, y, if star { 15 } else { 6 }, 6)?;
         if star {
             grid.stars.insert(y);
@@ -282,13 +302,12 @@ impl<'a> Ink<'a> {
             _ => Use::Step(transfer),
         };
         self.reserve(y, role, track)?;
+        ensure!(
+            *self.crossings.entry(y).or_insert(crossing) == crossing,
+            "different domains at one track"
+        );
         if destruction.is_some() {
             ensure!(self.drops.insert(y), "destructions sharing a track");
-        }
-        for (i, v) in family.visits.iter_mut().enumerate() {
-            if crossing & !ways & (1 << i) != 0 {
-                v.stops[s].push(Stop::Pass(y));
-            }
         }
         for (path, index) in due.changes {
             let v = &mut family.visits[path];
@@ -421,7 +440,7 @@ impl<'a> Ink<'a> {
                     .and_then(|n| n.first_child())
                     .context("missing slope")?;
                 let [(from, _), (to, _)] = endpoints(first)?;
-                let x = if family.forks[key].fresh == Some(s) {
+                let x = if family.forks[key].starts(family, s) {
                     from
                 } else {
                     to
@@ -471,8 +490,8 @@ impl<'a> Ink<'a> {
         grid: &mut Grid,
         family: &Family<'_>,
         centers: &mut Vec<Px>,
-        mut bounds: Bounds,
-    ) -> Result<Bounds> {
+        bounds: &mut Bounds,
+    ) -> Result<Vec<(Px, Px)>> {
         let neutral = centers.len();
         if let Some((_, j)) = self.rings.iter().find(|((s, _), _)| *s == neutral) {
             centers.push(j.x);
@@ -481,7 +500,7 @@ impl<'a> Ink<'a> {
         for (&k, fork) in &family.forks {
             let (a, b) = self.dates(fork)?;
             ensure!(
-                a.is_some() == fork.columns.iter().any(|&s| Some(s) != fork.fresh),
+                a.is_some() == fork.columns.iter().any(|&s| !fork.starts(family, s)),
                 "missing or extra upper ring"
             );
             let mut width = 0;
@@ -489,7 +508,7 @@ impl<'a> Ink<'a> {
                 let ring = self.rings.get(&(s, k)).context("missing rings")?;
                 ensure!(
                     ring.b == (fork.spent != Some(s)).then_some(b)
-                        && ring.a == a.filter(|_| fork.fresh != Some(s)),
+                        && ring.a == a.filter(|_| !fork.starts(family, s)),
                     "unaligned rings"
                 );
                 let mut previous = None;
@@ -571,7 +590,8 @@ impl<'a> Ink<'a> {
                     .sum::<usize>(),
             "extra fork"
         );
-        for (s, (lo, hi)) in ranges.into_iter().enumerate() {
+        for s in family.visits[0].c.places.order(ranges.len()) {
+            let (lo, hi) = ranges[s];
             if family.visits[0].c.omitted.contains(&s) {
                 continue;
             }
@@ -583,7 +603,7 @@ impl<'a> Ink<'a> {
             ensure!(lo - room >= bounds.right, "overlapping column envelopes");
             bounds.include(lo - room, hi + room);
         }
-        Ok(bounds)
+        Ok(ranges)
     }
 
     fn paired(&self, family: &mut Family<'_>, axes: &[Px]) -> Result<()> {
@@ -668,11 +688,11 @@ pub(super) fn read(
         right: 0,
     };
     let mut serial = 0;
-    let mut centers = vec![];
     let common = &family.visits[0].c;
-    for s in 0..common.columns.len() {
+    let mut centers = vec![0; common.columns.len()];
+    let frames = frames(common, &mut nodes)?;
+    for s in common.places.order(centers.len()) {
         if common.omitted.contains(&s) {
-            centers.push(0);
             continue;
         }
         let mark = Mark::read(
@@ -680,7 +700,7 @@ pub(super) fn read(
             m.owner,
             &mut serial,
         )?;
-        centers.push(mark.header(grid, m.owner, common, s, m.top)?);
+        centers[s] = mark.header(grid, m.owner, common, s, m.top)?;
     }
     let mut ink = Ink::default();
     let mut layer = 0;
@@ -699,7 +719,24 @@ pub(super) fn read(
         ink.decode(m, mark, grid, &mut family)?;
     }
     ensure!(family.dots.is_empty(), "missing branch dot");
-    area = ink.lanes(grid, &family, &mut centers, area)?;
+    let ranges = ink.lanes(grid, &family, &mut centers, &mut area)?;
+    for frame in frames {
+        let mut ends = family
+            .visits
+            .iter()
+            .filter_map(|v| v.geo.closed.get(&frame.first).copied());
+        let close = ends.next().context("unclosed group")?;
+        ensure!(ends.all(|y| y == close), "inconsistent group close");
+        let edges = (ranges[frame.first].0, ranges[frame.last].1);
+        bracket(
+            frame,
+            edges,
+            close,
+            &family.visits[0].c,
+            grid.first(m.top) - 31,
+            m.owner,
+        )?;
+    }
     ink.paired(&mut family, &centers)?;
     // Adjacent dots on one physical lane must leave
     // space for the scope answer. Grid::complete consults these
@@ -717,31 +754,6 @@ pub(super) fn read(
             "overlapping signs"
         );
     }
-    // Recover each first loss at the owner's observed dot. Split
-    // a shared stroke there on every contributing visit. An
-    // uncharged arrival continues with its own state.
-    let mut losses = BTreeMap::<(Slot, Px), Ways>::new();
-    for (i, v) in family.visits.iter_mut().enumerate() {
-        v.losses = v.geo.losses(&v.history, &v.c.omitted)?;
-        for (&s, spans) in &v.losses {
-            for &y in spans.keys() {
-                *losses.entry((s, y)).or_default() |= 1 << i;
-            }
-        }
-    }
-    for ((s, y), lost) in losses {
-        let &(_, ways) = ink.marks.get(&y).context("missing loss mark")?;
-        ensure!(ways & lost == lost, "loss on another leg");
-        for (i, v) in family.visits.iter_mut().enumerate() {
-            if ways & (1 << i) != 0 {
-                v.stops[s].push(if lost & (1 << i) != 0 {
-                    Stop::Lost(y)
-                } else {
-                    Stop::Pass(y)
-                });
-            }
-        }
-    }
     let payments = &family.payments;
     // Geometry does not come from the history. Record each candidate
     // span from its hit target, then test it against every visiting
@@ -754,11 +766,9 @@ pub(super) fn read(
             }
         }
     }
-    let mut lines = Lines::new(grid, &edits, &family.visits[0].c.columns)?;
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;
         ink.route(bit, v, &family.forks)?;
-        lines.follow(bit, v, &centers)?;
         // Floating glyphs must stand beyond even the final branch.
         // Check obstructions by real lanes below, including siblings.
         v.geo.rightmost_lane = Some(area.right - 52);
@@ -779,6 +789,11 @@ pub(super) fn read(
         edits.check(grid, &v.geo, &v.history, &v.c.omitted)?;
     }
     ink.arm_order(grid, &family)?;
+    ink.effects(&mut family.visits)?;
+    let mut lines = Lines::new(grid, &edits, &family.visits[0].c.columns)?;
+    for (i, v) in family.visits.iter_mut().enumerate() {
+        lines.follow(1 << i, v, &centers)?;
+    }
     for ((s, ways), (x, mark)) in ink.legs {
         let &(k, _) = family.arms.get(&ways).context("extra arm")?;
         let ring = ink.rings.get(&(s, k)).context("leg without ring")?;

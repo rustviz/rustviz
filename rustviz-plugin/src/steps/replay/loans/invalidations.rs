@@ -2,8 +2,8 @@
 //! Start from rustc's invalidations, including those of loans not
 //! live in the original program. Use the history only to name the
 //! first applicable point. An unexplained point stops the check.
-use super::{bad, Check, Kind, PoloniusInput, Walk};
-use crate::steps::history::{Action, Cause, History, Id, Input, Loan, Loss, Mode};
+use super::{bad, overlaps, Check, Kind, PoloniusInput, Walk};
+use crate::steps::history::{Action, Cause, Family, History, Id, Input, Loan, Loss, Mode, Subject};
 use rustc_borrowck::consumers::TwoPhaseActivation;
 use rustc_middle::mir::{self, StatementKind, TerminatorKind};
 use std::collections::BTreeMap;
@@ -92,8 +92,23 @@ impl<'tcx> Walk<'_, 'tcx> {
                 .is_none_or(|w| w.index != index)
                 || self.points[issue] != start + 1
                 || place.local != base.local
-                || !matches!(place.projection.as_ref(), [] | [mir::ProjectionElem::Deref])
-                || place.projection.is_empty() == base.kind.is_reference()
+                || !match place.projection.as_ref() {
+                    [] => loan.field.is_none() && !base.kind.is_reference(),
+                    [mir::ProjectionElem::Deref] => {
+                        loan.field.is_none() && base.kind.is_reference()
+                    }
+                    [mir::ProjectionElem::Field(..), ..]
+                    | [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(..), ..] => {
+                        place.is_indirect() == base.kind.is_reference()
+                            && loan
+                                .field
+                                .and_then(|i| base.members.get(i))
+                                .is_some_and(|m| {
+                                    super::projections(place).as_ref() == Some(&m.path)
+                                })
+                    }
+                    _ => false,
+                }
             {
                 return Err(bad(issue, "wrong conflict supplier"));
             }
@@ -124,7 +139,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .get(&table.start_index(call))
                     .ok_or(bad(step, "activation off path"))?;
                 if count != 1
-                    || later.borrowed_place() != place
+                    || !overlaps(later.borrowed_place(), place)
                     || later
                         .assigned_place()
                         .as_local()
@@ -136,9 +151,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
             };
             let Some((at, count)) = at else {
-                // Return invalidates every loan of a whole local.
+                // Return invalidates every direct loan of a local.
                 // A loan through a pointer can have no later conflict.
-                if place.projection.is_empty() {
+                if !place.is_indirect() {
                     return Err(bad(issue, "no invalidation through return"));
                 }
                 continue;
@@ -171,7 +186,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         if self.dead.get(&var.local).is_some_and(|&end| step >= end) {
             return Err(bad(step, "invalidation after storage end"));
         }
-        let direct = place.projection.is_empty();
+        let direct = !place.is_indirect();
         let mut drop = None;
         if let Some(s) = block.statements.get(loc.statement_index) {
             if let StatementKind::StorageDead(local) = s.kind {
@@ -199,13 +214,69 @@ impl<'tcx> Walk<'_, 'tcx> {
                     place: dropped,
                     replace,
                     ..
-                } if dropped == place => drop = Some(replace),
+                } if overlaps(dropped, place) => drop = Some((dropped, replace)),
                 _ => {}
+            }
+        }
+        // The checking graph can end the field's life at a whole
+        // Drop that disappears in elaboration. Account for the
+        // invalidation even though there is no triangle to draw.
+        if let Some((dropped, replacing)) = drop {
+            if direct && loan.field.is_some() && self.events(step).is_empty() {
+                let k = self.events(step).start;
+                let remaining = h
+                    .parts
+                    .remaining
+                    .range(..k)
+                    .rev()
+                    .find_map(|(&i, kept)| {
+                        h.events[i]
+                            .action
+                            .field_change()
+                            .is_some_and(|(source, _)| source.slot == owner)
+                            .then_some(kept)
+                    })
+                    .ok_or(bad(step, "missing partial value"))?;
+                let path =
+                    super::projections(dropped).ok_or(bad(step, "unrecognized dropped place"))?;
+                if count != 1
+                    || remaining.iter().any(|p| {
+                        var.members.leaf(p.index)
+                            && var.members[p.index].drops()
+                            && var.members[p.index].path.starts_with(&path)
+                    })
+                    || !remaining
+                        .iter()
+                        .any(|p| Some(p.index) == loan.field && p.receipt == loan.receipt)
+                {
+                    return Err(bad(step, "unexplained disappearance of a drop"));
+                }
+                if !replacing {
+                    return Ok(at(k, Loss::Close(owner)));
+                }
+                if match h.events.get(k).map(|e| &e.action) {
+                    Some(Action::Write { target, .. }) => target.slot == owner && path.is_empty(),
+                    Some(Action::WriteField { target, field, .. }) => {
+                        target.slot == owner && field.path == path
+                    }
+                    _ => false,
+                } {
+                    return Ok(at(k, Loss::Replace(k)));
+                }
+                return Err(bad(step, "missing replacement of an empty remainder"));
             }
         }
         // Account for every access at this point. If an operand
         // and destination both conflict, the second cannot stand
         // in for the first, even though the dates coincide.
+        // Revisions have already established the reaching receipt at
+        // each operand. At the same address it must still be the one
+        // borrowed. Prefixes need not share a supplier after a fill.
+        let touches = |address: Subject, receipt| {
+            address.overlaps(loan.place(), &var.members)
+                && (address != loan.place() || receipt == loan.receipt)
+        };
+        let replacing = drop.map(|(_, r)| r);
         let mut first = None;
         let mut explained = 0;
         for j in self.events(step) {
@@ -213,25 +284,42 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Action::Read {
                     source,
                     ref mode,
+                    ref field,
                     receipt,
-                } if source.slot == owner && receipt == loan.receipt => match mode {
-                    Mode::Move => Loss::Move(j),
-                    Mode::Copy | Mode::Share if exclusive => Loss::Read(j),
-                    Mode::Update if exclusive => {
-                        // The compiler point is the read. Its public
-                        // explanation is on the dot of the store.
-                        if !matches!(h.events.get(j+2).map(|e| &e.action),
-                            Some(Action::Write{target,input:Input::Computed(c),..}) if *c==j+1 && *target==source)
-                        {
-                            return Err(bad(step, "unpaired update"));
+                } if touches(source.subject(field.as_ref()), receipt) => {
+                    match mode {
+                        Mode::Move => Loss::Move(j),
+                        Mode::Copy | Mode::Share if exclusive => Loss::Read(j),
+                        Mode::Update if exclusive => {
+                            // The compiler point is the read. Its public
+                            // explanation is on the dot of the store.
+                            let paired = match h.events.get(j + 2).map(|e| &e.action) {
+                                Some(Action::Write {
+                                    target,
+                                    input: Input::Computed(c),
+                                    ..
+                                }) => field.is_none() && *c == j + 1 && *target == source,
+                                Some(Action::WriteField {
+                                    target,
+                                    field: f,
+                                    input: Input::Computed(c),
+                                }) => field.as_ref() == Some(f) && *c == j + 1 && *target == source,
+                                _ => false,
+                            };
+                            if !paired {
+                                return Err(bad(step, "unpaired update"));
+                            }
+                            Loss::Update(j + 2)
                         }
-                        Loss::Update(j + 2)
+                        _ => continue,
                     }
-                    _ => continue,
-                },
+                }
                 Action::Borrow {
-                    source, receipt, ..
-                } if source.slot == owner && receipt == loan.receipt => {
+                    source,
+                    receipt,
+                    ref field,
+                    ..
+                } if touches(source.subject(field.as_ref()), receipt) => {
                     let later = self
                         .facts
                         .borrow_set
@@ -256,7 +344,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Action::Call { .. } => {
                     let set = &self.facts.borrow_set;
                     if !set.activation_map().get(&loc).is_some_and(|active| {
-                        active.iter().any(|&i| set[i].borrowed_place() == place)
+                        active
+                            .iter()
+                            .any(|&i| overlaps(set[i].borrowed_place(), place))
                     }) {
                         continue;
                     }
@@ -266,47 +356,96 @@ impl<'tcx> Walk<'_, 'tcx> {
                     source,
                     receipt,
                     implicit,
+                    ref field,
                     ..
-                } if !direct && exclusive && source.slot == owner && receipt == loan.receipt => {
+                } if !direct
+                    && exclusive
+                    && receipt == loan.receipt
+                    && touches(source.subject(field.as_ref()), receipt) =>
+                {
                     if !implicit {
                         Loss::Read(j)
                     } else {
                         if !matches!(h.events.get(j+2).map(|e| &e.action),
-                        Some(Action::Store{target,receipt:r,input:Input::Computed(c),..})
-                            if *c==j+1 && *target==source && *r==receipt)
+                        Some(Action::Store{target,receipt:r,input:Input::Computed(c),field:f,..})
+                            if *c==j+1 && *target==source && *r==receipt && field==f)
                         {
                             return Err(bad(step, "unpaired indirect update"));
                         }
                         Loss::Update(j + 2)
                     }
                 }
-                Action::DropThrough { target, receipt }
-                    if !direct && target.slot == owner && receipt == loan.receipt =>
+                Action::DropThrough {
+                    target,
+                    receipt,
+                    ref field,
+                } if !direct
+                    && receipt == loan.receipt
+                    && touches(target.subject(field.as_ref()), receipt) =>
                 {
-                    if drop != Some(true) {
+                    if replacing != Some(true) {
                         return Err(bad(step, "wrong indirect replacement"));
                     }
                     Loss::Replace(j)
                 }
                 Action::Store {
-                    target, receipt, ..
-                } if !direct && target.slot == owner && receipt == loan.receipt => {
+                    target,
+                    receipt,
+                    ref field,
+                    ..
+                } if !direct
+                    && receipt == loan.receipt
+                    && touches(target.subject(field.as_ref()), receipt) =>
+                {
                     // A replacing drop, when required, must already
                     // have appeared at a strictly earlier point.
                     let Kind::Mutable(t) = &var.kind else {
                         return Err(bad(step, "store without mutable pointer"));
                     };
-                    if Kind::Value(t.clone()).needs_drop() {
+                    if field.as_ref().map_or_else(
+                        || Kind::Value(t.clone()).needs_drop(),
+                        |s| s.ty.needs_drop(),
+                    ) {
                         return Err(bad(step, "missing conflict at replacing drop"));
                     }
                     Loss::Replace(j)
                 }
-                Action::Drop { value, ref cause } if direct && value == loan.receipt => {
+                Action::Drop {
+                    value,
+                    cause: Cause::Field { slot, index },
+                } if direct && touches(Subject::member(slot, index), value) => {
+                    if !matches!(drop,Some((p,true)) if super::projections(p).as_ref()==Some(&var.members[index].path))
+                    {
+                        return Err(bad(step, "wrong first field destruction"));
+                    }
+                    Loss::Replace(j)
+                }
+                Action::Drop { value, ref cause }
+                    if direct
+                        && matches!(cause,
+                    Cause::Replace(s)|Cause::Exit(s) if touches(Subject::root(*s),value)) =>
+                {
+                    let Some((p, replacing)) = drop else {
+                        return Err(bad(step, "missing whole drop"));
+                    };
+                    if p.as_local() != Some(var.local) {
+                        return Err(bad(step, "wrong dropped root"));
+                    }
                     match *cause {
-                        Cause::Replace(s) if s == owner && drop == Some(true) => Loss::Replace(j),
-                        Cause::Exit(s) if s == owner && drop == Some(false) => Loss::Close(owner),
+                        Cause::Replace(s) if s == owner && replacing => Loss::Replace(j),
+                        Cause::Exit(s) if s == owner && !replacing => Loss::Close(owner),
                         _ => return Err(bad(step, "wrong first drop")),
                     }
+                }
+                Action::WriteField {
+                    target, ref field, ..
+                } if direct
+                    && target
+                        .subject(Some(field))
+                        .overlaps(loan.place(), &var.members)
+                    && !field.ty.needs_drop() =>
+                {
+                    Loss::Replace(j)
                 }
                 Action::Write { target, .. }
                     if direct && target.slot == owner && !var.kind.needs_drop() =>

@@ -4,7 +4,7 @@
 //! intervals through a join are checked in coverage.
 use super::*;
 use family::operation;
-use history::Action::*;
+use history::{Action::*, Family, Subject};
 
 pub(super) struct Sources {
     pub references: BTreeMap<Id, Reference>,
@@ -20,6 +20,7 @@ pub(super) struct Sources {
     pub last: BTreeMap<Id, Id>,
     pub changes: Vec<Vec<(Id, State)>>,
     pub exit: Vec<State>,
+    pub displaced: BTreeMap<(Id, Subject), Id>,
     pub retired: BTreeMap<Slot, Id>,
 }
 
@@ -63,7 +64,7 @@ pub(super) struct Coverage {
 }
 
 impl Basis<'_> {
-    pub(super) fn sources(&self) -> Result<Sources> {
+    pub(super) fn sources(&self, children: &[Vec<members::Child>]) -> Result<Sources> {
         let f = self.f;
         let mut changes = vec![Vec::<(Id, State)>::new(); f.bindings.len()];
         let mut references = BTreeMap::<Id, Reference>::new();
@@ -80,8 +81,11 @@ impl Basis<'_> {
         let mut last = BTreeMap::new();
         let mut value_last = BTreeMap::new();
         let mut retired = BTreeMap::new();
-        // Every named receipt with drop glue must leave exactly
-        // once, by a move or by one of the two named destructions.
+        let mut destruction = BTreeMap::new();
+        let mut displaced = BTreeMap::new();
+        let mut replaced = BTreeMap::new();
+        // A root without tracked members pays one whole debt.
+        // For products members() proves the per-leaf account.
         let mut due = BTreeSet::new();
         for (
             id,
@@ -94,25 +98,27 @@ impl Basis<'_> {
         {
             // Require the actual receipt on every use, including an
             // unnamed inspection. A destructor is not an extra use.
-            let mut require = |slot: Slot, receipt: Id| -> Result<()> {
+            let mut require = |slot: Slot, receipt: Id, selected: bool| -> Result<Id> {
+                let root = match changes[slot].last().copied() {
+                    Some((_, State::Full(k))) => k,
+                    Some((_, State::Partial(k))) if selected => k,
+                    _ => bail!("use of unavailable root"),
+                };
+                // Selected operands are checked against their own
+                // position in members(). Packed printing uses the root.
                 ensure!(
-                    matches!(changes[slot].last(), Some((_,State::Full(k))) if *k == receipt),
+                    (selected && !children[slot].is_empty()) || root == receipt,
                     "wrong reaching receipt"
                 );
-                last.insert(receipt, id);
-                value_last.insert(receipt, id);
-                Ok(())
+                last.insert(root, id);
+                value_last.insert(root, id);
+                Ok(root)
             };
             // Keep this match exhaustive. New operations have to say
             // which installations they use, displace or produce.
             let (slot, state) = match *action {
                 Enter { slot } => (slot, State::Full(id)),
                 Empty { slot } => (slot, State::Empty),
-                Write {
-                    target,
-                    input: _,
-                    rhs: _,
-                } => (target.slot, State::Full(id)),
                 Mention {
                     source,
                     pattern: _,
@@ -122,7 +128,7 @@ impl Basis<'_> {
                     let slot = source.slot;
                     let ty = &f.bindings[slot].ty;
                     let actual = match changes[slot].as_slice() {
-                        [.., (_, State::Full(k))] => (Some(*k), None),
+                        [.., (_, State::Full(k) | State::Partial(k))] => (Some(*k), None),
                         [.., (_, State::Full(k)), (_, State::Moved(_))] if reference(ty) => {
                             (None, Some(*k))
                         }
@@ -136,52 +142,154 @@ impl Basis<'_> {
                     }
                     continue;
                 }
+                Write {
+                    target,
+                    input: _,
+                    rhs: _,
+                } => {
+                    let slot = target.slot;
+                    if let Some(&(_, state @ (State::Full(value) | State::Partial(value)))) =
+                        changes[slot].last()
+                    {
+                        // A replacement first touches the old value at
+                        // its destruction, or at the store if none is
+                        // due. For a partial value members() proves
+                        // the exact bill, down to its last child.
+                        let paid = destruction.remove(&value);
+                        if let State::Full(_) = state {
+                            ensure!(
+                                paid.is_some() == drops(&f.bindings[slot].ty),
+                                "wrong destruction at replacement"
+                            );
+                        } else {
+                            ensure!(!f.bindings[slot].members.is_empty(), "partial scalar");
+                        }
+                        let at = paid.unwrap_or(id);
+                        displaced.insert((at, Subject::root(slot)), value);
+                        for (index, child) in children[slot].iter().enumerate() {
+                            if let State::Full(k) = child.before(at)? {
+                                displaced.insert((at, Subject::member(slot, index)), k);
+                            }
+                        }
+                    }
+                    (slot, State::Full(id))
+                }
+                WriteField {
+                    target,
+                    ref field,
+                    input: _,
+                } => {
+                    let slot = target.slot;
+                    let root = match changes[slot].last().copied() {
+                        Some((_, State::Full(k) | State::Partial(k))) => k,
+                        _ => bail!("field written without an owner"),
+                    };
+                    last.insert(root, id);
+                    value_last.insert(root, id);
+                    let addr = Subject::member(slot, field.index);
+                    let at = replaced.remove(&addr).unwrap_or(id);
+                    for (i, c) in children[slot].iter().enumerate() {
+                        let other = &f.bindings[slot].members[i].path;
+                        if field.path.iter().zip(other).all(|(x, y)| x == y) {
+                            if let State::Full(k) = c.before(at)? {
+                                displaced.insert((at, Subject::member(slot, i)), k);
+                            }
+                        }
+                    }
+                    displaced.insert((at, Subject::root(slot)), root);
+                    let mut state = State::Full(root);
+                    for c in &children[slot] {
+                        if !matches!(c.before(id + 1)?, State::Full(_)) {
+                            state = State::Partial(root)
+                        }
+                    }
+                    (slot, state)
+                }
+                Drop {
+                    value: _,
+                    cause: Cause::Field { slot, index },
+                } => {
+                    ensure!(
+                        children[slot].get(index).is_some()
+                            && replaced.insert(Subject::member(slot, index), id).is_none(),
+                        "invalid or repeated old field"
+                    );
+                    continue;
+                }
                 Read {
                     source,
                     receipt,
                     ref mode,
+                    ref field,
                 } => {
-                    require(source.slot, receipt)?;
+                    let root = require(source.slot, receipt, field.is_some())?;
+                    if field.is_some() && reference(&f.bindings[source.slot].ty) {
+                        ensure!(
+                            matches!(f.bindings[source.slot].ty, Kind::Shared(_))
+                                && *mode == Mode::Share,
+                            "moving a field through a reference"
+                        );
+                    }
                     if *mode != Mode::Move {
                         continue;
                     }
-                    if drops(&f.bindings[source.slot].ty) {
+                    if children[source.slot].is_empty() && drops(&f.bindings[source.slot].ty) {
                         ensure!(due.remove(&receipt), "move of a departed value");
                     }
-                    (source.slot, State::Moved(id))
+                    (
+                        source.slot,
+                        if field.is_some() {
+                            State::Partial(root)
+                        } else {
+                            State::Moved(id)
+                        },
+                    )
                 }
                 Load {
                     source,
                     receipt,
                     result: _,
                     base_end: _,
+                    field: _,
                     implicit: _,
                     direct: _,
                 }
                 | Store {
                     target: source,
+                    field: _,
                     receipt,
                     input: _,
                     rhs: _,
                 }
                 | DropThrough {
                     target: source,
+                    field: _,
                     receipt,
                 } => {
-                    require(source.slot, receipt)?;
+                    require(source.slot, receipt, false)?;
                     continue;
                 }
                 Borrow {
                     source,
                     receipt,
                     access,
+                    ref field,
                 } => {
+                    ensure!(
+                        field.is_none()
+                            || (access.through == reference(&f.bindings[source.slot].ty)
+                                && (access.kind == history::BorrowKind::Shared
+                                    || access.through
+                                    || f.bindings[source.slot].mutable)),
+                        "wrong field access"
+                    );
                     let owner = source.slot;
                     if owner < f.bindings.len() {
-                        require(owner, receipt)?;
+                        require(owner, receipt, field.is_some())?;
                     } else {
                         ensure!(
-                            !access.through
+                            field.is_none()
+                                && !access.through
                                 && access.kind == BorrowKind::Shared
                                 && receipt < id
                                 && matches!(
@@ -243,6 +351,7 @@ impl Basis<'_> {
                         id,
                         Loan {
                             owner,
+                            field: field.as_ref().map(|s| s.index),
                             receipt,
                             parent,
                         },
@@ -254,7 +363,7 @@ impl Basis<'_> {
                         references.contains_key(&receipt),
                         "inspection of non-reference"
                     );
-                    require(slot, receipt)?;
+                    require(slot, receipt, false)?;
                     continue;
                 }
                 Retire { slot } => {
@@ -266,10 +375,22 @@ impl Basis<'_> {
                     cause: Cause::Replace(slot) | Cause::Exit(slot),
                 } => {
                     ensure!(
-                        due.remove(&value)
-                            && matches!(changes[slot].last(), Some((_,State::Full(k))) if *k==value),
+                        (!children[slot].is_empty() || due.remove(&value))
+                            && matches!(changes[slot].last(), Some((_,State::Full(k) | State::Partial(k))) if *k==value),
                         "wrong departing receipt"
                     );
+                    if matches!(
+                        action,
+                        Drop {
+                            cause: Cause::Replace(_),
+                            ..
+                        }
+                    ) {
+                        ensure!(
+                            destruction.insert(value, id).is_none(),
+                            "repeated destruction"
+                        );
+                    }
                     continue;
                 }
                 Complete { call } => {
@@ -348,7 +469,7 @@ impl Basis<'_> {
                             && id + 1 == self.events.len()
                             && requires.len() == 1
                             && requires[0].position == 0
-                            && matches!(self.events[k].action, Borrow { source, access, receipt }
+                            && matches!(self.events[k].action, Borrow { source, access, receipt, field:None }
                                 if source.slot < f.parameters && access.through && access.kind == BorrowKind::Shared
                                 && matches!(self.events[receipt].action, Enter { slot } if slot == source.slot))
                             && returned.replace(k).is_none(),
@@ -437,7 +558,8 @@ impl Basis<'_> {
                     },
                 );
             }
-            if state == State::Full(id) && drops(&f.bindings[slot].ty) {
+            if children[slot].is_empty() && state == State::Full(id) && drops(&f.bindings[slot].ty)
+            {
                 ensure!(
                     !matches!(changes[slot].last(),Some((_,State::Full(k))) if due.contains(k)),
                     "missing named destruction"
@@ -450,6 +572,10 @@ impl Basis<'_> {
         ensure!(
             returned.is_some() == (matches!(f.result, Kind::Mutable(_)) || view),
             "missing final reborrow"
+        );
+        ensure!(
+            destruction.is_empty() && replaced.is_empty(),
+            "destruction without replacement"
         );
         let exit = changes
             .iter()
@@ -467,6 +593,7 @@ impl Basis<'_> {
             last,
             changes,
             exit,
+            displaced,
             retired,
         })
     }
@@ -560,7 +687,12 @@ impl Basis<'_> {
 // suffix of a close. Read that suffix backwards, in declaration
 // order. The same brace can end several loans and kill their bases.
 impl Basis<'_> {
-    pub(super) fn departures(&self, closes: &[Close], exit: &[State]) -> Result<Vec<Option<Id>>> {
+    pub(super) fn departures(
+        &self,
+        closes: &[Close],
+        exit: &[State],
+        parts: &history::Parts,
+    ) -> Result<Vec<Option<Id>>> {
         let mut destruction = vec![None; exit.len()];
         let mut charged = 0;
         for c in closes {
@@ -586,6 +718,24 @@ impl Basis<'_> {
             for &slot in &c.slots {
                 let b = &self.f.bindings[slot];
                 let action = match exit[slot] {
+                    State::Partial(value)
+                        if parts
+                            .exit
+                            .get(&slot)
+                            .context("no account for partial value")?
+                            .iter()
+                            .enumerate()
+                            .any(|(i, s)| {
+                                matches!(s, State::Full(_))
+                                    && b.members.leaf(i)
+                                    && b.members[i].drops()
+                            }) =>
+                    {
+                        Drop {
+                            value,
+                            cause: Cause::Exit(slot),
+                        }
+                    }
                     State::Full(value) if drops(&b.ty) => Drop {
                         value,
                         cause: Cause::Exit(slot),

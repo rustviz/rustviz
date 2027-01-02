@@ -86,21 +86,29 @@ impl Book<'_> {
             Element::Produced(k) => {
                 let e = &self.h.events[*k];
                 let (origin, from, source, moved) = match &e.action {
-                    Load { source, .. } => (
+                    Load { source, field, .. } => (
                         source.token,
-                        Supply::Through(self.pointed(*k, source.slot)),
-                        Some(Port::Column(source.slot)),
+                        Supply::Through(self.pointed(*k)),
+                        Some(Port::Column(
+                            self.body.groups.column(source.subject(field.as_ref())),
+                        )),
                         false,
                     ),
-                    Read { source, mode, .. } => {
-                        let name = self.f.bindings[source.slot].label.clone();
+                    Read {
+                        source,
+                        mode,
+                        field,
+                        ..
+                    } => {
+                        let col = self.body.groups.column(source.subject(field.as_ref()));
+                        let name = self.operand_name(*k, col);
                         let moved = *mode == Mode::Move;
                         let supply = if moved {
                             Supply::Move(name)
                         } else {
                             Supply::Copy(name)
                         };
-                        (source.token, supply, Some(Port::Column(source.slot)), moved)
+                        (source.token, supply, Some(Port::Column(col)), moved)
                     }
                     Call { path, result, .. } => (
                         *path,
@@ -132,6 +140,9 @@ impl Book<'_> {
             assembly,
         };
         let mut word = Word::new(fact, claim, origin);
+        if let Fact::Event(k) = fact {
+            word = self.link_field(k, word);
+        }
         if let Some(label) = field.label {
             word = word.also(label)
         }
@@ -196,12 +207,21 @@ impl Book<'_> {
         let from = Port::Build(id, n);
         let named = |s: Slot| self.body.columns[s].label.clone();
         let to = match self.to[id] {
-            Destination::Store(write, p) if matches!(self.h.events[write].action, Store { .. }) => {
-                Delivery::Through(self.pointed(write, p.slot))
+            Destination::Store(write, _) if matches!(self.h.events[write].action, Store { .. }) => {
+                Delivery::Through(self.pointed(write))
             }
-            Destination::Store(write, p) => match self.view.replacement(write) {
-                Some(_) if self.h.turns.is_empty() => Delivery::Replace(named(p.slot)),
-                _ => Delivery::Named(named(p.slot)),
+            Destination::Store(write, p) => match self
+                .view
+                .replacement(write)
+                .filter(|_| self.h.turns.is_empty())
+            {
+                Some(drop) => match self.old_fields(p.slot, drop) {
+                    Some(fields) => {
+                        Delivery::ReplaceParts(self.operand_name(write, p.slot), fields)
+                    }
+                    None => Delivery::Replace(self.operand_name(write, p.slot)),
+                },
+                None => Delivery::Named(self.operand_name(write, p.slot)),
             },
             Destination::Saving(r) => {
                 Delivery::Named(format!("the result of the {} expression", r.keyword))
@@ -230,6 +250,7 @@ impl Book<'_> {
         }
         let dots = match self.to[id] {
             Destination::Store(write, p) => {
+                word = self.link_field(write, word);
                 if matches!(self.h.events[write].action, Store { .. }) {
                     word = self.link_owner(write, word)
                 }

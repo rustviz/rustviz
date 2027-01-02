@@ -8,7 +8,7 @@ pub(super) use fields::expressions;
 mod names;
 mod routes;
 use super::*;
-use crate::steps::{facts, inputs::Identity, Reason};
+use crate::steps::{facts, inputs::Identity, words::FieldLimit, Reason};
 use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnKind, FileName, MacroKind, Span};
@@ -151,6 +151,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
         roles::inspect(tcx, r)?;
         choices::inspect(tcx, file, r, &locate)?;
+        field_exclusion(tcx, r, &locate)?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
             // The receiver is the only binding written with an
@@ -181,7 +182,18 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                     ensure!(
                         sym == rustc_span::kw::SelfLower
                             && b.spelling == "self"
-                            && matches!(b.ty, Kind::Shared(_))
+                            && {
+                                let p = tcx
+                                    .hir_body_owned_by(def)
+                                    .params
+                                    .first()
+                                    .context("no receiver")?;
+                                let ty = tcx.typeck(def).pat_ty(p.pat);
+                                crate::steps::lowered::classify(tcx, file, ty, p.pat.span)
+                                    .ok()
+                                    .as_ref()
+                                    == Some(&b.ty)
+                            }
                             && locate(span) == Some(b.token)
                             && fragment(file, b.token) == Some("self"),
                         "wrong receiver"
@@ -290,12 +302,176 @@ pub(super) fn notices(file: &Listing, records: &[Record]) -> BTreeMap<u32, Strin
     names
 }
 
+// A refusal to open a product needs an actual selector or pattern.
+fn field_exclusion(
+    tcx: TyCtxt<'_>,
+    r: &Record,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    use rustc_hir::{
+        self as hir,
+        intravisit::{self, Visitor},
+        ExprKind as E,
+    };
+    let Err(e) = &r.written else { return Ok(()) };
+    if !matches!(
+        e.reason,
+        Reason::FieldUse(_) | Reason::SelectionLimit(_) | Reason::MembersLimit(_)
+    ) {
+        return Ok(());
+    }
+    struct Find<'a, 'tcx> {
+        tcx: TyCtxt<'tcx>,
+        types: &'tcx rustc_middle::ty::TypeckResults<'tcx>,
+        locate: &'a dyn Fn(Span) -> Option<Site>,
+        site: Site,
+        reason: Reason,
+        found: bool,
+    }
+    impl Find<'_, '_> {
+        fn at(&self, e: &hir::Expr<'_>) -> bool {
+            !e.span.from_expansion() && (self.locate)(e.span) == Some(self.site)
+        }
+        fn field(&self, why: FieldLimit, e: &hir::Expr<'_>) -> bool {
+            use FieldLimit::*;
+            match (why, e.kind) {
+                (Update, E::Struct(_, _, hir::StructTailExpr::Base(_))) => self.at(e),
+                (_, E::Field(base, _)) if self.at(e) => match why {
+                    Packed => {
+                        matches!(self.types.expr_ty_adjusted(base).kind(), rustc_middle::ty::Adt(d,_) if d.repr().packed())
+                    }
+                    Through => {
+                        use rustc_middle::ty::{
+                            self,
+                            adjustment::{Adjust, Adjustment, DerefAdjustKind},
+                        };
+                        let reference = |p: &hir::Expr<'_>| {
+                            matches!(p.kind,E::Path(hir::QPath::Resolved(None,path)) if matches!(path.res, hir::def::Res::Local(_)))
+                                && matches!(self.types.expr_ty(p).kind(), ty::Ref(..))
+                        };
+                        match (base.kind, self.types.expr_adjustments(base)) {
+                            (E::Unary(hir::UnOp::Deref, ptr), []) => {
+                                !reference(ptr)
+                                    || self.types.type_dependent_def_id(base.hir_id).is_some()
+                                    || !self.types.expr_adjustments(ptr).is_empty()
+                            }
+                            (
+                                _,
+                                [Adjustment {
+                                    kind: Adjust::Deref(DerefAdjustKind::Builtin),
+                                    ..
+                                }],
+                            ) => !reference(base),
+                            (E::Unary(hir::UnOp::Deref, _), _) => true,
+                            (_, steps) => steps.iter().any(|a| matches!(a.kind, Adjust::Deref(_))),
+                        }
+                    }
+                    Temporary => {
+                        matches!(
+                            base.kind,
+                            E::Call(..) | E::MethodCall(..) | E::Struct(..) | E::Tup(..)
+                        )
+                    }
+                    Base => {
+                        !matches!(base.kind,E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res, hir::def::Res::Local(_)))
+                    }
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+    }
+    impl<'tcx> Visitor<'tcx> for Find<'_, 'tcx> {
+        fn visit_pat(&mut self, p: &'tcx hir::Pat<'tcx>) {
+            if self.found {
+                return;
+            }
+            if !p.span.from_expansion() && (self.locate)(p.span) == Some(self.site) {
+                self.found = match self.reason {
+                    Reason::MembersLimit(measured) => {
+                        let hir::PatKind::Binding(_, _, ident, _) = p.kind else {
+                            return;
+                        };
+                        fields::over_budget(
+                            self.tcx,
+                            self.types.pat_ty(p),
+                            ident.name.as_str().len(),
+                        ) == Some(measured)
+                    }
+                    Reason::FieldUse(FieldLimit::Pattern) => {
+                        matches!(p.kind, hir::PatKind::Struct(..))
+                    }
+                    Reason::FieldUse(FieldLimit::Reference) => {
+                        use rustc_middle::ty;
+                        matches!(
+                            *self.types.pat_ty(p).peel_refs().kind(),
+                            ty::Adt(def, args) if def.is_struct() && def.did().is_local()
+                                && def.all_fields().take(crate::steps::whole::GRAPH)
+                                    .any(|f| matches!(f.ty(self.tcx, args).kind(), ty::Ref(..)))
+                        )
+                    }
+                    _ => false,
+                };
+            }
+            if !self.found {
+                intravisit::walk_pat(self, p)
+            }
+        }
+        fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+            if self.found {
+                return;
+            }
+            self.found = match (self.reason, e.kind) {
+                (Reason::FieldUse(why), _) => self.field(why, e),
+                (Reason::SelectionLimit(n), E::Field(mut base, field)) if self.at(e) => {
+                    // The indicated link is the first excess.
+                    // Recover the widths of all earlier components
+                    // from their own tokens, without comments or parens.
+                    let size = |span| (self.locate)(span).map(|s| s.end - s.start);
+                    let mut prefix = 0;
+                    while let E::Field(inner, name) = base.kind {
+                        let Some(width) = size(name.span) else { return };
+                        prefix += 1 + width;
+                        base = inner;
+                    }
+                    if let E::Unary(hir::UnOp::Deref, ptr) = base.kind {
+                        base = ptr;
+                    }
+                    let E::Path(hir::QPath::Resolved(None, path)) = base.kind else {
+                        return;
+                    };
+                    let owner = path.segments.last().and_then(|s| size(s.ident.span));
+                    matches!((owner,size(field.span)),(Some(a),Some(b))
+                        if (prefix == 0 || a + prefix <= history::Selection::MAX_BYTES)
+                            && a + prefix + b + 1 == n)
+                }
+                _ => false,
+            };
+            if !self.found {
+                intravisit::walk_expr(self, e);
+            }
+        }
+    }
+    let mut finder = Find {
+        tcx,
+        types: tcx.typeck(r.def),
+        locate,
+        site: e.site.context("no construct site")?,
+        reason: e.reason,
+        found: false,
+    };
+    finder.visit_body(tcx.hir_body_owned_by(r.def));
+    ensure!(finder.found, "no source witness for {:?}", e.reason);
+    Ok(())
+}
+
 pub(super) fn notice(r: &Record) -> Result<Notice> {
     let excluded = r.written.as_ref().err().context("outside with no reason")?;
     if let Some(obstacle) = r.obstacle {
         return Ok(obstacle.kind);
     }
     Ok(match excluded.reason {
+        Reason::FieldUse(why) => Notice::Field(why),
         Reason::Repeated => Notice::Repeated,
         Reason::Substitution => Notice::Substitution,
         Reason::DropHint => Notice::DropHint,
@@ -305,8 +481,6 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::ReassignedReference => Notice::ReassignedReference,
         Reason::MutableBlock => Notice::MutableBlock,
         Reason::ImplItem => Notice::Impl,
-        Reason::MutableReceiver => Notice::MutableReceiver,
-        Reason::Receiver => Notice::Receiver,
         Reason::MutableSupplier => Notice::MutableSupplier,
         Reason::DropCall => Notice::DropCall,
         Reason::VectorElements => Notice::VectorElements,

@@ -610,19 +610,39 @@ pub(super) fn resolve(
                 let Some(demands) = held.remove(&slot) else {
                     continue;
                 };
-                a.exclusive = false;
-                if let Some(t) = &mut a.take {
-                    *t = false
+                // Addressing a child through a reference still needs
+                // the pointer. A reborrow of a sibling is disjoint.
+                let restrict = |a: &mut Answer, held: Vec<Demand>, binding: bool| {
+                    if held.is_empty() {
+                        return;
+                    }
+                    a.exclusive = false;
+                    a.take = a.take.map(|_| false);
+                    a.read &= held.iter().all(|d| access(d).kind != BorrowKind::Mutable);
+                    a.assign &= binding && held.iter().all(|d| access(d).through);
+                    if let Some(t) = &mut a.through {
+                        t.read = a.read;
+                        t.write = false;
+                    }
+                    a.demands = held;
+                };
+                for (i, part) in a.fields.iter_mut().enumerate() {
+                    let place = Subject::member(slot, i);
+                    restrict(
+                        part,
+                        demands
+                            .iter()
+                            .copied()
+                            .filter(|d| {
+                                h.shared.loans[&d.issue]
+                                    .place()
+                                    .overlaps(place, &f.bindings[slot].members)
+                            })
+                            .collect(),
+                        false,
+                    );
                 }
-                a.read &= demands
-                    .iter()
-                    .all(|d| access(d).kind != BorrowKind::Mutable);
-                a.assign &= demands.iter().all(|d| access(d).through);
-                if let Some(t) = &mut a.through {
-                    t.read = a.read;
-                    t.write = false;
-                }
-                a.demands = demands;
+                restrict(a, demands, true);
             }
             if !held.is_empty() {
                 return Err(Error::Carrier);
@@ -640,7 +660,16 @@ pub(super) fn resolve(
                 ..
             } = e.action
             {
-                if let Some(readers) = active.at(event(id))?.remove(&source.slot) {
+                if let Some(mut readers) = active.at(event(id))?.remove(&source.slot) {
+                    let reserved = h.shared.loans[&id].place();
+                    readers.retain(|d| {
+                        h.shared.loans[&d.issue]
+                            .place()
+                            .overlaps(reserved, &f.bindings[source.slot].members)
+                    });
+                    if readers.is_empty() {
+                        continue;
+                    }
                     if readers.iter().any(|d| {
                         access(d).kind != BorrowKind::Shared
                             || !matches!(
@@ -679,6 +708,7 @@ fn global_transfers_preserve_both_directions_even_when_only_one_value_has_a_loan
     shared.loans.insert(
         4,
         Loan {
+            field: None,
             owner: 0,
             receipt: 0,
             parent: None,
@@ -690,6 +720,7 @@ fn global_transfers_preserve_both_directions_even_when_only_one_value_has_a_loan
     shared.loans.insert(
         6,
         Loan {
+            field: None,
             owner: 5,
             receipt: 5,
             parent: Some(4),

@@ -36,7 +36,7 @@ pub(super) struct Stops {
 }
 
 impl Stops {
-    fn collect_row(&mut self, t: &Table<'_>, r: Row, a: Arrival<'_>) -> Result<()> {
+    fn collect_row(&mut self, f: &Function, t: &Table<'_>, r: Row, a: Arrival<'_>) -> Result<()> {
         use Action::*;
         use Stop::*;
         let h = a.history;
@@ -49,9 +49,15 @@ impl Stops {
                 Write {
                     target, ref input, ..
                 }
+                | WriteField {
+                    target, ref input, ..
+                }
                 | Store {
                     target, ref input, ..
                 } => {
+                    let col = t
+                        .groups
+                        .column(target.subject(e.action.destination_field()));
                     let supplied = if t.marks.ordinary.contains_key(&at) {
                         at
                     } else if let Some(&date) = t.dates[r.0].get(&Local::Literal(i)) {
@@ -68,10 +74,10 @@ impl Stops {
                     );
                     let p = Ordinary(supplied);
                     let place = if matches!(e.action, Store { .. }) {
-                        through.insert(target.slot, p);
-                        Place::Through(target.slot)
+                        through.insert(col, p);
+                        Place::Through(col)
                     } else {
-                        Place::Binding(target.slot)
+                        Place::Binding(col)
                     };
                     self.installs.entry((p, place)).or_default().put(r, i)?;
                     p
@@ -88,7 +94,7 @@ impl Stops {
                     p
                 }
                 Drop {
-                    cause: Cause::Replace(s),
+                    cause: Cause::Replace(s) | Cause::Field { slot: s, .. },
                     ..
                 } => {
                     let Local::Event(next) =
@@ -97,18 +103,26 @@ impl Stops {
                         bail!("no following write")
                     };
                     let p = *stop.get(&next).context("unpaid replacement")?;
+                    let s = match e.action {
+                        Drop {
+                            cause: Cause::Field { index, .. },
+                            ..
+                        } => t.groups.column(history::Subject::member(s, index)),
+                        _ => s,
+                    };
                     self.drops
                         .entry((p, Place::Binding(s)))
                         .or_default()
                         .put(r, i)?;
                     p
                 }
-                DropThrough { target, .. } => {
-                    let p = *through
-                        .get(&target.slot)
-                        .context("missing store through pointer")?;
+                DropThrough {
+                    target, ref field, ..
+                } => {
+                    let col = t.groups.column(target.subject(field.as_ref()));
+                    let p = *through.get(&col).context("missing store through pointer")?;
                     self.drops
-                        .entry((p, Place::Through(target.slot)))
+                        .entry((p, Place::Through(col)))
                         .or_default()
                         .put(r, i)?;
                     p
@@ -127,7 +141,7 @@ impl Stops {
                 Loss::Close(s) => Departure(at, s),
                 Loss::Activation(call) => {
                     let issue = x.obstacle().context("missing reservation conflict")?;
-                    let slot = h.shared.loans[&issue].owner;
+                    let conflict = h.shared.loans[&issue].place();
                     let reservation = |e: &payments::Expiry| {
                         let Some(&k) = e.debts.get(r) else {
                             return false;
@@ -140,7 +154,11 @@ impl Stops {
                         let Borrow { access, .. } = h.events[end.issue].action else {
                             return false;
                         };
-                        e.owner == slot && owner == call && access.kind == BorrowKind::Reserved
+                        h.shared.loans[&end.issue]
+                            .place()
+                            .overlaps(conflict, &f.bindings[conflict.slot].members)
+                            && owner == call
+                            && access.kind == BorrowKind::Reserved
                     };
                     let n = t.payments.ends[&at]
                         .iter()
@@ -197,10 +215,10 @@ impl Stops {
         Ok(())
     }
 
-    pub fn collect(t: &Table<'_>) -> Result<Self> {
+    pub fn collect(f: &Function, t: &Table<'_>) -> Result<Self> {
         let mut stops = Self::default();
         for (r, a) in t.rows() {
-            stops.collect_row(t, r, a)?;
+            stops.collect_row(f, t, r, a)?;
         }
         Ok(stops)
     }

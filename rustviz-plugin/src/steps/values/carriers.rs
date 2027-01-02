@@ -7,26 +7,41 @@ use crate::steps::written::Place;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
-struct Conflicts {
+struct Conflicts<'a> {
+    members: &'a [Member],
     // An ordinary read and a reservation obstruct only the active
     // mutable loans. Activation or a move obstructs both lists.
-    shared: Vec<Id>,
-    exclusive: Vec<Id>,
+    shared: Vec<(Id, Option<usize>)>,
+    exclusive: Vec<(Id, Option<usize>)>,
 }
 
-impl Conflicts {
+impl Conflicts<'_> {
     fn access(&mut self, losses: &mut BTreeMap<Id, (Id, Loss)>, at: Id, cause: Loss) {
-        let mut close = |id| {
-            losses.insert(id, (at, cause));
+        self.touch(None, losses, at, cause)
+    }
+
+    fn touch(
+        &mut self,
+        field: Option<usize>,
+        losses: &mut BTreeMap<Id, (Id, Loss)>,
+        at: Id,
+        cause: Loss,
+    ) {
+        let mut keep = |&(issue, child): &(Id, Option<usize>)| {
+            if !self.members.meet(child, field) {
+                return true;
+            }
+            losses.insert(issue, (at, cause));
+            false
         };
-        self.exclusive.drain(..).for_each(&mut close);
+        self.exclusive.retain(&mut keep);
         // Update stands for the implicit read. The following
         // assignment will discharge the remaining shared loans.
         if !matches!(
             cause,
             Loss::Read(_) | Loss::Update(_) | Loss::SharedBorrow(_) | Loss::Reservation(_)
         ) {
-            self.shared.drain(..).for_each(close);
+            self.shared.retain(keep);
         }
     }
 }
@@ -45,10 +60,22 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     }
     let mut latest = vec![None; f.bindings.len()];
     let mut replaced = BTreeMap::new();
-    // A borrowed temporary also has a slot, after the named ones.
-    let mut pending: Vec<Conflicts> = (0..latest.len() + f.discards.len())
-        .map(|_| Conflicts::default())
+    let mut fields: Vec<_> = f
+        .bindings
+        .iter()
+        .map(|b| vec![None; b.owned().len()])
         .collect();
+    let mut due = vec![0usize; f.bindings.len()];
+    let mut pending: Vec<Conflicts> = f
+        .bindings
+        .iter()
+        .map(|b| Conflicts {
+            members: &b.members,
+            shared: vec![],
+            exclusive: vec![],
+        })
+        .collect();
+    pending.extend((0..f.discards.len()).map(|_| Conflicts::default()));
     let mut losses = BTreeMap::new();
     let mut operands = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
@@ -57,18 +84,20 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 source,
                 receipt,
                 access,
+                field,
             } => {
                 let watching = pending.get_mut(source.slot).ok_or(Error::Carrier)?;
+                let child = field.as_ref().map(|f| f.index);
+                let obstruction = match access.kind {
+                    BorrowKind::Shared => Loss::SharedBorrow(id),
+                    BorrowKind::Mutable => Loss::Borrow(id),
+                    BorrowKind::Reserved => Loss::Reservation(id),
+                };
+                watching.touch(child, &mut losses, id, obstruction);
                 match access.kind {
-                    BorrowKind::Shared => {
-                        watching.access(&mut losses, id, Loss::SharedBorrow(id));
-                        watching.shared.push(id);
-                    }
-                    BorrowKind::Mutable => {
-                        watching.access(&mut losses, id, Loss::Borrow(id));
-                        watching.exclusive.push(id);
-                    }
-                    BorrowKind::Reserved => watching.access(&mut losses, id, Loss::Reservation(id)),
+                    BorrowKind::Shared => watching.shared.push((id, child)),
+                    BorrowKind::Mutable => watching.exclusive.push((id, child)),
+                    BorrowKind::Reserved => {}
                 }
                 let parent = if access.through {
                     let supplier = shared.references.get(receipt).ok_or(Error::Carrier)?;
@@ -95,6 +124,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     id,
                     Loan {
                         owner: source.slot,
+                        field: field.as_ref().map(|f| f.index),
                         receipt: *receipt,
                         parent,
                     },
@@ -118,20 +148,34 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                         source,
                         receipt,
                         access,
+                        ..
                     } = events[operand].action
                     {
                         if access.kind == BorrowKind::Reserved {
-                            pending[source.slot].access(
+                            pending[source.slot].touch(
+                                shared.loans[&operand].field,
                                 &mut losses,
                                 *call,
                                 Loss::Activation(*call),
                             );
                         }
-                        if format.is_some() && f.bindings[source.slot].ty.is_reference() {
+                        if format.is_some()
+                            && !access.through
+                            && f.bindings[source.slot].ty.is_reference()
+                        {
                             let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
                             issues.extend(r.origin.issues(&shared.results));
                         }
-                    } else if format.is_some() {
+                    } else if format.is_some()
+                        && !matches!(
+                            events[operand].action,
+                            Read {
+                                field: Some(_),
+                                mode: Mode::Share,
+                                ..
+                            }
+                        )
+                    {
                         return Err(Error::Carrier);
                     }
                     if issues.is_empty() {
@@ -170,10 +214,49 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 continue;
             }
             Drop {
+                cause: Cause::Field { slot, index },
+                value,
+            } => {
+                let members = f.bindings[*slot].owned();
+                let tree = members.subtree(Some(*index));
+                let count = tree
+                    .clone()
+                    .filter(|&i| {
+                        members.leaf(i) && members[i].drops() && fields[*slot][i].is_some()
+                    })
+                    .count();
+                if count == 0 || fields[*slot][*index] != Some(*value) {
+                    return Err(Error::Carrier);
+                }
+                fields[*slot][tree].fill(None);
+                due[*slot] = due[*slot].checked_sub(count).ok_or(Error::Carrier)?;
+                pending[*slot].touch(Some(*index), &mut losses, id, Loss::Replace(id));
+                continue;
+            }
+            WriteField { target, field, .. } => {
+                let slot = target.slot;
+                let members = f.bindings[slot].owned();
+                let tree = members.subtree(Some(field.index));
+                if latest[slot].is_none() {
+                    return Err(Error::Carrier);
+                }
+                for i in tree {
+                    let old = fields[slot][i].replace(id);
+                    if members.leaf(i) && members[i].drops() {
+                        if old.is_some() {
+                            return Err(Error::Carrier);
+                        }
+                        due[slot] += 1;
+                    }
+                }
+                pending[slot].touch(Some(field.index), &mut losses, id, Loss::Replace(id));
+                continue;
+            }
+            Drop {
                 cause: Cause::Replace(slot),
                 value,
             } => {
-                if latest[*slot].take() != Some(*value) {
+                if latest[*slot].take() != Some(*value) || due[*slot] == 0 {
                     return Err(Error::Carrier);
                 }
                 pending[*slot].access(&mut losses, id, Loss::Replace(id));
@@ -186,13 +269,26 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             } => {
                 let slot = *slot;
                 let old = latest[slot].replace(id);
-                if !f.bindings[slot].ty.is_reference() {
-                    if old.is_some() {
-                        if f.bindings[slot].ty.needs_drop() {
-                            return Err(Error::Carrier);
-                        }
-                        pending[slot].access(&mut losses, id, Loss::Replace(id));
+                if old.is_some() && !f.bindings[slot].ty.is_reference() {
+                    // A partial owner can still have an installation
+                    // after its last field needing glue has moved.
+                    if due[slot] != 0 {
+                        return Err(Error::Carrier);
                     }
+                    pending[slot].access(&mut losses, id, Loss::Replace(id));
+                }
+                let b = &f.bindings[slot];
+                fields[slot].fill(Some(id));
+                due[slot] = if b.owned().is_empty() {
+                    usize::from(b.ty.needs_drop())
+                } else {
+                    b.members
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, m)| b.members.leaf(*i) && m.drops())
+                        .count()
+                };
+                if !b.ty.is_reference() {
                     if let Write {
                         input: Input::From(call),
                         target,
@@ -213,7 +309,8 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 }
                 // Assignment to the pointer is shallow. Future
                 // accesses through it concern a different base.
-                pending[slot] = Conflicts::default();
+                pending[slot].shared.clear();
+                pending[slot].exclusive.clear();
                 if let Some(prior) = old {
                     replaced.insert(prior, id);
                 }
@@ -234,23 +331,33 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             }
             Read {
                 source,
+                field,
                 receipt,
                 mode,
             } => {
                 let slot = source.slot;
                 let loss = match mode {
                     Mode::Move => {
-                        if latest[slot].take() != Some(*receipt) {
+                        if let Some(field) = field {
+                            let members = f.bindings[slot].owned();
+                            if fields[slot][field.index] != Some(*receipt) {
+                                return Err(Error::Carrier);
+                            }
+                            for i in members.subtree(Some(field.index)) {
+                                fields[slot][i].take().ok_or(Error::Carrier)?;
+                                if members.leaf(i) && members[i].drops() {
+                                    due[slot] = due[slot].checked_sub(1).ok_or(Error::Carrier)?;
+                                }
+                            }
+                        } else if latest[slot].take() != Some(*receipt) {
                             return Err(Error::Carrier);
                         }
                         Loss::Move(id)
                     }
-                    Mode::Copy | Mode::Share | Mode::Discriminant | Mode::Field(_) => {
-                        Loss::Read(id)
-                    }
+                    Mode::Copy | Mode::Share | Mode::Discriminant => Loss::Read(id),
                     Mode::Update => Loss::Update(id + 2), // one primitive update, paid at its store
                 };
-                pending[slot].access(&mut losses, id, loss);
+                pending[slot].touch(field.as_ref().map(|f| f.index), &mut losses, id, loss);
                 let Some(r) = shared.references.get(receipt) else {
                     continue;
                 };
@@ -261,6 +368,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 source,
                 receipt,
                 implicit,
+                field,
                 ..
             } => {
                 let loss = if *implicit {
@@ -268,7 +376,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 } else {
                     Loss::Read(id)
                 };
-                pending[source.slot].access(&mut losses, id, loss);
+                pending[source.slot].touch(field.as_ref().map(|f| f.index), &mut losses, id, loss);
                 (source.slot, *receipt)
             }
             Mention {
@@ -282,10 +390,22 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 ..
             } if shared.references.contains_key(r) => (source.slot, *r),
             Store {
-                target, receipt, ..
+                target,
+                receipt,
+                field,
+                ..
             }
-            | DropThrough { target, receipt } => {
-                pending[target.slot].access(&mut losses, id, Loss::Replace(id));
+            | DropThrough {
+                target,
+                field,
+                receipt,
+            } => {
+                pending[target.slot].touch(
+                    field.as_ref().map(|f| f.index),
+                    &mut losses,
+                    id,
+                    Loss::Replace(id),
+                );
                 (target.slot, *receipt)
             }
             Inspect { slot, receipt } => (*slot, *receipt),
@@ -307,7 +427,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     let &[k] = loans.as_slice() else {
                         return Err(Error::Carrier);
                     };
-                    if !matches!(events[k].action, Borrow { source, receipt, access }
+                    if !matches!(events[k].action, Borrow { source, receipt, access, .. }
                         if source.slot < f.parameters && access.through && access.kind == BorrowKind::Shared
                         && matches!(events[receipt].action, Enter {slot} if slot == source.slot))
                         || shared.loans.len() != 1
@@ -376,35 +496,91 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     Ok((shared, losses))
 }
 
-// A slot receipt answers "is it initialized?". A different history
-// answers "what is there now?". Only an ordinary write starts both
-// at once. Dereferences and opaque calls leave both slots occupied.
+// Origin tracks the issue to keep alive. An address can change
+// without changing that origin, as when p: &Pair supplies &p.left.
+fn supplied(shared: &Shared, action: &Action) -> Check<Object> {
+    let (source, receipt, field, through) = match action {
+        Borrow {
+            source,
+            receipt,
+            field,
+            access,
+        } => (source, receipt, field, access.through),
+        Read {
+            source,
+            receipt,
+            field,
+            ..
+        } => (source, receipt, field, true),
+        _ => return Err(Error::Carrier),
+    };
+    let base = if through {
+        shared.targets.get(receipt).cloned().ok_or(Error::Carrier)?
+    } else {
+        Object::root(source.slot)
+    };
+    Ok(base.select(field.as_ref()))
+}
+
+// A receipt answers "is it installed?". A different log answers
+// "what is there now?". Search backwards for the newest change to
+// an ancestor or descendant of the object, including itself.
 pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> Check<()> {
-    let mut versions = BTreeMap::new();
+    let mut versions = Vec::<(Object, Id)>::new();
     for (id, e) in events.iter().enumerate() {
-        let at = |place: Object| -> Check<Contents> {
-            Ok(Contents {
-                root: place.slot(),
-                since: *versions.get(&place).ok_or(Error::Carrier)?,
-            })
+        let at = |object: Object| -> Check<Contents> {
+            let since = versions
+                .iter()
+                .rev()
+                .find(|(p, _)| object.overlaps(p))
+                .ok_or(Error::Carrier)?
+                .1;
+            Ok(Contents { object, since })
         };
         match &e.action {
             Enter { slot } => {
-                versions.insert(Object::Binding(*slot), id);
+                if f.bindings[*slot].ty.is_reference() {
+                    shared.targets.insert(id, Object::root(*slot));
+                }
+                versions.push((Object::root(*slot), id));
             }
-            Write { target, .. } if !f.bindings[target.slot].ty.is_reference() => {
-                versions.insert(Object::Binding(target.slot), id);
-            }
-            Write { .. } => {
-                if let Some(place @ Object::Result { .. }) = shared.object(id) {
-                    versions.entry(place).or_insert(id);
+            Write { target, input, .. } => {
+                if !f.bindings[target.slot].ty.is_reference() {
+                    versions.push((Object::root(target.slot), id));
+                } else if shared.references.get(&id).ok_or(Error::Carrier)?.origin
+                    != Origin::Literal
+                {
+                    let Input::From(k) = *input.address(events) else {
+                        return Err(Error::Carrier);
+                    };
+                    let p = if matches!(events[k].action, Call { .. }) {
+                        if shared.references[&id].origin != Origin::Result(k) {
+                            return Err(Error::Carrier);
+                        }
+                        let p = Object::result(k, target.slot);
+                        versions.push((p.clone(), id));
+                        p
+                    } else {
+                        supplied(shared, &events[k].action)?
+                    };
+                    shared.targets.insert(id, p);
                 }
             }
-            Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
-                let root = shared.object(*receipt).ok_or(Error::Carrier)?;
-                shared.contents.insert(id, at(root)?);
+            WriteField { target, field, .. } => {
+                versions.push((Object::root(target.slot).select(Some(field)), id));
+            }
+            Load { receipt, field, .. }
+            | DropThrough { receipt, field, .. }
+            | Store { receipt, field, .. } => {
+                let object = shared
+                    .targets
+                    .get(receipt)
+                    .cloned()
+                    .ok_or(Error::Carrier)?
+                    .select(field.as_ref());
+                shared.contents.insert(id, at(object.clone())?);
                 if matches!(e.action, Store { .. }) {
-                    versions.insert(root, id);
+                    versions.push((object, id));
                 }
             }
             Call { args, .. } => {
@@ -413,61 +589,51 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                     let Input::From(k) = *input.address(events) else {
                         continue;
                     };
-                    let root = match events[k].action {
-                        Borrow {
-                            source,
-                            receipt,
-                            access,
-                        } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
-                            if access.through {
-                                shared.object(receipt).ok_or(Error::Carrier)?
-                            } else {
-                                Object::Binding(source.slot)
-                            }
-                        }
+                    match &events[k].action {
+                        Borrow { access, .. }
+                            if access.kind != BorrowKind::Shared && !shared.weakens(k) => {}
                         Read {
                             source,
-                            receipt,
                             mode: Mode::Move,
-                        } if f.bindings[source.slot].ty.is_mutable_reference() => {
-                            shared.object(receipt).ok_or(Error::Carrier)?
-                        }
+                            field: None,
+                            ..
+                        } if f.bindings[source.slot].ty.is_mutable_reference() => {}
                         _ => continue,
-                    };
-                    granted.push((root, at(root)?))
+                    }
+                    let p = supplied(shared, &events[k].action)?;
+                    if granted.iter().any(|c: &Contents| c.object.overlaps(&p)) {
+                        return Err(Error::Carrier);
+                    }
+                    granted.push(at(p)?);
                 }
                 if !granted.is_empty() {
-                    for &(place, c) in &granted {
-                        if versions.insert(place, id) != Some(c.since) {
-                            return Err(Error::Carrier);
-                        }
-                    }
-                    shared
-                        .writable
-                        .insert(id, granted.into_iter().map(|(_, c)| c).collect());
+                    versions.extend(granted.iter().map(|c| (c.object.clone(), id)));
+                    shared.writable.insert(id, granted);
                 }
             }
             Read {
-                source: Place { slot, .. },
+                source,
+                field,
                 receipt,
                 ..
-            }
-            | Drop {
-                value: receipt,
-                cause: Cause::Exit(slot) | Cause::Replace(slot),
-            } if !f.bindings[*slot].ty.is_reference() => {
-                let c = at(Object::Binding(*slot))?;
+            } if !f.bindings[source.slot].ty.is_reference() => {
+                let c = at(Object::root(source.slot).select(field.as_ref()))?;
                 if c.since != *receipt {
                     shared.contents.insert(id, c);
                 }
-                if !matches!(
-                    e.action,
-                    Read {
-                        mode: Mode::Copy | Mode::Discriminant | Mode::Update,
-                        ..
-                    }
-                ) {
-                    versions.remove(&Object::Binding(*slot));
+            }
+            Drop {
+                value,
+                cause:
+                    cause @ (Cause::Exit(slot) | Cause::Replace(slot) | Cause::Field { slot, .. }),
+            } => {
+                let mut p = Object::root(*slot);
+                if let Cause::Field { index, .. } = cause {
+                    p.path.clone_from(&f.bindings[*slot].members[*index].path);
+                }
+                let c = at(p)?;
+                if c.since != *value {
+                    shared.contents.insert(id, c);
                 }
             }
             _ => {}

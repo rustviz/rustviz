@@ -13,7 +13,7 @@ use std::{
     rc::Rc,
 };
 
-const GRAPH: usize = 4096;
+pub(super) const GRAPH: usize = 4096;
 const NAME: usize = 512;
 
 // A Symbol has no raw prefix. Recover it at the definition, keeping
@@ -293,24 +293,116 @@ pub(super) fn classify<'tcx>(
         return Err((Reason::Type, at));
     }
     let (name, definitions) = graph.describe(file, at)?;
-    if !t.is_sized(tcx, env) {
+    if !crate::steps::query::properties(tcx, env, t).is_sized() {
         return Err((Reason::Type, at));
     }
-    let transfer = match (
-        tcx.type_is_copy_modulo_regions(env, t),
-        t.needs_drop(tcx, env),
-    ) {
-        (true, false) => Transfer::Copy,
-        (false, false) => Transfer::Move,
-        (false, true) => Transfer::MoveWithDrop,
-        (true, true) => return Err((Reason::Type, at)),
-    };
+    let transfer = transfer(tcx, env, t, at)?;
     Ok(Kind::Value(Ground::Whole(Rc::new(Whole {
         name,
         definitions,
         transfer,
     }))))
 }
+
+fn transfer<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    env: TypingEnv<'tcx>,
+    t: Ty<'tcx>,
+    at: Span,
+) -> Check<Transfer> {
+    let props = crate::steps::query::properties(tcx, env, t);
+    Ok(match (props.is_copy(), props.needs_drop()) {
+        (true, false) => Transfer::Copy,
+        (false, false) => Transfer::Move,
+        (false, true) => Transfer::MoveWithDrop,
+        (true, true) => return Err((Reason::Type, at)),
+    })
+}
+
+/// A tuple position is identified by the parent type and index.
+/// A tuple struct also has a declaration at that index. In particular,
+/// the visibility of its numbered fields can differ.
+pub(super) struct Component<'tcx> {
+    pub name: Symbol,
+    pub declaration: Option<DefId>,
+    pub ty: Ty<'tcx>,
+}
+
+pub(super) fn component<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, i: usize) -> Option<Component<'tcx>> {
+    match *t.kind() {
+        ty::Tuple(items) => Some(Component {
+            ty: *items.get(i)?,
+            name: Symbol::intern(&i.to_string()),
+            declaration: None,
+        }),
+        ty::Adt(d, args) if d.is_struct() && d.did().is_local() => {
+            let f = d.non_enum_variant().fields.raw.get(i)?;
+            Some(Component {
+                ty: f.ty(tcx, args),
+                name: f.name,
+                declaration: Some(f.did),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Unfold records and tuples along field edges only. A repeated type
+/// denotes another subtree. Bound the sum of expanded names before
+/// visiting the descendants, even for a very small shared type graph.
+/// In particular a reference to a packed field might be unaligned.
+pub(super) fn members<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    owner: rustc_hir::def_id::LocalDefId,
+    t: Ty<'tcx>,
+    name: Symbol,
+    at: Span,
+) -> Check<Vec<super::history::Member>> {
+    use super::history::Member;
+    let mut result = Vec::new();
+    let mut bytes = 0usize;
+    let mut stack = vec![(t.peel_refs(), Vec::new(), String::new(), true, 0)];
+    let env = TypingEnv::non_body_analysis(tcx, owner);
+    while let Some((record, mut path, prefix, visible, i)) = stack.pop() {
+        if matches!(*record.kind(),ty::Adt(d,_) if d.repr().packed()) {
+            continue;
+        }
+        let Some(f) = component(tcx, record, i) else {
+            continue;
+        };
+        bytes = bytes
+            .saturating_add(name.as_str().len())
+            .saturating_add(prefix.len())
+            .saturating_add(f.name.as_str().len())
+            .saturating_add(Member::OVERHEAD);
+        if bytes > Member::BYTES {
+            return Err((Reason::MembersLimit(bytes), at));
+        }
+        let field = format!(
+            "{prefix}{}",
+            f.declaration
+                .map_or_else(|| i.to_string(), |d| spelling(tcx, d, f.name))
+        );
+        stack.push((record, path.clone(), prefix, visible, i + 1));
+        path.push(i);
+        let visible = visible
+            && f.declaration.is_none_or(|id| {
+                tcx.visibility(id)
+                    .is_accessible_from(owner.to_def_id(), tcx)
+            });
+        let t = f.ty;
+        result.push(Member {
+            path: path.clone(),
+            name: field.clone(),
+            definition: f.declaration.map(|d| d.index.as_u32()),
+            visible,
+            transfer: transfer(tcx, env, t, at)?,
+        });
+        stack.push((t, path, format!("{field}."), visible, 0));
+    }
+    Ok(result)
+}
+
 // The date belongs to the page. The spelling limit is charged on
 // the type expression, before adding dates. Removing a comment or
 // hiding an earlier row cannot affect admission by changing a digit.

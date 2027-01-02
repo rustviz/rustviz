@@ -117,6 +117,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             source,
                             receipt,
                             mode: Mode::Discriminant,
+                            field: None,
                         },
                     );
                     Input::From(id)
@@ -446,7 +447,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         // named base does. Use the actual StorageDead on this walk.
         for &after in &loans.private_ends {
             let loc = self.path[after - 1];
-            let original = site(self.file, self.body.source_info(loc).span)?;
+            let original = outline::storage_end(self.file, &self.program.formats, self.body, loc)?;
             let end = self.outline.completion(original);
             if end.end <= start {
                 first = first.max(after);
@@ -549,6 +550,7 @@ impl Bracket {
 struct Selected {
     ways: u64,
     bits: Vec<(bool, bool)>,
+    children: Vec<Vec<bool>>,
 }
 
 struct Frontier {
@@ -559,6 +561,7 @@ struct Frontier {
 #[derive(Default)]
 struct Witnesses {
     missing: bool,
+    children: Vec<Child>,
     seen: bool,
     used: bool,
     installed: bool,
@@ -568,8 +571,15 @@ struct Witnesses {
     holders: BTreeMap<Vec<usize>, Vec<Held>>,
 }
 
+#[derive(Clone, Default)]
+struct Child {
+    missing: bool,
+    used: bool,
+}
+
 #[derive(PartialEq, Eq, Clone)]
 struct Held {
+    field: Option<usize>,
     issue: Site,
     access: Access,
     by: Keeping,
@@ -584,7 +594,14 @@ enum Keeping {
 }
 
 impl Witnesses {
-    fn holds(&mut self, h: &History, a: &Answer, prefix: &[usize]) -> Check<()> {
+    fn holds(
+        &mut self,
+        slot: Slot,
+        var: &lowered::Root,
+        h: &History,
+        a: &Answer,
+        prefix: &[usize],
+    ) -> Check<()> {
         self.invalid |= a.invalid.is_some();
         let mut all = Vec::new();
         for d in &a.demands {
@@ -592,6 +609,7 @@ impl Witnesses {
                 source,
                 access,
                 receipt,
+                ref field,
             } = h.events[d.issue].action
             else {
                 return Err(Error::Operand);
@@ -664,20 +682,37 @@ impl Witnesses {
                     }
                 }
             };
-            if a.state != State::Full(receipt)
-                || !h
-                    .shared
-                    .loans
-                    .get(&d.issue)
-                    .is_some_and(|loan| loan.owner == source.slot && loan.receipt == receipt)
+            let field = field.as_ref().map(|f| f.index);
+            let state = match field {
+                Some(i) if !access.through => a.fields.get(i).ok_or(Error::Ownership)?.state,
+                _ => a.state,
+            };
+            if slot != source.slot
+                || state != State::Full(receipt)
+                || !h.shared.loans.get(&d.issue).is_some_and(|loan| {
+                    loan.owner == source.slot && loan.field == field && loan.receipt == receipt
+                })
             {
                 return Err(Error::Ownership);
             }
             all.push(Held {
+                field,
                 issue: source.token,
                 access,
                 by,
             });
+        }
+        for (i, c) in a.fields.iter().enumerate() {
+            if !all
+                .iter()
+                .zip(&a.demands)
+                .filter_map(|(x, d)| var.members.meet(x.field, Some(i)).then_some(d))
+                .eq(&c.demands)
+                || c.invalid != a.invalid
+                || c.hidden_by != a.hidden_by
+            {
+                return Err(Error::Ownership);
+            }
         }
         if self
             .holders
@@ -719,7 +754,15 @@ pub(super) fn join(
                 slots: g
                     .active
                     .iter()
-                    .map(|&s| (s, Witnesses::default()))
+                    .map(|&s| {
+                        (
+                            s,
+                            Witnesses {
+                                children: vec![Child::default(); program.roots[s].members.len()],
+                                ..Default::default()
+                            },
+                        )
+                    })
                     .collect(),
             });
             if g.active.len() != g.slots.len() || !g.active.iter().eq(frontier.slots.keys()) {
@@ -728,22 +771,44 @@ pub(super) fn join(
             let at = frontier.points.entry(cut).or_insert_with(|| Selected {
                 ways: 0,
                 bits: vec![(false, false); g.active.len()],
+                children: g
+                    .slots
+                    .iter()
+                    .map(|a| vec![false; a.fields.len()])
+                    .collect(),
             });
             if at.ways & way != 0 {
                 return Err(Error::Scope);
             }
             at.ways |= way;
-            for ((w, a), (missing, prior)) in
-                frontier.slots.values_mut().zip(&g.slots).zip(&mut at.bits)
+            for ((((&slot, w), a), (missing, prior)), children) in frontier
+                .slots
+                .iter_mut()
+                .zip(&g.slots)
+                .zip(&mut at.bits)
+                .zip(&mut at.children)
             {
-                *missing |= !matches!(a.state, State::Full(_));
+                let var = &program.roots[slot];
+                let absent = |s| matches!(s, State::Moved(_) | State::Empty);
+                *missing |= absent(a.state);
+                if a.fields.len() != w.children.len() || children.len() != a.fields.len() {
+                    return Err(Error::Scope);
+                }
+                // A missing descendant prevents a read of its ancestor.
+                // It does not by itself erase that ancestor's move-path bit.
+                for ((c, f), bit) in w.children.iter_mut().zip(&a.fields).zip(children) {
+                    *bit |= absent(f.state);
+                    c.used |= matches!(f.state, State::Full(_))
+                        && f.demands.is_empty()
+                        && f.take == Some(false);
+                }
                 *prior |= a.state != State::Empty;
                 // Replay has already checked this receipt's last use
                 // and this declaration's installations on the walk.
                 // For a full, unborrowed value only a future use
                 // prevents a take. The waiting inputs are checked
                 // separately and themselves prevent a take.
-                w.holds(h, a, &prefix)?;
+                w.holds(slot, var, h, a, &prefix)?;
                 w.used |= matches!(a.state, State::Full(_))
                     && a.demands.is_empty()
                     && a.take == Some(false);
@@ -760,14 +825,25 @@ pub(super) fn join(
             if facts.ways(cut)? != at.ways {
                 return Err(Error::Order);
             }
-            for ((&slot, w), &expected) in frontier.slots.iter_mut().zip(&at.bits) {
+            for (((&slot, w), &expected), children) in
+                frontier.slots.iter_mut().zip(&at.bits).zip(&at.children)
+            {
                 let (missing, seen) = facts.bits(cut, slot)?;
-                if expected != (missing, seen) {
+                let supplied = facts.children(cut, slot)?;
+                let wrong = if program.roots[slot].ty.is_reference() {
+                    !supplied.is_empty() || children.iter().any(|&x| x != missing)
+                } else {
+                    supplied != children
+                };
+                if expected != (missing, seen) || wrong {
                     return Err(Error::Joined {
                         gap: first,
                         slot,
                         reason: "availability or prior installation",
                     });
+                }
+                for (child, &absent) in w.children.iter_mut().zip(children) {
+                    child.missing |= absent;
                 }
                 w.missing |= missing;
                 w.seen |= seen;
@@ -782,7 +858,38 @@ pub(super) fn join(
                 let binding = &program.roots[slot];
                 let held = w.holders.values().flatten().collect::<Vec<_>>();
                 let locked = held.iter().any(|x| x.access.kind == BorrowKind::Mutable);
-                a.read = a.hidden_by.is_none() && !w.missing && !locked && !w.invalid;
+                let installed = !w.missing && !w.invalid && a.hidden_by.is_none();
+                a.read = installed && !locked && w.children.iter().all(|c| !c.missing);
+                let indirect = binding.ty.is_reference();
+                let writable = if indirect {
+                    binding.ty.is_mutable_reference()
+                } else {
+                    binding.mutable
+                };
+                let members = &binding.members;
+                for (i, f) in a.fields.iter_mut().enumerate() {
+                    let mut any = false;
+                    let mut blocked = false;
+                    for x in &held {
+                        if members.meet(x.field, Some(i)) {
+                            any = true;
+                            blocked |= x.access.kind == BorrowKind::Mutable;
+                        }
+                    }
+                    let present = installed
+                        && members[i].visible
+                        && members.parent_of(i).is_none_or(|p| !w.children[p].missing);
+                    f.read = present
+                        && !blocked
+                        && w.children[members.subtree(Some(i))]
+                            .iter()
+                            .all(|c| !c.missing);
+                    f.assign = present && writable && !any;
+                    f.exclusive = f.assign && f.read;
+                    f.take = members[i]
+                        .moves()
+                        .then_some(!indirect && f.read && !any && !w.children[i].used);
+                }
                 a.exclusive = a.read && binding.mutable && held.is_empty();
                 a.take = binding
                     .ty

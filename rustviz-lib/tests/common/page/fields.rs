@@ -1,0 +1,606 @@
+//! Work out the spelling to insert from the page. In particular a
+//! subscript belongs to the heading, never to the expression being
+//! tested. An entire family shares the same declaration token.
+use super::*;
+
+type Token = [usize; 3];
+
+pub(super) struct Field<'a> {
+    pub root: &'a str,
+    pub name: &'a str,
+    pub base: Token,
+    pub member: Vec<Token>,
+}
+
+pub(super) struct Places<'a> {
+    pub fields: BTreeMap<&'a str, Field<'a>>,
+    declarations: BTreeMap<Token, &'a str>,
+    pointees: BTreeMap<Token, String>,
+    pub pointers: BTreeSet<&'a str>,
+    pub selected: BTreeMap<Token, (Vec<Token>, String)>,
+}
+
+impl<'a> Places<'a> {
+    pub fn read(group: Node<'a, '_>, source: &Source<'_>) -> Self {
+        let mut fields = BTreeMap::new();
+        let mut frames = BTreeSet::new();
+        let mut groups = BTreeSet::new();
+        for frame in group
+            .children()
+            .filter(|n| n.has_attribute("data-rv-family"))
+        {
+            assert!(frame.has_tag_name("rect"));
+            let brace = frame.next_sibling_element().unwrap();
+            assert!(brace.has_tag_name("path"));
+            for n in [frame, brace] {
+                assert_eq!(n.attribute("pointer-events"), Some("none"));
+                assert!(!n.has_attribute("data-rv-id"));
+            }
+            assert!(frames.insert(frame.attribute("data-rv-family").unwrap()));
+        }
+        let mut roots = BTreeMap::new();
+        let mut pointers = BTreeSet::new();
+        let mut pointees = BTreeMap::new();
+        let mut owner = None;
+        for h in group
+            .children()
+            .filter(|m| m.attribute("data-rv-kind") == Some("header"))
+        {
+            let name = h.attribute("data-rv-label").unwrap();
+            let slot = h.attribute("data-rv-var").unwrap();
+            let caption = caption(h, source);
+            if ["TestColumn", "ResultColumn"]
+                .iter()
+                .any(|key| caption.items[0].fact[*key].is_u64())
+            {
+                owner = None;
+                continue;
+            }
+            let [decl] = caption.pieces[0][..] else {
+                panic!("invalid declaration")
+            };
+            if let Some((prefix, member)) = name.split_once('.') {
+                let (root, title, at) = owner.expect("field without a parent");
+                assert_eq!((prefix, decl), (title, at));
+                assert!(frames.contains(root));
+                groups.insert(root);
+                let [base, key] = &caption.pieces[1..] else {
+                    panic!("missing heading links")
+                };
+                let &[base] = &base[..] else {
+                    panic!("split token")
+                };
+                same(&source.token(base), &source.token(decl));
+                source.selectors(base, key, member);
+                assert!(fields
+                    .insert(
+                        slot,
+                        Field {
+                            root,
+                            name: member,
+                            base,
+                            member: key.clone()
+                        }
+                    )
+                    .is_none());
+            } else {
+                assert_eq!(caption.pieces.len(), 1);
+                assert!(roots.insert(slot, (name, decl)).is_none());
+                if let Some(ty) = caption.items[0].text.strip_prefix(&format!("{name}: &")) {
+                    let pointee = ty.split_once(", which can be ").unwrap().0;
+                    let pointee = pointee.strip_prefix("mut ").unwrap_or(pointee);
+                    assert!(pointers.insert(slot));
+                    assert!(pointees.insert(decl, pointee.to_owned()).is_none());
+                }
+                owner = Some((slot, name, decl));
+            }
+        }
+        assert_eq!(frames, groups);
+        let mut selected = BTreeMap::new();
+        // Shafts precede the dots. An arrival can repeat the transfer
+        // sentence, but it need not repeat its numbering. An earlier
+        // drop at that dot can have claimed the first two numbers.
+        let mut arrivals = BTreeMap::new();
+        let occurrence = |item: &Item| {
+            ["Event", "At", "StoreAt"]
+                .into_iter()
+                .find_map(|key| item.fact[key].as_u64().map(|id| (key, id)))
+        };
+        for mark in group
+            .children()
+            .filter(|m| matches!(m.attribute("data-rv-kind"), Some("arrow" | "dot")))
+        {
+            let first = mark.attribute("data-rv-var").unwrap();
+            let last = mark.attribute("data-rv-to");
+            let labels = labels(mark, last == Some(first));
+            let ends = [
+                (Some(first), mark.attribute("data-rv-label")),
+                (last, mark.attribute("data-rv-to-label")),
+            ];
+            let has_field = labels != [None, None]
+                || ends
+                    .iter()
+                    .any(|(slot, _)| slot.is_some_and(|s| fields.contains_key(s)));
+            if !has_field && (last.is_some() || arrivals.is_empty()) {
+                continue;
+            }
+            let evidence = caption(mark, source);
+            let mut received = false;
+            if last.is_none() {
+                for (i, sentence) in evidence.items.iter().enumerate() {
+                    if let Some(id) = occurrence(sentence) {
+                        if let Some(pair) = arrivals.remove(&(first, id)) {
+                            assert_eq!(selection(source, &evidence, sentence, true), pair);
+                            received |= i == 0;
+                        }
+                    }
+                }
+            }
+            if !has_field {
+                continue;
+            }
+            let item = &evidence.items[0];
+            if item.fact["Release"].is_number()
+                || item.fact["ReleaseAt"].is_array()
+                || item.fact["ReleaseOn"].is_array()
+            {
+                // A separate end may have a label on a dot or an
+                // arrow. The issuing operand must be linked again.
+                for label in labels.into_iter().flatten() {
+                    assert!(
+                        item.text.contains(&format!("borrow of {label} ends here"))
+                            || selected.iter().any(|(site, (key, name))| name == label
+                                && evidence.pieces.contains(&vec![*site])
+                                && evidence.pieces.contains(key)
+                                && item.text.contains(&format!(
+                                    "borrow of {label} on L{} ends here",
+                                    site[0]
+                                )))
+                            || (item
+                                .text
+                                .contains(&format!("borrow of {label} used for argument"))
+                                && item.text.contains(" ends here"))
+                            || item.text.contains(&format!(
+                                " borrows {label} mutably until it returns. After that, "
+                            ))
+                            || item.text.contains(&format!(
+                                " borrows {label} mutably for the call. That borrow ends when "
+                            )),
+                        "{}",
+                        item.text
+                    );
+                    assert!(selected.iter().any(|(token, (field, place))| place == label
+                        && evidence.pieces.contains(&vec![*token])
+                        && evidence.pieces.contains(field)));
+                }
+                continue;
+            }
+            let event = occurrence(item);
+            let prior = item.fact["Prior"].as_u64().is_some_and(|id| {
+                assert!(last.is_none());
+                assert_eq!(
+                    source.bytes(evidence.pieces[item.pieces[0] - 1][0]).start,
+                    id as usize
+                );
+                assert!(
+                    evidence
+                        .items
+                        .iter()
+                        .skip(1)
+                        .any(|i| occurrence(i).is_some()
+                            && item.pieces.iter().all(|p| i.pieces.contains(p))),
+                    "missing replacement for {}",
+                    item.text
+                );
+                true
+            });
+            assert!(
+                event.is_some()
+                    || prior
+                    || item.fact["Direct"].is_array()
+                    || item.fact["DirectAt"].is_number()
+            );
+            if last.is_some() {
+                assert!(matches!(
+                    mark.attribute("data-rv-event"),
+                    Some("move" | "copy" | "borrow")
+                ));
+            }
+            for (side, ((slot, name), printed)) in ends.into_iter().zip(labels).enumerate() {
+                let Some(slot) = slot else {
+                    assert!(printed.is_none());
+                    continue;
+                };
+                let name = name.unwrap();
+                let (parent, subject) = match (fields.get(slot), printed) {
+                    (Some(_), Some(_)) => panic!("field has both a column and a label"),
+                    (Some(part), None) => (part.root, name),
+                    (None, Some(label)) => (slot, label),
+                    (None, None) => continue,
+                };
+                // The input names its selection first. The receiving
+                // field comes last, even when the supplier is a call,
+                // a constructor, or another selection on this column.
+                let receiving = side == 1
+                    || received
+                    || (last.is_none()
+                        && (item.text.starts_with("The copy read through ")
+                            || item.text.starts_with("The value from ")));
+                let (root, suffix) = subject.split_once('.').unwrap();
+                let (title, decl) = roots[parent];
+                assert_eq!(root, title);
+                if printed.is_some() {
+                    assert_eq!(name, root);
+                }
+                let (base, field) = selection(source, &evidence, item, receiving);
+                if side == 1 {
+                    assert!(arrivals
+                        .insert((slot, event.unwrap()), (base, field.clone()))
+                        .is_none());
+                }
+                same(&source.token(base), &source.token(decl));
+                let token = source.selectors(base, &field, suffix);
+                let written = format!("{root}.{token}");
+                if printed.is_some() {
+                    assert_eq!(written, subject);
+                }
+                if mark.attribute("data-rv-event") == Some("borrow") {
+                    assert!(!receiving);
+                    let shaft = mark
+                        .children()
+                        .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+                        .unwrap();
+                    match shaft.attribute("stroke-width") {
+                        Some("2") if last == Some("caller") => {
+                            assert!(item.text == format!("The caller receives an immutable reference to {written}.")
+                                  || item.text == format!("The caller receives a slice of the String in {written}."),
+                                  "{}", item.text);
+                        }
+                        Some("2") => assert!(item.text.contains(&format!(" borrows {written} immutably"))
+                            || item.text.starts_with(&format!("{written} is borrowed immutably by {}.", ends[1].1.unwrap()))
+                            || item.text.starts_with(&format!("{written} is borrowed immutably as a string slice by {}.", ends[1].1.unwrap())),
+                            "{}", item.text),
+                        Some("4") => assert!(
+                            item.text.contains(&format!(" borrows {written} mutably"))
+                            || item.text.contains(&format!(" reserves a mutable borrow of {written}."))
+                            || item.text.contains(&format!("{written} is borrowed mutably, and "))
+                            || item.text.contains(&format!(" receives an immutable reference. {written} is borrowed mutably")),
+                            "{}", item.text),
+                        _ => panic!("unknown field loan width"),
+                    }
+                    if item.text.starts_with("println!") || item.text.starts_with("format!") {
+                        assert!(item
+                            .text
+                            .contains(&format!(" borrows {written} immutably until it returns.")));
+                    }
+                }
+                if let Some(old) = selected.insert(base, (field.clone(), subject.to_owned())) {
+                    assert_eq!(old, (field, subject.to_owned()));
+                }
+            }
+        }
+        assert!(arrivals.is_empty(), "missing field receipt {arrivals:?}");
+        let declarations = roots.values().map(|&(name, token)| (token, name)).collect();
+        Self {
+            fields,
+            selected,
+            declarations,
+            pointers,
+            pointees,
+        }
+    }
+
+    pub fn referent(
+        &self,
+        details: &Details,
+        sentence: &str,
+        addresses: &BTreeSet<(Token, Vec<Token>)>,
+    ) {
+        let links = &details.pieces;
+        let (who, what) = sentence.split_once("reference to ").unwrap();
+        let what = if let Some(label) = who.strip_suffix(" is a mutable ") {
+            what.strip_suffix(&format!(". You can read or write through {label}."))
+                .unwrap()
+        } else {
+            assert!(who.ends_with(" is an immutable "));
+            what.strip_suffix('.').unwrap()
+        };
+        // Two choices may lead to the same address by different
+        // routes. Each visit supplies its own chain of selectors.
+        // A shared link need occur only once in the final caption.
+        let mut selected = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        for (base, steps) in addresses {
+            let root = self.declarations[base];
+            assert!(links.contains(&vec![*base]), "missing {root} in {sentence}");
+            let mut path = Vec::new();
+            let mut first = None;
+            for step in steps {
+                let Some((key, place)) = self.selected.get(step) else {
+                    continue;
+                };
+                assert!(
+                    links.contains(&vec![*step]) && links.contains(key),
+                    "{sentence}"
+                );
+                selected.insert((*step, key));
+                let (parent, field) = place.split_once('.').unwrap();
+                first.get_or_insert(parent);
+                path.push(field);
+            }
+            let external = self.pointees.contains_key(base);
+            names.insert(if path.is_empty() {
+                if external {
+                    format!("what {root} pointed to on entry")
+                } else {
+                    root.to_owned()
+                }
+            } else if external && first != Some(root) {
+                // A pointer supplied by the caller can have moved
+                // before the selection. Its type survives the move.
+                let ty = &self.pointees[&links[0][0]];
+                let noun = match ty.as_str() {
+                    "()" => "unit value",
+                    "str" => "string slice",
+                    t => t,
+                };
+                let (article, given) = what.split_once(' ').unwrap();
+                assert!(matches!(article, "a" | "an"));
+                assert_eq!(given, noun);
+                what.to_owned()
+            } else {
+                format!("{root}.{}", path.join("."))
+            });
+        }
+        for (i, link) in links.iter().enumerate() {
+            if let Some((key, _)) = self.selected.get(&link[0]) {
+                assert!(
+                    selected.contains(&(link[0], key)) && &links[i + 1] == key,
+                    "unrelated selector in {sentence}"
+                );
+            }
+        }
+        for option in what.split(", ").flat_map(|s| s.split(" or ")) {
+            let option = option.strip_prefix("or ").unwrap_or(option);
+            assert!(
+                names.remove(option),
+                "unrelated address in {sentence}, expected {names:?}"
+            );
+        }
+        assert!(names.is_empty(), "absent {names:?} in {sentence}");
+    }
+    pub fn base(&self, from: &'a str) -> &'a str {
+        self.fields.get(from).map_or(from, |f| f.root)
+    }
+
+    // Which columns have this operation as a possible obstacle?
+    // Include a sibling only for a borrow of the whole.
+    pub fn affected(&self, from: &'a str) -> Vec<&'a str> {
+        let root = self.base(from);
+        let mut result = vec![root];
+        for (&key, other) in &self.fields {
+            if other.root == root
+                && self.fields.get(from).is_none_or(|field| {
+                    field
+                        .name
+                        .split('.')
+                        .zip(other.name.split('.'))
+                        .all(|(x, y)| x == y)
+                })
+            {
+                result.push(key);
+            }
+        }
+        result
+    }
+
+    // A source occurrence has at most one chain of selectors.
+    // When two addresses occur in a conflict their links follow
+    // each operand separately, including a reserved receiver.
+    pub fn leg(&self, source: &Source<'_>, links: &[Token]) -> Option<(Bytes, String)> {
+        let (field, subject) = self.selected.get(&links[0])?;
+        assert_eq!(links[1], field[0]);
+        let (name, suffix) = subject.split_once('.').unwrap();
+        let place = format!("{name}.{}", source.selectors(links[0], field, suffix));
+        Some((
+            source.bytes(links[0]).start..source.bytes(*field.last().unwrap()).end,
+            place,
+        ))
+    }
+
+    pub fn partial(
+        &self,
+        source: &Source<'_>,
+        name: &str,
+        links: &[Vec<Token>],
+        sentence: &str,
+        exclusive: &BTreeSet<Token>,
+    ) -> Vec<Bytes> {
+        let mut missing = Vec::new();
+        let mut blocked = false;
+        for (site, (part, subject)) in &self.selected {
+            if !links.contains(&vec![*site]) || !subject.starts_with(&format!("{name}.")) {
+                continue;
+            }
+            if moved_on(sentence, subject, site[0]) {
+                assert!(links.contains(part));
+                missing.push(source.bytes(*site).start..source.bytes(*part.last().unwrap()).end);
+            }
+            blocked |= exclusive.contains(site)
+                && links.contains(part)
+                && (sentence.contains(&format!("{subject} is borrowed mutably by "))
+                    || sentence.contains(&format!("{subject} is still borrowed mutably through "))
+                    || sentence.contains(&format!("{subject} may be borrowed mutably by "))
+                    || sentence
+                        .contains(&format!("{subject} may still be borrowed mutably through ")));
+        }
+        assert!(blocked || !missing.is_empty(), "{sentence}");
+        missing
+    }
+
+    pub fn check_part(
+        &self,
+        source: &Source<'_>,
+        part: &Field<'_>,
+        token: Token,
+        rest: &[Token],
+        sentence: &str,
+    ) {
+        if let [by] = rest {
+            assert!(moved_on(sentence, &self.declarations[&token], by[0]));
+            same(&source.token(*by), &source.token(token));
+            return;
+        }
+        let pairs = rest.chunks_exact(2);
+        assert!(
+            pairs.remainder().is_empty(),
+            "unexplained field links {sentence}"
+        );
+        for pair in pairs {
+            let [site, key] = pair else { unreachable!() };
+            let (selected, place) = &self.selected[site];
+            assert_eq!(*key, selected[0]);
+            let prior = place.split_once('.').unwrap().1;
+            source.selectors(*site, selected, prior);
+            assert!(
+                part.name == prior || part.name.starts_with(&format!("{prior}.")) ||
+                // A child can be absent on one visit and the
+                // whole parent absent on a different visit.
+                prior.starts_with(&format!("{}.",part.name))
+            );
+            same(&source.token(*site), &source.token(token));
+            assert!(moved_on(sentence, place, site[0]), "{sentence}");
+        }
+    }
+}
+
+fn moved_on(sentence: &str, subject: &str, row: usize) -> bool {
+    sentence.split(". ").any(|claim| {
+        let Some(after) = claim.strip_prefix(subject) else {
+            return false;
+        };
+        let Some(dates) = after
+            .strip_prefix(" moved on L")
+            .or_else(|| after.strip_prefix(" may have moved on L"))
+        else {
+            return false;
+        };
+        let n = dates.bytes().take_while(u8::is_ascii_digit).count();
+        let first = dates[..n].parse::<usize>().unwrap();
+        let tail = &dates[n..];
+        first == row
+            || tail.starts_with(" or earlier") && row < first
+            || tail.strip_prefix(" or L").is_some_and(|s| {
+                let k = s.bytes().take_while(u8::is_ascii_digit).count();
+                s[..k].parse::<usize>().unwrap() == row
+            })
+    })
+}
+
+// A name beside the sender inherits the shaft's ink. A name
+// beside the recipient carries its own. A loop has one side,
+// with one spelling for equal selections or two in transfer order.
+fn labels<'a>(mark: Node<'a, '_>, same_column: bool) -> [Option<&'a str>; 2] {
+    let mut result = [None, None];
+    for t in mark.children().filter(|t| t.has_tag_name("text")) {
+        let s = t.text().unwrap();
+        let at_end = t.attribute("style").unwrap_or("").contains("--ink:");
+        if same_column {
+            assert_eq!(result, [None, None]);
+            assert!(!at_end);
+            let (start, end) = s.split_once(" to ").unwrap_or((s, s));
+            result = [Some(start), Some(end)];
+        } else {
+            assert!(result[usize::from(at_end)].replace(s).is_none());
+        }
+    }
+    result
+}
+
+impl Source<'_> {
+    pub(super) fn selectors(&self, base: Token, chain: &[Token], suffix: &str) -> String {
+        let mut last = self.bytes(base);
+        let mut expected = suffix.split('.');
+        let mut names = Vec::new();
+        for &part in chain {
+            let next = self.bytes(part);
+            assert!(self.text[last.end..next.start].contains('.'));
+            let word = self.token(part);
+            same(&word, expected.next().unwrap());
+            names.push(word);
+            last = next;
+        }
+        assert!(expected.next().is_none());
+        names.join(".")
+    }
+}
+
+fn selection(
+    source: &Source<'_>,
+    evidence: &Details,
+    item: &Item,
+    receiving: bool,
+) -> (Token, Vec<Token>) {
+    let keys = &item.pieces;
+    assert!(keys.len() >= 2);
+    let piece = |at: usize| &evidence.pieces[keys[at] - 1];
+    // A declaration of the object behind either operand can
+    // follow the two selections. Read the first pair on the left
+    // of the supplier, before looking at those extra witnesses.
+    // A saved result names the target, the source keyword
+    // and then the target selector. Both ends share that order.
+    if receiving && keys.len() == 3 && matches!(source.token(piece(1)[0]).as_str(), "if" | "match")
+    {
+        let [base] = piece(0)[..] else {
+            panic!("split target")
+        };
+        assert!(base < piece(2)[0] && piece(2).last().unwrap() < &piece(1)[0]);
+        assert_eq!(
+            source.bytes(base).start as u64,
+            item.fact["At"]
+                .as_u64()
+                .or_else(|| item.fact["StoreAt"].as_u64())
+                .unwrap()
+        );
+        return (base, piece(2).clone());
+    }
+    let i = if receiving {
+        (1..keys.len() - 1)
+            .find(|&i| {
+                piece(i).len() == 1
+                    && piece(i)[0] < piece(i + 1)[0]
+                    && *piece(i + 1).last().unwrap() < piece(0)[0]
+            })
+            .unwrap_or_else(|| panic!("missing target in {}", item.text))
+    } else {
+        0
+    };
+    let [base] = piece(i)[..] else {
+        panic!("split base")
+    };
+    let pair = (base, piece(i + 1).clone());
+    if receiving {
+        // A destination is written before its supplier, even though
+        // it receives the value only after that expression finishes.
+        assert!(
+            i > 0 && *pair.1.last().unwrap() < piece(0)[0],
+            "{}",
+            item.text
+        );
+    }
+    pair
+}
+
+pub(super) fn same(given: &str, declared: &str) {
+    let bare = |name: &str| name.trim_start_matches("r#").to_owned();
+    if bare(given) == bare(declared) {
+        return;
+    }
+    // A decomposed occurrence can name the very same field. Ask
+    // rustc to resolve that pair, not the test runner's Unicode table.
+    let src = format!("struct S {{ {declared}: u8 }} fn check(s:S)->u8{{s.{given}}}");
+    assert!(
+        diagnostics(&src).unwrap().is_empty(),
+        "{given} vs {declared}"
+    );
+}

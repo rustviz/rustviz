@@ -16,7 +16,16 @@ pub(super) fn draw(file: &File, scene: &Scene) -> anyhow::Result<Panels> {
     let mut links: Links = BTreeMap::new();
     for fig in &scene.figures {
         for &(s, p) in &fig.body.tokens {
-            let mut link = |a, b| links.entry((a, b)).or_default().push((fig.body.owner, p));
+            let color = match p {
+                Port::Column(s) => ink(Port::Column(fig.body.groups.place(s).slot)),
+                _ => ink(p),
+            };
+            let mut link = |a, b| {
+                links
+                    .entry((a, b))
+                    .or_default()
+                    .push((fig.body.owner, p, color))
+            };
             if matches!(p, Port::Function(_)) && file.snippet(s).starts_with('[') {
                 // The two brackets name one operation. Names in
                 // between still have their own independent colours.
@@ -29,9 +38,10 @@ pub(super) fn draw(file: &File, scene: &Scene) -> anyhow::Result<Panels> {
     }
     let (source, first) = code::panel(file, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
-    let index = Index::new(file, first);
+    let mut index = Index::new(file, first);
     let mut bytes = Vec::new();
     for fig in &scene.figures {
+        index.prefixes = Some(&fig.body.prefixes);
         let start = panel.len();
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
         let content = panel.len();
@@ -107,6 +117,7 @@ struct Index<'a> {
     file: &'a File,
     first: Vec<usize>,
     extra: Vec<(usize, usize)>,
+    prefixes: Option<&'a BTreeMap<(usize, usize), Vec<Site>>>,
 }
 
 impl<'a> Index<'a> {
@@ -119,7 +130,12 @@ impl<'a> Index<'a> {
                 extra.push((start + c.len_utf8(), n));
             }
         }
-        Self { file, first, extra }
+        Self {
+            file,
+            first,
+            extra,
+            prefixes: None,
+        }
     }
 
     fn offset(&self, at: usize) -> usize {
@@ -127,7 +143,17 @@ impl<'a> Index<'a> {
     }
 
     fn ranges(&self, site: Site) -> Vec<[usize; 3]> {
-        let mut ranges = vec![];
+        let mut ranges = Vec::new();
+        if let Some(prefix) = self.prefixes.and_then(|p| p.get(&(site.start, site.end))) {
+            for &component in prefix {
+                self.extend(&mut ranges, component);
+            }
+        }
+        self.extend(&mut ranges, site);
+        ranges
+    }
+
+    fn extend(&self, ranges: &mut Vec<[usize; 3]>, site: Site) {
         for line in site.first..=site.last {
             let start = self.file.lines[line - 1];
             let end = self
@@ -145,7 +171,6 @@ impl<'a> Index<'a> {
                 ranges.push([line, self.offset(lo) - base, self.offset(hi) - base]);
             }
         }
-        ranges
     }
 }
 
@@ -190,7 +215,7 @@ impl Details {
     }
 }
 
-type Links = BTreeMap<(usize, usize), Vec<(u32, Port)>>;
+type Links = BTreeMap<(usize, usize), Vec<(u32, Port, usize)>>;
 
 fn masks(ways: branch::Ways) -> String {
     if ways == 0 {
@@ -254,8 +279,9 @@ impl Artist<'_> {
                     .range((site.start, 0)..=(site.start, site.end))
                     .next()
                     .unwrap();
-                ink(names[0].1)
+                names[0].2
             }
+            Port::Column(s) => ink(Port::Column(self.fig.body.groups.place(s).slot)),
             _ => ink(p),
         };
         format!(
@@ -265,7 +291,23 @@ impl Artist<'_> {
 
     fn paint(&mut self) {
         let fig = self.fig;
-        for (slot, column) in fig.body.columns.iter().enumerate() {
+        // Ink behind the actual targets. Neither shape enlarges a
+        // header's box or intercepts an interaction on another mark.
+        for &Bracket {
+            owner,
+            left,
+            right,
+            end,
+        } in &fig.brackets
+        {
+            let x = left;
+            let y = fig.header - 22;
+            let color = ink(Port::Column(owner));
+            let subject = hash(fig.body.owner, Port::Column(owner));
+            write!(self.out,r#"<rect data-rv-family="{subject}" pointer-events="none" x="{x}" y="{y}" width="{}" height="{}" rx="9" fill="var(--rv-c{color})" opacity="0.07"/><path pointer-events="none" d="M {} {} v -5 H {} v 5" stroke="var(--rv-c{color})" stroke-width="1.5" fill="none"/>"#, right-left, end+12-y, left+12, y+11,right-12).unwrap();
+        }
+        for slot in fig.body.groups.order(fig.body.columns.len()) {
+            let column = &fig.body.columns[slot];
             if fig.body.omitted.contains(&slot) {
                 continue;
             }
@@ -568,7 +610,26 @@ impl Artist<'_> {
             let (cx, cy) = (x + 10, y - 10);
             write!(self.out,r#"<path d="M {cx} {} v 8 M {} {} l 7 4 M {} {} l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>"#,cy-4,cx-3,cy-2,cx-3,cy+2).unwrap();
         }
+        if let Some(name) = &d.item.label {
+            self.field_name(None, name, x - 11, y + 4, false);
+        }
         self.out.push_str("</g>");
+    }
+
+    // Anchor by the endpoint. Centring a conservative estimate of
+    // the width would pull long names away from their own marks.
+    fn field_name(&mut self, receiving: Option<Slot>, name: &str, x: usize, y: usize, right: bool) {
+        let anchor = if right { "start" } else { "end" };
+        // The group already carries the sender's ink.
+        let color = receiving
+            .map(|s| {
+                format!(
+                    ";--ink:var(--rv-c{})",
+                    ink(Port::Column(self.fig.body.groups.place(s).slot))
+                )
+            })
+            .unwrap_or_default();
+        write!(self.out,r#"<text class="label" style="font-size:12px;direction:ltr{color}" text-anchor="{anchor}" x="{x}" y="{y}">{}</text>"#,xml(name)).unwrap();
     }
 
     fn sign(&mut self, s: &At<Sign>) {
@@ -644,9 +705,29 @@ impl Artist<'_> {
             .atan2((x as f64) - (u as f64))
             .to_degrees();
         write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/>"#).unwrap();
-        if let Some(name) = arrow.field() {
-            let cx = usize::midpoint(a.item.start, a.item.end) + 6;
-            write!(self.out,r#"<text class="label" style="font-size:12px" text-anchor="middle" x="{cx}" y="{}">{}</text>"#,a.y-7,xml(name)).unwrap();
+        let (start, end) = (a.item.start, a.item.end);
+        // Above a rightward arrow the sender's star can reach
+        // fifteen pixels past the axis. Leave three more before text.
+        let offset = if start < end { 18 } else { 11 };
+        for ((port, origin, toward, margin), label) in
+            [(arrow.from, start, end, offset), (arrow.to, end, start, 21)]
+                .into_iter()
+                .zip(&arrow.fields)
+        {
+            let (Port::Column(slot), Some(name)) = (port, label) else {
+                continue;
+            };
+            if origin == toward {
+                self.field_name(None, name, origin - 42, a.y + 4, false);
+            } else {
+                let right = origin < toward;
+                let x = if right {
+                    origin + margin
+                } else {
+                    origin - margin
+                };
+                self.field_name((port == arrow.to).then_some(slot), name, x, a.y - 7, right);
+            }
         }
         self.out.push_str("</g>");
     }

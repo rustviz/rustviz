@@ -184,7 +184,7 @@ pub(super) struct Tokens {
     pub path: Site,
     pub bang: BytePos,
     pub template: Option<Site>,
-    explicit: Vec<Site>,
+    rest: Vec<(K, Site)>,
 }
 
 impl Tokens {
@@ -197,7 +197,7 @@ impl Tokens {
             path: header.path,
             bang: header.bang,
             template: None,
-            explicit: vec![],
+            rest: vec![],
         };
         if inv.blank {
             if !rest.is_empty() {
@@ -216,41 +216,63 @@ impl Tokens {
             return Err(error);
         };
         parsed.template = Some(file.written(*lit)?);
-        parsed.explicit = Self::names(file, args).ok_or(error)?;
+        for &(kind, at) in args {
+            parsed.rest.push((kind, file.written(at)?));
+        }
         Ok(parsed)
     }
 
-    // After the literal each written value is one name. An
-    // optional label and a final trailing comma are harmless.
-    pub(super) fn names(file: &File, mut args: &[(K, Span)]) -> Option<Vec<Site>> {
-        let mut explicit = vec![];
-        while !args.is_empty() {
-            args = match args {
-                [(K::Comma, _)] => break,
+    // Consume the exact HIR expression, including any commas
+    // inside the call. Only a comma and an optional named prefix
+    // can intervene between successive explicit arguments.
+    pub fn accepts(&self, args: &[super::written::FormatInput]) -> bool {
+        use super::written::FormatInput::*;
+        let mut rest = self.rest.as_slice();
+        for input in args {
+            let (start, end) = match input {
+                Address { source, field } => (
+                    source.token,
+                    field.as_ref().map_or(source.token, |f| f.token),
+                ),
+                Scalar(e) => (e.site, e.site),
+            };
+            if matches!(rest, [] | [(K::Comma, _)]) {
+                if !matches!(input, Address { field: None, .. })
+                    || !self
+                        .template
+                        .is_some_and(|s| s.start <= start.start && end.end <= s.end)
+                {
+                    return false;
+                }
+                continue;
+            }
+            rest = match rest {
                 [(K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _), more @ ..] => more,
                 [(K::Comma, _), more @ ..] => more,
-                _ => return None,
+                _ => return false,
             };
-            let [(K::Ident | K::RawIdent, name), more @ ..] = args else {
-                return None;
-            };
-            explicit.push(file.written(*name).ok()?);
-            args = more;
-        }
-        Some(explicit)
-    }
-
-    pub fn accepts(&self, args: impl Iterator<Item = Site>) -> bool {
-        let mut args = args;
-        for &site in &self.explicit {
-            if args.next() != Some(site) {
-                return false;
+            if let Address {
+                field: Some(path), ..
+            } = input
+            {
+                let Some(tail) = field_operand(rest, start, path) else {
+                    return false;
+                };
+                rest = tail;
+                continue;
             }
+            let len = rest.partition_point(|(_, s)| s.end <= end.end);
+            let (inside, tail) = rest.split_at(len);
+            match (input, inside) {
+                (Address { field: None, .. }, [(K::Ident | K::RawIdent, at)]) if *at == start => {}
+                (Scalar(_), _)
+                    if inside.first().map(|x| x.1.start) == Some(start.start)
+                        && inside.last().map(|x| x.1.end) == Some(end.end) => {}
+                _ => return false,
+            }
+            rest = tail;
         }
-        args.all(|site| {
-            self.template
-                .is_some_and(|s| s.start <= site.start && site.end <= s.end)
-        })
+        matches!(rest, [] | [(K::Comma, _)])
     }
 
     pub fn record(&self, file: &File, argument: usize, name: Symbol, at: Span) -> Check<Record> {
@@ -267,4 +289,60 @@ impl Tokens {
             placeholder,
         })
     }
+}
+
+// Each selector is part of the *one* argument checked by the typed
+// field reader. Match its exact tokens. Parentheses may group the
+// base, any prefix, or the entire operand. A written dereference has
+// to close before the first dot. Type checking identifies its kind.
+fn field_operand<'a>(
+    mut rest: &'a [(K, Site)],
+    base: Site,
+    field: &super::history::Selection,
+) -> Option<&'a [(K, Site)]> {
+    let mut depth = 0usize;
+    let mut star = None;
+    loop {
+        rest = match rest {
+            [(K::OpenParen, _), tail @ ..] => {
+                depth += 1;
+                tail
+            }
+            [(K::Star, _), tail @ ..] if depth > 0 && star.is_none() => {
+                star = Some(depth);
+                tail
+            }
+            _ => break,
+        };
+    }
+    let [(K::Ident | K::RawIdent, root), tail @ ..] = rest else {
+        return None;
+    };
+    if *root != base {
+        return None;
+    }
+    rest = tail;
+    for name in field.tokens() {
+        while let [(K::CloseParen, _), tail @ ..] = rest {
+            depth = depth.checked_sub(1)?;
+            rest = tail;
+        }
+        if star.is_some_and(|n| depth >= n) {
+            return None;
+        }
+        let [(K::Dot, _), (K::Ident | K::RawIdent, at), tail @ ..] = rest else {
+            return None;
+        };
+        if name != *at {
+            return None;
+        }
+        rest = tail;
+    }
+    for _ in 0..depth {
+        let [(K::CloseParen, _), tail @ ..] = rest else {
+            return None;
+        };
+        rest = tail;
+    }
+    Some(rest)
 }

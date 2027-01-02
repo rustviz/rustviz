@@ -535,7 +535,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         b.local_decls[p.local].ty.kind(),
                         ty::Ref(_, _, mir::Mutability::Mut)
                     ) {
-                        let root = c.root.ok_or(bad(i, "unnamed mutable argument"))?;
+                        let root = c.root.clone().ok_or(bad(i, "unnamed mutable argument"))?;
                         self.writes.entry(call).or_default().push(root);
                     }
                     (
@@ -579,6 +579,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     source,
                     mode: Mode::Copy | Mode::Share,
                     receipt,
+                    ..
                 } if h
                     .shared
                     .references

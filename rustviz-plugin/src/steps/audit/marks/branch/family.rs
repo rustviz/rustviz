@@ -35,6 +35,12 @@ pub(in crate::steps::audit) struct Fork {
     pub spent: Option<Slot>,
 }
 
+impl Fork {
+    pub(super) fn starts(&self, family: &Family<'_>, s: Slot) -> bool {
+        self.fresh == Some(family.visits[0].c.places.place(s).slot)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Losses {
     moved: Ways,
@@ -68,7 +74,7 @@ impl Losses {
                 self.moved |= bit;
                 self.sites.insert(source.token.start, source.token);
             }
-            State::Full(_) => {}
+            State::Full(_) | State::Partial(_) => {}
         }
         Ok(())
     }
@@ -124,6 +130,7 @@ impl Dot {
         let visits = &family.visits;
         let mut before = None;
         let mut last_field: Option<Option<Sentence>> = None;
+        let mut balance = vec![];
         let mut storage = Vec::<(usize, Sentence)>::new();
         let mut main: Option<(usize, Sentence)> = None;
         let mut exits = Losses::default();
@@ -131,6 +138,10 @@ impl Dot {
             let visit = &visits[v];
             let change = &visit.c.columns[s].changes[i];
             let mut iter = change.words.iter().rev().peekable();
+            let left = iter
+                .next_if(|w| matches!(w.fact, Fact::Remaining(_)))
+                .map(|w| w.printed(&visit.history));
+            balance.push(left);
             if fact == Fact::End(s) {
                 let remains = iter
                     .next_if(|w| matches!(w.fact, Fact::Storage(..)))
@@ -188,7 +199,9 @@ impl Dot {
                         && word.claim == common.claim
                         && change.after == (!installed).then_some(Access::Waiting)
                         && match visit.history.events[change.order].action {
-                            Action::Write { .. } | Action::Store { .. } => installed,
+                            Action::Write { .. }
+                            | Action::WriteField { .. }
+                            | Action::Store { .. } => installed,
                             Action::Save { .. } => !installed,
                             _ => false,
                         },
@@ -212,80 +225,103 @@ impl Dot {
                         "inconsistent final input"
                     );
                 }
-                if change.destruction.is_some() && !change.through(&visit.history, s) {
+                if change.destruction.is_some()
+                    && !change.through(&visit.history, &visit.c.places, s)
+                {
                     let old = iter
                         .next()
                         .context("replacement text")?
                         .printed(&visit.history);
                     ensure!(matches!(old.fact, Fact::Prior(_)), "wrong replaced value");
+                    if let Some(prior) = &before {
+                        let earlier: &Sentence = prior;
+                        ensure!(
+                            earlier.fact == old.fact && earlier.sites == old.sites,
+                            "different prior locations"
+                        );
+                    }
                     before = Some(old);
                 }
             }
             ensure!(iter.next().is_none(), "extra obligations at branch dot");
         }
         let (row, mut word) = main.context("no change")?;
-        let words = if fact == Fact::End(s) {
+        let mut words = if fact == Fact::End(s) {
             let b = f.bindings.get(s).context("ending an unnamed result")?;
-            let empty = exits.empty | exits.moved;
-            let owed = if drops(&b.ty) { self.ways & !empty } else { 0 };
-            ensure!(owed == self.destroyed, "wrong destruction at scope end");
-            let moves = exits.moves(self.ways, visits.len(), &family.forks, &family.occurrences)?;
-            let why = if owed != 0 {
-                if owed == self.ways {
-                    Exit::Dropped
-                } else {
-                    Exit::MaybeDropped {
-                        still: exits.empty == 0,
-                        moves,
-                    }
-                }
-            } else if let Some(m) = moves {
-                if exits.moved == self.ways && exits.sites.len() == 1 {
-                    Exit::Moved(m.lines[0])
-                } else {
-                    Exit::Departed(m)
-                }
+            let why = if self.partial(visits, s) {
+                self.departure(f, visits, s)?
             } else {
-                Exit::Plain
+                let empty = exits.empty | exits.moved;
+                let owed = if drops(&b.ty) { self.ways & !empty } else { 0 };
+                ensure!(owed == self.destroyed, "wrong destruction at scope end");
+                let moves =
+                    exits.moves(self.ways, visits.len(), &family.forks, &family.occurrences)?;
+                if owed != 0 {
+                    if owed == self.ways {
+                        Exit::Dropped
+                    } else {
+                        Exit::MaybeDropped {
+                            still: exits.empty == 0,
+                            moves,
+                        }
+                    }
+                } else if let Some(m) = moves {
+                    if exits.moved == self.ways && exits.sites.len() == 1 {
+                        Exit::Moved(m.lines[0])
+                    } else {
+                        Exit::Departed(m)
+                    }
+                } else {
+                    Exit::Plain
+                }
             };
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
             let mut wording = vec![exits.link(word)];
             wording.extend(storage::survivors(f, s, self.ways, &storage, visits)?);
             wording
         } else if let Some(mut old) = before {
-            let b = f.bindings.get(s).context("replacing an unnamed result")?;
-            if let Claim::Install { name, moved, .. } = &word.claim {
+            let root = visits[0].c.places.place(s).slot;
+            if visits[0].c.places.families.contains_key(&root) {
                 ensure!(
-                    *moved && *name == b.label && drops(&b.ty),
-                    "wrong incoming replacement"
+                    matches!(old.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)),
+                    "invalid old field"
                 );
-                word.claim = Claim::AfterDrop(b.label.clone());
-                old.claim = Claim::OldValue(b.label.clone(), b.ty.clone());
-            } else if let Claim::Finish { number, ty, to } = &word.claim {
-                use crate::steps::words::{Delivery, To};
-                ensure!(
-                    ty == &b.ty && drops(ty) && to == &Delivery::Named(b.label.clone()),
-                    "wrong installed product"
-                );
-                word.claim = Claim::Move(format!("◇{number}"), To::Named(b.label.clone()));
-            }
-            if self.destroyed != self.ways {
-                let still = self.changes.iter().all(|&(v, i)| {
-                    let visit = &visits[v];
-                    let store = visit.c.columns[s].changes[i].order;
-                    visit.history.events[..store]
-                        .iter()
-                        .any(|e| match e.action {
-                            Action::Enter { slot } => slot == s,
-                            Action::Write { target, .. } => target.slot == s,
-                            _ => false,
-                        })
-                });
-                old.claim = Claim::MaybeReplaced {
-                    name: b.label.clone(),
-                    ty: b.ty.clone(),
-                    still,
-                };
+                old.claim = Claim::OldParts(self.costs(f, visits, s)?);
+            } else {
+                let b = f.bindings.get(s).context("replacing an unnamed result")?;
+                if let Claim::Install { name, moved, .. } = &word.claim {
+                    ensure!(
+                        *moved && *name == b.label && drops(&b.ty),
+                        "wrong incoming replacement"
+                    );
+                    word.claim = Claim::AfterDrop(b.label.clone());
+                    old.claim = Claim::OldValue(b.label.clone(), b.ty.clone());
+                } else if let Claim::Finish { number, ty, to } = &word.claim {
+                    use crate::steps::words::{Delivery, To};
+                    ensure!(
+                        ty == &b.ty && drops(ty) && to == &Delivery::Named(b.label.clone()),
+                        "wrong installed product"
+                    );
+                    word.claim = Claim::Move(format!("◇{number}"), To::Named(b.label.clone()));
+                }
+                if self.destroyed != self.ways {
+                    let still = self.changes.iter().all(|&(v, i)| {
+                        let visit = &visits[v];
+                        let store = visit.c.columns[s].changes[i].order;
+                        visit.history.events[..store]
+                            .iter()
+                            .any(|e| match e.action {
+                                Action::Enter { slot } => slot == s,
+                                Action::Write { target, .. } => target.slot == s,
+                                _ => false,
+                            })
+                    });
+                    old.claim = Claim::MaybeReplaced {
+                        name: b.label.clone(),
+                        ty: b.ty.clone(),
+                        still,
+                    };
+                }
             }
             vec![old, word]
         } else if let Some(Some(field)) = last_field {
@@ -293,6 +329,7 @@ impl Dot {
         } else {
             vec![word]
         };
+        words.extend(self.balance(f, visits, s, balance)?);
         Ok((row, words))
     }
 }
@@ -365,14 +402,72 @@ pub(in crate::steps::audit) fn forks(
                 "repeated or inconsistent fork"
             );
             let mut fresh = None;
+            let inside = |i: &usize| (t.start..t.end).contains(i);
+            let region = t.fork.extent;
+            let during = |span: Site| region.start <= span.start && span.end <= region.end;
+            let paid = |i: Id| {
+                if c.deliveries.contains_key(&i) {
+                    let leaf = h.events[i].arm_value.unwrap();
+                    return t.fork.arms[t.arm]
+                        .body
+                        .is_some_and(|a| a.start <= leaf.start && leaf.end <= a.end);
+                }
+                inside(&i)
+            };
+            let released = |k: Id| match h.shared.ends[k].point {
+                history::End::Entry { turn, .. } => during(h.turns[turn].fork.extent),
+                history::End::Use(u) => inside(&u.after),
+            };
+            // A change to a product also cuts the strokes of its
+            // surviving prefixes and descendants. A plain read
+            // cuts only the column on which it has a dot.
+            let mut affected = BTreeSet::new();
+            let mut affect = |p: history::Subject| {
+                if let Some(cols) = c.places.families.get(&p.slot) {
+                    for &s in cols {
+                        if p.overlaps(c.places.place(s), &f.bindings[p.slot].members) {
+                            affected.insert(s);
+                        }
+                    }
+                }
+            };
+            if !c.places.families.is_empty() {
+                for (id, e) in h.events.iter().enumerate().filter(|(k, _)| paid(*k)) {
+                    match &e.action {
+                        Action::Enter { slot } | Action::Empty { slot } => {
+                            affect(history::Subject::root(*slot))
+                        }
+                        Action::Write { target, .. } | Action::WriteField { target, .. } => {
+                            affect(target.subject(e.action.destination_field()))
+                        }
+                        Action::Read {
+                            source,
+                            field,
+                            mode: Mode::Move,
+                            ..
+                        } => affect(source.subject(field.as_ref())),
+                        Action::Borrow { .. } => affect(h.shared.loans[&id].place()),
+                        _ => {}
+                    }
+                }
+                for (id, end) in h.shared.ends.iter().enumerate() {
+                    if released(id)
+                        && !matches!(
+                            end.last().map(|u| u.by),
+                            Some(history::Holder::Storage { .. })
+                        )
+                    {
+                        affect(h.shared.loans[&end.issue].place());
+                    }
+                }
+            }
             for (s, col) in c.columns.iter().enumerate() {
                 // A previously written name with a change in an
                 // arm either continues or receives its first value.
-                let inside = |i: &usize| (t.start..t.end).contains(i);
-                let region = t.fork.extent;
-                let during = |span: Site| region.start <= span.start && span.end <= region.end;
+                let subject = c.places.place(s);
+                let root = subject.slot;
                 let expires = h.shared.references.values().any(|r| {
-                    r.slot == s
+                    r.slot == root
                         && r.lost.is_some_and(|loss| match loss {
                             history::Loss::Close(x) => during(f.bindings[x].scope),
                             history::Loss::Move(i)
@@ -385,27 +480,14 @@ pub(in crate::steps::audit) fn forks(
                             | history::Loss::Update(i) => inside(&i),
                         })
                 });
-                let paid = |i: Id| {
-                    if c.deliveries.contains_key(&i) {
-                        let leaf = h.events[i].arm_value.unwrap();
-                        return t.fork.arms[t.arm]
-                            .body
-                            .is_some_and(|a| a.start <= leaf.start && leaf.end <= a.end);
-                    }
-                    inside(&i)
-                };
-                let touched = col.changes.iter().any(|d| {
-                    d.after.is_some()
-                        && match d.words[0].fact {
-                            Fact::Release(k) => match h.shared.ends[k].point {
-                                history::End::Entry { turn, .. } => {
-                                    during(h.turns[turn].fork.extent)
-                                }
-                                history::End::Use(u) => inside(&u.after),
-                            },
-                            _ => paid(d.order),
-                        }
-                });
+                let touched = affected.contains(&s)
+                    || col.changes.iter().any(|d| {
+                        d.after.is_some()
+                            && match d.words[0].fact {
+                                Fact::Release(k) => released(k),
+                                _ => paid(d.order),
+                            }
+                    });
                 if s >= first {
                     if fork.spent == Some(s) {
                         ensure!(
@@ -439,10 +521,12 @@ pub(in crate::steps::audit) fn forks(
                         );
                         fork.columns.insert(s);
                     }
-                } else if f.bindings[s].token.start < t.fork.extent.start && (touched || expires) {
+                } else if f.bindings[root].token.start < t.fork.extent.start && (touched || expires)
+                {
                     fork.columns.insert(s);
-                    let first = &col.changes[0];
-                    if first.order >= t.start {
+                    if s == root
+                        && col.changes.first().context("empty touched owner")?.order >= t.start
+                    {
                         let receipt = first_receipt(col, paid)?;
                         let event = &h.events[receipt.order];
                         let site = event.arm_value.context("missing initial supplier")?;
@@ -530,7 +614,7 @@ impl<'a> Family<'a> {
             }
         }
         family.paired = fresh::derive(f, &mut family)?;
-        family.collect_ends()?;
+        family.collect_ends(f)?;
         family.calls(f)?;
         family.results(f)?;
         for (v, visit) in family.visits.iter().enumerate() {
@@ -546,7 +630,7 @@ impl<'a> Family<'a> {
                         d.words
                             .iter()
                             .rev()
-                            .find(|w| !matches!(w.fact, Fact::Storage(..)))
+                            .find(|w| !matches!(w.fact, Fact::Storage(..) | Fact::Remaining(_)))
                             .context("missing change word")?,
                     )?;
                     let group = if word.fact.branch_end() {

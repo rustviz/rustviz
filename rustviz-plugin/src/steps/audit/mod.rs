@@ -45,6 +45,13 @@ type Px = i64;
 
 // A shared view through a mutable name keeps the referent
 // borrowed. The pointer variable and the referent are distinct.
+fn selected_name(label: &str, field: Option<&history::Selection>) -> String {
+    match field {
+        Some(s) => format!("{label}.{}", s.spelling),
+        None => label.into(),
+    }
+}
+
 fn borrowed_name(label: &str, through: bool) -> String {
     if through {
         format!("what {label} points to")
@@ -117,6 +124,7 @@ struct Verified<'a> {
 }
 
 struct Member<'a> {
+    places: crate::steps::groups::Groups,
     owner: u32,
     top: usize,
     f: &'a Function,
@@ -219,7 +227,15 @@ impl<'a> Member<'a> {
             }
             reads_through.push(lines);
         }
+        let groups = crate::steps::groups::Groups::across(
+            f,
+            visits
+                .iter()
+                .map(|h| (h.events, h.gaps.as_slice(), &h.parts)),
+        );
+        let named = groups.named();
         let mut member = Member {
+            places: groups,
             owner: r.owner,
             top: r.heading.first,
             f,
@@ -230,8 +246,8 @@ impl<'a> Member<'a> {
             contracts: vec![],
             forks: BTreeMap::new(),
         };
-        let places = results(file, grid, f, &member.visits)?;
-        let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
+        let places = results(file, grid, f, &member.visits, named)?;
+        let first = named + places.iter().filter(|r| r.slot >= named).count();
         let tests = subjects(file, grid, &member, first)?;
         let mut products = Contract::products(file, &member)?;
         Contract::order_releases(&member.visits, &mut products)?;

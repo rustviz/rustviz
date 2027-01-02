@@ -17,6 +17,9 @@ impl std::error::Error for DoesNotFit {}
 type Limits = BTreeMap<u32, Decision>;
 
 // Work units are occurrences, gap answers and the demands in them.
+// A pointer can inherit a path of field names from earlier
+// selections. Pay for each additional component at its receipt,
+// each active root answer and each observation of the contents.
 // This is a separate resource from both MIR size and wire length.
 // Reserve the page for the lighter drawings first, independent of
 // the order in which the functions were discovered.
@@ -31,14 +34,32 @@ fn reserve(file: &Listing, records: &[Record], limit: usize) -> Limits {
             // constant test with no variables still owes two legs.
             let cost = proof.iter().fold(0usize, |spent, walk| {
                 let h = &walk.value.observed;
-                let start = spent
-                    .saturating_add(h.events.len())
-                    .saturating_add(h.turns.len());
+                let extra = |p: &history::Object| p.path.len().saturating_sub(1);
+                let address_work = h
+                    .shared
+                    .targets
+                    .values()
+                    .chain(h.shared.contents.values().map(|c| &c.object))
+                    .map(extra)
+                    .fold(
+                        spent
+                            .saturating_add(h.events.len())
+                            .saturating_add(h.turns.len()),
+                        usize::saturating_add,
+                    );
                 h.gaps
                     .iter()
                     .flat_map(|g| &g.slots)
-                    .fold(start, |n, answer| {
-                        n.saturating_add(1).saturating_add(answer.demands.len())
+                    .fold(address_work, |n, a| {
+                        let route = match a.state {
+                            history::State::Full(k) => h.shared.targets.get(&k).map_or(0, extra),
+                            _ => 0,
+                        };
+                        std::iter::once(a)
+                            .chain(&a.fields)
+                            .fold(n.saturating_add(route), |m, answer| {
+                                m.saturating_add(1).saturating_add(answer.demands.len())
+                            })
                     })
             });
             work.push((cost, r.owner));
@@ -95,12 +116,37 @@ fn verify_work(file: &Listing, records: &[Record], limits: &Limits, budget: usiz
             price = price
                 .saturating_add(visit.via.len())
                 .saturating_add(path.events.len());
-            for g in &path.gaps {
+            let h = path;
+            for observed in h.shared.contents.values() {
+                price = price.saturating_add(observed.object.path.iter().skip(1).count());
+            }
+            // Count the appearances of each pointer installation first.
+            let mut appearances = BTreeMap::<Id, usize>::new();
+            for g in &h.gaps {
                 ensure!(g.active.len() == g.slots.len(), "missing gap answer");
                 price = price.saturating_add(g.active.len());
                 for a in &g.slots {
-                    price = price.saturating_add(a.demands.len());
+                    if let history::State::Full(receipt) = a.state {
+                        let count = appearances.entry(receipt).or_default();
+                        *count = count.saturating_add(1);
+                    }
+                    price = price
+                        .saturating_add(a.demands.len())
+                        .saturating_add(a.fields.len());
+                    for member in &a.fields {
+                        ensure!(member.fields.is_empty(), "nested answer");
+                        price = price.saturating_add(member.demands.len());
+                    }
                 }
+            }
+            for (receipt, address) in &h.shared.targets {
+                let count = appearances
+                    .get(receipt)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                price =
+                    price.saturating_add(count.saturating_mul(address.path.iter().skip(1).count()));
             }
         }
         let rank = (price, r.owner);
@@ -443,5 +489,24 @@ fn strict_mode_stops_on_the_same_error_a_teacher_can_report() {
         let warnings = page["author_warnings"].as_array().unwrap();
         assert!(!warnings.iter().any(|w| w[0] == 8 || w[0] == 9));
         assert!(warnings.iter().any(|w| w[0] == 14));
+    });
+}
+
+#[test]
+fn field_paths_are_charged_at_each_observation_and_break() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    with_compiler("73/scores", |tcx, mut file| {
+        let mut rows = read(tcx, &mut file);
+        rows.retain(|r| r.name == "change");
+        evidence(tcx, &file, &mut rows, Trace::Page);
+        // 23 operations and 118 answers and demands, including
+        // the answers for game.scores.left and .right. Two second
+        // selectors, repeated on eleven lines and five accesses.
+        let price = 23 + 118 + 2 + 11 + 5;
+        let low = reserve(&file, &rows, price - 1);
+        assert_eq!(low.len(), 1);
+        verify_work(&file, &rows, &low, price - 1).unwrap();
+        assert!(reserve(&file, &rows, price).is_empty());
+        assert!(verify_work(&file, &rows, &low, price).is_err());
     });
 }

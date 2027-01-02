@@ -35,13 +35,13 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
         let events = h["events"].as_array().unwrap();
         let k = events
             .iter()
-            .position(|e| e["mode"]["Field"].is_object())
+            .position(|e| e["mode"] == "Share" && e["field"].is_object())
             .unwrap();
         let read = &events[k];
         assert_eq!(read["op"], "Read");
         assert_eq!(read["source"]["slot"], slot);
-        assert_eq!(read["mode"]["Field"]["index"], index);
-        assert_eq!(read["mode"]["Field"]["name"], field);
+        assert_eq!(read["field"]["index"], index);
+        assert_eq!(read["field"]["spelling"], field);
         let ret = events.iter().find(|e| e["op"] == "Return").unwrap();
         assert_eq!(ret["input"], json!({"From":k}));
         let proof = &r["proof"]["Ok"]["loans"];
@@ -219,7 +219,7 @@ impl Container{
     let events = h["events"].as_array().unwrap();
     let value = events
         .iter()
-        .position(|x| x["mode"]["Field"]["name"] == "r#n")
+        .position(|x| x["mode"] == "Share" && x["field"]["spelling"] == "r#n")
         .unwrap();
     assert_eq!(events[value]["row"], 9);
     assert_eq!(events[value + 1]["op"], "Return");
@@ -242,7 +242,7 @@ impl Container{
 }
 
 #[test]
-fn a_field_address_must_be_the_last_value_from_a_shared_parameter() {
+fn a_field_address_can_pass_through_a_binding_or_another_record() {
     let rows = membership(
         "places",
         r#"
@@ -265,14 +265,35 @@ fn free(p:&Data)->&u8 { &p.n }
         ledger(&rows),
         [
             ("Data::direct", "Inside"),
-            ("Data::saved", "Outside"),
+            ("Data::saved", "Inside"),
             ("Data::borrowed_mut", "Outside"),
             ("Data::slice", "Inside"),
-            ("Data::saved_slice", "Outside"),
+            ("Data::saved_slice", "Inside"),
             ("Data::other", "Inside"),
             ("Data::other_slice", "Inside"),
-            ("Pair::nested", "Outside"),
+            ("Pair::nested", "Inside"),
             ("free", "Inside"),
         ]
     );
+}
+
+#[test]
+fn format_probes_do_not_make_body_local_regions_into_incremental_keys() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let option = format!("-Cincremental={}", dir.path().display());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/100/format_boundary.rs");
+    let page = output_with("page", "format_boundary", &source, &[&option]);
+    let rows = page["inventory"].as_array().unwrap();
+    assert_eq!(
+        ledger(rows),
+        [
+            ("read", "Outside"),
+            ("show", "Outside"),
+            ("address", "Outside"),
+            ("draw", "Inside"),
+        ]
+    );
+    assert!(rows
+        .iter()
+        .all(|r| r["drawn"] == (r["decision"] == "Inside")));
 }

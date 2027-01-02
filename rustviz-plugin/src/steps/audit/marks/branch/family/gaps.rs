@@ -2,6 +2,7 @@
 //! individually checked obligations. Keep the actual permission
 //! separate from one lost only by making the proposed edit.
 use super::*;
+mod fields;
 use crate::steps::words::{
     Across, Borrowing, Change, Conflicts, Coverage, Keeper, Need, Referent, Restriction, Stretch,
 };
@@ -85,11 +86,12 @@ impl Gap {
                         bail!("missing interval")
                     };
                     let cut = &h.gaps[k];
-                    let index = cut.active.binary_search(&s).ok().context("inactive gap")?;
+                    let subject = c.places.place(s);
+                    let answer = cut.answer(subject).context("inactive gap")?;
                     // On a straight page the original sentence is
                     // already the conclusion except for refusals
                     // requiring the hypothetical extension test.
-                    if visits.len() == 1 && cut.slots[index].interference.is_none() {
+                    if visits.len() == 1 && answer.interference.is_none() {
                         continue;
                     }
                     let group = groups.entry((s, cut.key())).or_insert_with(|| Arrivals {
@@ -98,10 +100,10 @@ impl Gap {
                         last: g.last,
                         state: g.state,
                         rights: *rights,
-                        selector: cut.slots[index].hidden_by,
-                        winner: cut.slots[index].hidden_by.map(|by| {
+                        selector: answer.hidden_by,
+                        winner: answer.hidden_by.map(|by| {
                             (
-                                f.bindings[slot].spelling.clone(),
+                                f.bindings[subject.slot].spelling.clone(),
                                 f.bindings[by].label.clone(),
                             )
                         }),
@@ -114,7 +116,7 @@ impl Gap {
                             && group.ways & bit == 0
                             && group.last == g.last
                             && group.rights == *rights
-                            && group.selector == cut.slots[index].hidden_by,
+                            && group.selector == answer.hidden_by,
                         "inconsistent edits"
                     );
                     // A hidden value on one arrival can be missing
@@ -129,7 +131,9 @@ impl Gap {
                     group.reasons.push((bit, &g.word));
                     group.premises.push(&g.word.claim);
                     group.ways |= bit;
-                    group.loss.observe(bit, h, s, cut.slots[index].state)?;
+                    if !matches!(line(&g.word)?, Line::MissingRoot { moved: Some(_), .. }) {
+                        group.loss.observe(bit, h, subject.slot, answer.state)?;
+                    }
                 }
             }
         }
@@ -138,8 +142,10 @@ impl Gap {
             let (mut word, evidence, actual) =
                 group.word(file, f, slot, visits, forks, occurrences, (row, inline))?;
             ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
-            check_conclusion(&f.bindings[slot], &word.claim, &group.premises, &evidence)
-                .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
+            let column = &visits[0].1.columns[slot];
+            let root = &f.bindings[visits[0].1.places.place(slot).slot];
+            check_conclusion((column, root), &word.claim, &group.premises, &evidence)
+                .with_context(|| format!("statement for {} on L{row}", column.label))?;
             if visits.len() == 1 {
                 word.fact = group.reasons[0].1.fact;
             } else if let Some(p) = inline {
@@ -182,8 +188,9 @@ impl Arrivals<'_> {
         occurrences: &Occurrences,
         position: history::Position,
     ) -> Result<(Sentence, JointEvidence, Access)> {
-        let b = &f.bindings[s];
-        let name = &b.label;
+        let subject = visits[0].1.places.place(s);
+        let b = &f.bindings[subject.slot];
+        let name = &visits[0].1.columns[s].label;
         let moves = self
             .loss
             .moves(self.ways, visits.len(), forks, occurrences)?;
@@ -200,8 +207,16 @@ impl Arrivals<'_> {
         let mut last = BTreeSet::new();
         let mut witness = None;
         let mut all_loans = true;
+        let mut product = false;
         let mut obstacles = Conflicts::default();
         let mut obstructions = vec![];
+        // The question links its subject before any reason.
+        // An open member also names the occurrence on its header.
+        let mut question = vec![b.token];
+        if let Some((p, part)) = visits[0].1.places.first(s) {
+            question.extend([p.token, part.token]);
+        }
+        question.extend(self.selector.map(|i| f.bindings[i].token));
         let mut related = vec![];
         let mut atoms = vec![];
         let mut supplier = None;
@@ -209,31 +224,41 @@ impl Arrivals<'_> {
         let mut updates = BTreeSet::new();
         for (_, w) in &self.reasons {
             if let Line::Invalid { cause, .. } = line(w)? {
-                let target = w.sites.last().context("missing obstacle")?.start;
-                if *cause == Change::Update {
+                let target = w
+                    .sites
+                    .iter()
+                    .rev()
+                    .nth(usize::from(cause.field().is_some()))
+                    .context("missing obstacle")?
+                    .start;
+                if matches!(cause, Change::Update(_)) {
                     updates.insert(target);
                 }
             }
         }
         for (n, &(bit, w)) in self.reasons.iter().enumerate() {
             let h = visits[bit.trailing_zeros() as usize].0;
-            let Fact::Gap(k, subject) = w.fact else {
+            let Fact::Gap(k, column) = w.fact else {
                 bail!("not an interval")
             };
             ensure!(
-                s == subject && h.gaps[k].first == self.first,
+                s == column && h.gaps[k].first == self.first,
                 "wrong question"
             );
             let g = &h.gaps[k];
-            let a = &g.slots[g.active.binary_search(&s).unwrap()];
+            let a = g.answer(subject).context("missing answer")?;
             ensure!(
                 *witness.get_or_insert(a.interference.as_deref()) == a.interference.as_deref(),
                 "inconsistent witness"
             );
             output = output.with_sites(&w.sites);
-            if reference(&b.ty) && self.selector.is_none() && a.invalid.is_none() {
+            if subject.field.is_none()
+                && reference(&b.ty)
+                && self.selector.is_none()
+                && a.invalid.is_none()
+            {
                 if let State::Full(r) = a.state {
-                    let target = if let Some(&root) = h.targets.get(&r) {
+                    let target = if let Some(root) = h.shared.targets.get(&r).map(|p| p.root) {
                         let owner = &f.bindings[root];
                         match line(w)? {
                             Line::Reference(_, value) | Line::MutableReference(_, value) => {
@@ -254,7 +279,7 @@ impl Arrivals<'_> {
                         );
                         Referent::Literal
                     };
-                    let declaration = h.targets.get(&r).copied().unwrap_or(Slot::MAX);
+                    let declaration = h.shared.targets.get(&r).map_or(Slot::MAX, |p| p.root);
                     // Different calls can give their results to the same
                     // first binding. Retain the subject of each arrival.
                     ensure!(
@@ -304,22 +329,9 @@ impl Arrivals<'_> {
                         ptr == name
                             && a.invalid.is_some()
                             && self.state == Access::None
-                            && *hidden == self.winner
-                            && if via.is_some() {
-                                w.sites.len() >= 5 + usize::from(self.winner.is_some())
-                            } else {
-                                w.sites.len() == 4 + usize::from(self.winner.is_some())
-                            },
+                            && *hidden == self.winner,
                         "wrong unusable reference"
                     );
-                    let (prefix, triple) = w.sites.split_at(w.sites.len() - 3);
-                    if let Some(call) = via {
-                        supplier
-                            .get_or_insert((call, prefix[1 + usize::from(self.winner.is_some())]));
-                    }
-                    if !obstructions.contains(&triple) {
-                        obstructions.push(triple);
-                    }
                     let State::Full(receipt) = a.state else {
                         bail!("absent reference")
                     };
@@ -330,24 +342,49 @@ impl Arrivals<'_> {
                     let [act] = loss.acts.as_slice() else {
                         bail!("not one obstacle")
                     };
+                    let links = &local.sites[1..];
+                    ensure!(w.sites.ends_with(links), "different witnesses of expiry");
+                    let prefix = &w.sites[..w.sites.len() - links.len()];
+                    ensure!(prefix.starts_with(&question), "wrong subject of conflict");
+                    let expected = question.len();
+                    if let Some(call) = via {
+                        ensure!(prefix.len() > expected, "missing signature");
+                        supplier.get_or_insert((call, prefix[expected]));
+                    } else {
+                        ensure!(prefix.len() == expected, "unexplained premise");
+                    }
+                    if !obstructions.contains(&links) {
+                        obstructions.push(links);
+                    }
                     ensure!(
                         act.visits & bit != 0
-                            && act.declaration == triple[0].start
-                            && act.site == triple[2].start
+                            && act.declaration == links[0].start
                             && act.owner == *owner
                             && act.through == *through
+                            && act.change == *cause
                             && act.line == *line,
                         "wrong conflict links"
                     );
                     occurrences::verify(act, self.ways, visits.len(), forks)?;
                     proof.obstacles.insert(n, act.clone());
                     let mut entry = act.clone();
-                    if *cause == Change::Assignment && updates.contains(&entry.site) {
-                        entry.change = Change::Update;
+                    if matches!(cause, Change::Assignment(_)) && updates.contains(&entry.site) {
+                        entry.change = Change::Update(cause.field().map(str::to_owned));
                     }
                     obstacles.arrivals = self.ways;
                     obstacles.acts.push(entry);
                     all_loans = false;
+                }
+                Line::Record(_) | Line::MissingRoot { .. } => {
+                    product = true;
+                    all_loans = false;
+                    related.extend_from_slice(&w.sites);
+                    for demand in &a.demands {
+                        let Action::Borrow { source, .. } = h.events[demand.issue].action else {
+                            bail!("missing issue")
+                        };
+                        issues.insert(source.token.start, source.token);
+                    }
                 }
                 _ => all_loans = false,
             }
@@ -415,7 +452,7 @@ impl Arrivals<'_> {
                     unreachable!()
                 };
                 let g = &h.gaps[k];
-                let a = &g.slots[g.active.binary_search(&s).unwrap()];
+                let a = g.answer(subject).context("missing answer")?;
                 let call = match a.state {
                     State::Full(receipt) => match h.shared.references[&receipt].origin {
                         history::Origin::Issue(i) => h.returned_by.get(&i).copied(),
@@ -470,6 +507,9 @@ impl Arrivals<'_> {
                 general = true;
             }
         }
+        if product {
+            general |= self.premises.iter().any(|p| **p != output.claim);
+        }
         let joined = |form| Claim::AtBreak(Line::Joined(form, self.winner.clone()), self.rights);
         if general {
             let restrictions = clauses(atoms, self.ways);
@@ -478,7 +518,11 @@ impl Arrivals<'_> {
                 && !several
                 && matches!(restrictions.as_slice(),[r] if r.access.direct_shared()
                    && matches!(r.holders.as_slice(),[k] if k.need<Need::Lifetime));
+            let fields = product
+                .then(|| self.fields(f, subject.slot, visits, forks, occurrences, &mut proof))
+                .transpose()?;
             output.claim = joined(Join::Across(Box::new(Across {
+                fields,
                 name: name.clone(),
                 restrictions,
                 until: last.into_iter().collect(),
@@ -495,10 +539,7 @@ impl Arrivals<'_> {
             // each first conflict, even on a repeated owner or date.
             if !obstructions.is_empty() {
                 ensure!(extra.is_empty(), "two kinds of refusal");
-                output.sites = vec![b.token];
-                if let Some(k) = self.selector {
-                    output.sites.push(f.bindings[k].token);
-                }
+                output.sites = question;
                 if proof.via.is_some() {
                     for site in required {
                         if !obstructions.iter().any(|links| links.contains(&site)) {
@@ -519,7 +560,7 @@ impl Arrivals<'_> {
                 let old = std::mem::replace(&mut output.sites, links);
                 output = output.with_sites(&old);
             }
-        } else if self.loss.moved | self.loss.empty != 0 {
+        } else if !product && self.loss.moved | self.loss.empty != 0 {
             let claim = match (self.loss.moved, self.loss.empty) {
                 (0, w) if w == self.ways => output.claim,
                 (0, _) => joined(Join::MaybeEmpty(name.clone())),
@@ -529,8 +570,27 @@ impl Arrivals<'_> {
                     empty: e != 0,
                 }),
             };
-            output = Sentence::at(output.fact, claim, b.token)
-                .to(self.selector.map(|k| f.bindings[k].token));
+            output.claim = claim;
+            output.sites = question;
+            if let Some(field) = subject.field {
+                for &(bit, w) in &self.reasons {
+                    let h = visits[bit.trailing_zeros() as usize].0;
+                    let Fact::Gap(k, _) = w.fact else {
+                        unreachable!()
+                    };
+                    if let State::Moved(id) = h.gaps[k].answer(subject).unwrap().state {
+                        let (p, part) = h.events[id]
+                            .action
+                            .selection()
+                            .context("missing selection for lost member")?;
+                        ensure!(
+                            p.slot == subject.slot && part.index == field,
+                            "different lost member"
+                        );
+                        output = output.with_sites(&[p.token, part.token]);
+                    }
+                }
+            }
         }
         Ok((self.loss.link(output), proof, actual))
     }

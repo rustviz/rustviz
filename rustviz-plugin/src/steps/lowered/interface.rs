@@ -71,9 +71,13 @@ pub(in crate::steps) fn signature<'tcx>(
     let binder = tcx.fn_sig(id).instantiate_identity().skip_norm_wip();
     let sig = binder.skip_binder();
     if let Some(owner) = receiver {
-        if !matches!(sig.inputs().first().map(|t| *t.kind()),
-            Some(ty::Ref(_,base,mir::Mutability::Not)) if base==owner)
-        {
+        if !sig.inputs().first().is_some_and(|&t| {
+            if let ty::Ref(_, base, _) = *t.kind() {
+                base == owner
+            } else {
+                t == owner
+            }
+        }) {
             return Err((FunctionItem, at));
         }
     }

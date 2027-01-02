@@ -89,7 +89,12 @@ impl<'a> Results<'a> {
     // Read the required arguments from the result mark, independently
     // of any later explanation of a conflict. A forwarded address
     // has a return arrow with a function at each end.
-    pub fn inputs(&mut self, group: Node<'a, '_>, source: &Source<'_>, pointers: &BTreeSet<&str>) {
+    pub fn inputs(
+        &mut self,
+        group: Node<'a, '_>,
+        source: &Source<'_>,
+        places: &fields::Places<'a>,
+    ) {
         let mut given = BTreeMap::<(Token, u32), Vec<_>>::new();
         let mut results = Vec::new();
         for mark in group.children() {
@@ -120,7 +125,7 @@ impl<'a> Results<'a> {
                     .contains(&format!(" is passed to {to}.")));
             }
             let returned = nested || self.origins.contains_key(from);
-            if !borrow && !returned && !pointers.contains(from) {
+            if !borrow && !returned && !places.pointers.contains(from) {
                 continue;
             }
             let d = caption(mark, source);
@@ -137,7 +142,15 @@ impl<'a> Results<'a> {
                 } else {
                     Argument::Name(supply_track(mark))
                 };
-                let head = d.pieces[1][0];
+                // The selector is a second link on the argument,
+                // before the link to the callee. A required borrow
+                // there also depends on the pointer used as base.
+                let field = places.selected.get(&site);
+                if let Some((key, _)) = field {
+                    assert_eq!(&d.pieces[1], key);
+                }
+                let head = d.pieces[1 + usize::from(field.is_some())][0];
+                let from = places.base(from);
                 for visit in visits(mark) {
                     given
                         .entry((head, visit))
@@ -411,6 +424,7 @@ pub(super) struct Question<'a> {
     pub active_shared: bool,
     // A move on another leg can accompany either a loan or
     // a missing installation. Check both causes separately.
+    pub missing: Vec<Bytes>,
     spent: Vec<Bytes>,
     transfer: Option<Bytes>,
     invalid: Vec<Conflict>,
@@ -434,6 +448,7 @@ struct Origins<'a> {
     actual: Actual,
     heads: BTreeSet<Token>,
     owners: BTreeSet<&'a str>,
+    addresses: BTreeSet<(Token, Vec<Token>)>,
     calls: BTreeSet<Token>,
 }
 
@@ -474,6 +489,8 @@ impl<'a> Loans<'a> {
             let mut holder = slot;
             let mut head = None;
             let mut through_result = false;
+            let mut steps = Vec::new();
+            let mut caller = None;
             // A receipt can start a chain of transfers on the
             // same track. A self-assignment must read the receipt
             // strictly above it. No receipt can *finish* a chain
@@ -494,6 +511,9 @@ impl<'a> Loans<'a> {
                 assert!(seen.insert((holder, y)), "cycle within one visit");
                 assert!(at <= y);
                 until = if from == holder { at - 1 } else { at };
+                if from == "caller" {
+                    caller = Some(holder);
+                }
                 if !headers.contains_key(from) {
                     assert!(origin.is_none());
                     if let Some(&call) = self.returns.origins.get(from) {
@@ -520,11 +540,18 @@ impl<'a> Loans<'a> {
                         // found this same issue at this same track.
                         assert_eq!(result.actual[&site.start][&visit], Some(at));
                     } else {
+                        steps.push(issue);
                         head.get_or_insert(issue);
                         result.record(visit, site, None);
                     }
                 }
                 holder = from;
+            }
+            if !through_result {
+                if let Some(h) = headers.get(caller.unwrap_or(holder)) {
+                    steps.reverse();
+                    result.addresses.insert((h.2, steps));
+                }
             }
             if let Some(at) = head {
                 result.heads.insert(at);
@@ -632,6 +659,7 @@ impl<'a> Loans<'a> {
         source: &Source<'_>,
         mark: Node<'_, '_>,
         headers: &'b Headers<'b>,
+        places: &'b fields::Places<'a>,
         slot: &'a str,
         spelling: &'b str,
         other: Option<Token>,
@@ -640,6 +668,10 @@ impl<'a> Loans<'a> {
         visits: impl Iterator<Item = u32>,
     ) -> Question<'b> {
         let &(_, name, token, reference, pointer, fixed) = &headers[slot];
+        let root = places.base(slot);
+        let field = places.fields.get(slot);
+        let indirect = field.is_some() && places.pointers.contains(root);
+        let prefix = if field.is_some() { 3 } else { 1 };
         let item = &details.items[0];
         let sentence = item.text.as_str();
         let branching = mark.has_attribute("data-rv-ways");
@@ -659,6 +691,17 @@ impl<'a> Loans<'a> {
         } else {
             name.to_owned()
         };
+        let whole = if pointer {
+            format!("*{name}")
+        } else {
+            name.to_owned()
+        };
+        let incomplete = sentence.contains(&format!("You can’t use {whole} as a whole."));
+        let missing = if incomplete {
+            places.partial(source, name, &details.pieces, sentence, &self.exclusive)
+        } else {
+            vec![]
+        };
         let possible_result = sentence.contains(&format!(" may keep {target} borrowed mutably"));
         let effect = if possible_result { "may keep" } else { "keeps" };
         let via_pointer =
@@ -666,14 +709,14 @@ impl<'a> Loans<'a> {
         let requires_result =
             via_pointer || sentence.contains(&format!(" {effect} {name} borrowed mutably"));
         if requires_result {
-            let via = details.pieces[2 + usize::from(other.is_some())][0];
+            let via = details.pieces[prefix + 1 + usize::from(other.is_some())][0];
             let (call, owner) = &self.returns.calls[&via];
             if let Some(issue) = self.returns.mutable.get(&via) {
                 assert_eq!(owner.as_deref(), Some(name));
                 assert!(self.exclusive.contains(issue) && self.issues[slot].contains(issue));
                 // A mutable result moves the address into the receiver.
                 // Follow the particular receipt still there at this gap.
-                let holder = details.pieces[1 + usize::from(other.is_some())][0];
+                let holder = details.pieces[prefix + usize::from(other.is_some())][0];
                 let (&binding, _) = headers
                     .iter()
                     .find(|(_, h)| h.2 == holder && h.3)
@@ -753,8 +796,9 @@ impl<'a> Loans<'a> {
             || present(" borrowed mutably by ")
             || present(" borrowed mutably through ")
             || present(" borrowed mutably for ");
-        let active_shared =
-            present(" borrowed immutably by ") || present(" borrowed immutably for ");
+        let active_shared = present(" borrowed immutably by ")
+            || present(" borrowed immutably through ")
+            || present(" borrowed immutably for ");
         let reserved = sentence.contains(" has reserved a mutable borrow of ");
         let mut active = Vec::new();
         if active_shared || reserved || active_mut {
@@ -778,7 +822,7 @@ impl<'a> Loans<'a> {
             assert!(!active.is_empty(), "{sentence}");
         }
         let at = track(mark.first_element_child().unwrap()).next().unwrap();
-        let origins = self.actual(source, slot, visits.iter().copied(), headers, at);
+        let origins = self.actual(source, root, visits.iter().copied(), headers, at);
         let mut path = origins.path;
         let may_be_empty = sentence.starts_with(&format!("{name} may have no value yet"));
         if may_be_empty {
@@ -801,14 +845,16 @@ impl<'a> Loans<'a> {
             .map(|&n| {
                 let pieces = &details.pieces[n - 1];
                 assert!(
-                    pieces.len() == 1 || self.returns.calls.contains_key(&pieces[0]),
+                    pieces.len() == 1
+                        || self.returns.calls.contains_key(&pieces[0])
+                        || places.selected.values().any(|(key, _)| key == pieces),
                     "long link in {sentence}"
                 );
                 pieces[0]
             })
             .collect();
         assert_eq!(links[0], token);
-        let premises = &links[1 + usize::from(other.is_some())..];
+        let premises = &links[prefix + usize::from(other.is_some())..];
         let extension = [
             "would make ",
             "would conflict with ",
@@ -821,12 +867,14 @@ impl<'a> Loans<'a> {
         let mut invalid = BTreeMap::<Token, Conflict>::new();
         let issuer = |owner: Token, site: Token| {
             headers.iter().find_map(|(s, (_, label, declaration, ..))| {
-                (*declaration == owner && self.issues.get(s).is_some_and(|u| u.contains(&site)))
-                    .then_some(*label)
+                (*declaration == owner
+                    && !places.fields.contains_key(s)
+                    && self.issues.get(s).is_some_and(|u| u.contains(&site)))
+                .then_some(*label)
             })
         };
         if extension {
-            assert!(reference && !read);
+            assert!((reference || indirect) && !read);
             if !branching {
                 assert!(self.suppliers.values().any(|s| s.len() > 1));
             }
@@ -835,7 +883,7 @@ impl<'a> Loans<'a> {
             };
             let place = issuer(*owner, *site).expect("extension without a loan");
             let mutable = self.exclusive.contains(site);
-            self.possible(source, slot, headers, &mut path);
+            self.possible(source, root, headers, &mut path);
             let issued = source.bytes(*site);
             assert!(path.contains(&issued), "unrelated issue: {sentence}");
             if let Some((action, line)) = self
@@ -854,13 +902,15 @@ impl<'a> Loans<'a> {
                 assert!(mutable && *owner == token);
                 self_conflict = Some(issued);
             }
-        } else if reference && !read {
+        } else if (reference || indirect) && !read && !incomplete {
             // A common call, then the other required issues, precede
-            // complete triples of declaration, issue and first loss.
+            // the declaration, issue and first loss, each with any selectors.
             let mut proof = premises;
             let mut call_site = None;
             let mut required = BTreeSet::new();
-            let old = !fixed && other.is_none();
+            // Replacing the pointer itself may reopen it. Writing
+            // through that invalid pointer cannot do so.
+            let old = !indirect && !fixed && other.is_none();
             if let Some((&site, (call, kept))) = proof
                 .first()
                 .and_then(|site| self.returns.calls.get_key_value(site))
@@ -912,19 +962,56 @@ impl<'a> Loans<'a> {
                 assert!(!sentence.contains(" would keep "), "{sentence}");
             }
             let mut charged = false;
-            for triple in proof.chunks_exact(3) {
-                let [owner, site, obstruction] = triple else {
-                    unreachable!()
-                };
+            let mut tail = proof;
+            while let [owner, site, _, ..] = tail {
                 let Some(label) = issuer(*owner, *site) else {
                     break;
                 };
                 let mutable = self.exclusive.contains(site);
                 let mut claims = Conflict::default();
-                claims.past(sentence, label, mutable);
+                let issued = places.leg(source, &tail[1..]);
+                let first = 2 + usize::from(issued.is_some());
+                let act = &tail[first..];
+                let lost = places.leg(source, act);
+                let mut count = 1;
+                let mut obstacle = source.bytes(act[0]);
+                let obstruction = &act[0];
+                if let Some((range, target)) = lost {
+                    count += 1;
+                    assert!(target.starts_with(&format!("{label}.")));
+                    obstacle = range;
+                    claims.past(sentence, &target, mutable);
+                    if act.len() > 2
+                        && claims.actions.contains(&Action::Mutable)
+                        && self.exclusive.contains(obstruction)
+                    {
+                        let method = act[2];
+                        if source.bytes(method).start >= obstacle.end
+                            && source.text[obstacle.end..source.bytes(method).start].trim() == "."
+                        {
+                            assert!(
+                                sentence.contains(&format!(
+                                    "{target} was borrowed mutably on L{}",
+                                    method[0]
+                                )) || sentence.contains(&format!(
+                                    " once {}’s arguments were ready, on L",
+                                    source.token(method)
+                                )) || branching
+                                    && sentence.contains(&format!(
+                                        "{target} may have been borrowed mutably"
+                                    ))
+                            );
+                            obstacle = source.bytes(method);
+                            count += 1;
+                        }
+                    }
+                } else {
+                    claims.past(sentence, label, mutable);
+                }
                 if claims.actions.is_empty() {
                     break;
                 }
+                tail = &act[count..];
                 if let Some(call) = call_site {
                     if let Some(&input) = self.returns.mutable.get(&call) {
                         assert!(required.is_empty());
@@ -963,7 +1050,7 @@ impl<'a> Loans<'a> {
                 let pair = Pair {
                     issue: issued,
                     exclusive: mutable,
-                    site: source.bytes(*obstruction),
+                    site: obstacle,
                 };
                 assert!(!c.pairs.contains(&pair));
                 if !branching {
@@ -981,10 +1068,12 @@ impl<'a> Loans<'a> {
                 let (_, denial) = sentence
                     .split_once(", so you can’t use ")
                     .expect("missing refusal");
-                let (subject, _) = denial.split_once([',', '.']).unwrap();
-                assert_eq!(subject, format!("{name}{suffix}"));
+                let rest = denial
+                    .strip_prefix(&format!("{name}{suffix}"))
+                    .expect("wrong subject of loss");
+                assert!(rest.starts_with([',', '.']));
                 if !branching {
-                    assert_eq!(proof.len(), 3);
+                    assert!(tail.is_empty(), "{sentence} {tail:?}");
                 }
             }
             if !branching {
@@ -998,7 +1087,7 @@ impl<'a> Loans<'a> {
         }
         if moved {
             assert!(!read && !exclusive);
-            if branching {
+            if branching && field.is_none() {
                 let mut latest = 0;
                 let mut claims = vec![];
                 for &site in premises.iter().rev() {
@@ -1033,7 +1122,12 @@ impl<'a> Loans<'a> {
         if !active.is_empty() && other.is_none() {
             assert_eq!(
                 read,
-                !active_mut && !moved && !may_be_empty && invalid.is_empty() && !extension,
+                !active_mut
+                    && !incomplete
+                    && !moved
+                    && !may_be_empty
+                    && invalid.is_empty()
+                    && !extension,
                 "{sentence}"
             );
             assert!(!exclusive);
@@ -1095,6 +1189,14 @@ impl<'a> Loans<'a> {
             assert_eq!(details.pieces.len(), 2);
         } else if object {
             assert!(reference);
+            if origins.calls.is_empty()
+                && origins
+                    .addresses
+                    .iter()
+                    .any(|(_, steps)| steps.iter().any(|s| places.selected.contains_key(s)))
+            {
+                places.referent(details, sentence, &origins.addresses);
+            }
             for site in origins.calls {
                 let call = self.returns.calls[&site].0;
                 assert!(links.contains(&site), "{sentence}");
@@ -1146,8 +1248,12 @@ impl<'a> Loans<'a> {
             if pointer && read && active.is_empty() {
                 assert!(write);
             }
-        } else if invalid.is_empty() && !extension && active.is_empty() && !moved {
-            assert!(premises.is_empty(), "{sentence}: {premises:?}");
+        } else if invalid.is_empty() && !extension && active.is_empty() && !incomplete {
+            if let Some(part) = field {
+                places.check_part(source, part, token, premises, sentence);
+            } else if !moved {
+                assert!(premises.is_empty(), "{sentence}: {premises:?}");
+            }
         }
         if !read
             && reference
@@ -1163,7 +1269,7 @@ impl<'a> Loans<'a> {
         let declaration = source.bytes(token);
         let annotation = self
             .types
-            .get(slot)
+            .get(root)
             .filter(|_| !read && source.text[declaration.end..].trim_start().starts_with(';'))
             .map(|ty| (declaration, ty.as_str()));
         // The printed reason above has already been checked against
@@ -1173,7 +1279,7 @@ impl<'a> Loans<'a> {
         // into a name that supplied this one before the installation.
         let mut demanded = Vec::new();
         if !extension && (!invalid.is_empty() || moved_pointer) {
-            self.possible(source, slot, headers, &mut demanded);
+            self.possible(source, root, headers, &mut demanded);
             assert!(
                 path.iter().all(|site| demanded.contains(site)),
                 "{sentence}"
@@ -1181,7 +1287,10 @@ impl<'a> Loans<'a> {
         }
         demanded.retain(|p| !path.contains(p));
         for (declaration, conflict) in &mut invalid {
-            let (&id, _) = headers.iter().find(|(_, h)| h.2 == *declaration).unwrap();
+            let (&id, _) = headers
+                .iter()
+                .find(|(s, h)| h.2 == *declaration && !places.fields.contains_key(*s))
+                .unwrap();
             for &site in &self.issues[id] {
                 let input = source.bytes(site);
                 if origins.actual.contains_key(&input.start) && !conflict.inputs.contains(&input) {
@@ -1207,6 +1316,7 @@ impl<'a> Loans<'a> {
             transfer,
             invalid: invalid.into_values().collect(),
             moved_pointer,
+            missing,
             may_be_empty,
             path,
             demanded,

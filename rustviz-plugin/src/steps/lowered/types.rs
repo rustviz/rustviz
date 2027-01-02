@@ -224,22 +224,98 @@ pub(super) fn whole<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span)
     };
     name.read(tcx, file, t, at)?;
     let env = ty::TypingEnv::fully_monomorphized();
-    if !t.is_sized(tcx, env) {
+    if !crate::steps::query::properties(tcx, env, t).is_sized() {
         return Err((Type, at));
     }
-    let transfer = if t.needs_drop(tcx, env) {
-        if tcx.type_is_copy_modulo_regions(env, t) {
-            return Err((Type, at));
-        }
-        Transfer::MoveWithDrop
-    } else if tcx.type_is_copy_modulo_regions(env, t) {
-        Transfer::Copy
-    } else {
-        Transfer::Move
-    };
+    let transfer = transfer(tcx, t, at)?;
     Ok(Kind::Value(Ground::Whole(Rc::new(Whole {
         name: name.text,
         definitions: name.definitions,
         transfer,
     }))))
+}
+
+fn transfer<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<Transfer> {
+    let env = ty::TypingEnv::fully_monomorphized();
+    let props = crate::steps::query::properties(tcx, env, t);
+    Ok(if props.needs_drop() {
+        if props.is_copy() {
+            return Err((Type, at));
+        }
+        Transfer::MoveWithDrop
+    } else if props.is_copy() {
+        Transfer::Copy
+    } else {
+        Transfer::Move
+    })
+}
+
+pub(in crate::steps) fn members<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    owner: LocalDefId,
+    t: Ty<'tcx>,
+    base: Symbol,
+    at: Span,
+) -> Check<Vec<crate::steps::history::Member>> {
+    use crate::steps::history::Member;
+    let mut result = vec![];
+    let record = if let ty::Ref(_, inner, _) = *t.kind() {
+        inner
+    } else {
+        t
+    };
+    // Enumerate the projections of each type, then sort by projection
+    // sequence. Only structurally exposed fields start another level.
+    let mut queue = std::collections::VecDeque::from([(record, Vec::new(), String::new(), true)]);
+    let mut bytes = 0usize;
+    while let Some((t, path, prefix, accessible)) = queue.pop_front() {
+        let mut push = |i: usize,
+                        inner: Ty<'tcx>,
+                        definition: Option<DefId>,
+                        component: String,
+                        visible: bool|
+         -> Check<()> {
+            bytes = bytes
+                .saturating_add(Member::OVERHEAD + base.as_str().len())
+                .saturating_add(prefix.len())
+                .saturating_add(component.trim_start_matches("r#").len());
+            if bytes > Member::BYTES {
+                return Err((MembersLimit(bytes), at));
+            }
+            let name = format!("{prefix}{component}");
+            let mut next = path.clone();
+            next.push(i);
+            let visible = accessible && visible;
+            queue.push_back((inner, next.clone(), format!("{name}."), visible));
+            result.push(Member {
+                path: next,
+                definition: definition.map(|id| id.index.as_u32()),
+                name,
+                transfer: transfer(tcx, inner, at)?,
+                visible,
+            });
+            Ok(())
+        };
+        match *t.kind() {
+            ty::Adt(d, args) if d.is_struct() && d.did().is_local() && !d.repr().packed() => {
+                for (i, field) in d.all_fields().enumerate() {
+                    push(
+                        i,
+                        field.ty(tcx, args),
+                        Some(field.did),
+                        spelling(tcx, field.did, field.name),
+                        field.vis.is_accessible_from(owner.to_def_id(), tcx),
+                    )?;
+                }
+            }
+            ty::Tuple(parts) => {
+                for (i, part) in parts.iter().enumerate() {
+                    push(i, part, None, i.to_string(), true)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    result.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    Ok(result)
 }

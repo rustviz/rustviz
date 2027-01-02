@@ -26,8 +26,8 @@ pub(super) fn radius(port: Port) -> usize {
 fn arm(port: Port, arrow: &Arrow) -> usize {
     if let Some(name) = arrow.field() {
         // At 12 px allow a 14 px cell. Keep the lettering
-        // clear of both the dot and the bend in a return.
-        return 34 + 14 * name.width();
+        // clear of the dot, the sign and the head of the arrow.
+        return 24 + radius(port).max(10) + 14 * name.width();
     }
     match port {
         Port::Build(..) => 26 + radius(port),
@@ -260,7 +260,15 @@ pub(super) struct Stem {
     pub word: Word,
 }
 
+pub(super) struct Bracket {
+    pub owner: Slot,
+    pub left: usize,
+    pub right: usize,
+    pub end: usize,
+}
+
 pub(super) struct Figure {
+    pub brackets: Vec<Bracket>,
     pub body: Body,
     pub x: Vec<usize>,
     pub header: usize,
@@ -405,7 +413,8 @@ impl Track {
     // A pointed access must keep its own star and order, including
     // a saved copy before a second access on the same source line.
     fn separate(dots: &[Dot]) -> bool {
-        dots.iter().any(|d| d.through)
+        dots.iter()
+            .any(|d| d.through || d.own_track || d.label.is_some())
             || dots.iter().flat_map(|d| &d.words).any(|w| {
                 matches!(
                     w.fact,
@@ -514,8 +523,8 @@ impl Track {
 #[derive(Clone, Copy)]
 struct Room {
     side: usize,
-    // Only an outgoing field address needs its full label
-    // to the left. Other arrows retain the ordinary margins.
+    // Space to the left for a selection, measured independently
+    // of the signs on the other side of this lane.
     before: usize,
 }
 
@@ -527,14 +536,33 @@ impl Room {
 
     fn include(all: &mut [Self], m: &Moment) {
         use Port::*;
+        for d in &m.dots {
+            if let Some(label) = &d.label {
+                all[d.slot].before = all[d.slot].before.max(20 + 14 * label.width());
+            }
+        }
         let Some(a) = &m.arrow else { return };
-        if let (Column(s), Some(_)) = (a.from, a.field()) {
-            all[s].before = all[s].before.max(arm(a.to, a) + radius(a.to) + 4);
+        for (port, label) in [a.from, a.to].into_iter().zip(&a.fields) {
+            let (Column(s), Some(name)) = (port, label) else {
+                continue;
+            };
+            if a.from == a.to {
+                all[s].before = all[s].before.max(SIDE + 18 + 14 * name.width());
+            } else if matches!((a.from, a.to), (Column(_), Column(_))) {
+                all[s].side = all[s].side.max(26 + 14 * name.width());
+            } else if a.to == Caller {
+                all[s].before = all[s].before.max(arm(Caller, a) + radius(Caller) + 4);
+            }
         }
         if let (Column(s), p @ (Build(..) | Function(_)))
         | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
         {
-            all[s].side = all[s].side.max(arm(p, a) + radius(p) + 4);
+            let room = if a.field().is_some() && a.from == Column(s) {
+                &mut all[s].before
+            } else {
+                &mut all[s].side
+            };
+            *room = (*room).max(arm(p, a) + radius(p) + 4);
         }
     }
 
@@ -567,19 +595,20 @@ impl Plan {
             return flow::arrange(body, rows, left);
         }
         let mut right = left;
-        let mut x = vec![];
+        let mut x = vec![0; body.columns.len()];
         let mut space = vec![Room::MIN; body.columns.len()];
         for m in &body.moments {
             Room::include(&mut space, m);
         }
-        for (slot, (col, room)) in body.columns.iter().zip(space).enumerate() {
+        for slot in body.groups.order(body.columns.len()) {
+            let col = &body.columns[slot];
+            let room = space[slot];
             if body.omitted.contains(&slot) {
-                x.push(0);
                 continue;
             }
             let half = room.half(col);
             let before = half.max(room.before);
-            x.push(right + before);
+            x[slot] = right + before;
             right += before + half;
         }
         let end = right;
@@ -648,6 +677,7 @@ impl Plan {
 
     fn finish(self, rows: &[Row]) -> Figure {
         let mut fig = Figure {
+            brackets: vec![],
             header: rows[self.body.top].first.saturating_sub(PITCH),
             body: self.body,
             x: self.x,
@@ -699,6 +729,7 @@ impl Plan {
             Some(links) => links.draw(&mut fig, rows, &edits),
             None => fig.connect(rows, &edits),
         }
+        fig.frames();
         fig
     }
 }
@@ -769,6 +800,44 @@ fn phase(site: Site, rows: &[Row], edits: &Edits) -> (usize, usize) {
 }
 
 impl Figure {
+    fn frames(&mut self) {
+        if self.body.groups.families.is_empty() {
+            return;
+        }
+        let mut bounds: Vec<_> = self.x.iter().map(|&x| (x, x)).collect();
+        for joint in &self.junctions {
+            for leg in &joint.legs {
+                let (lo, hi) = &mut bounds[joint.slot];
+                *lo = (*lo).min(leg.x);
+                *hi = (*hi).max(leg.x);
+            }
+        }
+        let ends: BTreeMap<_, _> = self
+            .dots
+            .iter()
+            .flat_map(|d| {
+                d.item.dates().filter_map(move |f| match f {
+                    Fact::End(slot) => Some((slot, d.y)),
+                    _ => None,
+                })
+            })
+            .collect();
+        // Leave a gutter on each side, even when two families
+        // abut. Use the same close as the last child stroke.
+        for (&owner, family) in &self.body.groups.families {
+            if family.len() > 1 && !self.body.omitted.contains(&owner) {
+                let side = |s: Slot| (8 * self.body.columns[s].label.width()).max(42);
+                let last = family[family.len() - 1];
+                self.brackets.push(Bracket {
+                    owner,
+                    left: bounds[owner].0 - side(owner),
+                    right: bounds[last].1 + side(last),
+                    end: ends[&owner],
+                });
+            }
+        }
+    }
+
     // A declaration can first appear on more than one leg. A
     // single early appearance suffices to put its final row on
     // the column, including the continuation below a join.
@@ -781,6 +850,11 @@ impl Figure {
                 if dot.y < span.0 {
                     dates[s] = Some(span);
                 }
+            }
+        }
+        for (&root, columns) in &self.body.groups.families {
+            for &s in &columns[1..] {
+                dates[s] = dates[root];
             }
         }
         dates
@@ -827,11 +901,40 @@ impl Figure {
             .collect();
         let declarations = self.declarations(rows, edits);
         let mut dates = BTreeMap::new();
+        let mut stops = vec![BTreeMap::new(); self.x.len()];
+        let mut receipts = BTreeMap::new();
         for dot in &self.dots {
+            let slot = dot.item.slot;
+            stops[slot].insert(dot.y, dot.item.after);
+            if let Some(id) = dot
+                .item
+                .install
+                .filter(|_| !dot.item.through && self.body.groups.place(slot).field.is_none())
+            {
+                receipts.insert((slot, dot.y), id);
+            }
             for fact in dot.item.dates() {
                 dates.insert(fact, dot.y);
             }
         }
+        // Repeated inputs can force the last argument lower than
+        // the direct borrow, even on another column.
+        let mut returns = vec![std::collections::BTreeSet::new(); self.x.len()];
+        for route in &self.arrows {
+            for &(s, k) in &route.item.arrow.returns {
+                dates.insert(Fact::Release(k), route.y);
+                // Record axes have already been cut at the final input.
+                if !self
+                    .body
+                    .groups
+                    .families
+                    .contains_key(&self.body.groups.place(s).slot)
+                {
+                    returns[s].insert(route.y);
+                }
+            }
+        }
+        self.body.family_stops(&dates, &mut stops);
         let mut switches: Vec<_> = self
             .switches(rows, edits)
             .into_iter()
@@ -844,26 +947,21 @@ impl Figure {
             .zip(declarations)
             .map(|(col, decl)| Connections::new(rows, std::mem::take(&mut col.unsettled), decl))
             .collect();
-        // Repeated inputs can force the last argument lower than
-        // the direct borrow, even on another column.
-        let mut returns = vec![std::collections::BTreeSet::new(); self.x.len()];
-        for route in &self.arrows {
-            for &(s, k) in &route.item.arrow.returns {
-                dates.insert(Fact::Release(k), route.y);
-                returns[s].insert(route.y);
-            }
-        }
         let mut hidden = vec![false; self.x.len()];
         // A loss does not affect a later value of the same
         // binding. Restart the search at each installation.
         let mut invalid = vec![usize::MAX; self.x.len()];
         let mut cursor: Vec<Option<(usize, Brush)>> = vec![None; self.x.len()];
-        for dot in &self.dots {
-            let slot = dot.item.slot;
+        let mut boundaries = Vec::new();
+        for (slot, changes) in stops.into_iter().enumerate() {
+            boundaries.extend(changes.into_iter().map(|(at, after)| (at, slot, after)));
+        }
+        boundaries.sort_by_key(|&(at, s, _)| (at, self.x[s]));
+        for (at, slot, after) in boundaries {
             if let Some((mut start, brush)) = cursor[slot] {
                 let mut above = start;
                 let wait = returns[slot]
-                    .range((Excluded(start), Excluded(dot.y)))
+                    .range((Excluded(start), Excluded(at)))
                     .next()
                     .copied();
                 // A loss changes this line at a dot in a different
@@ -878,7 +976,7 @@ impl Figure {
                         }
                         // Look for changes on both sides. The end of an
                         // answer can cut the stroke without changing it.
-                        let mut below = points.peek().map_or(dot.y, |&(at, _)| at.min(dot.y));
+                        let mut below = points.peek().map_or(at, |&(y, _)| y.min(at));
                         if let Some(y) = wait {
                             if y <= start {
                                 above = above.max(y);
@@ -933,21 +1031,22 @@ impl Figure {
                     }
                 };
                 let span = |g: &Interval| g.span(rows, edits);
-                while next[slot].peek().is_some_and(|g| span(g).1 <= dot.y) {
+                while next[slot].peek().is_some_and(|g| span(g).1 <= at) {
                     let gap = next[slot].next().unwrap();
                     let (begin, end) = span(&gap);
                     stroke(begin, None);
                     stroke(end, Some(gap));
                 }
-                stroke(dot.y, None);
+                stroke(at, None);
             }
-            if let Some(id) = dot.item.install.filter(|_| !dot.item.through) {
-                invalid[slot] = self.body.columns[slot]
+            let parent = self.body.groups.place(slot).slot;
+            if let Some(id) = receipts.get(&(parent, at)) {
+                invalid[slot] = self.body.columns[parent]
                     .invalid
-                    .get(&id)
+                    .get(id)
                     .map_or(usize::MAX, |key| dates[key]);
             }
-            cursor[slot] = dot.item.after.map(|b| (dot.y, b));
+            cursor[slot] = after.map(|b| (at, b));
         }
         debug_assert!(next.iter_mut().all(|g| g.peek().is_none()));
     }

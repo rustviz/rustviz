@@ -4,9 +4,10 @@
 mod dates;
 mod positions;
 
+mod fields;
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
-use rustviz_lib::{Decision, Function, Notice, Rustviz};
+use rustviz_lib::{Decision, FieldLimit, Function, Notice, Rustviz};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -27,6 +28,7 @@ pub struct Gap {
     pub row: usize,
     pub inline: Option<usize>,
     pub full: bool,
+    pub partial: bool,
     pub exclusive: bool,
     pub may_be_empty: bool,
     pub borrowed_mutably: bool,
@@ -753,17 +755,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
+    let places = fields::Places::read(group, source);
     let mut suppliers = loans::Suppliers::new();
-    let pointers: BTreeSet<_> = group
-        .children()
-        .filter(|n| n.attribute("data-rv-kind") == Some("header"))
-        .filter(|n| {
-            caption(*n, source).items[0]
-                .text
-                .starts_with(&format!("{}: &", n.attribute("data-rv-label").unwrap()))
-        })
-        .map(|n| n.attribute("data-rv-var").unwrap())
-        .collect();
+    let pointers = &places.pointers;
     // A transfer ending at a star delivers a value through
     // the pointer. Match the actual receiving dot by occurrence,
     // even on a row with several transfers to the same name.
@@ -778,7 +772,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         n.attribute("data-rv-kind") == Some("dot") && n.children().any(|m| m.has_tag_name("path"))
     }) {
         let slot = dot.attribute("data-rv-var").unwrap();
-        assert!(pointers.contains(slot));
+        assert!(pointers.contains(places.base(slot)));
         let d = caption(dot, source);
         let id = occurrence(&d).expect("star without its own operation");
         assert!(stars.insert((slot, id)));
@@ -815,7 +809,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             };
             let supply = loans::Supply {
                 at,
-                from,
+                from: places.base(from),
                 issue: (event == "borrow").then_some(site),
             };
             for visit in visits(mark) {
@@ -836,7 +830,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             Some("2") => {}
             _ => panic!("wrong borrow width"),
         }
-        issues.entry(from).or_default().push(site);
+        for place in places.affected(from) {
+            issues.entry(place).or_default().push(site);
+        }
     }
     // Match the origin link on a reference stroke to the arrow
     // that delivered the result, including when a later name is a copy.
@@ -1105,7 +1101,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             );
         }
     }
-    returns.inputs(group, source, &pointers);
+    returns.inputs(group, source, &places);
     for dot in group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
@@ -1133,7 +1129,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         sender,
         receiver,
         issue,
-    } in loans::paired::read(group, source, &pointers)
+    } in loans::paired::read(group, source, &places)
     {
         let from = sender.attribute("data-rv-var").unwrap();
         let to = receiver.attribute("data-rv-var").unwrap();
@@ -1144,7 +1140,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         for visit in visits(receiver) {
             let supply = loans::Supply {
                 at,
-                from,
+                from: places.base(from),
                 issue: issue.map(|(token, _)| token),
             };
             assert!(suppliers
@@ -1157,7 +1153,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             if exclusive {
                 exclusive_issues.insert(token);
             }
-            issues.entry(from).or_default().push(token);
+            for col in places.affected(from) {
+                issues.entry(col).or_default().push(token);
+            }
         }
     }
     let mut loans = loans::Loans {
@@ -1177,8 +1175,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         fresh.push('_');
     }
     let load = format!("let {fresh} = *");
-    positions::check(group, source);
+    let transfers = positions::check(group, source, &places);
     let mut visible_names = BTreeSet::new();
+    let mut visible_fields = BTreeSet::new();
     let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();
     let mut ends = BTreeSet::new();
@@ -1306,7 +1305,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert!(ids.insert(mark.attribute("data-rv-id").unwrap()));
         r.marks += 1;
         let details = caption(mark, source);
-        let transfer = dates::inspect(mark, source, &details);
+        let transfer = dates::inspect(mark, source, &details, &transfers, &places);
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
         assert!(a <= b && source.tracks.contains_key(&a) && source.tracks.contains_key(&b));
@@ -1365,6 +1364,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let [left] = details.pieces[0][..] else {
                     panic!("split assignment name")
                 };
+                let sentence = &details.items[0].text;
+                let field = places.selected.get(&left);
+                if let Some((key, target)) = field {
+                    assert_eq!(details.pieces[2..], [key.clone()]);
+                    assert_eq!(sentence, &format!("The {word} expression finishes before Rust assigns to {target}. Its result has a column of its own."));
+                    let mut transfers = group.children().filter(|m| {
+                        m.attribute("data-rv-kind") == Some("arrow")
+                            && m.attribute("data-rv-var") == Some(slot)
+                    });
+                    let arrow = transfers.next().expect("missing transfer to field");
+                    assert!(transfers.next().is_none());
+                    assert!(matches!(
+                        arrow.attribute("data-rv-event"),
+                        Some("copy" | "move")
+                    ));
+                    let to = arrow.attribute("data-rv-to").unwrap();
+                    let label = arrow.attribute("data-rv-to-label").unwrap();
+                    assert!(places.fields.get(to).map_or_else(
+                        || target.starts_with(&format!("{label}.")),
+                        |_| target == label
+                    ));
+                    assert_eq!(caption(arrow, source).pieces, details.pieces);
+                    continue;
+                }
                 for site in &details.pieces[2..] {
                     let [token] = site[..] else {
                         panic!("split inner assignment name")
@@ -1374,7 +1397,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         source.token(token).trim_start_matches("r#")
                     );
                 }
-                let sentence = &details.items[0].text;
                 if sentence.starts_with(&format!("The {word} expression finishes ")) {
                     assert_eq!(details.pieces.len(), 2);
                     let arrow = group
@@ -1413,7 +1435,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 };
                 let reference = details.items[0].text.starts_with(&format!("{name}: &"));
                 let pointer = details.items[0].text.starts_with(&format!("{name}: &mut "));
-                if reference {
+                if !places.fields.contains_key(slot) {
                     let title = &details.items[0].text;
                     let ty = title
                         .strip_prefix(&format!("{name}: "))
@@ -1422,6 +1444,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         .unwrap()
                         .0;
                     assert!(loans.types.insert(slot, ty.to_owned()).is_none());
+                }
+                if reference {
+                    let title = &details.items[0].text;
                     if title.ends_with(", so reading it makes a copy.") {
                         assert!(title.contains(&format!(". *{name} is ")));
                         copies.insert(slot);
@@ -1527,7 +1552,39 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         assert_eq!(drops & support, drops);
                         assert_eq!(drops == support, triangle);
                         if hollow {
-                            assert!(mark.attribute("data-tooltip-text").unwrap().contains("If "));
+                            let text = mark.attribute("data-tooltip-text").unwrap();
+                            if !text.contains("If ") {
+                                // A product can have a different nonempty balance
+                                // on different visits. A hollow notch excludes
+                                // every unconditional charge in its own clause.
+                                let mut due = details.items.iter().filter(|i| {
+                                    i.fact["End"].is_number() || i.fact["Prior"].is_number()
+                                });
+                                let item = due.next().expect("no destruction clause");
+                                assert!(due.next().is_none());
+                                let root = name.split('.').next().unwrap();
+                                let tail = if item.fact["End"].is_number() {
+                                    item.text
+                                        .strip_prefix(&format!("{root} goes out of scope. "))
+                                        .unwrap()
+                                } else {
+                                    &item.text
+                                };
+                                let mut fields = BTreeSet::new();
+                                for group in tail.trim_end_matches('.').split(". ") {
+                                    let what = group
+                                        .strip_suffix(" may be dropped here")
+                                        .expect("unconditional destruction on some visits");
+                                    for member in what.split(", ").flat_map(|g| g.split(" and ")) {
+                                        let member = member.strip_prefix("and ").unwrap_or(member);
+                                        assert!(
+                                            member.starts_with(&format!("{root}."))
+                                                && fields.insert(member)
+                                        );
+                                    }
+                                }
+                                assert!(!fields.is_empty());
+                            }
                         }
                     }
                 } else if triangle {
@@ -1572,13 +1629,24 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert_eq!(details.items.len(), 1);
                 assert_eq!(
                     details.items[0].text,
-                    format!("{name} comes into scope after the ; on L{b}.")
+                    format!(
+                        "{} comes into scope after the ; on L{b}.",
+                        name.split('.').next().unwrap()
+                    )
                 );
             }
             "line" => {
                 let &(heading, label, token, reference, pointer, _) =
                     headers.get(slot).expect("stroke with no binding");
-                let spelling = source.token(token);
+                let field = places.fields.get(slot);
+                let mut spelling = source.token(token);
+                if let Some(part) = field {
+                    assert_eq!(details.pieces[1], [part.base]);
+                    assert_eq!(details.pieces[2], part.member);
+                    spelling.push('.');
+                    spelling.push_str(&source.selectors(part.base, &part.member, part.name));
+                }
+                let prefix = if field.is_some() { 3 } else { 1 };
                 assert_eq!(details.pieces[0], [token]);
                 let mut details = details;
                 if details.items.len() == 2 {
@@ -1594,10 +1662,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 }
                 assert_eq!(details.items.len(), 1);
                 let sentence = &details.items[0].text;
-                let other = if (sentence.contains(" here ") || sentence.contains(". Here "))
+                let other = if (sentence.contains(" here ") || sentence.contains("Here "))
                     && sentence.contains(" means ")
                 {
-                    let [by] = details.pieces[1][..] else {
+                    let [by] = details.pieces[prefix][..] else {
                         panic!("long shadow link")
                     };
                     assert!(token < by);
@@ -1605,7 +1673,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 } else {
                     None
                 };
-                let loss_links = 4 + usize::from(other.is_some());
+                let loss_links = prefix
+                    + 3
+                    + usize::from(other.is_some())
+                    + usize::from(
+                        details
+                            .pieces
+                            .get(prefix + 1 + usize::from(other.is_some()))
+                            .is_some_and(|p| places.selected.contains_key(&p[0])),
+                    );
                 let inline = if a == b {
                     // An inline answer also underlines the final token
                     // of the completed statement. Its closing brace
@@ -1631,6 +1707,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     source,
                     mark,
                     &headers,
+                    &places,
                     slot,
                     &spelling,
                     other,
@@ -1648,6 +1725,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         row,
                         inline,
                         full: read,
+                        partial: !question.missing.is_empty(),
                         exclusive,
                         may_be_empty: question.may_be_empty,
                         borrowed_mutably: question.active_mut,
@@ -1662,7 +1740,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         winners.insert((byte, winner));
                         continue;
                     }
-                    assert!(visible_names.insert((byte, token)));
+                    if let Some(field) = field {
+                        assert!(visible_fields.insert((byte, token, field.name)));
+                    } else {
+                        assert!(visible_names.insert((byte, token)));
+                    }
                     if oracle {
                         question.check(source, byte, "let _ = &");
                         question.check(source, byte, "let _ = &mut ");
@@ -1701,8 +1783,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // Its first dot on a visit belongs to exactly one alternative.
     // An older occupant precedes this choice, so its first dot also
     // occurs on visits taking every other arm of this choice.
-    let mut new = BTreeSet::new();
+    // The declaration installs the whole family. The first
+    // operation on a member can occur after a join, or occur
+    // on just one incoming leg. Its lifetime still starts at
+    // that same receipt on every leg.
+    let mut new = BTreeMap::new();
+    let mut joined = BTreeSet::new();
     for (site, slot, ways, end, count) in joins {
+        assert!(joined.insert((site, slot)));
         let pair = bounds.get(&site);
         if let Some(&(_, b)) = pair {
             assert_eq!(end, b);
@@ -1712,11 +1800,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             continue;
         }
         if count == 1 {
-            assert!(new.insert(site));
+            assert_eq!(
+                *new.entry(site).or_insert(places.base(slot)),
+                places.base(slot)
+            );
         }
         let arms = &paths[&site];
         for bit in (0..64).map(|i| 1_u64 << i).filter(|p| ways & p != 0) {
-            let &(support, first) = dots[slot]
+            let &(support, first) = dots[places.base(slot)]
                 .iter()
                 .filter(|&&(mask, _)| mask & bit != 0)
                 .min_by_key(|&&(_, y)| y)
@@ -1733,6 +1824,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert!(arms.iter().all(|&w| support & w != 0));
             }
         }
+    }
+    // The intervals of a child and its owner may start at
+    // different heights and be painted in either order.
+    for (byte, token, field) in visible_fields {
+        assert!(
+            visible_names.contains(&(byte, token)),
+            "at {byte} field {field} has no visible owner at {token:?}"
+        );
     }
     assert!(
         winners.is_subset(&visible_names),
@@ -1814,6 +1913,15 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                 })
             }
             Decision::Outside => match f.notice {
+                Some(Notice::Field(why)) => {
+                    match why {
+                        FieldLimit::Pattern => assert!(normalized[f.heading.end..].contains('{')),
+                        // The definition can be earlier in the file.
+                        FieldLimit::Reference => assert!(normalized.contains("struct")),
+                        _ => assert!(normalized[f.heading.end..].contains('.')),
+                    }
+                    Some(Notice::Field(why))
+                }
                 Some(
                     kind @ (Notice::EarlyReturn
                     | Notice::Loop
@@ -1834,7 +1942,6 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                     | Notice::FormatArgument
                     | Notice::VectorRepeat
                     | Notice::Unreachable
-                    | Notice::EmptyTest
                     | Notice::StringComparison
                     | Notice::NotPosition
                     | Notice::TestChoice
@@ -1899,15 +2006,6 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
                 }
-                Some(Notice::MutableReceiver | Notice::Receiver) => {
-                    assert!(normalized[..f.heading.start].contains("impl"));
-                    assert!(normalized[f.heading.start..f.heading.end].contains("self"));
-                    if f.notice == Some(Notice::MutableReceiver) {
-                        Some(Notice::MutableReceiver)
-                    } else {
-                        Some(Notice::Receiver)
-                    }
-                }
                 Some(Notice::ResultPlace) => {
                     assert!(normalized[f.heading.end..].contains('*'));
                     Some(Notice::ResultPlace)
@@ -1956,6 +2054,17 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
             Notice::Outside => "RustViz doesn't cover everything used here yet",
+            Notice::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
+            Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
+            Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
+            Notice::Field(FieldLimit::Through) => {
+                "a field needs a dereference other than through one reference variable"
+            }
+            Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
+            Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
+            Notice::Field(FieldLimit::Base) => {
+                "a field access doesn’t start from a local variable by name"
+            }
             Notice::EarlyReturn => "this version shows `return` only at the end of the function",
             Notice::Loop => "this version doesn’t show loops",
             Notice::Generic => "this version doesn’t show functions with type or const parameters",
@@ -1989,11 +2098,10 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
             Notice::FieldChoice => "a field value contains an `if` or `match`",
             Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Notice::FormatArgument => {
-                "this version needs a variable name for each formatting argument"
+                "this version shows only variables, fields and some calls as formatting arguments"
             }
             Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
             Notice::Unreachable => "this version doesn’t show `unreachable!`",
-            Notice::EmptyTest => "the `is_empty` method comes from another crate",
             Notice::StringComparison => "this version doesn’t show comparisons of strings",
             Notice::NotPosition => {
                 "this version shows `!` only when it reverses the whole `if` test"
@@ -2018,9 +2126,6 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
             Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::Impl if names.len() == 1 => "it belongs to a trait implementation",
             Notice::Impl => "each belongs to a trait implementation",
-            Notice::MutableReceiver if names.len() == 1 => "it takes `self` by mutable reference",
-            Notice::MutableReceiver => "each takes `self` by mutable reference",
-            Notice::Receiver => "this version needs a shared receiver like `&self`",
             Notice::ResultPlace => {
                 "this version can’t tell which value a returned reference points to"
             }

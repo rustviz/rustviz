@@ -1,6 +1,5 @@
-//! Direct borrows of whole values, builtin pointer dereferences and
-//! one field returned through a shared input. A method consumes
-//! a fresh loan or a saved pointer checked during operand replay.
+//! Borrow a binding, a field, or a builtin dereference. A method
+//! takes Self itself, a fresh loan or a saved pointer checked during replay.
 use super::*;
 use crate::steps::history::{Access, BorrowKind};
 
@@ -15,11 +14,15 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
         } => BorrowKind::Reserved,
         _ => return Err((UnsupportedValue, at)),
     };
-    let through = match p.projection.as_ref() {
-        [] => false,
-        [mir::ProjectionElem::Deref] => true,
-        _ => return Err((Projection, at)),
-    };
+    let through = p.is_indirect();
+    let fields = &p.projection[usize::from(through)..];
+    if (through && !matches!(p.projection.first(), Some(mir::ProjectionElem::Deref)))
+        || !fields
+            .iter()
+            .all(|x| matches!(x, mir::ProjectionElem::Field(..)))
+    {
+        return Err((Projection, at));
+    }
     Ok(Access { kind, through })
 }
 
@@ -27,62 +30,6 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
 pub(super) struct Receiver {
     mode: BorrowKind,
     direct: bool,
-}
-
-// A projection through a shared parameter is an untracked
-// reborrow. It must supply a reference to the declared field type.
-fn check_field<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    b: &Body<'tcx>,
-    dst: mir::Local,
-    kind: mir::BorrowKind,
-    p: Place<'tcx>,
-    at: Span,
-) -> Check<()> {
-    let bad = (Projection, at);
-    let [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(i, field)] = p.projection.as_ref()
-    else {
-        return Err(bad);
-    };
-    if kind != mir::BorrowKind::Shared
-        || !(1..=b.arg_count).contains(&p.local.index())
-        || (dst != mir::RETURN_PLACE
-            && (dst.index() <= b.arg_count || b.local_decls[dst].is_user_variable()))
-    {
-        return Err(bad);
-    }
-    let ty::Ref(_, base, mir::Mutability::Not) = *b.local_decls[p.local].ty.kind() else {
-        return Err(bad);
-    };
-    let ty::Adt(adt, args) = *base.kind() else {
-        return Err(bad);
-    };
-    if !adt.is_struct() || !adt.did().is_local() || !args.is_empty() {
-        return Err(bad);
-    }
-    let declared = adt
-        .non_enum_variant()
-        .fields
-        .get(*i)
-        .ok_or(bad)?
-        .ty(tcx, args);
-    // The projected address always has the declared field type.
-    // Only a private &String can supply a different return type.
-    let ty::Ref(_, result, mir::Mutability::Not) = *b.return_ty().kind() else {
-        return Err(bad);
-    };
-    let slice = dst != mir::RETURN_PLACE
-        && result.is_str()
-        && matches!(declared.kind(), ty::Adt(adt, args)
-            if args.is_empty() && Some(adt.did()) == tcx.lang_items().string());
-    if *field != declared
-        || !matches!(*b.local_decls[dst].ty.kind(), ty::Ref(_, target, mir::Mutability::Not)
-            if target == declared)
-        || (result != declared && !slice)
-    {
-        return Err(bad);
-    }
-    Ok(())
 }
 
 // Only the successful chain clone -> conversion -> push_str ->
@@ -143,10 +90,6 @@ pub(super) fn check<'tcx>(
     receivers: &mut BTreeMap<mir::Local, Receiver>,
 ) -> Check<()> {
     let at = b.source_info(loc).span;
-    if p.projection.len() > 1 {
-        check_field(tcx, b, dst, kind, p, at)?;
-        return Ok(());
-    }
     let mode = access(kind, p, at)?;
     let decl = &b.local_decls[p.local];
     let named = decl.is_user_variable() || (1..=b.arg_count).contains(&p.local.index());
@@ -160,7 +103,17 @@ pub(super) fn check<'tcx>(
         let ty::Ref(_, inner, pointer) = *decl.ty.kind() else {
             return Err((Projection, at));
         };
-        if inner != target || (mutable.is_mut() && !pointer.is_mut()) {
+        let selected = if p.projection.len() == 1 {
+            inner
+        } else {
+            member(tcx, b, p).ok_or((Projection, at))?.2
+        };
+        if selected != target || (mutable.is_mut() && !pointer.is_mut()) {
+            return Err((Projection, at));
+        }
+    } else if !p.projection.is_empty() {
+        let (_, _, inner) = member(tcx, b, p).ok_or((Projection, at))?;
+        if !named || inner != target || (mutable.is_mut() && !decl.mutability.is_mut()) {
             return Err((Projection, at));
         }
     } else {
@@ -247,6 +200,7 @@ pub(super) fn str_call<'tcx>(
 
 pub(super) fn method<'tcx>(
     tcx: TyCtxt<'tcx>,
+    file: &File,
     b: &Body<'tcx>,
     id: DefId,
     params: ty::GenericArgsRef<'tcx>,
@@ -254,34 +208,42 @@ pub(super) fn method<'tcx>(
     dest: Ty<'tcx>,
     receivers: &mut BTreeMap<mir::Local, Receiver>,
 ) -> bool {
-    if id.is_local() || tcx.def_kind(id) != DefKind::AssocFn {
+    if tcx.def_kind(id) != DefKind::AssocFn
+        || !tcx.associated_item(id).is_method()
+        || !tcx.generics_of(id).own_params.is_empty()
+    {
         return false;
     }
     let Some(first) = args.first() else {
         return false;
     };
-    let Operand::Move(p) = first.node else {
-        return false;
+    let input = first.node.ty(&b.local_decls, tcx);
+    let base = match *input.kind() {
+        ty::Ref(_, referent, _) => referent,
+        _ => input,
     };
-    let Some(local) = p.as_local() else {
-        return false;
+    // Recover Self from the actual FnDef. In particular, moving
+    // a freshly made pointer to a by-value method is insufficient.
+    let parent = tcx.parent(id);
+    match tcx.def_kind(parent) {
+        DefKind::Impl { of_trait: false }
+            if params.iter().all(|a| a.as_type().is_some())
+                && tcx.type_of(parent).instantiate(tcx, params).skip_norm_wip() == base => {}
+        DefKind::Trait if params.len() == 1 && params[0].as_type() == Some(base) => {}
+        _ => return false,
+    }
+    let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
+    let sig = bound.skip_binder();
+    let output = if tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id) {
+        params.is_empty()
+            && matches!(*base.kind(), ty::Adt(d,args) if Some(d.did())==tcx.lang_items().string() && args.is_empty())
+            && matches!(sig.inputs(),[receiver] if matches!((receiver.kind(),sig.output().kind()),
+                 (ty::Ref(a,_,mir::Mutability::Not),ty::Ref(b,t,mir::Mutability::Not)) if a==b && t.is_str()))
+            && matches!(dest.kind(),ty::Ref(_,t,mir::Mutability::Not) if t.is_str())
+    } else {
+        independent(tcx, file, bound, first.span).is_ok() && sig.output() == dest
     };
-    let Some(&receiver) = receivers.get(&local) else {
-        return false;
-    };
-    let ty::Ref(_, base, mutable) = *b.local_decls[local].ty.kind() else {
-        return false;
-    };
-    let ty::Adt(adt, actual) = *base.kind() else {
-        return false;
-    };
-    let sig = tcx
-        .fn_sig(id)
-        .instantiate(tcx, params)
-        .skip_norm_wip()
-        .skip_binder();
-    let slice = tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id);
-    if (!slice && sig.output() != dest)
+    if !output
         || sig.inputs().len() != args.len()
         || !sig.inputs().iter().zip(args).all(|(&formal, arg)| {
             let given = arg.node.ty(&b.local_decls, tcx);
@@ -293,48 +255,22 @@ pub(super) fn method<'tcx>(
     {
         return false;
     }
-    let string = Some(adt.did()) == tcx.lang_items().string() && actual.is_empty();
-    let vector = tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) && actual.len() == 2;
-    let mode = receiver.mode;
-    let shared = !mutable.is_mut() && mode == BorrowKind::Shared;
-    let reserved = mutable.is_mut() && mode == BorrowKind::Reserved;
-    let ok = if Some(id) == tcx.lang_items().clone_fn() {
-        string
-            && shared
-            && args.len() == 1
-            && params.len() == 1
-            && params[0].as_type() == Some(base)
-            && dest == base
-    } else if let Some(imp) = tcx.inherent_impl_of_assoc(id) {
-        if params != actual || tcx.type_of(imp).instantiate(tcx, params).skip_norm_wip() != base {
-            return false;
-        }
-        match sig.inputs() {
-            [receiver] if slice => {
-                string
-                    && shared
-                    && params.is_empty()
-                    && matches!((receiver.kind(),sig.output().kind()), (ty::Ref(a,_,_),ty::Ref(b,t,mir::Mutability::Not)) if a==b && t.is_str())
-                    && matches!(dest.kind(),ty::Ref(_,t,mir::Mutability::Not) if t.is_str())
-            }
-            [_] => {
-                (string || vector)
-                    && shared
-                    && tcx.item_name(id) == rustc_span::sym::len
-                    && dest == tcx.types.usize
-            }
-            [_, extra] if reserved && dest.is_unit() => {
-                (string
-                    && tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_push_str"), id)
-                    && matches!(extra.kind(),ty::Ref(_,t,mir::Mutability::Not) if t.is_str()))
-                    || (tcx.item_name(id).as_str() == "push"
-                        && ((string && *extra == tcx.types.char)
-                            || (vector && actual[0].as_type() == Some(*extra))))
-            }
-            _ => false,
-        }
-    } else {
-        false
+    // With Self itself the ordinary operand walk must find the
+    // move or copy at its producer. A reference needs the fresh
+    // Ref instruction, with both phases if it grants write access.
+    let ty::Ref(_, _, mutable) = *input.kind() else {
+        return true;
     };
-    ok && receivers.remove(&local) == Some(receiver)
+    let Operand::Move(p) = first.node else {
+        return false;
+    };
+    let Some(local) = p.as_local() else {
+        return false;
+    };
+    let expected = if mutable.is_mut() {
+        BorrowKind::Reserved
+    } else {
+        BorrowKind::Shared
+    };
+    receivers.remove(&local).is_some_and(|r| r.mode == expected)
 }

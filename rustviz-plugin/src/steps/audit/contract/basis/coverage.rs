@@ -190,10 +190,16 @@ impl Reasons {
                 ensure!(operand < call, "argument position");
                 let (token, issues) = match b.events[operand].action {
                     Borrow {
-                        source, receipt, ..
+                        source,
+                        receipt,
+                        access,
+                        ..
                     } => {
                         let mut issues = vec![operand];
-                        if format.is_some() {
+                        // Display can take the address of a pointer. In
+                        // contrast a field borrow already reaches the
+                        // original object through this loan's ancestors.
+                        if format.is_some() && !access.through {
                             if let Some(r) = s.references.get(&receipt) {
                                 issues.extend_from_slice(chains::heads(&s.results, &r.origin)?);
                             }
@@ -204,6 +210,7 @@ impl Reasons {
                         source,
                         receipt,
                         mode: Mode::Move | Mode::Copy | Mode::Share,
+                        ..
                     } => {
                         let Some(r) = s.references.get(&receipt) else {
                             continue;

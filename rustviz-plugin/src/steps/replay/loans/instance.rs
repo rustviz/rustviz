@@ -135,7 +135,9 @@ impl Instance {
         let mut outlives = vec![];
         // External operations are the independently recognized closed
         // operations. They introduce no early-bound lifetime parameter.
-        if def.is_local() {
+        // The separate trait method rule checked each independent
+        // input and excludes lifetime arguments and reference results.
+        if def.is_local() && tcx.trait_of_assoc(def).is_none() {
             for arg in params.iter() {
                 let r = arg.as_region().ok_or(bad(i, "not a lifetime argument"))?;
                 let region = item_region(r, i)?;

@@ -57,13 +57,13 @@ in parentheses represents any valid operand number.
 | Object | Exclude(Projection) | Path → Path |
 | Key | Value(Argument) | Struct → Range |
 | Bound | Value(Argument) |  |
-| Address | Exclude(Projection) | MethodCall → Address, Unary → Address, Field → Address, Index → Address, Path → Address |
-| Projection | Exclude(Projection) | Path → Path |
+| Address | Exclude(Projection) | Call → Address, MethodCall → Address, Unary → Address, Field → Address, Index → Address, Path → Address |
+| Projection | Exclude(Projection) | Unary → Prefix, Field → Prefix, Path → Path |
 | Field | Value(Field) |  |
 | Base | Exclude(Expression) |  |
-| Target | Exclude(Projection) | Unary → Destination, Path → Destination |
+| Target | Exclude(Projection) | Unary → Destination, Field → Destination, Path → Destination |
 | Assigned | Value(Finish) |  |
-| UpdateTarget | Exclude(Projection) | Unary → Destination, Path → Destination |
+| UpdateTarget | Exclude(Projection) | Unary → Destination, Field → Destination, Path → Destination |
 | Increment | Value(Calculation) |  |
 | Left | Value(Calculation) |  |
 | Right | Value(Calculation) |  |
@@ -103,6 +103,8 @@ in parentheses represents any valid operand number.
   ordinary call's arguments. Only the initializer has the element
   copy rule. A written operator can require a calculation.
 * `Path` asks for a name, `Destination` for an assignable place.
+  `Prefix` extends the same projection, including a possible
+  initial dereference. It does not supply a separate operand.
   The [address and receiver readers](../src/steps/written/borrowing.rs)
   check types, adjustments and access. The [bracket reader](../src/steps/written/indexing.rs)
   handles a range key. Conditions can consume a pattern or leading

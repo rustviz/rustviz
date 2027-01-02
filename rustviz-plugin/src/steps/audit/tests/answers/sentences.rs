@@ -265,10 +265,10 @@ fn the_last_use_names_this_reference_this_line_and_this_borrow() {
             let Claim::Release { still, .. } = &mut w.claim else {
                 panic!()
             };
-            *still = Some(crate::steps::words::Remaining {
-                place: crate::steps::words::BorrowedPlace::Binding,
-                coverage: crate::steps::words::Coverage::LOCAL,
-            });
+            *still = Some(crate::steps::words::Remaining(vec![(
+                crate::steps::words::BorrowedPlace::Binding,
+                crate::steps::words::Coverage::LOCAL,
+            )]));
         },
         "but a is still borrowed",
         "wrong continuing borrow at end",
@@ -311,10 +311,10 @@ fn a_print_can_end_an_earlier_borrow_and_leave_another_live() {
             let Claim::CallBorrow { still, .. } = &mut w.claim else {
                 panic!()
             };
-            *still = Some(crate::steps::words::Remaining {
-                place: crate::steps::words::BorrowedPlace::Binding,
-                coverage: crate::steps::words::Coverage::LOCAL,
-            });
+            *still = Some(crate::steps::words::Remaining(vec![(
+                crate::steps::words::BorrowedPlace::Binding,
+                crate::steps::words::Coverage::LOCAL,
+            )]));
         },
         "After that, d is still borrowed.",
         "wrong continuing borrow at end",

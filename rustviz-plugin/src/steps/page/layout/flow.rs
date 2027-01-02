@@ -289,7 +289,7 @@ impl Drawing<'_> {
         });
     }
 
-    fn point(&mut self, m: Moment, ways: Ways, support: Ways, cuts: Vec<Slot>) {
+    fn point(&mut self, m: Moment, ways: Ways, support: Ways, cuts: BTreeMap<Slot, Option<Brush>>) {
         let free = m.arrow.as_ref().is_some_and(|a| {
             matches!(
                 (a.from, a.to),
@@ -336,6 +336,7 @@ impl Drawing<'_> {
             for &(s, _) in &r.arrow.returns {
                 let Some(pen) = self.pen[s] else { continue };
                 if matches!(pen.brush, Brush::Full | Brush::Double)
+                    && !cuts.contains_key(&s)
                     && pen.when != when
                     && !m.dots.iter().any(|d| d.slot == s)
                 {
@@ -356,23 +357,16 @@ impl Drawing<'_> {
                 }
             }
         }
-        // This reference is still initialized. The conflicting
-        // action on its owner closes the usable part of the stem.
-        for s in cuts {
-            let pen = self.pen[s].expect("loss within lifetime");
-            self.edge(s, pen, when, 0);
-            self.pen[s] = Some(Pen {
-                when,
-                shoulder: 0,
-                brush: Brush::Missing,
-                ..pen
-            });
-        }
-        for d in &m.dots {
-            if let Some(pen) = self.pen[d.slot] {
-                self.edge(d.slot, pen, when, 0);
+        // A cost on another axis and a change of an enclosing
+        // product have the same date as the operation paying it.
+        for (s, after) in cuts
+            .into_iter()
+            .chain(m.dots.iter().map(|d| (d.slot, d.after)))
+        {
+            if let Some(pen) = self.pen[s] {
+                self.edge(s, pen, when, 0);
             }
-            self.pen[d.slot] = d.after.map(|brush| Pen {
+            self.pen[s] = after.map(|brush| Pen {
                 when,
                 brush,
                 ways,
@@ -635,22 +629,24 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     let mut pad = vec![Room::MIN; no_variable + 1];
     space(&branches.root, &mut pad);
     // An adjacent stroke has its own hit width. Reserve eight
-    // pixels past the sign's padded box on either side.
-    let pitch: Vec<_> = pad.iter().map(|r| LANE.max(r.side + 8)).collect();
-    let mut x = vec![];
-    for (s, room) in pad.iter().enumerate() {
+    // pixels past the sign's padded box on either side. Keep
+    // the centre integral even when a split has an even width.
+    let pitch: Vec<_> = pad
+        .iter()
+        .map(|r| LANE.max(r.side.max(r.before) + 8).next_multiple_of(2))
+        .collect();
+    let total = no_variable + usize::from(branches.root.widths.contains_key(&no_variable));
+    let mut x = vec![0; total];
+    for s in body.groups.order(total) {
         if body.omitted.contains(&s) {
-            x.push(0);
             continue;
         }
-        let Some(&count) = branches.root.widths.get(&s) else {
-            debug_assert_eq!(s, no_variable);
-            break;
-        };
+        let room = pad[s];
+        let count = branches.root.widths[&s];
         let core = body.columns.get(s).map_or(room.side, |c| room.half(c));
-        let half = core + (count - 1) * pitch[s] / 2;
-        x.push(right + half);
-        right += 2 * half;
+        let reach = (count - 1) * pitch[s] / 2;
+        x[s] = right + core.max(room.before) + reach;
+        right = x[s] + core + reach;
     }
     let mut d = Drawing {
         rows,

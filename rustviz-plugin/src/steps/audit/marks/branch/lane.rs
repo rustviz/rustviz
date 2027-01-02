@@ -7,6 +7,7 @@ use super::*;
 pub(super) enum Stop {
     Dot(Px, Px, Option<Access>),
     Return(Px, Access),
+    Member(Px, Option<Access>),
     Pass(Px),
     Lost(Px),
     Begin(Px, Px, Ways),
@@ -20,11 +21,91 @@ impl Stop {
             Stop::Dot(y, ..)
             | Stop::Lost(y)
             | Stop::Return(y, _)
+            | Stop::Member(y, _)
             | Stop::Pass(y)
             | Stop::Open(y, ..)
             | Stop::Close(y, ..) => Some(y),
             Stop::Begin(..) => None,
         }
+    }
+}
+
+impl Ink<'_> {
+    // Recover effects from the measured transfers. A dot cuts its
+    // actual lane, and possibly some strokes of the same product.
+    // An uncharged arrival must also break there if it shares the
+    // physical lane. It keeps its own state across that break.
+    pub(super) fn effects(&self, visits: &mut [Visit<'_>]) -> Result<()> {
+        let mut paid = BTreeMap::<(Slot, Px), Ways>::new();
+        for (i, v) in visits.iter_mut().enumerate() {
+            v.losses = v.geo.losses(&v.history, &v.c)?;
+            for (s, stops) in v.stops.iter_mut().take(v.c.columns.len()).enumerate() {
+                if v.c.omitted.contains(&s) {
+                    continue;
+                }
+                let parent = v.c.places.place(s).slot;
+                let product = v.c.places.families.contains_key(&parent);
+                if product && !v.geo.closed.contains_key(&parent) {
+                    ensure!(stops.is_empty(), "child without an owner");
+                    continue;
+                }
+                let mut states = BTreeMap::new();
+                for stop in stops.iter() {
+                    if let Stop::Dot(y, _, after) = *stop {
+                        ensure!(states.insert(y, after).is_none(), "two states on a row");
+                    }
+                }
+                v.geo.states(&v.history, &v.c, s, &mut states)?;
+                // A lender can invalidate a pointer with no payment
+                // in the pointer's column. Do not restore any of its
+                // fields on another operation before a new receipt.
+                if let Some(spans) = v.losses.get(&s) {
+                    for (&at, &until) in spans {
+                        if product {
+                            states.entry(at).or_insert(Some(Access::None));
+                            for (_, state) in states.range_mut(at..until) {
+                                if state.is_some() {
+                                    *state = Some(Access::None);
+                                }
+                            }
+                        } else {
+                            ensure!(!states.contains_key(&at), "loss at a dot");
+                            stops.push(Stop::Lost(at));
+                            *paid.entry((s, at)).or_default() |= 1 << i;
+                        }
+                    }
+                }
+                for &y in states.keys() {
+                    *paid.entry((s, y)).or_default() |= 1 << i;
+                }
+                for stop in stops.iter_mut() {
+                    if let Stop::Dot(y, _, after) = stop {
+                        *after = states.remove(y).context("undated state")?;
+                    }
+                }
+                for (y, state) in states {
+                    if product {
+                        stops.push(Stop::Member(y, state));
+                    } else {
+                        let Some(after @ (Access::ReadWrite | Access::Read)) = state else {
+                            bail!("wrong end of direct borrow")
+                        };
+                        stops.push(Stop::Return(y, after));
+                    }
+                }
+            }
+        }
+        for ((s, y), paid) in paid {
+            let &(_, track) = self.marks.get(&y).context("effect without a mark")?;
+            let domain = self.crossings.get(&y).copied().unwrap_or(track);
+            ensure!(domain & paid == paid, "effect on another leg");
+            for (i, v) in visits.iter_mut().enumerate() {
+                if domain & !paid & (1 << i) != 0 {
+                    v.stops[s].push(Stop::Pass(y));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -262,27 +343,6 @@ impl Lines {
                 continue;
             }
             let plain = s == v.c.columns.len();
-            // The end of a combined direct borrow can be at the
-            // last call input on another leg. Reconstruct the split
-            // of the stroke from the actual input heights.
-            let mut changes = BTreeMap::new();
-            for stop in stops.iter() {
-                if let Stop::Dot(y, _, after) = *stop {
-                    ensure!(changes.insert(y, after).is_none(), "two states on a row");
-                }
-            }
-            v.geo.joined_loans(s, &mut changes)?;
-            for stop in stops.iter_mut() {
-                if let Stop::Dot(y, _, after) = stop {
-                    *after = changes.remove(y).context("undated state")?;
-                }
-            }
-            for (y, state) in changes {
-                let Some(after @ (Access::ReadWrite | Access::Read)) = state else {
-                    bail!("wrong end of direct borrow")
-                };
-                stops.push(Stop::Return(y, after));
-            }
             let origin = centers[s];
             let mut active = None;
             let mut x = origin;
@@ -333,6 +393,13 @@ impl Lines {
                     Stop::Begin(..) => unreachable!(),
                     Stop::Dot(_, axis, after) => {
                         ensure!(!plain && x == axis, "dot off its leg");
+                        active = after.map(|state| (at, state));
+                    }
+                    Stop::Member(_, after) => {
+                        ensure!(
+                            !plain && (after.is_some() || active.is_some()),
+                            "unexpected family stop"
+                        );
                         active = after.map(|state| (at, state));
                     }
                     Stop::Lost(_) => {
@@ -481,8 +548,22 @@ impl Lines {
             parts.entry(e).or_default().push((first, last, g));
         }
         let rows = Rows::new(grid, edits, family, &self.straight);
+        // A label belongs to one track on one or more visits.
+        // It must clear even a sibling with no mark on that track.
+        let mut labels = BTreeMap::<Px, BTreeSet<_>>::new();
+        for v in &family.visits {
+            for (&y, spans) in &v.geo.lettering {
+                labels.entry(y).or_default().extend(spans.iter().copied());
+            }
+        }
         let mut pieces = BTreeMap::new();
         for (e, p) in self.straight {
+            for (_, spans) in labels.range(e.a..=e.b) {
+                ensure!(
+                    spans.iter().all(|&(lo, hi)| e.x + 10 < lo || e.x - 10 > hi),
+                    "field name crosses a lane"
+                );
+            }
             for (_, positions) in signs.range(e.a..=e.b) {
                 ensure!(
                     positions.iter().all(|&(x, r)| (x - e.x).abs() > r + 6),

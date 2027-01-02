@@ -23,21 +23,38 @@ impl<'a> Inside<'a> {
         slot: Slot,
     ) -> Result<Self> {
         let mut revisions = BTreeMap::new();
+        let subject = c.places.place(slot);
+        let covers = |place: history::Subject| {
+            if place.slot != subject.slot {
+                return false;
+            }
+            let (Some(i), Some(j)) = (subject.field, place.field) else {
+                return true;
+            };
+            let fields = &f.bindings[subject.slot].members;
+            fields[i]
+                .path
+                .iter()
+                .zip(&fields[j].path)
+                .all(|(a, b)| a == b)
+        };
         // Replay *all* transitions, even when a move and a new
         // receipt on the same variable share a dot. Read the last
         // in evaluation order at any given height.
         for (i, event) in h.events.iter().enumerate() {
-            let owner = match event.action {
-                Action::Enter { slot } | Action::Empty { slot } => slot,
+            let place = match &event.action {
+                Action::Enter { slot } | Action::Empty { slot } => history::Subject::root(*slot),
                 Action::Read {
                     source,
+                    field,
                     mode: Mode::Move,
                     ..
-                } => source.slot,
-                Action::Write { target, .. } => target.slot,
+                } => source.subject(field.as_ref()),
+                Action::Write { target, .. } => history::Subject::root(target.slot),
+                Action::WriteField { target, field, .. } => target.subject(Some(field)),
                 _ => continue,
             };
-            if owner == slot {
+            if covers(place) {
                 revisions.insert(geo.time(i)?, i);
             }
         }
@@ -57,8 +74,9 @@ impl<'a> Inside<'a> {
         }
         let mut loans = Vec::new();
         for (i, end) in h.shared.ends.iter().enumerate() {
-            if h.shared.loans[&end.issue].owner == slot {
-                let (from, to) = geo.loan(slot, i, end)?;
+            let place = h.shared.loans[&end.issue].place();
+            if covers(place) {
+                let (from, to) = geo.loan(c.places.column(place), i, end)?;
                 loans.push((from, to, end.issue));
             }
         }
@@ -112,13 +130,16 @@ impl<'a> Inside<'a> {
                 .cloned()
                 .context("unexplained loan")
         };
-        let Some(binding) = f.bindings.get(s) else {
+        let subject = c.places.place(s);
+        let root = subject.slot;
+        let Some(binding) = f.bindings.get(root) else {
             if loan.is_some() {
                 return borrowed();
             }
             if let Some(head) = col.title.first() {
                 let waiting = match &head.claim {
-                    Claim::ResultColumn { name, keyword, .. } => Some(Stretch::Waiting {
+                    Claim::ResultColumn { name, keyword, .. }
+                    | Claim::FieldColumn { name, keyword } => Some(Stretch::Waiting {
                         name: name.clone(),
                         keyword,
                     }),
@@ -162,10 +183,13 @@ impl<'a> Inside<'a> {
         if f.body.return_end().is_some_and(|row| grid.last(row) <= a)
             && binding.scope == f.body.block
         {
-            let close = col.changes.last().context("missing close")?;
-            ensure!(close.words[0].fact == Fact::End(s), "wrong closing brace");
+            let close = c.columns[root].changes.last().context("missing close")?;
+            ensure!(
+                close.words[0].fact == Fact::End(root),
+                "wrong closing brace"
+            );
             return Ok(Sentence::at(
-                Fact::Departure(s),
+                Fact::Departure(root),
                 Claim::Between(binding.label.clone(), Stretch::Returning),
                 token,
             )
@@ -184,27 +208,34 @@ impl<'a> Inside<'a> {
         if loan.is_some() {
             return borrowed();
         }
+        let enclosing = |id, what| {
+            Sentence::at(
+                Fact::Between(s, id),
+                Claim::Between(binding.label.clone(), what),
+                token,
+            )
+        };
         let Some((_, id)) = before_b else {
             // Only a fresh, directly built aggregate has a column
             // before its first installation.
             let (&build, _) = c
                 .fresh
                 .iter()
-                .find(|(_, (_, p))| p.slot == s)
+                .find(|(_, (_, p))| p.slot == root)
                 .context("no value or pending construction")?;
             let Action::Build { ref shape, .. } = h.events[build].action else {
                 bail!("no construction")
             };
-            return Ok(word(build, Stretch::Building, token).to(Some(shape.head)));
+            return Ok(enclosing(build, Stretch::Building).to(Some(shape.head)));
         };
         let e = &h.events[id];
-        let full = || Stretch::Full(binding.ty.clone());
+        let full = || Stretch::Full(col.kind.clone());
         let fact = match e.action {
             Action::Enter { .. } if a < grid.first(f.body.block.first) => {
-                word(id, Stretch::Parameter(binding.ty.clone()), token)
+                enclosing(id, Stretch::Parameter(binding.ty.clone()))
             }
             Action::Enter { .. } => word(id, full(), token),
-            Action::Empty { .. } => word(id, Stretch::Empty, token),
+            Action::Empty { .. } => enclosing(id, Stretch::Empty),
             Action::Save { .. } => {
                 let next = col
                     .changes
@@ -219,7 +250,7 @@ impl<'a> Inside<'a> {
                     Claim::Between(binding.label.clone(), Stretch::Waiting { name, keyword });
                 install
             }
-            Action::Write { target, .. } => {
+            Action::Write { target, .. } | Action::WriteField { target, .. } => {
                 let last = h
                     .closes
                     .iter()
@@ -228,32 +259,58 @@ impl<'a> Inside<'a> {
                     .max_by_key(|item| item.start)
                     .context("assignment outside an item")?
                     .last;
-                let fact = if a < grid.first(last) {
-                    Stretch::Receiving(binding.ty.clone())
+                let complete = match &e.action {
+                    Action::WriteField { .. } => {
+                        let children = &h.parts.remaining[&id];
+                        match subject.field {
+                            Some(index) => children.iter().any(|p| p.index == index),
+                            None => children.len() == binding.members.len(),
+                        }
+                    }
+                    _ => true,
+                };
+                let fact = if !complete {
+                    Stretch::Partial
+                } else if a < grid.first(last) {
+                    Stretch::Receiving(col.kind.clone())
                 } else {
                     full()
                 };
-                word(id, fact, token).to(Some(target.token))
+                word(id, fact, token)
+                    .to(Some(target.token))
+                    .to(e.action.destination_field().map(|s| s.token))
             }
             Action::Read {
                 source,
+                ref field,
                 mode: Mode::Move,
                 ..
             } => {
-                let call = match c.transfers.get(&id).map(|t| t.to) {
-                    Some(Subject::Call(i)) => Some(&c.calls[&i]),
-                    _ => None,
-                };
-                word(
-                    id,
-                    Stretch::Moved {
+                let key = field.as_ref().map(|s| s.token);
+                let ancestor = field.as_ref().is_some_and(|fm| {
+                    subject
+                        .field
+                        .is_none_or(|index| binding.members[index].path.len() < fm.path.len())
+                });
+                if ancestor {
+                    word(id, Stretch::Partial, token)
+                        .to(Some(source.token))
+                        .to(key)
+                } else {
+                    let call = match c.transfers.get(&id).map(|t| t.to) {
+                        Some(Subject::Call(i)) => Some(&c.calls[&i]),
+                        _ => None,
+                    };
+                    let what = Stretch::Moved {
                         moves: crate::steps::words::Movement::local(source.token.first),
-                        call: call.map(|(name, _)| name.clone()),
-                    },
-                    token,
-                )
-                .to(Some(source.token))
-                .to(call.map(|&(_, site)| site))
+                        call: call.map(|(n, _)| n.clone()),
+                    };
+                    let (_, moved, _) = c.operand(source, field.as_ref());
+                    Sentence::at(Fact::Between(s, id), Claim::Between(moved, what), token)
+                        .to(Some(source.token))
+                        .to(key)
+                        .to(call.map(|&(_, site)| site))
+                }
             }
             _ => bail!("not a change of value"),
         };

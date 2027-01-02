@@ -100,6 +100,8 @@ pub(super) struct Root {
     pub token: Site,
     pub local: usize,
     pub ty: Kind,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<super::history::Member>,
     pub mutable: bool,
 }
 
@@ -129,6 +131,8 @@ pub(super) struct Size {
     #[serde(skip)]
     pub(super) ways: usize,
     pub(super) locals: usize,
+    #[serde(skip)]
+    pub(super) fields: usize,
     pub(super) locations: usize,
     pub(super) rows: usize,
     pub(super) occurrences: usize,
@@ -153,6 +157,7 @@ impl Size {
         let ways = self.ways.max(1);
         let grid = self
             .locals
+            .saturating_add(self.fields)
             .max(1)
             .saturating_mul(height)
             .saturating_mul(ways);
@@ -232,6 +237,7 @@ fn size<'tcx>(
     tcx: TyCtxt<'tcx>,
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     rows: usize,
+    fields: usize,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
     let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
@@ -310,6 +316,7 @@ fn size<'tcx>(
         Size {
             ways: 1,
             locals: b.local_decls.len() - 1,
+            fields,
             locations,
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
@@ -327,6 +334,7 @@ fn size<'tcx>(
             ancestry_width: bases
                 .saturating_add(middle)
                 .saturating_add(additional)
+                .saturating_add(fields)
                 .saturating_mul(carriers),
             loan_cells: facts
                 .borrow_set
@@ -395,6 +403,48 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
     Err((Type, at))
 }
 
+// An external or trait method must bind each reference input
+// independently. Only the checked library conversions may return
+// a reference outside the local interface discipline.
+fn independent<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    bound: ty::PolyFnSig<'tcx>,
+    at: Span,
+) -> Check<()> {
+    let sig = bound.skip_binder();
+    if !sig.is_fn_trait_compatible() {
+        return Err((Header, at));
+    }
+    let mut lifetimes = BTreeSet::new();
+    for &t in sig.inputs() {
+        if matches!(
+            classify(tcx, file, t, at)?,
+            Kind::Shared(_) | Kind::Mutable(_)
+        ) {
+            let ty::Ref(r, _, _) = *t.kind() else {
+                return Err((Type, at));
+            };
+            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
+                return Err((Generic, at));
+            };
+            if !lifetimes.insert(arg.var) {
+                return Err((Call, at));
+            }
+        }
+    }
+    if lifetimes.len() != bound.bound_vars().len() {
+        return Err((Generic, at));
+    }
+    if matches!(
+        classify(tcx, file, sig.output(), at)?,
+        Kind::Shared(_) | Kind::Mutable(_)
+    ) {
+        return Err((Type, at));
+    }
+    Ok(())
+}
+
 fn place(p: Place<'_>, at: Span) -> Check<()> {
     if p.projection.is_empty() {
         Ok(())
@@ -403,10 +453,111 @@ fn place(p: Place<'_>, at: Span) -> Check<()> {
     }
 }
 
+/// Require a nonempty chain of ordinary fields, optionally after a
+/// single built-in dereference. Generated fields are private to the
+/// readers for tuples in arithmetic and formatting.
+pub(super) fn member<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    p: Place<'tcx>,
+) -> Option<(Vec<usize>, Option<DefId>, Ty<'tcx>)> {
+    let d = b.local_decls.get(p.local)?;
+    if !d.is_user_variable() && !(1..=b.arg_count).contains(&p.local.index()) {
+        return None;
+    }
+    use mir::ProjectionElem::{Deref, Field};
+    let (mut t, fields) = match p.projection.as_ref() {
+        [Deref, fields @ ..] => {
+            let ty::Ref(_, inner, _) = *d.ty.kind() else {
+                return None;
+            };
+            (inner, fields)
+        }
+        fields => (d.ty, fields),
+    };
+    if fields.is_empty() {
+        return None;
+    }
+    let mut path = vec![];
+    let mut leaf = None;
+    for projection in fields {
+        let Field(i, projected) = projection else {
+            return None;
+        };
+        (t, leaf) = match *t.kind() {
+            ty::Adt(def, args)
+                if def.is_struct()
+                    && def.did().is_local()
+                    && (!def.repr().packed() || (!d.ty.is_ref() && fields.len() == 1)) =>
+            {
+                let field = def.non_enum_variant().fields.get(*i)?;
+                (field.ty(tcx, args), Some(field.did))
+            }
+            ty::Tuple(parts) => (*parts.get(i.index())?, None),
+            _ => return None,
+        };
+        if t != *projected || t.is_ref() {
+            return None;
+        }
+        path.push(i.index());
+    }
+    Some((path, leaf, t))
+}
+
+pub(super) fn selection<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    file: &File,
+    p: Place<'tcx>,
+    tokens: (Site, Site),
+    family: &[super::history::Member],
+    at: Span,
+) -> Option<super::history::Selection> {
+    use super::history::Family;
+    let (path, definition, t) = member(tcx, b, p)?;
+    let index = if family.is_empty() && path.len() == 1 {
+        path[0]
+    } else {
+        family.index_of(&path)?
+    };
+    let (root, token) = tokens;
+    let mut prefix = file.links(root, token)?;
+    if prefix.len() != path.len() || prefix.pop() != Some(token) {
+        return None;
+    }
+    let spelling = prefix
+        .iter()
+        .chain([&token])
+        .map(|&s| file.original_text(s))
+        .collect::<Option<Vec<_>>>()?
+        .join(".");
+    Some(super::history::Selection {
+        path,
+        prefix,
+        definition: definition.map(|id| id.index.as_u32()),
+        index,
+        token,
+        spelling,
+        ty: classify(tcx, file, t, at).ok()?,
+    })
+}
+
 // Exactly the place used by one value access. Reborrows through
 // anonymous pointers have a separate discipline in borrowing.
-pub(super) fn place_type<'tcx>(b: &Body<'tcx>, p: Place<'tcx>, write: bool) -> Option<Ty<'tcx>> {
+pub(super) fn place_type<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    p: Place<'tcx>,
+    write: bool,
+) -> Option<Ty<'tcx>> {
     let d = &b.local_decls[p.local];
+    if let Some((_, _, ty)) = member(tcx, b, p) {
+        let mutable = match *d.ty.kind() {
+            ty::Ref(_, _, m) => m.is_mut(),
+            _ => d.mutability.is_mut(),
+        };
+        return (!write || mutable).then_some(ty);
+    }
     if p.projection.is_empty() {
         return Some(d.ty);
     }
@@ -429,8 +580,17 @@ fn operand<'tcx>(
     at: Span,
 ) -> Check<()> {
     match o {
+        Operand::Copy(p) | Operand::Move(p) if member(tcx, b, *p).is_some() => {
+            let (_, _, t) = member(tcx, b, *p).ok_or((Projection, at))?;
+            if classify(tcx, file, t, at)?.moves() != matches!(o, Operand::Move(_))
+                || (matches!(o, Operand::Move(_)) && p.is_indirect())
+            {
+                return Err((UnsupportedOperand, at));
+            }
+            Ok(())
+        }
         Operand::Copy(p) if !p.projection.is_empty() => {
-            let t = place_type(b, *p, false).ok_or((Projection, at))?;
+            let t = place_type(tcx, b, *p, false).ok_or((Projection, at))?;
             if classify(tcx, file, t, at)?.moves() {
                 return Err((UnsupportedOperand, at));
             }
@@ -497,12 +657,16 @@ fn statement<'tcx>(
             place(pair.1, at)
         }
         S::Assign(pair) => {
-            let result = place_type(b, pair.0, true).ok_or((Projection, at))?;
+            let result = place_type(tcx, b, pair.0, true).ok_or((Projection, at))?;
             match &pair.1 {
                 // The separate arithmetic pass must consume every
                 // operation and every field projection on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
-                Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
+                Rvalue::Use(Operand::Move(p))
+                    if !cleanup && !p.projection.is_empty() && member(tcx, b, *p).is_none() =>
+                {
+                    Ok(())
+                }
                 Rvalue::Use(Operand::Copy(p))
                     if !cleanup
                         && matches!(p.projection.as_ref(), [mir::PlaceElem::Deref])
@@ -744,8 +908,9 @@ fn instructions<'tcx>(
             let ty::FnDef(id, params) = *f.const_.ty().kind() else {
                 return Err((Call, at));
             };
-            place(*destination, at)?;
-            let result = b.local_decls[destination.local].ty;
+            let result = place_type(tcx, b, *destination, true).ok_or((Projection, at))?;
+            let local = id.is_local()
+                && (tcx.def_kind(id) == DefKind::Fn || tcx.inherent_impl_of_assoc(id).is_some());
             if matches!(call_source, mir::CallSource::OverloadedOperator) {
                 if let [receiver, key] = &args[..] {
                     indexing::check(tcx, b, id, params, &receiver.node, &key.node, result, at)?;
@@ -768,12 +933,12 @@ fn instructions<'tcx>(
                 {
                     return Err((Call, at));
                 }
-            } else if id.is_local()
+            } else if local
                 || container(tcx, b, id, params, args, result)
                 || borrowing::str_call(tcx, b, id, params, args, result)
-                || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
+                || borrowing::method(tcx, file, b, id, params, args, result, &mut receivers)
             {
-                if id.is_local() {
+                if local {
                     if params.iter().any(|arg| arg.as_region().is_none()) {
                         return Err((Call, at));
                     }
@@ -851,7 +1016,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         return Err((Header, b.span));
     }
 
-    let (normal, cleanup) = blocks(b)?;
+    let (normal, cleanup) = blocks(tcx, b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
     let prefixes = flow::conditions::prefixes(b.span, &snippet, &mut bangs)?;
@@ -882,6 +1047,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             token: file.binding(at, info.name)?,
             local: p.local.index(),
             ty: classify(tcx, file, d.ty, at)?,
+            members: types::members(tcx, id, d.ty, info.name, at)?,
             mutable: d.mutability.is_mut(),
         };
         roots.push(root);
@@ -913,19 +1079,31 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         if slots.contains(&l) != named {
             return Err((Pattern, at));
         }
-        if named {
-            if let mir::LocalInfo::User(form) = d.local_info() {
-                match form {
-                    mir::BindingForm::Var(mir::VarBindingForm {
-                        binding_mode: rustc_hir::BindingMode(rustc_hir::ByRef::No, _),
-                        ..
-                    }) => {}
-                    mir::BindingForm::ImplicitSelf(rustc_hir::ImplicitSelfKind::RefImm)
-                        if l.index() == 1 && l.index() <= b.arg_count && !d.mutability.is_mut() => {
-                    }
-                    _ => return Err((Pattern, at)),
+        let receiver = l.index() == 1
+            && l.index() <= b.arg_count
+            && tcx.def_kind(id) == DefKind::AssocFn
+            && tcx.associated_item(id).is_method();
+        match d.local_info() {
+            mir::LocalInfo::User(mir::BindingForm::ImplicitSelf(kind)) if receiver => {
+                use rustc_hir::ImplicitSelfKind::*;
+                let expected = match *d.ty.kind() {
+                    ty::Ref(_, _, m) if m.is_mut() => RefMut,
+                    ty::Ref(..) => RefImm,
+                    _ if d.mutability.is_mut() => Mut,
+                    _ => Imm,
+                };
+                if *kind != expected || d.mutability.is_mut() != (expected == Mut) {
+                    return Err((Pattern, at));
                 }
             }
+            mir::LocalInfo::User(form) if named => match form {
+                mir::BindingForm::Var(mir::VarBindingForm {
+                    binding_mode: rustc_hir::BindingMode(rustc_hir::ByRef::No, _),
+                    ..
+                }) => {}
+                _ => return Err((Pattern, at)),
+            },
+            _ => (),
         }
         // An (integer, bool) temporary is also a perfectly good public
         // value. Only the complete checked arithmetic sequence may
@@ -936,11 +1114,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             // Ask for every public declaration, including scalar, tuple,
             // reference, return and scratch types.
             let env = ty::TypingEnv::post_analysis(tcx, id);
-            // MIR regions are local indices and must not enter incremental query keys.
-            let erased = tcx.erase_and_anonymize_regions(d.ty);
+            let props = crate::steps::query::properties(tcx, env, d.ty);
             let aggregate = d.ty.is_adt() || matches!(d.ty.kind(),ty::Tuple(ts) if !ts.is_empty());
-            if erased.needs_drop(tcx, env) != kind.needs_drop()
-                || tcx.type_is_copy_modulo_regions(env, erased) == kind.moves()
+            if props.needs_drop() != kind.needs_drop()
+                || props.is_copy() == kind.moves()
                 || d.ty.is_ref() != kind.is_reference()
                 || matches!(d.ty.kind(),ty::Ref(_,_,m) if m.is_mut()) != kind.is_mutable_reference()
                 || aggregate != matches!(kind, Kind::Value(Ground::String | Ground::Whole(_)))
@@ -949,7 +1126,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             }
         }
     }
-    let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
+    let fields = roots
+        .iter()
+        .fold(0usize, |n, r| n.saturating_add(r.members.len()));
+    let (mut size, counts) = size(tcx, facts, snippet.lines().count(), fields)?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
     let mut interfaces = instructions(
@@ -1074,6 +1254,7 @@ mod tests {
         let exact = Size {
             ways: 1,
             locals: 400,
+            fields: 0,
             locations: 3000,
             rows: 800,
             occurrences: 400,
@@ -1094,6 +1275,7 @@ mod tests {
             Some(("ancestry", 1_200_400, 1_200_000))
         );
         for (s, excess) in [
+            (Size { fields: 1, ..exact }, ("grid", 1_203_000, 1_200_000)),
             (
                 Size {
                     witnesses: 1_200_001,
@@ -1173,7 +1355,7 @@ mod tests {
                 .unwrap();
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
             fn accepts<'tcx>(tcx: TyCtxt<'tcx>, file: &File, body: &Body<'tcx>) -> bool {
-                let Ok((normal, cleanup)) = blocks(body) else {
+                let Ok((normal, cleanup)) = blocks(tcx, body) else {
                     return false;
                 };
                 instructions(

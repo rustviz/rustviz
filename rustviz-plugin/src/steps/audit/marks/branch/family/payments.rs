@@ -47,7 +47,12 @@ impl Visit<'_> {
                 w.printed(&self.history) == *raw,
                 "release disagrees with owner"
             );
-            if self.history.shared.loans[&self.history.shared.ends[k].issue].owner != s {
+            if self
+                .c
+                .places
+                .column(self.history.shared.loans[&self.history.shared.ends[k].issue].place())
+                != s
+            {
                 let t = self
                     .c
                     .transfers
@@ -73,8 +78,7 @@ struct Ends {
     visits: Ways,
     arrows: Ways,
     crossing: Ways,
-    remaining: Option<crate::steps::words::Remaining>,
-    on: Ways,
+    remaining: remaining::Statements,
     // The local end and all its original evidence on each arrival.
     parts: BTreeMap<usize, (Id, Sentence)>,
 }
@@ -134,17 +138,15 @@ impl Ends {
             if identify || matches!(why, EndCause::Reassigned(None)) {
                 *issued = lines.into_iter().collect();
             }
-            if self.on & support != 0 {
-                *still = self.remaining;
-            }
+            *still = self.remaining.sentence(self.crossing, support);
         }
         Ok(expected)
     }
 }
 
 impl Family<'_> {
-    pub(super) fn collect_ends(&mut self) -> Result<()> {
-        let mut index = BTreeMap::<(usize, usize, usize), Vec<Ends>>::new();
+    pub(super) fn collect_ends(&mut self, f: &Function) -> Result<()> {
+        let mut index = BTreeMap::<_, Vec<Ends>>::new();
         let all = self
             .visits
             .iter()
@@ -159,7 +161,7 @@ impl Family<'_> {
                         continue;
                     };
                     let end = &h.shared.ends[k];
-                    if h.shared.loans[&end.issue].owner != s {
+                    if v.c.places.column(h.shared.loans[&end.issue].place()) != s {
                         continue;
                     }
                     let raw = change.words[0].printed(h);
@@ -189,7 +191,8 @@ impl Family<'_> {
                     };
                     let crossing =
                         inner.map_or(all, |t| self.forks[&t.fork.test.start].choices[t.arm]);
-                    let group = index.entry(v.c.release_class[k]).or_default();
+                    let place = h.shared.loans[&end.issue].place();
+                    let group = index.entry((v.c.release_class[k], place)).or_default();
                     let n = group
                         .iter()
                         .position(|g| {
@@ -204,8 +207,7 @@ impl Family<'_> {
                                 visits: 0,
                                 arrows: 0,
                                 crossing,
-                                remaining: None,
-                                on: 0,
+                                remaining: remaining::Statements::default(),
                                 parts: BTreeMap::new(),
                             });
                             group.len() - 1
@@ -220,11 +222,7 @@ impl Family<'_> {
                         "two payments in the same position"
                     );
                     if let Some(r) = remaining {
-                        ensure!(
-                            r.coverage == Coverage::LOCAL && *g.remaining.get_or_insert(r) == r,
-                            "different surviving places"
-                        );
-                        g.on |= bit;
+                        g.remaining.read(i, &r)?;
                     }
                     if let Some(t) = v.c.transfers.get(&(h.events.len() + k)) {
                         ensure!(t.to == Subject::Slot(s), "wrong returning destination");
@@ -246,18 +244,8 @@ impl Family<'_> {
                 g.visits & g.crossing == g.visits,
                 "payment on the wrong continuation"
             );
-            if let Some(r) = &mut g.remaining {
-                let rest = remaining::where_present(
-                    &self.visits,
-                    g.witness,
-                    g.crossing & !g.visits,
-                    r.place,
-                )?;
-                r.coverage = Coverage {
-                    arrivals: g.crossing,
-                    on: g.on | rest,
-                };
-            }
+            g.remaining
+                .extend(f, &self.visits, g.witness, g.crossing & !g.visits)?;
             let who = Payment {
                 owner: g.place.1,
                 visits: g.visits,
@@ -397,6 +385,9 @@ impl Family<'_> {
         let mut appearances = BTreeMap::<Slot, Vec<usize>>::new();
         let mut counts = BTreeSet::new();
         let mut bound = false;
+        let mut facts = BTreeMap::<(String, String), Ways>::new();
+        let mut projected = false;
+        let mut explanations = Vec::new();
         for &(v, k, _) in entries {
             let visit = &self.visits[v];
             let h = &visit.history;
@@ -407,14 +398,28 @@ impl Family<'_> {
                 ensure!(readers.is_none(), "extra demand at reservation");
                 continue;
             };
-            let Some(Readers::Present {
-                holders,
-                loans,
-                lifetime,
-            }) = readers
-            else {
-                bail!("missing demand at reservation")
+            let (holders, loans, lifetime) = match readers {
+                Some(Readers::Present {
+                    holders,
+                    loans,
+                    lifetime,
+                }) => (Some(holders), loans, lifetime),
+                Some(Readers::Places {
+                    holders,
+                    loans,
+                    lifetime,
+                    targets,
+                }) => {
+                    ensure!(
+                        targets.len() == demands.len() && holders.len() == demands.len(),
+                        "missing prior readers"
+                    );
+                    projected = true;
+                    (None, loans, lifetime)
+                }
+                _ => bail!("missing demand at reservation"),
             };
+            explanations.push(readers.as_ref().unwrap());
             let mut slots = BTreeSet::new();
             for d in demands {
                 let receipt = match d.by {
@@ -426,10 +431,17 @@ impl Family<'_> {
                     } => receipt,
                     _ => bail!("missing reader's reference"),
                 };
-                slots.insert(h.shared.references[&receipt].slot);
+                let slot = h.shared.references[&receipt].slot;
+                slots.insert(slot);
+                let place = h.borrowed_label(f, d.issue)?;
+                *facts
+                    .entry((place, f.bindings[slot].label.clone()))
+                    .or_default() |= 1 << v;
             }
             ensure!(
-                !slots.is_empty() && slots.iter().map(|&s| &f.bindings[s].label).eq(holders),
+                !slots.is_empty()
+                    && holders
+                        .is_none_or(|names| slots.iter().map(|&s| &f.bindings[s].label).eq(names)),
                 "different readers before activation"
             );
             counts.insert(*loans);
@@ -437,6 +449,20 @@ impl Family<'_> {
             for s in slots {
                 appearances.entry(s).or_default().push(v);
             }
+        }
+        if projected {
+            if explanations.len() == entries.len()
+                && explanations.iter().all(|&w| w == explanations[0])
+            {
+                return Ok(Some(explanations[0].clone()));
+            }
+            let arrivals = entries.iter().fold(0, |mask, (v, ..)| mask | (1u64 << v));
+            return Ok(Some(Readers::Varying {
+                terms: facts
+                    .into_iter()
+                    .map(|((place, who), on)| (Coverage { arrivals, on }, place, who))
+                    .collect(),
+            }));
         }
         if appearances.is_empty() {
             return Ok(None);
@@ -504,9 +530,8 @@ impl Family<'_> {
             let mut common = self.visits[first].c.transfers[&i].word.clone();
             let prior = self.prior(f, &entries)?;
             let mut positions = BTreeSet::new();
-            let mut still_there = 0u64;
+            let mut statements = remaining::Statements::default();
             let mut arrivals = 0u64;
-            let mut place = None;
             for &(v, id, _) in &entries {
                 arrivals |= 1 << v;
                 let w = &self.visits[v].c.transfers[&id].word;
@@ -533,17 +558,13 @@ impl Family<'_> {
                 else {
                     unreachable!()
                 };
-                if let Some(p) = *still {
-                    ensure!(
-                        *place.get_or_insert(p) == p,
-                        "different borrowed places after a call"
-                    );
-                    still_there |= 1 << v;
+                if let Some(p) = still.as_ref() {
+                    statements.read(v, p)?;
                 }
                 positions.insert(*argument);
                 *argument = *number;
                 *readers = base.clone();
-                *still = *after;
+                *still = after.clone();
                 ensure!(key == common.claim, "different calls on a common arrow");
                 common = common.with_sites(&w.sites);
             }
@@ -560,13 +581,7 @@ impl Family<'_> {
                 *argument = None;
             }
             *readers = prior;
-            *still = place.map(|mut r| {
-                r.coverage = Coverage {
-                    arrivals,
-                    on: still_there,
-                };
-                r
-            });
+            *still = statements.sentence(arrivals, arrivals);
             for (v, id, s) in entries {
                 let visit = &mut self.visits[v];
                 let dot = visit.c.columns[s]

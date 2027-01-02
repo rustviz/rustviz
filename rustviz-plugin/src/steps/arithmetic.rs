@@ -77,7 +77,7 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
         };
         Some(Set {
             dst: pair.0.local,
-            output: lowered::place_type(self.body, pair.0, true)?,
+            output: lowered::place_type(self.tcx, self.body, pair.0, true)?,
             value: &pair.1,
         })
     }
@@ -104,7 +104,7 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
         match op {
             O::Constant(c) => Some(c.const_.ty()),
             O::Move(p) if p.projection.is_empty() => Some(self.body.local_decls[p.local].ty),
-            O::Copy(p) => lowered::place_type(self.body, *p, false),
+            O::Copy(p) => lowered::place_type(self.tcx, self.body, *p, false),
             _ => None,
         }
     }
@@ -395,7 +395,11 @@ pub(super) fn read<'tcx>(
                     d.path = &d.path[g.len..];
                     continue;
                 }
-                R::Use(O::Move(p)) if !p.projection.is_empty() => return Err(invalid),
+                R::Use(O::Move(p))
+                    if !p.projection.is_empty() && lowered::member(tcx, body, *p).is_none() =>
+                {
+                    return Err(invalid)
+                }
                 _ => {}
             }
         } else if d.test(0).is_some() {

@@ -100,7 +100,7 @@ impl Markers {
 
         let subject = self.subject(tcx, b, bb, discr, counts)?;
         let entries = self.entries(tcx, b, bb, &subject, targets)?;
-        self.order(file, b, bb, subject, entries)
+        self.order(tcx, file, b, bb, subject, entries)
     }
 
     // Scalar tests copy the mentioned place directly. An enum
@@ -178,7 +178,7 @@ impl Markers {
             tag,
         } = *subject;
         let bad = (Branch, b[bb].terminator().source_info.span);
-        let ty = place_type(b, place_read, false).ok_or(bad)?;
+        let ty = place_type(tcx, b, place_read, false).ok_or(bad)?;
         let mut variants = BTreeMap::new();
         match (tag, *ty.kind()) {
             (None, ty::Bool) if matches!(targets.as_static_if(), Some((0, _, _))) => {}
@@ -256,6 +256,7 @@ impl Markers {
 
     fn order<'tcx>(
         &mut self,
+        tcx: TyCtxt<'tcx>,
         file: &File,
         b: &Body<'tcx>,
         bb: BasicBlock,
@@ -317,7 +318,7 @@ impl Markers {
             matching: Some(Match {
                 span,
                 tag,
-                boolean: place_type(b, place, false).ok_or(bad)?.is_bool(),
+                boolean: place_type(tcx, b, place, false).ok_or(bad)?.is_bool(),
                 predicate,
                 labels,
             }),
@@ -340,7 +341,7 @@ mod tests {
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
             let orig = &facts.body;
             let count = |b| -> Check<usize> {
-                let (normal, _) = blocks(b)?;
+                let (normal, _) = blocks(tcx, b)?;
                 let routes = walks(
                     tcx,
                     &file,

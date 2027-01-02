@@ -15,8 +15,10 @@ use super::expansion::Invocation;
 use super::roles::Entry;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Shape, SliceRange};
-use super::words::Ground;
+use super::history::{
+    Access, BorrowKind, Constant, Family, Field, Member, Selection, Shape, SliceRange, Subject,
+};
+use super::words::{FieldLimit, Ground};
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use super::{Interfaces, Signature};
 use rustc_hir::{
@@ -122,7 +124,28 @@ pub(super) struct Binding {
     pub scope: Site,
     pub token: Site,
     pub ty: Kind,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Member>,
     pub mutable: bool,
+}
+
+impl Binding {
+    /// Selected places behind a reference have edit answers and
+    /// names. Their receipts, move paths and glue belong elsewhere.
+    pub fn owned(&self) -> &[Member] {
+        if self.ty.is_reference() {
+            &[]
+        } else {
+            &self.members
+        }
+    }
+    pub fn fields_mutable(&self) -> bool {
+        match self.ty {
+            Kind::Value(_) => self.mutable,
+            Kind::Mutable(_) => true,
+            Kind::Shared(_) => false,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -173,7 +196,7 @@ impl Expr {
                     arm.body = Some(tail.into_slice(at)?);
                 }
             }
-            Form::Borrow { .. } | Form::Read(_) | Form::Call { .. } | Form::FieldAddress { .. } => {
+            Form::Borrow { .. } | Form::Read { .. } | Form::Call { .. } | Form::Share { .. } => {
                 return Ok(Self {
                     site: self.site,
                     ungrouped: self.ungrouped,
@@ -194,21 +217,47 @@ pub(super) struct Place {
     pub token: Site,
 }
 
-/// The name r always denotes its binding. Only the explicit
-/// dereference writes through it to a separate place.
+/// The source reader resolves a field. The instruction reader gets
+/// only its token from the assignment outline and resolves it in MIR.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Target {
+pub(super) struct Target<F = Selection> {
     #[serde(flatten)]
     pub place: Place,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub through: bool,
+    #[serde(flatten)]
+    pub path: TargetPath<F>,
 }
 
-impl Target {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TargetPath<F> {
+    Binding,
+    Through(Option<F>),
+    Field(F),
+}
+
+// Keep the trace of a binding or pointer store unchanged.
+impl<F: Serialize> Serialize for TargetPath<F> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        match self {
+            Self::Binding => {}
+            Self::Through(field) => {
+                map.serialize_entry("through", &true)?;
+                if let Some(f) = field {
+                    map.serialize_entry("field", f)?;
+                }
+            }
+            Self::Field(f) => map.serialize_entry("field", f)?,
+        }
+        map.end()
+    }
+}
+
+impl<F> Target<F> {
     pub fn direct(place: Place) -> Self {
         Self {
             place,
-            through: false,
+            path: TargetPath::Binding,
         }
     }
 }
@@ -240,6 +289,20 @@ pub(super) enum Outgoing {
 pub(super) struct Alternative {
     pub label: super::history::Label,
     pub body: Option<Expr>,
+}
+
+// Only the first variant lends a named place to the formatter.
+// The second lends private storage after the call has finished.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum FormatInput {
+    Address {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
+    },
+    Scalar(Box<Expr>),
 }
 
 #[derive(Serialize)]
@@ -274,18 +337,31 @@ pub(super) enum Form {
         value: Box<Expr>,
     },
     Literal(Site),
-    Read(Place),
-    FieldAddress {
+    Read {
+        #[serde(flatten)]
         source: Place,
-        field: super::history::ProjectedField,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
     },
-    Share(Place),
-    Load(Place),
+    Share {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
+    },
+    Load {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
+    },
     /// A direct let copies through the reference returned by Index.
     Element(Box<Expr>),
     Borrow {
         #[serde(flatten)]
         source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         #[serde(skip_serializing_if = "Access::direct_shared")]
         access: Access,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -305,7 +381,7 @@ pub(super) enum Form {
     Format {
         path: Site,
         definition: String,
-        args: Vec<Place>,
+        args: Vec<FormatInput>,
         format: super::formatting::Format,
     },
     Call {
@@ -371,6 +447,34 @@ fn kind<'tcx>(
         },
         _ => Err((Type, span)),
     }
+}
+
+// Give a boundary reason only at a declaration where the type
+// can be recovered independently from that binding.
+fn binding_kind<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    owner: LocalDefId,
+    t: Ty<'tcx>,
+    at: Span,
+) -> Check<Kind> {
+    kind(tcx, file, owner, t, at).map_err(|err| {
+        if matches!(err.0, Type) && !at.from_expansion() {
+            if let ty::Adt(d, args) = *t.peel_refs().kind() {
+                if d.is_struct()
+                    && d.did().is_local()
+                    && d.non_enum_variant()
+                        .fields
+                        .iter()
+                        .take(super::whole::GRAPH)
+                        .any(|f| f.ty(tcx, args).is_ref())
+                {
+                    return (FieldUse(FieldLimit::Reference), at);
+                }
+            }
+        }
+        err
+    })
 }
 
 fn source(tcx: TyCtxt<'_>, id: hir::HirId, span: Span) -> Check<()> {
@@ -625,7 +729,7 @@ impl Reader<'_, '_> {
                 .all(|b| b.ty.is_mutable_reference() || b.ty == Kind::Value(Ground::Usize))
             && bounds
                 .iter()
-                .all(|e| matches!(e.form, Form::Read(_) | Form::Literal(_)))
+                .all(|e| matches!(e.form, Form::Read { field: None, .. } | Form::Literal(_)))
     }
 
     // A fresh shared issue has a dated edge of its own to the
@@ -639,7 +743,7 @@ impl Reader<'_, '_> {
             Form::Slice(inner) => inner,
             _ => e,
         };
-        matches!(&base.form, Form::Borrow { source, access, forward: None }
+        matches!(&base.form, Form::Borrow { source, access, forward: None, .. }
             if access.through && access.kind == BorrowKind::Shared
                 && self.bindings[source.slot].ty.is_mutable_reference()
                 && matches!(base.ty, Kind::Shared(_)))
@@ -656,7 +760,9 @@ impl Reader<'_, '_> {
                     None => break,
                 },
                 Form::Slice(inner) => e = inner,
-                Form::Read(p) | Form::Share(p) => return self.suppliers[p.slot],
+                Form::Read { source: p, .. } | Form::Share { source: p, .. } => {
+                    return self.suppliers[p.slot]
+                }
                 Form::Borrow {
                     access, forward, ..
                 } if access.through || forward.is_some() || access.kind != BorrowKind::Shared => {
@@ -676,6 +782,50 @@ pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> b
                     if p.segments.last().is_some_and(|s| s.ident.name == rustc_span::sym::drop))
 }
 
+/// The outer adjustment belongs to the role. Every role checks the
+/// same base, definition, field index, result type and source tokens.
+#[derive(Clone, Copy, PartialEq)]
+enum FieldRole {
+    Value,
+    Target,
+    Address(BorrowKind),
+    Receiver(BorrowKind),
+    Format,
+}
+
+impl FieldRole {
+    fn writable(self) -> bool {
+        match self {
+            Self::Target => true,
+            Self::Address(k) | Self::Receiver(k) => k != BorrowKind::Shared,
+            Self::Value | Self::Format => false,
+        }
+    }
+}
+
+// A numerical operand must still denote its input at delivery.
+// Replacement or a mutable grant touches exactly the overlapping
+// places, including the parent.
+struct Changes {
+    last: usize,
+    fields: Vec<usize>,
+}
+
+impl Changes {
+    fn write(&mut self, members: &[Member], field: Option<usize>) {
+        self.last += 1;
+        for (i, stamp) in self.fields.iter_mut().enumerate() {
+            if members.meet(field, Some(i)) {
+                *stamp = self.last;
+            }
+        }
+    }
+
+    fn at(&self, field: Option<usize>) -> usize {
+        field.map_or(self.last, |i| self.fields[i])
+    }
+}
+
 struct Reader<'a, 'tcx> {
     positions: &'a super::roles::Positions,
     parameters: usize,
@@ -692,22 +842,22 @@ struct Reader<'a, 'tcx> {
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
     inline: usize,
-    changes: Vec<usize>,
+    changes: Vec<Changes>,
     // Most recent direct assignment to each mutable reference.
     // Indexed by binding even inside a scope that shadows a name.
     reassigned: HashMap<Slot, (Site, Span)>,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
-    pending: Vec<(Slot, usize, Span)>,
+    pending: Vec<(Subject, usize, Span)>,
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
     // A nested statement delivers only its own inputs. A read
     // waiting in an earlier operand survives that whole statement.
     fn finish(&mut self, base: usize) -> Check<()> {
-        for (slot, version, span) in self.pending.drain(base..) {
-            if self.changes[slot] != version {
+        for (place, version, span) in self.pending.drain(base..) {
+            if self.changes[place.slot].at(place.field) != version {
                 return Err((ChangedOperand, span));
             }
         }
@@ -721,6 +871,9 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn bind(&mut self, p: &hir::Pat<'tcx>, declared: Span, scope: Site) -> Check<Slot> {
         source(self.cx, p.hir_id, p.span)?;
         let P::Binding(hir::BindingMode(hir::ByRef::No, mode), id, ident, None) = p.kind else {
+            if matches!(p.kind, P::Struct(..)) {
+                return Err((FieldUse(FieldLimit::Pattern), p.span));
+            }
             return Err((Pattern, p.span));
         };
         let slot = self.bindings.len();
@@ -728,7 +881,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         if self.locals.insert(id, slot).is_some() {
             return Err((Name, p.span));
         }
-        self.changes.push(0);
         self.suppliers.push(Supplier::Direct);
         self.bindings.push(Binding {
             name,
@@ -737,14 +889,25 @@ impl<'tcx> Reader<'_, 'tcx> {
             label: ident.to_string(),
             spelling: ident.to_string(),
             token: self.file.written(ident.span)?,
-            ty: kind(
+            ty: binding_kind(
                 self.cx,
                 self.file,
                 self.types.hir_owner.def_id,
                 self.types.pat_ty(p),
                 p.span,
             )?,
+            members: super::whole::members(
+                self.cx,
+                self.types.hir_owner.def_id,
+                self.types.pat_ty(p),
+                ident.name,
+                p.span,
+            )?,
             mutable: mode == hir::Mutability::Mut,
+        });
+        self.changes.push(Changes {
+            last: 0,
+            fields: vec![0; self.bindings[slot].members.len()],
         });
         Ok(slot)
     }
@@ -824,6 +987,183 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(base)
     }
 
+    fn selection(&self, e: &hir::Expr<'tcx>, role: FieldRole) -> Check<(Place, Selection)> {
+        // A field used as the base of another field extends the
+        // projection. It does not produce a value or a separate loan.
+        let mut links = vec![];
+        let mut base = e;
+        while let E::Field(inner, name) = base.kind {
+            source(self.cx, base.hir_id, base.span)?;
+            if !links.is_empty() && !self.types.expr_adjustments(base).is_empty() {
+                return Err(self.field_limit(links.last().map(|&(outer, _)| outer).unwrap()));
+            }
+            if !links.is_empty() {
+                self.positions.require(base, Entry::Prefix)?;
+            }
+            links.push((base, name));
+            base = inner;
+        }
+        let why = || self.field_limit(links.last().unwrap().0);
+        // receiver() has already checked the final autoref against
+        // the instantiated Self. Other uses take the place as written.
+        if !matches!(role, FieldRole::Receiver(_)) {
+            self.plain(e)?;
+        }
+        use ty::adjustment::{Adjust, Adjustment as Step, DerefAdjustKind};
+        // The base has its own adjustments, distinct from an
+        // autoref of the selected field. Check every dereference.
+        let (source, record) = match (base.kind, self.types.expr_adjustments(base)) {
+            (E::Path(hir::QPath::Resolved(_, p)), steps) if matches!(p.res, Res::Local(_)) => {
+                let raw = self.types.expr_ty(base);
+                match (*raw.kind(), steps) {
+                    (ty::Adt(..) | ty::Tuple(..), []) => (self.place(base)?, raw),
+                    (
+                        ty::Ref(_, inner, m),
+                        [Step {
+                            kind: Adjust::Deref(DerefAdjustKind::Builtin),
+                            target,
+                        }],
+                    ) if inner == *target && (!role.writable() || m.is_mut()) => {
+                        source(self.cx, base.hir_id, base.span)?;
+                        (self.local(base)?, inner)
+                    }
+                    _ => return Err(why()),
+                }
+            }
+            (E::Unary(hir::UnOp::Deref, ptr), []) if matches!(ptr.kind, E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res,Res::Local(_))) =>
+            {
+                self.plain(base)?;
+                let p = self.dereference(base, role.writable()).map_err(|_| why())?;
+                (p, self.types.expr_ty(base))
+            }
+            _ => return Err(why()),
+        };
+        self.positions.require(
+            base,
+            if matches!(base.kind, E::Path(..)) {
+                Entry::Path
+            } else {
+                Entry::Prefix
+            },
+        )?;
+        let binding = &self.bindings[source.slot];
+        if role.writable() && !binding.fields_mutable() {
+            return Err((Projection, e.span));
+        }
+        let mut parent = record;
+        let mut path = Vec::new();
+        let mut prefix = Vec::new();
+        let mut spelling = String::new();
+        let mut definition = None;
+        let direct_format =
+            links.len() == 1 && role == FieldRole::Format && !binding.ty.is_reference();
+        for (link, name) in links.into_iter().rev() {
+            if !direct_format && matches!(*parent.kind(),ty::Adt(d,_) if d.repr().packed()) {
+                return Err((FieldUse(FieldLimit::Packed), link.span));
+            }
+            let index = self.types.field_index(link.hir_id);
+            let member = super::whole::component(self.cx, parent, index.index())
+                .ok_or_else(|| self.field_limit(link))?;
+            parent = self.types.expr_ty(link);
+            if member.name != name.name || member.ty != parent || parent.is_ref() {
+                return Err((Projection, link.span));
+            }
+            definition = member.declaration.map(|d| d.index.as_u32());
+            path.push(index.index());
+            let token = self.file.written(name.span)?;
+            if !prefix.is_empty() {
+                spelling.push('.');
+            }
+            spelling.push_str(self.file.snippet(token));
+            let measured = self.file.snippet(source.token).len() + 1 + spelling.len();
+            if measured > Selection::MAX_BYTES {
+                return Err((SelectionLimit(measured), link.span));
+            }
+            prefix.push(token);
+        }
+        let token = prefix.pop().ok_or((Projection, e.span))?;
+        let ty = kind(
+            self.cx,
+            self.file,
+            self.types.hir_owner.def_id,
+            parent,
+            e.span,
+        )?;
+        let index = if binding.members.is_empty() && direct_format {
+            path[0]
+        } else {
+            binding
+                .members
+                .index_of(&path)
+                .ok_or((Projection, e.span))?
+        };
+        Ok((
+            source,
+            Selection {
+                path,
+                prefix,
+                definition,
+                index,
+                token,
+                spelling,
+                ty,
+            },
+        ))
+    }
+
+    fn field_limit(&self, e: &hir::Expr<'tcx>) -> (super::Reason, Span) {
+        let E::Field(base, _) = e.kind else {
+            return (Projection, e.span);
+        };
+        if e.span.from_expansion() {
+            return (Expansion, e.span);
+        }
+        // Using one built-in dereference on a local is ordinary.
+        // The enclosing construct can still be outside (e.g. it
+        // wants this selection where only a name is allowed).
+        use ty::adjustment::{Adjust, Adjustment, DerefAdjustKind};
+        let ptr = match (base.kind, self.types.expr_adjustments(base)) {
+            (E::Unary(hir::UnOp::Deref, p), [])
+                if self.types.type_dependent_def_id(base.hir_id).is_none()
+                    && self.types.expr_adjustments(p).is_empty() =>
+            {
+                Some(p)
+            }
+            (
+                _,
+                [Adjustment {
+                    kind: Adjust::Deref(DerefAdjustKind::Builtin),
+                    ..
+                }],
+            ) => Some(base),
+            _ => None,
+        };
+        if ptr.is_some_and(|p| matches!(self.types.expr_ty(p).kind(), ty::Ref(..))
+            && matches!(p.kind, E::Path(hir::QPath::Resolved(_, path)) if matches!(path.res,Res::Local(_)))) {
+            return (Projection, e.span);
+        }
+        let why = if matches!(base.kind, E::Unary(hir::UnOp::Deref, _))
+            || self
+                .types
+                .expr_adjustments(base)
+                .iter()
+                .any(|a| matches!(a.kind, ty::adjustment::Adjust::Deref(_)))
+        {
+            FieldLimit::Through
+        } else if matches!(
+            base.kind,
+            E::Call(..) | E::MethodCall(..) | E::Struct(..) | E::Tup(..)
+        ) {
+            FieldLimit::Temporary
+        } else if !matches!(base.kind, E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res, Res::Local(_)))
+        {
+            FieldLimit::Base
+        } else {
+            return (Projection, e.span);
+        };
+        (FieldUse(why), e.span)
+    }
+
     fn destination(&mut self, e: &hir::Expr<'tcx>) -> Check<Target> {
         if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
             self.plain(e)?;
@@ -832,17 +1172,32 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.charge(place.token);
             Ok(Target {
                 place,
-                through: true,
+                path: TargetPath::Through(None),
             })
+        } else if matches!(e.kind, E::Field(..)) {
+            self.positions.require(e, Entry::Destination)?;
+            let (place, field) = self.selection(e, FieldRole::Target)?;
+            self.charge(place.token);
+            let path = if self.bindings[place.slot].ty.is_reference() {
+                TargetPath::Through(Some(field))
+            } else {
+                self.changes[place.slot]
+                    .write(&self.bindings[place.slot].members, Some(field.index));
+                TargetPath::Field(field)
+            };
+            Ok(Target { place, path })
         } else {
             let place = self.place(e)?;
             self.positions.require(e, Entry::Destination)?;
-            self.changes[place.slot] += 1;
+            self.changes[place.slot].write(&self.bindings[place.slot].members, None);
             Ok(Target::direct(place))
         }
     }
 
     fn local(&self, e: &hir::Expr<'tcx>) -> Check<Place> {
+        if matches!(e.kind, E::Field(..)) {
+            return Err(self.field_limit(e));
+        }
         let E::Path(hir::QPath::Resolved(_, path)) = e.kind else {
             return Err((Projection, e.span));
         };
@@ -1161,7 +1516,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         // after the call. There is no receiver for that loan.
                         if matches!(
                             leaf.form,
-                            Form::Borrow { .. } | Form::Share(_) | Form::Slice(_)
+                            Form::Borrow { .. } | Form::Share { .. } | Form::Slice(_)
                         ) || matches!(leaf.form, Form::Call { path, .. }
                         if self.file.snippet(path).starts_with('['))
                         {
@@ -1405,6 +1760,7 @@ impl<'tcx> Reader<'_, 'tcx> {
     // extent, or resolution as a constructor.
     fn expr_in(&mut self, e: &hir::Expr<'tcx>, enclosing: Option<Use>) -> Check<Expr> {
         use super::roles::Input as I;
+        let base = self.pending.len();
         let usage = match self.positions.entry(e)? {
             Entry::Value(I::Finish) | Entry::Condition => Use::Finish,
             Entry::Value(I::Argument) | Entry::Receiver => Use::Argument,
@@ -1419,17 +1775,22 @@ impl<'tcx> Reader<'_, 'tcx> {
             // The block reader has already taken any terminal return.
             Entry::Terminal => enclosing.unwrap_or(Use::Finish),
             Entry::Exclude(why) => return Err((why, e.span)),
-            Entry::Path | Entry::Destination | Entry::Body | Entry::Range => {
+            Entry::Path | Entry::Prefix | Entry::Destination | Entry::Body | Entry::Range => {
                 return Err((MissingSource, e.span));
             }
         };
         if e.span.from_expansion() {
             return match Invocation::read(self.cx, e.span)? {
-                Invocation::Format(inv) => self.format(e, inv),
+                Invocation::Format(inv) => {
+                    let value = self.format(e, inv)?;
+                    // Formatting can hold the operands of one calculation
+                    // across every later argument. Check them at the sink.
+                    self.finish(base)?;
+                    Ok(value)
+                }
                 Invocation::Vector(inv) => self.vector(e, inv),
             };
         }
-        let base = self.pending.len();
         let ty = kind(
             self.cx,
             self.file,
@@ -1437,21 +1798,21 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty(e),
             e.span,
         )?;
+        if matches!(e.kind, E::Struct(_, _, hir::StructTailExpr::Base(_))) {
+            return Err((FieldUse(FieldLimit::Update), e.span));
+        }
         let enclosing =
             ty.is_reference() && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(_, None));
         let slice = self.string_slice(e);
         let index = matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, p)
             if matches!(p.kind, E::Index(..)));
-        let field = usage == Use::Return
-            && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place)
-                       if matches!(place.kind, E::Field(..)));
         // A direct call may supply a binding or end at a semicolon.
         // In either case check the call itself without an adjustment.
         let operation = Application::read(self.types, e);
         let result_here =
             usage == Use::Finish && matches!(operation, Some(Application::Function(..)));
         if (ty.is_mutable_reference() && !result_here && !enclosing)
-            || (!slice && !field && !index && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)))
+            || (!slice && !index && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)))
         {
             return self.reference(e, ty);
         }
@@ -1491,44 +1852,59 @@ impl<'tcx> Reader<'_, 'tcx> {
             {
                 self.construction(e, ungrouped)?
             }
-            E::Path(_) => {
-                let place = self.local(e)?;
-                if usage == Use::Arithmetic {
-                    if self.exposed.contains(&place.slot) {
+            E::Field(..) | E::Path(_) => {
+                let (place, field) = if matches!(e.kind, E::Field(..)) {
+                    let (owner, field) = self.selection(e, FieldRole::Value)?;
+                    (owner, Some(field))
+                } else {
+                    (self.local(e)?, None)
+                };
+                if field.is_some() && self.bindings[place.slot].ty.is_reference() {
+                    if ty.moves() || ty.is_reference() {
+                        return Err((Projection, e.span));
+                    }
+                    self.charge(place.token);
+                    Form::Load {
+                        source: place,
+                        field,
+                    }
+                } else {
+                    if usage == Use::Arithmetic {
+                        if field.is_some() || self.exposed.contains(&place.slot) {
+                            self.charge(place.token);
+                        }
+                        let subject = place.subject(field.as_ref());
+                        self.pending.push((
+                            subject,
+                            self.changes[place.slot].at(subject.field),
+                            e.span,
+                        ));
+                    } else {
                         self.charge(place.token);
                     }
-                    self.pending
-                        .push((place.slot, self.changes[place.slot], e.span));
-                } else {
-                    self.charge(place.token);
+                    Form::Read {
+                        source: place,
+                        field,
+                    }
                 }
-                Form::Read(place)
             }
             E::Index(..) if usage == Use::Element => self.subscript(e)?,
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if index => {
                 self.positions.require(place, Entry::Address)?;
                 self.subscript(place)?
             }
-            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if field => {
-                self.positions.require(place, Entry::Address)?;
-                self.field_address(place)?
-            }
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if slice => {
-                let source = self.place(place)?;
-                if !ty.is_reference() || self.bindings[source.slot].ty.is_reference() {
-                    return Err((Type, e.span));
-                }
-                self.charge(source.token);
-                Form::Borrow {
-                    source,
-                    access: Access::SHARED,
-                    forward: None,
-                }
+                // The outer conversion keeps the address of the String
+                // as its input. It may have selected just one field.
+                self.address(place, BorrowKind::Shared, &ty, None)?
             }
             E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
                 let place = self.dereference(e, false)?;
                 self.charge(place.token);
-                Form::Load(place)
+                Form::Load {
+                    source: place,
+                    field: None,
+                }
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(ungrouped),
@@ -1552,7 +1928,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 let value = Box::new(self.expr(right)?);
                 let target = self.destination(left)?;
-                if !target.through {
+                if matches!(target.path, TargetPath::Binding) {
                     let slot = target.place.slot;
                     self.suppliers[slot] = self.supplier(&value);
                     if self.bindings[slot].ty.is_mutable_reference() {
@@ -1592,7 +1968,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             | E::DropTemps(_)
             | E::Let(_)
             | E::Closure(_)
-            | E::Field(..)
             | E::Index(..)
             | E::AddrOf(..)
             | E::Become(_)
@@ -1641,9 +2016,20 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.stable_inputs(args, site.end)?;
             }
             for arg in args {
-                if let Form::Borrow { source, access, .. } = arg.form {
-                    if !access.through && access.kind != BorrowKind::Shared {
-                        self.changes[source.slot] += 1;
+                if let Form::Borrow {
+                    source,
+                    field,
+                    access,
+                    forward,
+                } = &arg.form
+                {
+                    if !access.through
+                        && forward.as_ref().map_or(access.kind, |f| f.kind) != BorrowKind::Shared
+                    {
+                        self.changes[source.slot].write(
+                            &self.bindings[source.slot].members,
+                            field.as_ref().map(|f| f.index),
+                        );
                     }
                 }
             }

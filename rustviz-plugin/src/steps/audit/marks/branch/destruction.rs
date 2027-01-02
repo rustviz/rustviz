@@ -12,7 +12,8 @@ pub(super) fn check(
     fact: Fact,
     caption: &Caption,
 ) -> Result<()> {
-    let Some(b) = f.bindings.get(s) else {
+    let root = visits[0].c.places.place(s).slot;
+    let Some(b) = f.bindings.get(root) else {
         return Ok(()); // results and temporaries
     };
     let end = fact == Fact::End(s);
@@ -34,7 +35,7 @@ pub(super) fn check(
     if !end
         && dot.changes.iter().any(|&(v, i)| {
             let visit = &visits[v];
-            visit.c.columns[s].changes[i].through(&visit.history, s)
+            visit.c.columns[s].changes[i].through(&visit.history, &visit.c.places, s)
         })
     {
         let Kind::Mutable(ty) = &b.ty else {
@@ -52,7 +53,10 @@ pub(super) fn check(
             let d = c.destruction.context("missing indirect drop")?;
             let h = &visit.history;
             let Action::Store {
-                target, receipt, ..
+                target,
+                receipt,
+                ref field,
+                ..
             } = h.events[c.order].action
             else {
                 bail!("projected drop without a store")
@@ -69,15 +73,17 @@ pub(super) fn check(
             };
             ensure!(
                 d < c.order
-                    && target.slot == s
-                    && h.events[d].action == Action::DropThrough { target, receipt }
+                    && target.slot == root
+                    && visit.c.places.column(target.subject(field.as_ref())) == s
+                    && matches!(h.events[d].action,Action::DropThrough { target:p, receipt:r, field: ref prior } if p==target && r==receipt && prior==field)
                     && shown == object
                     && drops(ty),
                 "drop of a different object"
             );
             let owner = object
-                .owner
+                .field
                 .as_ref()
+                .or(object.owner.as_ref())
                 .map_or_else(String::new, |v| format!(" of {v}"));
             ensure!(
                 caption.items[0]
@@ -87,6 +93,10 @@ pub(super) fn check(
             );
         }
         return Ok(());
+    }
+    if (end && dot.partial(visits, s)) || (!end && visits[0].c.places.families.contains_key(&root))
+    {
+        return dot.charges(visits, s, end, caption);
     }
     let mut empty = false;
     let mut destroyed = 0;

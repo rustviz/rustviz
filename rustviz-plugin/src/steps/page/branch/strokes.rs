@@ -18,7 +18,8 @@ impl Walk {
                 if c.result() {
                     let mut w = c.heading[0].clone();
                     let fact = match w.claim {
-                        Claim::ResultColumn { name, keyword, .. } => {
+                        Claim::ResultColumn { name, keyword, .. }
+                        | Claim::FieldColumn { name, keyword } => {
                             Stretch::Waiting { name, keyword }
                         }
                         Claim::StoreColumn { pointer, keyword } => {
@@ -54,9 +55,12 @@ fn combine(previous: &mut Claim, next: &Claim) -> bool {
     if previous == next && !matches!(previous, Claim::Between(_, Stretch::Conflict(_))) {
         return true;
     }
-    let (Claim::Between(_, prior), Claim::Between(_, next)) = (previous, next) else {
+    let (Claim::Between(first, prior), Claim::Between(later, next)) = (previous, next) else {
         return false;
     };
+    if first != later {
+        return false;
+    }
     // A first obstruction is likewise certain if one occurs
     // everywhere, including when the conflicting actions differ.
     let (lines, date) = match (prior, next) {

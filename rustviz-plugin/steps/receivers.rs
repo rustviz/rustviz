@@ -45,15 +45,11 @@ fn a_fixed_reference_allows_writes_only_at_the_right_breaks() {
 }
 
 #[test]
-fn a_receiver_notice_belongs_only_to_the_method_it_describes() {
+fn the_receiver_alone_does_not_exclude_a_method() {
     let rows = checked("43/book_methods");
     let src = include_str!("43/book_methods.rs");
     assert_eq!(rows[0]["decision"], "Inside");
-    for (r, reason, token) in [
-        (1, "MutableReceiver", "&mut self"),
-        (2, "Receiver", "self"),
-        (3, "Call", "book.edit()"),
-    ] {
+    for (r, reason, token) in [(1, "Type", "&self.name"), (3, "Call", "book.edit()")] {
         let error = &rows[r]["written"]["Err"];
         assert_eq!(error["reason"], reason);
         let site = &error["site"];
@@ -62,10 +58,11 @@ fn a_receiver_notice_belongs_only_to_the_method_it_describes() {
             token
         );
     }
+    assert_eq!(rows[2]["decision"], "Inside");
     let typed = checked("43/typed_methods");
     assert_eq!(typed[0]["decision"], "Inside");
     for row in &typed[1..3] {
-        assert_eq!(row["written"]["Err"]["reason"], "MutableReceiver");
+        assert_eq!(row["decision"], "Inside");
     }
     assert_eq!(typed[3]["written"]["Err"]["reason"], "ImplItem");
 }
@@ -290,7 +287,7 @@ fn next(r: R) {
 }
 
 #[test]
-fn the_receiver_is_shared_and_on_a_closed_concrete_type() {
+fn each_receiver_is_on_a_closed_concrete_type() {
     let rows = membership(
         "shapes",
         r#"
@@ -334,5 +331,14 @@ fn via_trait(x:&Member){x.name();}
             );
         }
     }
-    assert_eq!(allowed, ["Member::read"]);
+    assert_eq!(
+        allowed,
+        [
+            "Member::take",
+            "Member::update",
+            "Member::read",
+            "call",
+            "mutable"
+        ]
+    );
 }

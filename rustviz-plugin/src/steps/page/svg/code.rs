@@ -1,7 +1,8 @@
 //! Render the normalized file exactly once, with one text element per
 //! visible source line. Binding identity comes from compiler tokens.
 use super::*;
-use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+use crate::steps::file::selector_tokens;
+use rustc_lexer::{FrontmatterAllowed, TokenKind as K};
 use unicode_width::UnicodeWidthStr;
 
 use crate::steps::style::keyword;
@@ -18,7 +19,7 @@ fn plain(row: &mut String, text: &str) {
     }
 }
 
-fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
+fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port, usize)]) {
     let class = match kind {
         K::LineComment { .. } | K::BlockComment { .. } => "comment",
         K::Literal { .. } => "string",
@@ -27,10 +28,10 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
             let p = links[0].1;
             let code = links
                 .iter()
-                .map(|&(owner, port)| hash(owner, port))
+                .map(|&(owner, port, _)| hash(owner, port))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let color = ink(p);
+            let color = links[0].2;
             let attrs = if let Port::Function(_) = p {
                 format!(r#"class="fn" data-hash="0" hash="{code}""#)
             } else {
@@ -61,7 +62,7 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
     let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or(0);
     contents[0] = xml(&file.text[..at]);
     let mut line = 0;
-    for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
+    for t in selector_tokens(&file.text[at..], FrontmatterAllowed::Yes) {
         let end = at + t.len as usize;
         while links.peek().is_some_and(|((_, b), _)| *b <= at) {
             links.next();

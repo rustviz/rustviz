@@ -17,8 +17,9 @@ enum Sent {
 pub(in crate::common::page) fn read<'a, 'input>(
     group: Node<'a, 'input>,
     source: &Source<'_>,
-    pointers: &BTreeSet<&str>,
+    places: &fields::Places<'_>,
 ) -> Vec<Pair<'a, 'input>> {
+    let pointers = &places.pointers;
     let mut sent = BTreeMap::new();
     let mut arrivals = BTreeMap::new();
     for dot in group
@@ -37,8 +38,12 @@ pub(in crate::common::page) fn read<'a, 'input>(
             if text.ends_with(" is assigned an immutable reference to a string literal.") {
                 continue;
             }
+            let subject = places
+                .selected
+                .get(&d.pieces[item.pieces[0] - 1][0])
+                .map_or(name, |(_, place)| place.as_str());
             let block = text.starts_with(&format!("Rust borrows through {name} for "))
-                || text.starts_with(&format!("Rust borrows {name} mutably for "));
+                || text.starts_with(&format!("Rust borrows {subject} mutably for "));
             let receipt = text.contains(" gets the mutable reference from L");
             let sending = if block || text.ends_with(" moves out of the block.") {
                 Some(Sent::Block(block))
@@ -88,8 +93,19 @@ pub(in crate::common::page) fn read<'a, 'input>(
             assert!(["Event", "At", "StoreAt"]
                 .iter()
                 .any(|k| item.fact[*k].is_number()));
-            let links = dates::links(source, &d, item);
-            assert!(item.pieces.iter().all(|&i| d.pieces[i - 1].len() == 1));
+            let mut links = dates::links(source, &d, item);
+            if let Some((selection, _)) = places.selected.get(&links[0]) {
+                assert_eq!(d.pieces[item.pieces[1] - 1], *selection);
+                links.remove(1);
+            }
+            assert!(item.pieces.iter().all(|&i| {
+                let piece = &d.pieces[i - 1];
+                piece.len() == 1
+                    || places
+                        .selected
+                        .get(&links[0])
+                        .is_some_and(|(s, _)| s == piece)
+            }));
             let row = number(dot, "data-rv-line");
             let key = if receipt || matches!(sending, Some(Sent::Block(_))) {
                 let &[start, end, brace] = links.as_slice() else {
@@ -138,7 +154,11 @@ pub(in crate::common::page) fn read<'a, 'input>(
         }
         let from = sender.attribute("data-rv-var").unwrap();
         let to = receiver.attribute("data-rv-var").unwrap();
-        let x = sender.attribute("data-rv-label").unwrap();
+        let selected = places.selected.get(&key.0);
+        let x = selected.map_or_else(
+            || sender.attribute("data-rv-label").unwrap(),
+            |(_, s)| s.as_str(),
+        );
         let y = receiver.attribute("data-rv-label").unwrap();
         assert!(pointers.contains(to));
         let issue = match kind {
@@ -156,7 +176,7 @@ pub(in crate::common::page) fn read<'a, 'input>(
                 let expected = if !loan {
                     assert!(pointers.contains(from));
                     format!("{x} moves out of the block.")
-                } else if pointers.contains(from) {
+                } else if selected.is_none() && pointers.contains(from) {
                     format!("Rust borrows through {x} for {y}.")
                 } else {
                     format!("Rust borrows {x} mutably for {y}.")
@@ -170,7 +190,7 @@ pub(in crate::common::page) fn read<'a, 'input>(
             }
             Sent::Assignment if before.starts_with("This assignment ") => {
                 let action = |how| {
-                    if pointers.contains(from) {
+                    if selected.is_none() && pointers.contains(from) {
                         format!("This assignment {how} reborrows what {x} points to.")
                     } else {
                         format!("This assignment borrows {x} {how}.")

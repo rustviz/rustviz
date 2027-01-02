@@ -175,9 +175,11 @@ fn keeping_the_column_does_not_preserve_the_older_contents() {
         "68/two_calls",
         "scores",
         |_, h| {
-            let old = h.shared.contents[&17];
-            let new = h.shared.contents[&19];
-            assert_eq!(old.root, new.root);
+            let old = &h.shared.contents[&17];
+            let new = h.shared.contents[&19].clone();
+            assert_eq!(old.object.root, new.object.root);
+            assert_eq!((old.object.call, new.object.call), (Some(6), Some(15)));
+            assert!(!old.object.overlaps(&new.object));
             assert_ne!(old.since, new.since);
             h.shared.contents.insert(17, new);
             None
@@ -518,7 +520,7 @@ fn even_a_silent_occurrence_has_to_be_on_the_selected_way() {
             h.events.remove(i);
             Some(i)
         },
-        "missing named destruction",
+        "wrong destruction at replacement",
     );
 }
 #[test]
@@ -992,7 +994,7 @@ fn a_lifetime_can_survive_a_move_and_a_store_can_change_a_later_read() {
         |v, h| {
             if v == 0 {
                 let current = h.shared.contents.get_mut(&10).unwrap();
-                assert_eq!((current.root, current.since), (1, 9));
+                assert_eq!((current.object.root, current.since), (1, 9));
                 current.since = 1;
             }
             None

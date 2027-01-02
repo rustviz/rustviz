@@ -89,15 +89,6 @@ impl Index<'_, '_> {
                     }
                 }
             }
-            E::MethodCall(path, ..)
-                if path.ident.name == Symbol::intern("is_empty")
-                    && self
-                        .types
-                        .type_dependent_def_id(e.hir_id)
-                        .is_some_and(|d| d.as_local().is_none()) =>
-            {
-                self.add(EmptyTest, path.ident.span)
-            }
             E::Call(f, _) if choices::drop_call(self.tcx, self.types, self.file, self.at, f) => {
                 self.add(DropCall, f.span)
             }
@@ -127,62 +118,30 @@ impl Index<'_, '_> {
                 }
             }
         }
-        if !self.expanded.insert(e.span.ctxt().outer_expn()) {
+        // A generated tuple of addresses supplies the arguments.
+        // A nested expression within one such address is insufficient.
+        let E::AddrOf(_, _, arg) = e.kind else {
+            return;
+        };
+        let Node::Expr(parent) = self.tcx.parent_hir_node(e.hir_id) else {
+            return;
+        };
+        if !matches!(parent.kind, E::Tup(_))
+            || parent.span.ctxt() != e.span.ctxt()
+            || arg.span.from_expansion()
+            || matches!(
+                arg.kind,
+                E::Path(..) | E::Field(..) | E::Call(..) | E::MethodCall(..)
+            )
+        {
             return;
         }
-        if let Ok(inv) = invocation::Invocation::read(self.tcx, e.span) {
-            if (self.at)(inv.span)
-                .and_then(|s| fragment(self.file, s))
-                .is_some_and(computed)
-            {
+        let args = parent.span.ctxt().outer_expn_data().call_site;
+        let nesting = args.ctxt().outer_expn_data();
+        if let Ok(inv) = invocation::Invocation::read(self.tcx, nesting.call_site) {
+            if inv.arguments(self.tcx, parent.span).is_ok() {
                 self.add(FormatArgument, inv.span)
             }
         }
     }
-}
-
-// If all explicit fields are names, the only commas in the
-// token stream are the separators. A nested comma already
-// implies a field outside this language.
-fn computed(text: &str) -> bool {
-    use rustc_lexer::{tokenize, FrontmatterAllowed, LiteralKind, TokenKind as K};
-    let mut i = 0;
-    let tokens = tokenize(text, FrontmatterAllowed::No)
-        .filter_map(|token| {
-            let lo = i;
-            i += token.len as usize;
-            match token.kind {
-                K::Whitespace
-                | K::LineComment { doc_style: None }
-                | K::BlockComment {
-                    doc_style: None, ..
-                } => None,
-                k => Some((k, &text[lo..i])),
-            }
-        })
-        .skip_while(|(k, _)| matches!(k, K::Ident | K::RawIdent | K::Colon))
-        .collect::<Vec<_>>();
-    let [(K::Bang, _), (K::OpenParen | K::OpenBracket | K::OpenBrace, _), (
-        K::Literal {
-            kind: LiteralKind::Str { .. } | LiteralKind::RawStr { .. },
-            ..
-        },
-        _,
-    ), (K::Comma, _), args @ .., (K::CloseParen | K::CloseBracket | K::CloseBrace, _)] =
-        tokens.as_slice()
-    else {
-        return false;
-    };
-    let args = match args {
-        [all @ .., (K::Comma, _)] => all,
-        _ => args,
-    };
-    !args.is_empty()
-        && args.split(|(k, _)| *k == K::Comma).any(|part| match part {
-            [(K::Ident | K::RawIdent, x)]
-            | [(K::Ident | K::RawIdent, _), (K::Eq, _), (K::Ident | K::RawIdent, x)] => {
-                matches!(*x, "true" | "false")
-            }
-            _ => true,
-        })
 }

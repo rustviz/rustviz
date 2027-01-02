@@ -100,7 +100,9 @@ impl Obligations {
                 | Action::Load { source, .. } => {
                     self.names.insert(source.token.start, Name(source.slot));
                 }
-                Action::Write { target, .. } | Action::Store { target, .. } => {
+                Action::Write { target, .. }
+                | Action::WriteField { target, .. }
+                | Action::Store { target, .. } => {
                     self.names.insert(target.token.start, Name(target.slot));
                 }
                 Action::Build { shape, .. } => {
@@ -224,6 +226,11 @@ pub(in crate::steps::audit) fn excerpt(file: &File, m: &mut Member<'_>) {
     let mut requested = BTreeSet::new();
     let mut graph = Obligations::default();
     for s in 0..m.contracts[0].columns.len() {
+        let root = m.places.place(s).slot;
+        if root != s {
+            graph.pair(Name(s), Name(root));
+            continue;
+        }
         if s >= f.parameters
             && f.bindings
                 .get(s)
@@ -255,7 +262,7 @@ pub(in crate::steps::audit) fn excerpt(file: &File, m: &mut Member<'_>) {
             let k = graph.at(fact);
             forced.contains(&k) || !eligible.contains(&k)
         };
-        c.omitted = (0..f.bindings.len())
+        c.omitted = (0..m.places.named())
             .filter(|&s| !retain(Name(s)))
             .collect();
         if v == 0 {

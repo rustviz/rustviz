@@ -4,18 +4,18 @@
 use super::*;
 use mir::{Local, Location};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::steps) struct Definition {
     pub at: Location,
     pub target: Local,
     pub value: Source,
+    pub fields: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::steps) enum Source {
     Address(Local),
     Through(Local),
-    Field(Local, usize),
     Call,
     Copy(Local),
     Move(Local),
@@ -49,15 +49,21 @@ pub(super) fn read(
                     block,
                     statement_index,
                 };
+                let mut fields = vec![];
                 let value = match &a.1 {
-                    Rvalue::Ref(_, _, place) => match place.projection.as_ref() {
-                        [] => Source::Address(place.local),
-                        [mir::ProjectionElem::Deref] => Source::Through(place.local),
-                        [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(index, _)] => {
-                            Source::Field(place.local, index.index())
+                    Rvalue::Ref(_, _, place) => {
+                        let mut base = Source::Address(place.local);
+                        for (pos, p) in place.projection.iter().enumerate() {
+                            match p {
+                                mir::ProjectionElem::Deref if pos == 0 => {
+                                    base = Source::Through(place.local)
+                                }
+                                mir::ProjectionElem::Field(index, _) => fields.push(index.index()),
+                                _ => return Err((Projection, span)),
+                            }
                         }
-                        _ => return Err((Projection, span)),
-                    },
+                        base
+                    }
                     Rvalue::Use(Operand::Move(p)) => {
                         Source::Move(p.as_local().ok_or((Projection, span))?)
                     }
@@ -70,10 +76,7 @@ pub(super) fn read(
                 // Even a private result local must be supplied
                 // before it is read, on this very walk.
                 match value {
-                    Source::Copy(src)
-                    | Source::Move(src)
-                    | Source::Through(src)
-                    | Source::Field(src, _)
+                    Source::Copy(src) | Source::Move(src) | Source::Through(src)
                         if !written.contains(&src) =>
                     {
                         return Err((MissingSource, span));
@@ -85,7 +88,12 @@ pub(super) fn read(
                 if !written.insert(target) && target == mir::RETURN_PLACE {
                     return Err((ChangedOperand, span));
                 }
-                word.push(Definition { at, target, value });
+                word.push(Definition {
+                    at,
+                    target,
+                    value,
+                    fields,
+                });
             }
             let term = b[block].terminator();
             if let T::Call { destination, .. } = term.kind {
@@ -100,6 +108,7 @@ pub(super) fn read(
                         at: b.terminator_loc(block),
                         target,
                         value: Source::Call,
+                        fields: vec![],
                     });
                 }
             }

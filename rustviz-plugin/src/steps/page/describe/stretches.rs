@@ -39,99 +39,141 @@ impl Book<'_> {
 
     pub(super) fn stretches(&mut self) {
         let (h, f) = (self.h, self.f);
+        let groups = self.view.groups();
         for (id, e) in h.events.iter().enumerate() {
-            let (s, what, token, early) = match e.action {
-                Enter { slot } => {
-                    let b = &f.bindings[slot];
-                    (
-                        slot,
-                        Stretch::Full(b.ty.clone()),
-                        b.token,
-                        Some((b.scope.first, Stretch::Parameter(b.ty.clone()))),
-                    )
-                }
-                Empty { slot } => (slot, Stretch::Empty, f.bindings[slot].token, None),
+            // The affected subtree and each of its ancestors can
+            // change at the *same* dot, even if none of them has a
+            // dot of its own. No change reaches a disjoint field.
+            let (root, at) = match e.action {
+                Enter { slot } | Empty { slot } => (slot, f.bindings[slot].token),
                 Write {
                     target, ref input, ..
                 } => {
                     if let Input::From(k) = input {
                         self.waiting(target, *k);
                     }
-                    let ty = &f.bindings[target.slot].ty;
-                    let last = statement_end(h, target.token);
-                    (
-                        target.slot,
-                        Stretch::Full(ty.clone()),
-                        target.token,
-                        (last > self.view.mark_row(self.file, id))
-                            .then(|| (last, Stretch::Receiving(ty.clone()))),
-                    )
+                    (target.slot, target.token)
                 }
+                WriteField { target, .. } => (target.slot, target.token),
                 Read {
                     source,
                     mode: Mode::Move,
                     ..
-                } => {
-                    let call = match self.to[id] {
-                        Destination::Argument(k) | Destination::ChosenArgument(k) => {
-                            Some(self.body.calls[&k].0.clone())
-                        }
-                        _ => None,
-                    };
-                    (
-                        source.slot,
-                        Stretch::Moved {
-                            moves: self.view.movement(id, source.token.first),
-                            call,
-                        },
-                        source.token,
-                        None,
-                    )
-                }
+                } => (source.slot, source.token),
                 Build { ref shape, .. } => {
                     if let construction::Mount::Fresh(_, p) = self.builds[&id] {
-                        let name = f.bindings[p.slot].label.clone();
-                        self.body.columns[p.slot].inside.initial = Some(
-                            Word::new(
-                                Fact::Between(p.slot, id),
-                                Claim::Between(name, Stretch::Building),
-                                p.token,
-                            )
-                            .also(shape.head),
-                        );
+                        let name = &f.bindings[p.slot].label;
+                        for s in groups.family(p.slot) {
+                            self.body.columns[s].inside.initial = Some(
+                                Word::new(
+                                    Fact::Between(s, id),
+                                    Claim::Between(name.clone(), Stretch::Building),
+                                    p.token,
+                                )
+                                .also(shape.head),
+                            );
+                        }
                     }
                     continue;
                 }
                 _ => continue,
             };
-            let b = &f.bindings[s];
-            let word = |what| {
-                Word::new(
-                    Fact::Between(s, id),
-                    Claim::Between(b.label.clone(), what),
-                    b.token,
-                )
-                .also(token)
-            };
-            let mut current = word(what);
-            if let (Read { .. }, Destination::Argument(call) | Destination::ChosenArgument(call)) =
-                (&e.action, self.to[id])
-            {
-                current = current.also(self.body.calls[&call].1);
+            let b = &f.bindings[root];
+            let selection = e.action.field_change().map(|(_, s)| s);
+            for s in groups.family(root) {
+                use history::Family;
+                let member = groups.place(s).field;
+                if !b.members.meet(selection.map(|v| v.index), member) {
+                    continue;
+                }
+                let label = self.body.columns[s].label.clone();
+                let word = |subject: &str, what| {
+                    let w = Word::new(
+                        Fact::Between(s, id),
+                        Claim::Between(subject.to_owned(), what),
+                        b.token,
+                    )
+                    .also(at);
+                    if let Some(field) = selection {
+                        w.also(field.token)
+                    } else {
+                        w
+                    }
+                };
+                // A field is neither a parameter nor a separate
+                // declaration. Cite the actual enclosing parameter
+                // until entry, and the actual moved place after a take.
+                let ty = || groups.first(s).map_or(&b.ty, |(_, v)| &v.ty).clone();
+                let mut early = None;
+                let current = match e.action {
+                    Enter { .. } => {
+                        early = Some((
+                            b.scope.first,
+                            word(&b.label, Stretch::Parameter(b.ty.clone())),
+                        ));
+                        word(&label, Stretch::Full(ty()))
+                    }
+                    Empty { .. } => word(&b.label, Stretch::Empty),
+                    Write { .. } | WriteField { .. } => {
+                        let whole = selection.is_none()
+                            || member.map_or_else(
+                                || h.parts.remaining[&id].len() == b.members.len(),
+                                |k| h.parts.remaining[&id].iter().any(|p| p.index == k),
+                            );
+                        if whole {
+                            let end = statement_end(h, at);
+                            if end > self.view.mark_row(self.file, id) {
+                                early = Some((end, word(&label, Stretch::Receiving(ty()))));
+                            }
+                            word(&label, Stretch::Full(ty()))
+                        } else {
+                            word(&label, Stretch::Partial)
+                        }
+                    }
+                    Read { .. } => {
+                        if selection.is_some_and(|part| {
+                            member != Some(part.index)
+                                && b.members.contains_path(member, part.index)
+                        }) {
+                            word(&label, Stretch::Partial)
+                        } else {
+                            let call = match self.to[id] {
+                                Destination::Argument(k) | Destination::ChosenArgument(k) => {
+                                    Some(&self.body.calls[&k])
+                                }
+                                _ => None,
+                            };
+                            let fact = Stretch::Moved {
+                                moves: self.view.movement(id, at.first),
+                                call: call.map(|(n, _)| n.clone()),
+                            };
+                            let w = word(&self.operand_name(id, root), fact);
+                            if let Some(&(_, site)) = call {
+                                w.also(site)
+                            } else {
+                                w
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
+                };
+                self.body.columns[s].inside.revisions.push(Revision {
+                    event: id,
+                    word: current,
+                    early,
+                });
             }
-            self.body.columns[s].inside.revisions.push(Revision {
-                event: id,
-                word: current,
-                early: early.map(|(row, claim)| (row, word(claim))),
-            });
         }
+
         for (index, end) in h.shared.ends.iter().enumerate() {
             let k = end.issue;
             let Borrow { source, access, .. } = h.events[k].action else {
                 unreachable!()
             };
-            let s = source.slot;
-            let name = self.body.columns[s].label.clone();
+            let subject = h.shared.loans[&k].place();
+            let s = groups.column(subject);
+            let name = self.operand_name(k, source.slot);
+            let access = access.named(subject.field.is_some());
             let (last, until, finish) = match end.requirement() {
                 history::Requirement::Use(id) => {
                     let last = demand(f, h, id);
@@ -161,33 +203,35 @@ impl Book<'_> {
                 Fact::Between(s, k),
                 Claim::Between(name, what),
                 source.token,
-            )
-            .also(last);
+            );
+            let word = self.link_field(k, word).also(last);
             let word = finish.into_iter().fold(word, Word::also);
-            self.body.columns[s].inside.loans.push(Loan {
-                issue: k,
-                end: match end.last().map(|u| u.by) {
-                    Some(Holder::Storage { slot, .. }) => Fact::End(slot),
-                    _ => Fact::Release(index),
-                },
-                priority: access.kind != BorrowKind::Shared,
-                word,
-            });
+            for col in groups.family(subject.slot) {
+                if col != subject.slot || subject.field.is_some() {
+                    if !subject.overlaps(groups.place(col), &f.bindings[subject.slot].members) {
+                        continue;
+                    }
+                }
+                self.body.columns[col].inside.loans.push(Loan {
+                    issue: k,
+                    end: match end.last().map(|u| u.by) {
+                        Some(Holder::Storage { slot, .. }) => Fact::End(slot),
+                        _ => Fact::Release(index),
+                    },
+                    priority: access.kind != BorrowKind::Shared,
+                    word: word.clone(),
+                });
+            }
         }
         for (&id, r) in &h.shared.references {
             if let Some(loss) = self.losses.get(&id) {
                 let s = r.slot;
                 let b = &f.bindings[s];
-                let col = &mut self.body.columns[s];
-                let Some(&at) = col.invalid.get(&id) else {
+                let Some(&at) = self.body.columns[s].invalid.get(&id) else {
                     continue;
                 };
                 let visits = self.view.conflict_visits(id);
-                let sites = [
-                    f.bindings[loss.source.slot].token,
-                    loss.source.token,
-                    loss.site,
-                ];
+                let sites = loss.links(f);
                 let word = Word::new(
                     Fact::Between(s, id),
                     Claim::Between(
@@ -199,9 +243,13 @@ impl Book<'_> {
                     ),
                     b.token,
                 );
-                col.inside
-                    .conflicts
-                    .insert(id, (at, sites.into_iter().fold(word, Word::also)));
+                let word = sites.into_iter().fold(word, Word::also);
+                for col in groups.family(s) {
+                    self.body.columns[col]
+                        .inside
+                        .conflicts
+                        .insert(id, (at, word.clone()));
+                }
             }
         }
         if let Some(end) = f.body.return_end() {
@@ -217,7 +265,9 @@ impl Book<'_> {
                     b.token,
                 )
                 .also(last_byte(b.scope));
-                self.body.columns[s].inside.leaving = Some((end, word));
+                for col in groups.family(s) {
+                    self.body.columns[col].inside.leaving = Some((end, word.clone()));
+                }
             }
         }
     }

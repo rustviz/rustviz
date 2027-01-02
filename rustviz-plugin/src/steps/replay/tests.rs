@@ -13,6 +13,7 @@ fn discarded() -> History {
     let source = Place { slot: 0, token };
     History {
         turns: vec![],
+        parts: Default::default(),
         shared: Shared::default(),
         events: vec![
             Event {
@@ -25,6 +26,7 @@ fn discarded() -> History {
                 row: 2,
                 action: Read {
                     source,
+                    field: None,
                     receipt: 0,
                     mode: Mode::Move,
                 },
@@ -46,6 +48,7 @@ fn discarded() -> History {
                 cut: 1,
                 active: vec![0],
                 slots: vec![Answer {
+                    fields: vec![],
                     through: None,
                     demands: vec![],
                     invalid: None,
@@ -65,6 +68,7 @@ fn discarded() -> History {
                 cut: 3,
                 active: vec![0],
                 slots: vec![Answer {
+                    fields: vec![],
                     through: None,
                     demands: vec![],
                     invalid: None,
@@ -963,12 +967,12 @@ fn a_join_needs_both_ancestors_and_the_right_one_on_each_way() {
                     1 => row[0].target = row[last].target,
                     2 => row[last].target = row[0].target,
                     3 => row[0].value = other[0].value,
-                    4 => row[0] = other[0],
+                    4 => row[0] = other[0].clone(),
                     5 => *row = other.clone(),
                     6 => row.swap(0, last),
                     7 => row.clear(),
                     8 => row[last].value = Source::Copy(row[0].target),
-                    _ => row.insert(0, row[0]),
+                    _ => row.insert(0, row[0].clone()),
                 }
                 assert!(
                     check(tcx, &file, def, &f, &family, &p).is_err(),
@@ -1355,6 +1359,7 @@ fn the_instruction_supplies_the_actual_mention_even_without_a_value() {
                     _ => {
                         e.action = Read {
                             source: *source,
+                            field: None,
                             receipt: 1,
                             mode: Mode::Copy,
                         }
@@ -1520,7 +1525,7 @@ fn an_indirect_access_has_a_pointer_a_target_and_a_reaching_value() {
         );
         refuse(
             |h| {
-                h.shared.contents.get_mut(&8).unwrap().root = 1;
+                h.shared.contents.get_mut(&8).unwrap().object.root = 1;
             },
             "shared",
         );
@@ -1598,4 +1603,180 @@ fn one_target_name_even_for_a_replacing_drop_and_its_store() {
             ));
         }
     });
+}
+
+#[test]
+fn two_calls_on_string_named_clear_must_keep_their_selected_items() {
+    crate::steps::compiler_test::with_compiler("methods/resolution", |tcx, file| {
+        let observe = |name: &str, replacement| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let mut machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let call = machine.outline.calls.values_mut().next().unwrap();
+            let item = call.definition.unwrap();
+            if let Some(other) = replacement {
+                call.definition = Some(other);
+            }
+            (item, machine.observe(chain.normal.single().unwrap()))
+        };
+        let (inherent, first) = observe("erase", None);
+        let (selected, second) = observe("measuring::measure", None);
+        first.unwrap();
+        second.unwrap();
+        assert_eq!(tcx.item_name(inherent), tcx.item_name(selected));
+        assert_ne!(inherent, selected);
+        assert!(matches!(
+            observe("measuring::measure", Some(inherent)).1,
+            Err(Error::Operand)
+        ));
+        assert!(matches!(
+            observe("previous", None).1,
+            Err(Error::ChangedOperand { read: 1, .. })
+        ));
+    });
+}
+
+#[test]
+fn the_second_reader_checks_the_projection_of_the_field_address() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("60/field_prints", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "point")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        for edit in 0..3 {
+            let mut paths = values::evaluate(&f).unwrap();
+            let h = paths.single_mut();
+            let Borrow { field, .. } = &mut h.events[1].action else {
+                panic!()
+            };
+            match edit {
+                0 => *field = None,
+                1 => field.as_mut().unwrap().index = 1,
+                _ => field.as_mut().unwrap().spelling = "y".into(),
+            }
+            assert!(
+                matches!(
+                    check(tcx, &file, def, &f, &paths, &chain),
+                    Err(Error::Different { .. })
+                ),
+                "alteration {edit}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_whole_drop_means_all_and_only_the_glue_in_declaration_order() {
+    use crate::steps::{compiler_test::with_compiler, written};
+    with_compiler("61/records", |tcx, file| {
+        for (name, expected) in [("label", None), ("first", Some(vec![vec![2], vec![3]]))] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let machine = || Machine::load(tcx, &file, def, &f, &chain).unwrap();
+            let good = machine();
+            assert_eq!(good.retained.back().unwrap().fields, expected);
+            good.observe(chain.normal.single().unwrap()).unwrap();
+            for change in [
+                Some(vec![vec![3], vec![2]]),
+                Some(vec![vec![0], vec![2], vec![3]]),
+                Some(vec![vec![1], vec![2], vec![3]]),
+                Some(vec![vec![2]]),
+                None,
+            ] {
+                if change == expected
+                    || (name == "label" && change == Some(vec![vec![0], vec![2], vec![3]]))
+                {
+                    continue;
+                }
+                let mut wrong = machine();
+                wrong.retained.back_mut().unwrap().fields = change;
+                assert!(matches!(
+                    wrong.observe(chain.normal.single().unwrap()),
+                    Err(Error::RuntimeDrop)
+                ));
+            }
+        }
+    })
+}
+
+#[test]
+fn a_whole_replacement_and_a_field_replacement_owe_distinct_drops() {
+    use crate::steps::{compiler_test::with_compiler, written};
+    with_compiler("71/mail", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "twice")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let machine = || Machine::load(tcx, &file, def, &f, &chain).unwrap();
+        let path = chain.normal.single().unwrap();
+        let good = machine();
+        assert_eq!(good.retained.len(), 3);
+        // Both drops in the assignment reach p.name. Only the
+        // first is a surviving part of an earlier whole candidate.
+        assert_eq!(good.retained[0].fields, Some(vec![vec![0]]));
+        assert_eq!(good.retained[1].fields, None);
+        good.observe(path).unwrap();
+        for edit in 0..4 {
+            let mut wrong = machine();
+            match edit {
+                0 => wrong.retained.swap(0, 1),
+                1 => wrong.retained[0].fields = Some(vec![vec![1]]),
+                2 => wrong.retained[1].fields = Some(vec![vec![0]]),
+                _ => {
+                    wrong.retained.remove(1).unwrap();
+                }
+            }
+            assert!(
+                matches!(wrong.observe(path), Err(Error::RuntimeDrop)),
+                "{edit}"
+            );
+        }
+    })
+}
+
+#[test]
+fn mir_supplies_its_own_destination_of_a_field_copy() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("71/destinations", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "columns")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut paths = values::evaluate(&f).unwrap();
+        check(tcx, &file, def, &f, &paths, &chain).unwrap();
+        let h = paths.single_mut();
+        // The two members have identical types. Give the left side
+        // the right member's identity and spelling at its own token.
+        let Read {
+            field: Some(right), ..
+        } = &h.events[2].action
+        else {
+            panic!()
+        };
+        let mut other = right.clone();
+        let WriteField { field, .. } = &mut h.events[3].action else {
+            panic!()
+        };
+        assert_ne!(field.index, other.index);
+        other.token = field.token;
+        *field = other;
+        assert!(matches!(
+            check(tcx, &file, def, &f, &paths, &chain),
+            Err(Error::Different { .. })
+        ));
+    })
 }

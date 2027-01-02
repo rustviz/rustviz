@@ -13,9 +13,26 @@ pub(in crate::steps::page) struct Obstruction {
     pub cause: Change,
     pub site: Site,
     pub line: usize,
+    issued_part: Option<Site>,
+    receiver: Option<Site>,
+    field: Option<Site>,
 }
 
 impl Obstruction {
+    // A conflict cites two accesses, each with its own selector.
+    // For activation the method itself dates the loss and the
+    // receiver identifies the place.
+    pub(in crate::steps::page) fn links(&self, f: &Function) -> Vec<Site> {
+        let mut links = vec![f.bindings[self.source.slot].token, self.source.token];
+        links.extend(self.issued_part);
+        links.push(self.receiver.unwrap_or(self.site));
+        links.extend(self.field);
+        if self.receiver.is_some() {
+            links.push(self.site);
+        }
+        links
+    }
+
     pub(in crate::steps::page) fn act(
         &self,
         f: &Function,
@@ -45,7 +62,12 @@ impl Obstruction {
         let Borrow { source, .. } = h.events[issue].action else {
             unreachable!()
         };
-        let mark = |i: Id, cause| {
+        let mut field = None;
+        let mut base = None;
+        let mut mark = |i: Id, verb: fn(Option<String>) -> Change| {
+            let selected = h.events[i].action.selection().map(|(_, s)| s);
+            field = selected.map(|s| s.token);
+            let cause = verb(selected.map(|s| s.spelling.clone()));
             let site = argument(h, i);
             let through = match h.events[i].action {
                 Borrow { access, .. } => access.through,
@@ -55,8 +77,8 @@ impl Obstruction {
             };
             // A grouped formatting mark names the end of the call.
             let row = h.events[i].row;
-            let cause = if cause == Change::SharedBorrow && site.first < row {
-                Change::Formatting
+            let cause = if matches!(cause, Change::SharedBorrow(_)) && site.first < row {
+                Change::Formatting(selected.map(|s| s.spelling.clone()))
             } else {
                 cause
             };
@@ -75,11 +97,15 @@ impl Obstruction {
             Loss::Replace(i) | Loss::Update(i) => {
                 // The first conflicting event can be the replacing
                 // drop. An assembly can intervene but no other store.
-                let (token, through) = h.events[i..]
+                let (token, through, selected) = h.events[i..]
                     .iter()
                     .find_map(|e| match e.action {
-                        Write { target, .. } => Some((target.token, false)),
-                        Store { target, .. } => Some((target.token, true)),
+                        Write { target, .. } | WriteField { target, .. } => {
+                            Some((target.token, false, e.action.destination_field()))
+                        }
+                        Store { target, .. } => {
+                            Some((target.token, true, e.action.destination_field()))
+                        }
                         _ => None,
                     })
                     .expect("an installation");
@@ -88,6 +114,8 @@ impl Obstruction {
                 } else {
                     Change::Assignment
                 };
+                field = selected.map(|s| s.token);
+                let verb = verb(selected.map(|s| s.spelling.clone()));
                 // The name identifies the place. The receipt
                 // and any replacing drop share the date of the act.
                 (Fact::Event(i), through, verb, token, h.events[i].row)
@@ -115,8 +143,17 @@ impl Obstruction {
                         };
                         (call == c
                             && access.kind == BorrowKind::Reserved
-                            && other.slot == source.slot)
-                            .then_some((id, last.after, other.token.first, access.through))
+                            && other.slot == source.slot
+                            && h.shared.loans[&e.issue].place().overlaps(
+                                h.shared.loans[&issue].place(),
+                                &f.bindings[source.slot].members,
+                            ))
+                        .then_some((
+                            id,
+                            last.after,
+                            other.token.first,
+                            access.through,
+                        ))
                     })
                     .expect("a reservation has one end");
                 let Call { path: site, .. } = h.events[call].action else {
@@ -131,17 +168,26 @@ impl Obstruction {
                     site.first
                 };
                 let name = (start < row).then(|| path(file, site, f));
+                let selected = h.events[h.shared.ends[end].issue].action.selection();
+                field = selected.map(|(_, s)| s.token);
+                base = selected.map(|(p, _)| p.token);
                 (
                     Fact::Release(end),
                     through,
-                    Change::Activation(name),
+                    Change::Activation {
+                        call: name,
+                        field: selected.map(|(_, s)| s.spelling.clone()),
+                    },
                     site,
                     row,
                 )
             }
         };
         Self {
+            issued_part: h.events[issue].action.selection().map(|(_, s)| s.token),
+            receiver: base,
             dot,
+            field,
             source,
             through,
             cause,

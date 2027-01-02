@@ -2,12 +2,40 @@
 //! checked against that visit's answer. The order here is the order of
 //! the visits, independent of the ordering or coalescing of glyphs.
 use super::*;
+mod fields;
 use crate::steps::{
     answer::Permissions,
     words::{Across, Act, Coverage, Extension, Join, Line, Movement, Need, WouldKeep},
     written::Binding,
 };
 
+/// A root and each displayed field owe their own read statement.
+#[derive(Clone, Copy)]
+pub(in crate::steps::audit) struct ColumnName<'a> {
+    label: &'a String,
+    ty: &'a Kind,
+    // A field of p can be inaccessible because p has expired,
+    // even when the field's own type has no references.
+    base: &'a Kind,
+}
+impl<'a> From<&'a Binding> for ColumnName<'a> {
+    fn from(b: &'a Binding) -> Self {
+        Self {
+            label: &b.label,
+            ty: &b.ty,
+            base: &b.ty,
+        }
+    }
+}
+impl<'a> From<(&'a Column, &'a Binding)> for ColumnName<'a> {
+    fn from((c, owner): (&'a Column, &'a Binding)) -> Self {
+        Self {
+            label: &c.label,
+            ty: &c.kind,
+            base: &owner.ty,
+        }
+    }
+}
 fn readable(line: &Line) -> bool {
     match line {
         Line::Full(..) | Line::Reference(..) | Line::MutableReference(..) => true,
@@ -21,7 +49,16 @@ fn readable(line: &Line) -> bool {
                     .iter()
                     .all(|r| r.access.kind != BorrowKind::Mutable)
         }
-        Line::Invalid { .. } | Line::Empty(_) | Line::Lost { .. } | Line::Shadow { .. } => false,
+        Line::Record(r) => {
+            r.hidden.is_none()
+                && r.missing.is_empty()
+                && r.loans.iter().all(|x| x.access.kind != BorrowKind::Mutable)
+        }
+        Line::MissingRoot { .. }
+        | Line::Invalid { .. }
+        | Line::Empty(_)
+        | Line::Lost { .. }
+        | Line::Shadow { .. } => false,
         Line::Joined(..) => unreachable!("not a premise"),
     }
 }
@@ -37,13 +74,14 @@ pub(in crate::steps::audit) struct JointEvidence {
     pub arrivals: u64,
     /// Arrivals through at least one of the cited move tokens.
     pub moved: u64,
+    pub field_moves: BTreeMap<String, u64>,
     // Arrival to the actual written obstacle, including its full
     // support even when it is first on a single arrival.
     pub obstacles: BTreeMap<usize, Act>,
 }
 
-pub(in crate::steps::audit) fn conclusion(
-    binding: &Binding,
+pub(in crate::steps::audit) fn conclusion<'a>(
+    binding: impl Into<ColumnName<'a>>,
     word: &Claim,
     premises: &[&Claim],
 ) -> Result<()> {
@@ -62,12 +100,13 @@ pub(in crate::steps::audit) fn conclusion(
     )
 }
 
-pub(in crate::steps::audit) fn check_conclusion(
-    binding: &Binding,
+pub(in crate::steps::audit) fn check_conclusion<'a>(
+    binding: impl Into<ColumnName<'a>>,
     word: &Claim,
     premises: &[&Claim],
     evidence: &JointEvidence,
 ) -> Result<()> {
+    let binding = binding.into();
     let Claim::AtBreak(line, rights) = word else {
         bail!("no statement at a break")
     };
@@ -89,7 +128,7 @@ pub(in crate::steps::audit) fn check_conclusion(
     let actual = arrivals.iter().all(|a| readable(a));
     let extended = evidence.extension.is_some();
     ensure!(
-        !extended || (actual && reference(&binding.ty)),
+        !extended || (actual && reference(binding.ty)),
         "false obstruction to an otherwise permitted edit"
     );
     if extended || evidence.targets.len() > 1 {
@@ -120,9 +159,10 @@ pub(in crate::steps::audit) fn check_conclusion(
             for arrival in &arrivals {
                 let winner = match arrival {
                     Line::Shadow { spelling, by, .. } => Some((spelling, by)),
-                    Line::Invalid { hidden, .. } | Line::Borrowed { hidden, .. } => {
-                        hidden.as_ref().map(|(a, b)| (a, b))
-                    }
+                    Line::Record(r) => r.hidden.as_ref().map(|(a, b)| (a, b)),
+                    Line::Invalid { hidden, .. }
+                    | Line::MissingRoot { hidden, .. }
+                    | Line::Borrowed { hidden, .. } => hidden.as_ref().map(|(a, b)| (a, b)),
                     _ => None,
                 };
                 ensure!(
@@ -157,7 +197,9 @@ pub(in crate::steps::audit) fn check_conclusion(
             );
             Ok(())
         }
-        Line::Full(..)
+        Line::Record(_)
+        | Line::MissingRoot { .. }
+        | Line::Full(..)
         | Line::Empty(_)
         | Line::Reference(..)
         | Line::MutableReference(..)
@@ -185,13 +227,13 @@ fn bits(mut arrivals: u64) -> impl Iterator<Item = u64> {
 // Check the assertion in both directions. Every alternative has a
 // witness and every arrival explains one of the alternatives.
 fn joined(
-    b: &Binding,
+    b: ColumnName<'_>,
     form: &Join,
     rights: Permissions,
     arrivals: &[&Line],
     evidence: &JointEvidence,
 ) -> Result<()> {
-    let label = &b.label;
+    let label = b.label;
     let valid = match form {
         Join::MaybeEmpty(name) | Join::Unavailable { name, .. } => {
             let mut occupied = false;
@@ -266,9 +308,9 @@ impl JointEvidence {
                 })
     }
 
-    fn exact(&self, b: &Binding, a: &Across, arrivals: &[&Line]) -> Result<()> {
+    fn exact(&self, b: ColumnName<'_>, a: &Across, arrivals: &[&Line]) -> Result<()> {
         ensure!(
-            b.label == a.name
+            b.label == &a.name
                 && a.via == self.via
                 && a.extension == self.extension
                 && a.targets == self.targets,
@@ -308,7 +350,7 @@ impl JointEvidence {
                     ..
                 } => {
                     ensure!(
-                        reference(&b.ty) && name == &a.name,
+                        reference(b.base) && name == &a.name,
                         "wrong invalid reference"
                     );
                     if let Some(call) = via {
@@ -339,7 +381,7 @@ impl JointEvidence {
                     }
                     // Only an implicit read of this same target
                     // warrants absorbing its assignment clause.
-                    let update = *cause == Why::Assignment
+                    let update = matches!(cause, Why::Assignment(_))
                         && self.obstacles.get(&i).is_some_and(|act| {
                             arrivals.iter().enumerate().any(|(j, l)| {
                                 self.obstacles
@@ -348,7 +390,7 @@ impl JointEvidence {
                                     && matches!(
                                         l,
                                         Line::Invalid {
-                                            cause: Why::Update,
+                                            cause: Why::Update(_),
                                             ..
                                         }
                                     )
@@ -367,7 +409,10 @@ impl JointEvidence {
                         "wrong action for local loss"
                     );
                     if update {
-                        act.change = Why::Update;
+                        let Why::Assignment(field) = act.change else {
+                            unreachable!()
+                        };
+                        act.change = Why::Update(field);
                     }
                     causes.push(act);
                 }
@@ -395,9 +440,12 @@ impl JointEvidence {
                     value: Hidden::Full,
                     ..
                 } => {}
+                Line::MissingRoot { moved: None, .. } => empty = true,
+                Line::Record(_) | Line::MissingRoot { moved: Some(_), .. } => {}
                 Line::Joined(..) => bail!("unexpected conclusion as premise"),
             }
         }
+        self.fields(a, arrivals)?;
         ensure!(a.via.is_none() || needed, "unrelated result at join");
         ensure!(
             empty == a.empty

@@ -176,12 +176,28 @@ impl Marks {
             | DropThrough { .. }
             | Unused { .. } => return silent,
             Read { source, mode, .. } => {
-                if matches!(usage, Use::Calculation) && !self.charged_reads.contains(&at) {
+                if matches!(mode, Mode::Update)
+                    || (matches!(usage, Use::Calculation)
+                        && e.action.selection().is_none()
+                        && !self.charged_reads.contains(&at))
+                {
                     return silent;
                 }
-                (Binding(source.slot), *mode == Mode::Move)
+                (
+                    Binding(
+                        t.groups
+                            .column(source.subject(e.action.selection().map(|(_, s)| s))),
+                    ),
+                    *mode == Mode::Move,
+                )
             }
-            Load { source, .. } | Borrow { source, .. } => (Binding(source.slot), false),
+            Load { source, .. } | Borrow { source, .. } => (
+                Binding(
+                    t.groups
+                        .column(source.subject(e.action.selection().map(|(_, s)| s))),
+                ),
+                false,
+            ),
             Call { result, .. } => {
                 match usage {
                     Use::Test(key) if result.needs_drop() => {
@@ -239,14 +255,19 @@ impl Marks {
                 }
                 return Ok((!matches!(input, Input::From(_))).then(|| At(saved((*choice).into()))));
             }
-            Write { target, input, .. } | Store { target, input, .. } => {
+            Write { target, input, .. }
+            | WriteField { target, input, .. }
+            | Store { target, input, .. } => {
+                let slot = t
+                    .groups
+                    .column(target.subject(e.action.destination_field()));
                 if let Input::From(k) = *input {
                     if let Save {
                         choice, ref result, ..
                     } = h.events[k].action
                     {
                         let from = saved(choice.into());
-                        let to = Binding(target.slot);
+                        let to = Binding(slot);
                         return Ok(Some(if from == to {
                             At(to)
                         } else {
@@ -260,7 +281,7 @@ impl Marks {
                 if t.dates[row.0].contains_key(&Local::Literal(i)) {
                     return silent;
                 }
-                return dot(target.slot);
+                return dot(slot);
             }
             Drop {
                 cause: Cause::Discard,
@@ -271,7 +292,7 @@ impl Marks {
                 ..
             } => return Ok(Some(At(Tested(h.turns[*turn].fork.extent.into())))),
             Drop {
-                cause: Cause::Exit(_) | Cause::Replace(_),
+                cause: Cause::Exit(_) | Cause::Replace(_) | Cause::Field { .. },
                 ..
             } => bail!("destruction outside its payment"),
             Return { input } => {
@@ -284,7 +305,10 @@ impl Marks {
         };
         let dest = match usage {
             Use::Write(_, _) if d.apart.contains_key(&at) => return Ok(Some(At(from))),
-            Use::Write(_, target) => Binding(target.slot),
+            Use::Write(write, target) => Binding(
+                t.groups
+                    .column(target.subject(h.events[write].action.destination_field())),
+            ),
             Use::Build(j, _) => assembly(event(j)?),
             Use::Call(j) | Use::Selected(j) => Function(event(j)?),
             Use::Save(span) => saved(span),

@@ -8,12 +8,14 @@ mod answers;
 mod both;
 mod calls;
 mod choices;
+mod field_prints;
 mod grouping;
 mod hide;
 mod inside;
 mod key;
 mod lines;
 mod notices;
+mod parts;
 mod paths;
 mod pointer_losses;
 mod receipts;
@@ -95,7 +97,11 @@ fn a_single_bound_has_its_own_token_and_its_own_role() {
         ("4", "end", json!([[[4, 23, 29]], [[4, 20, 30]]])),
         ("5", "start", json!([[[5, 22, 28]], [[5, 21, 31]]])),
     ] {
-        let range = if side == "start" { "middle.." } else { "..middle" };
+        let range = if side == "start" {
+            "middle.."
+        } else {
+            "..middle"
+        };
         let expected = format!("Rust copies middle as the {side} of the range in line[{range}].");
         for kind in ["arrow", "dot"] {
             let sign = marks(&doc, kind).find(|n| at(*n, row, "middle")).unwrap();
@@ -450,14 +456,8 @@ fn the_page_separates_a_receiver_from_an_impl_and_an_unsupported_call() {
     let book = draw("43/book_methods");
     let card = draw("43/typed_methods");
     for (v, expected) in [
-        (
-            &book,
-            json!([null, "MutableReceiver", "Receiver", "Outside"]),
-        ),
-        (
-            &card,
-            json!([null, "MutableReceiver", "MutableReceiver", "Impl"]),
-        ),
+        (&book, json!([null, "Outside", null, "Outside"])),
+        (&card, json!([null, null, null, "Impl"])),
     ] {
         let reasons: Vec<_> = v["inventory"]
             .as_array()
@@ -467,24 +467,12 @@ fn the_page_separates_a_receiver_from_an_impl_and_an_unsupported_call() {
             .collect();
         assert_eq!(json!(reasons), expected);
     }
-    assert_eq!(book["notes"].as_array().unwrap().len(), 3);
-    assert!(book["notes"][1]
-        .as_str()
-        .unwrap()
-        .contains("takes `self` by mutable reference"));
-    assert!(book["notes"][2]
-        .as_str()
-        .unwrap()
-        .contains("shared receiver like `&self`"));
-    assert_eq!(card["notes"].as_array().unwrap().len(), 2);
+    assert_eq!(book["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(card["notes"].as_array().unwrap().len(), 1);
     assert!(card["notes"][0]
         .as_str()
         .unwrap()
         .contains("belongs to a trait implementation"));
-    assert!(card["notes"][1]
-        .as_str()
-        .unwrap()
-        .contains("each takes `self` by mutable reference"));
 }
 
 #[test]
@@ -1851,7 +1839,14 @@ fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
     // write that supplied the reference being copied.
     assert_eq!(
         details(shared)["pieces"],
-        json!([[[6,16,17]], [[8,9,10]], [[8,4,8]], [[8,12,13]], [[7,13,14]], [[7,8,9]]])
+        json!([
+            [[6, 16, 17]],
+            [[8, 9, 10]],
+            [[8, 4, 8]],
+            [[8, 12, 13]],
+            [[7, 13, 14]],
+            [[7, 8, 9]]
+        ])
     );
     let both = marks(&doc, "line").find(|&n| at(n, "18", "x")).unwrap();
     assert_eq!(both.attribute("data-tooltip-text"),Some("x is borrowed immutably by r and pair. The last of these borrows ends on L23. While it’s borrowed, you can only read x or borrow it immutably."));
@@ -3015,12 +3010,16 @@ fn a_forwarded_result_links_the_two_calls_and_both_inputs() {
     let page = draw("30/forward");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let phrase = "The immutable reference that keep returns is passed to see. Using it keeps x and y borrowed.";
-    let mut transfers = marks(&doc, "arrow").filter(|m| m.attribute("data-tooltip-text") == Some(phrase));
+    let mut transfers =
+        marks(&doc, "arrow").filter(|m| m.attribute("data-tooltip-text") == Some(phrase));
     let result = transfers.next().unwrap();
     assert!(transfers.next().is_none());
     assert!(at(result, "8", "keep"));
     assert_eq!(result.attribute("data-rv-to-label"), Some("see"));
-    assert_eq!(details(result)["pieces"], json!([[[8,8,12]], [[8,4,7]], [[8,13,14]], [[8,16,18]]]));
+    assert_eq!(
+        details(result)["pieces"],
+        json!([[[8, 8, 12]], [[8, 4, 7]], [[8, 13, 14]], [[8, 16, 18]]])
+    );
 }
 
 #[test]
@@ -3140,7 +3139,11 @@ fn each_copy_points_to_its_own_call_even_with_two_on_one_line() {
 fn a_literal_or_a_nested_call_alone_still_needs_the_outer_sign() {
     let page = draw("37/unused_signs");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    for (row, name, key) in [("8", "keep", "Event"), ("9", "text", "Event"), ("10", "keep", "Function")] {
+    for (row, name, key) in [
+        ("8", "keep", "Event"),
+        ("9", "text", "Event"),
+        ("10", "keep", "Function"),
+    ] {
         let mut signs = marks(&doc, "fn").filter(|&m| at(m, row, name));
         let d = details(signs.next().unwrap());
         assert!(signs.next().is_none());
@@ -3152,7 +3155,10 @@ fn a_literal_or_a_nested_call_alone_still_needs_the_outer_sign() {
     }
     let inner = marks(&doc, "arrow").find(|&m| at(m, "10", "text")).unwrap();
     assert_eq!(inner.attribute("data-rv-to-label"), Some("keep"));
-    assert_eq!(details(inner)["pieces"], json!([[[10,9,13]], [[10,4,8]]]));
+    assert_eq!(
+        details(inner)["pieces"],
+        json!([[[10, 9, 13]], [[10, 4, 8]]])
+    );
     assert_eq!(
         inner.attribute("data-tooltip-text"),
         Some("The immutable reference that text returns is passed to keep.")
@@ -5168,32 +5174,39 @@ fn a_reservation_names_every_current_reader_and_counts_distinct_loans() {
                 (
                     5,
                     "r borrows v, because this immutable borrow ends",
-                    vec![
-                        [5, 11, 12], [5, 13, 16], [4, 13, 14], [4, 8, 9],
-                    ],
+                    vec![[5, 11, 12], [5, 13, 16], [4, 13, 14], [4, 8, 9]],
                 ),
                 (
                     11,
                     "r and q borrow v, because both immutable borrows end",
                     vec![
-                        [11, 11, 12], [11, 13, 16], [11, 21, 22], [11, 23, 26],
-                        [9, 13, 14], [9, 8, 9], [10, 13, 14], [10, 8, 9],
+                        [11, 11, 12],
+                        [11, 13, 16],
+                        [11, 21, 22],
+                        [11, 23, 26],
+                        [9, 13, 14],
+                        [9, 8, 9],
+                        [10, 13, 14],
+                        [10, 8, 9],
                     ],
                 ),
                 (
                     18,
                     "q and r borrow v, because this immutable borrow ends",
                     vec![
-                        [18, 21, 22], [18, 23, 26], [18, 11, 12], [16, 13, 14],
-                        [16, 8, 9], [17, 10, 11], [15, 8, 9],
+                        [18, 21, 22],
+                        [18, 23, 26],
+                        [18, 11, 12],
+                        [16, 13, 14],
+                        [16, 8, 9],
+                        [17, 10, 11],
+                        [15, 8, 9],
                     ],
                 ),
                 (
                     23,
                     "view borrows what p points to, because this immutable borrow ends",
-                    vec![
-                        [23, 11, 15], [23, 16, 19], [22, 17, 18], [22, 8, 12],
-                    ],
+                    vec![[23, 11, 15], [23, 16, 19], [22, 17, 18], [22, 8, 12]],
                 ),
             ],
         ),
@@ -5203,47 +5216,52 @@ fn a_reservation_names_every_current_reader_and_counts_distinct_loans() {
                 (
                     9,
                     "r borrows what p points to, because this immutable borrow ends",
-                    vec![
-                        [9, 12, 13], [8, 14, 15], [8, 8, 9],
-                    ],
+                    vec![[9, 12, 13], [8, 14, 15], [8, 8, 9]],
                 ),
                 (
                     15,
                     "next borrows v, because this immutable borrow ends",
                     vec![
-                        [15, 11, 15], [15, 16, 19], [13, 13, 14], [13, 8, 9],
-                        [14, 15, 16], [14, 8, 12],
+                        [15, 11, 15],
+                        [15, 16, 19],
+                        [13, 13, 14],
+                        [13, 8, 9],
+                        [14, 15, 16],
+                        [14, 8, 12],
                     ],
                 ),
                 (
                     21,
                     "a borrows v, because this immutable borrow ends",
-                    vec![
-                        [21, 11, 12], [21, 13, 16], [19, 13, 14], [19, 8, 9],
-                    ],
+                    vec![[21, 11, 12], [21, 13, 16], [19, 13, 14], [19, 8, 9]],
                 ),
                 (
                     28,
                     "a, b, and c borrow v, because all 3 immutable borrows end",
                     vec![
-                        [28, 11, 12], [28, 13, 16], [28, 21, 22], [28, 23, 26],
-                        [28, 31, 32], [28, 33, 36], [25, 13, 14], [25, 8, 9],
-                        [26, 13, 14], [26, 8, 9], [27, 13, 14], [27, 8, 9],
+                        [28, 11, 12],
+                        [28, 13, 16],
+                        [28, 21, 22],
+                        [28, 23, 26],
+                        [28, 31, 32],
+                        [28, 33, 36],
+                        [25, 13, 14],
+                        [25, 8, 9],
+                        [26, 13, 14],
+                        [26, 8, 9],
+                        [27, 13, 14],
+                        [27, 8, 9],
                     ],
                 ),
                 (
                     31,
                     "r borrows v, because this immutable borrow ends",
-                    vec![
-                        [31, 48, 49], [31, 50, 53], [31, 38, 39], [31, 33, 34],
-                    ],
+                    vec![[31, 48, 49], [31, 50, 53], [31, 38, 39], [31, 33, 34]],
                 ),
                 (
                     35,
                     "r borrows v, because this immutable borrow ends",
-                    vec![
-                        [36, 18, 19], [37, 10, 13], [34, 13, 14], [34, 8, 9],
-                    ],
+                    vec![[36, 18, 19], [37, 10, 13], [34, 13, 14], [34, 8, 9]],
                 ),
             ],
         ),
@@ -5909,4 +5927,74 @@ fn every_column_links_the_last_use_of_its_keepers() {
             );
         }
     }
+}
+
+#[test]
+fn a_discarded_option_gets_a_drop_exactly_when_its_type_needs_one() {
+    let page = draw("methods/pop");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "temporary").count(), 1);
+    assert!(marks(&doc, "dot")
+        .any(|n| at(n, "14", "the temporary Option<String>") && n.has_attribute("data-rv-drop")));
+    for (line, ty) in [("15", "i32"), ("30", "Ticket")] {
+        let text = format!("The Option<{ty}> from pop isn’t kept.");
+        assert!(
+            marks(&doc, "fn")
+                .any(|n| at(n, line, "pop")
+                    && n.attribute("data-tooltip-text") == Some(text.as_str()))
+        );
+        assert!(!marks(&doc, "dot")
+            .any(|n| n.attribute("data-rv-line") == Some(line) && n.has_attribute("data-rv-drop")));
+    }
+    assert!(marks(&doc, "dot").any(|n| at(n, "19", "last")
+        && n.has_attribute("data-rv-drop")
+        && n.attribute("data-tooltip-text")
+            == Some(
+                "The old value of last is dropped here. pop moves an Option<String> into last."
+            )));
+}
+
+#[test]
+fn a_formatted_call_lends_its_inputs_only_until_its_own_return() {
+    let p = draw("everyday/measure");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for kind in ["dot", "arrow"] {
+        let mut length = marks(&doc, kind).filter(|x| x.attribute("data-rv-line") == Some("3"));
+        let only = length.next().unwrap();
+        assert!(length.next().is_none());
+        assert!(at(only, "3", "v"));
+        assert_eq!(
+            only.attribute("data-tooltip-text"),
+            Some("len borrows v immutably until it returns.")
+        );
+        assert_eq!(
+            details(only)["pieces"],
+            json!([[[3, 19, 20]], [[3, 21, 24]]])
+        );
+        let view = marks(&doc, kind).find(|&n| at(n, "20", "view")).unwrap();
+        assert_eq!(
+            details(view)["pieces"],
+            json!([[[20, 8, 12]], [[18, 4, 12]]])
+        );
+    }
+    let end = marks(&doc, "arrow").find(|&n| at(n, "11", "len")).unwrap();
+    assert_eq!(
+        end.attribute("data-tooltip-text"),
+        Some("len has returned, so this immutable borrow of v ends here.")
+    );
+    assert_eq!(
+        details(end)["pieces"],
+        json!([[[11, 12, 15]], [[8, 15, 16]], [[11, 8, 11]]])
+    );
+    assert!(marks(&doc, "arrow").any(|n| at(n, "12", "v")
+        && n.attribute("data-tooltip-text") == Some("push borrows v mutably until it returns.")));
+    // The loan on label survives the inner block because the
+    // formatter needs view. Link the name, lender and earlier use.
+    let end = marks(&doc, "arrow")
+        .find(|&n| at(n, "25", "println!"))
+        .unwrap();
+    assert_eq!(
+        details(end)["pieces"],
+        json!([[[18, 4, 12]], [[17, 16, 21]], [[20, 8, 12]]])
+    );
 }

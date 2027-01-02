@@ -120,6 +120,7 @@ impl Checks {
                 source,
                 access,
                 receipt,
+                ..
             } = h.events[issue].action
             else {
                 return Err(Error::Carrier);
@@ -163,6 +164,12 @@ impl Checks {
 // Insert each proposed use into the continuation sets of its
 // reaching definition. A use after a new installation cannot
 // contribute to the incoming value of an earlier dispatch.
+// Selecting a field can require the same grants even when borrowing
+// the entire referent is ruled out by a loan of a different field.
+fn uses_pointer(a: &Answer) -> bool {
+    a.read || a.fields.iter().any(|field| field.read)
+}
+
 fn continuations(paths: &Paths<History>) -> BTreeMap<Vec<usize>, BTreeSet<(Key, Id)>> {
     let mut at = BTreeMap::<_, BTreeSet<_>>::new();
     for path in paths.iter() {
@@ -178,7 +185,7 @@ fn continuations(paths: &Paths<History>) -> BTreeMap<Vec<usize>, BTreeSet<(Key, 
             {
                 for (&slot, a) in g.active.iter().zip(&g.slots) {
                     if let State::Full(k) = a.state {
-                        if a.read && k < t.start && h.shared.references.contains_key(&k) {
+                        if uses_pointer(a) && k < t.start && h.shared.references.contains_key(&k) {
                             set.insert(((g.key(), slot), k));
                         }
                     }
@@ -212,7 +219,7 @@ pub(super) fn check(paths: &mut Paths<History>, checks: &[Checks]) -> Check<()> 
         for g in &h.gaps {
             for (&slot, a) in g.active.iter().zip(&g.slots) {
                 if let State::Full(k) = a.state {
-                    if a.read && h.shared.references.contains_key(&k) {
+                    if uses_pointer(a) && h.shared.references.contains_key(&k) {
                         let d = dates.entry((g.key(), slot)).or_default();
                         d.until.insert(k, insertion(g));
                         d.here = Some(k);
@@ -246,14 +253,25 @@ pub(super) fn check(paths: &mut Paths<History>, checks: &[Checks]) -> Check<()> 
         for g in &mut h.gaps {
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(&(_, hit)) = refused.get(&((g.first, g.inline), slot)) {
-                    a.interference = Some(Box::new(hit));
-                    a.read = false;
-                    a.exclusive = false;
-                    a.take = a.take.map(|_| false);
-                    a.through = a.through.map(|_| Through {
-                        read: false,
-                        write: false,
-                    });
+                    let obstruct = |answer: &mut Answer| {
+                        if answer.read {
+                            answer.interference = Some(Box::new(hit));
+                            answer.read = false;
+                            answer.exclusive = false;
+                            answer.take = answer.take.map(|_| false);
+                            answer.through = answer.through.map(|_| Through {
+                                read: false,
+                                write: false,
+                            });
+                        }
+                    };
+                    obstruct(a);
+                    // The shallow replacement of the pointer still
+                    // works. A store to a field needs a valid pointer.
+                    for field in &mut a.fields {
+                        obstruct(field);
+                        field.assign = false;
+                    }
                 }
             }
         }

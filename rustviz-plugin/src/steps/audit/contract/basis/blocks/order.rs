@@ -20,6 +20,7 @@ pub(super) enum At {
     Build(Site),
     Save(Site),
     Write(Place, Site),
+    WriteField(Place),
     Store(Place, Site),
     Discard { value: Id, destroy: bool },
     Return,
@@ -46,6 +47,7 @@ impl At {
             Build { site, .. } => Self::Build(site),
             Save { choice, .. } => Self::Save(choice),
             Write { target, rhs, .. } => Self::Write(target, rhs),
+            WriteField { target, .. } => Self::WriteField(target),
             Store { target, rhs, .. } => Self::Store(target, rhs),
             Return { .. } => Self::Return,
             Drop {
@@ -134,12 +136,22 @@ impl Scan<'_> {
 
     // A declaration puts a receipt into its own slot. An
     // assignment can also change the object behind a pointer.
-    pub(super) fn store(&mut self, target: written::Target, rhs: Site) -> Result<Id> {
-        let id = self.need(if target.through {
-            At::Store(target.place, rhs)
-        } else {
-            At::Write(target.place, rhs)
+    pub(super) fn store(&mut self, target: &written::Target, rhs: Site) -> Result<Id> {
+        use written::TargetPath::*;
+        let id = self.need(match target.path {
+            Binding => At::Write(target.place, rhs),
+            Field(_) => At::WriteField(target.place),
+            Through(_) => At::Store(target.place, rhs),
         })?;
+        ensure!(
+            match (&target.path, &self.basis.events[id].action) {
+                (Field(field), Action::WriteField { field: actual, .. }) => field == actual,
+                (Through(field), Action::Store { field: actual, .. }) => field == actual,
+                (Binding, Action::Write { .. }) => true,
+                _ => false,
+            },
+            "wrong projected destination"
+        );
         // A new binding may receive a tail directly. This is an
         // assignment, so even a saved operand must wait for the end.
         ensure!(

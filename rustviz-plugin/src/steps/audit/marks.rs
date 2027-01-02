@@ -76,6 +76,7 @@ impl<'a> Mark<'a> {
         }
         let color = match p {
             Subject::Call(i) => g.call_colors[&c.calls[&i].1.start],
+            Subject::Slot(s) => Subject::Slot(c.places.place(s).slot).color(),
             _ => p.color(),
         };
         self.tag.expect("style", ink(color))?;
@@ -144,7 +145,15 @@ fn heading(el: Element<'_>, y: Px, name: &str, title: Title) -> Result<Px> {
     Ok(x)
 }
 
-fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool) -> Result<Px> {
+fn dot(
+    el: Element<'_>,
+    x: Px,
+    drop: Option<bool>,
+    waiting: bool,
+    through: bool,
+    geo: &mut Geometry,
+    label: Option<String>,
+) -> Result<Px> {
     let mut marks = el.children();
     let circle = marks.next().context("missing dot")?;
     let y = number(circle.attribute("cy").context("dot center")?)?;
@@ -207,6 +216,16 @@ fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool)
             ],
         )?;
     }
+    if let Some(name) = label {
+        let (_, hi) = geo.label(
+            marks.next().context("missing field label")?,
+            None,
+            &name,
+            (y, y + 4),
+            false,
+        )?;
+        ensure!(hi + 11 == x, "displaced field label");
+    }
     ensure!(marks.next().is_none(), "extra shape on dot");
     Ok(y)
 }
@@ -218,9 +237,10 @@ fn dots(
     grid: &mut Grid,
     geo: &mut Geometry,
     slot: Slot,
-    col: &Column,
+    contract: &Contract,
     axis: Vec<Mark<'_>>,
 ) -> Result<BTreeMap<Px, Option<Access>>> {
+    let col = &contract.columns[slot];
     let mut changes = col.changes.as_slice();
     let x = geo.columns[&slot];
     let mut states = BTreeMap::new();
@@ -240,7 +260,7 @@ fn dots(
                 ensure!(
                     !matches!(change.words[0].fact, Fact::Release(_))
                         && matches!(history.events[change.order].action,
-                        history::Action::Read { source, .. }|history::Action::Borrow{source,..} if source.slot == slot),
+                        history::Action::Read { source, .. }|history::Action::Borrow{source,..} if source.slot == geo.binding(slot)),
                     "write on an occupied dot"
                 );
             }
@@ -266,9 +286,12 @@ fn dots(
         // A release is ordered immediately after its last use. The
         // two can therefore have the same event index. Only the
         // event's own change can pay for its access to the pointee.
-        let through = group.iter().any(|c| c.through(history, slot));
+        let through = group
+            .iter()
+            .any(|c| c.through(history, &contract.places, slot));
         ensure!(!through || group.len() == 1, "combined indirect accesses");
-        let y = dot(mark.el, x, drop.map(|_| true), false, through)?;
+        let label = geo.dot_label(slot, group)?;
+        let y = dot(mark.el, x, drop.map(|_| true), false, through, geo, label)?;
         if through {
             grid.stars.insert(y);
         }
@@ -603,18 +626,9 @@ fn arrows(
             },
         )?;
         mark.tag.finish()?;
-        let y = geo
+        let (y, up, down) = geo
             .route(mark.el, id, t)
             .with_context(|| format!("route of event {id}"))?;
-        let (up, down) = if t.from == t.to {
-            (16, 16)
-        } else if matches!(t.word.claim, Claim::FieldBorrow { .. }) {
-            (20, 6)
-        } else if t.from == Subject::Caller || t.to == Subject::Caller {
-            (14, 6)
-        } else {
-            (6, 6)
-        };
         grid.use_track(t.row, y, up, down)?;
     }
     ensure!(seen.len() == c.transfers.len(), "missing arrow");
@@ -810,6 +824,93 @@ fn signs(
     Ok(())
 }
 
+struct Frame<'a> {
+    first: Slot,
+    last: Slot,
+    shade: Element<'a>,
+    brace: Element<'a>,
+}
+
+fn frames<'a>(
+    contract: &Contract,
+    contents: &mut impl Iterator<Item = Element<'a>>,
+) -> Result<Vec<Frame<'a>>> {
+    let mut frames = vec![];
+    for (&root, family) in &contract.places.families {
+        let omitted = contract.omitted.contains(&root);
+        ensure!(
+            family
+                .iter()
+                .all(|s| contract.omitted.contains(s) == omitted),
+            "missing group member"
+        );
+        if family.len() > 1 && !omitted {
+            frames.push(Frame {
+                first: root,
+                last: family[family.len() - 1],
+                shade: contents.next().context("missing group background")?,
+                brace: contents.next().context("missing bracket")?,
+            });
+        }
+    }
+    Ok(frames)
+}
+
+// The bracket is itself a statement about which columns
+// belong together. Measure it against the headings and the
+// owner's closing dot, with its gutter inside the allotted room.
+fn bracket(
+    frame: Frame<'_>,
+    edges: (Px, Px),
+    close: Px,
+    c: &Contract,
+    y: Px,
+    owner: u32,
+) -> Result<()> {
+    let Frame {
+        first,
+        last,
+        shade,
+        brace,
+    } = frame;
+    let side = |s: Slot| (8 * c.columns[s].label.width() as Px).max(42);
+    let left = edges.0 - side(first);
+    let right = edges.1 + side(last);
+    let top = y - 27;
+    let bottom = close + 12;
+    let subject = Subject::Slot(first);
+    let paint = format!("var(--rv-c{})", subject.color());
+    leaf(
+        shade,
+        "rect",
+        &[
+            ("data-rv-family", &subject.key(owner)),
+            ("pointer-events", "none"),
+            ("x", &left.to_string()),
+            ("y", &top.to_string()),
+            ("width", &(right - left).to_string()),
+            ("height", &(bottom - top).to_string()),
+            ("rx", "9"),
+            ("fill", &paint),
+            ("opacity", "0.07"),
+        ],
+    )?;
+    leaf(
+        brace,
+        "path",
+        &[
+            ("pointer-events", "none"),
+            (
+                "d",
+                &format!("M {} {} v -5 H {} v 5", left + 12, y - 16, right - 12),
+            ),
+            ("stroke", &paint),
+            ("stroke-width", "1.5"),
+            ("fill", "none"),
+        ],
+    )
+}
+
 fn body(
     file: &File,
     grid: &mut Grid,
@@ -831,7 +932,9 @@ fn body(
     let mut geo = Geometry::new(width, h, contract)?;
     let mut serial = 0;
     let mut columns = BTreeMap::new();
-    for (s, col) in contract.columns.iter().enumerate() {
+    let frames = frames(contract, &mut contents)?;
+    for s in contract.places.order(contract.columns.len()) {
+        let col = &contract.columns[s];
         if contract.omitted.contains(&s) {
             continue;
         }
@@ -880,18 +983,30 @@ fn body(
     let mut edits = Edits::default();
     for (slot, axis) in columns {
         edits.measure(&axis.strokes, &contract.columns[slot])?;
-        let states = dots(h, grid, &mut geo, slot, &contract.columns[slot], axis.dots)
+        let states = dots(h, grid, &mut geo, slot, contract, axis.dots)
             .with_context(|| format!("dots of column {slot}"))?;
         lines.push((slot, states, axis.strokes));
+    }
+    for frame in frames {
+        let close = *geo.closed.get(&frame.first).context("unclosed group")?;
+        let edges = (geo.columns[&frame.first], geo.columns[&frame.last]);
+        bracket(
+            frame,
+            edges,
+            close,
+            contract,
+            grid.first(member.top) - 31,
+            owner,
+        )?;
     }
     // A self-transfer dates the move at the arrow and the write
     // at the dot. Either date may be required by another column.
     arrows(grid, &mut geo, owner, contract, routes)?;
     signs(grid, &mut geo, owner, contract, glyphs)?;
     edits.check(grid, &geo, h, &contract.omitted)?;
-    let mut losses = geo.losses(h, &contract.omitted)?;
+    let mut losses = geo.losses(h, contract)?;
     for (slot, mut states, paths) in lines {
-        geo.joined_loans(slot, &mut states)?;
+        geo.states(h, contract, slot, &mut states)?;
         let invalid = losses.remove(&slot).unwrap_or_default();
         let extra = extended
             .range((slot, (0, None))..=(slot, (usize::MAX, Some(usize::MAX))))

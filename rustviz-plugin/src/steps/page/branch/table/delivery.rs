@@ -1,6 +1,7 @@
 //! Give every operand its actual consumer. A consumer and its
 //! supplier can have different domains. A suspended delivery has
 //! one written destination, even when supplied from several arms.
+use super::super::Address;
 use super::*;
 use crate::steps::written::Place;
 use history::{Cause, Element, Input, Mode, State};
@@ -62,7 +63,7 @@ pub(super) fn receipt_row(file: &File, h: &History, id: Id) -> usize {
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub consumers: Vec<Vec<Use>>,
-    pub objects: BTreeMap<Date, BTreeMap<Slot, On<Id>>>,
+    pub objects: BTreeMap<Date, BTreeMap<Address, On<Id>>>,
     pub results: BTreeMap<Span, Waiting>,
     // A horizontal arrow commits both columns at one height.
     // A split needs one dot for each of the two acts.
@@ -73,6 +74,7 @@ pub(super) struct Deliveries {
 
 pub(super) struct Waiting {
     pub target: Place,
+    pub field: Option<(Site, String)>,
     pub through: bool,
     pub occupied: Ways,
     pub assignments: BTreeMap<Date, On<Id>>,
@@ -80,7 +82,7 @@ pub(super) struct Waiting {
 
 impl Waiting {
     pub fn alone(&self) -> bool {
-        self.through || self.occupied != 0 || !self.assignments.is_empty()
+        self.through || self.field.is_some() || self.occupied != 0 || !self.assignments.is_empty()
     }
 
     // An empty slot can stand for the result only if no
@@ -151,13 +153,19 @@ impl Deliveries {
             for (i, e) in h.events.iter().enumerate().skip(a.first) {
                 if matches!(e.action, Load { .. } | Store { .. }) {
                     let at = t.date(row, Local::Event(i))?;
-                    let object = h.shared.contents[&i];
+                    let contents = &h.shared.contents[&i];
+                    let p = &contents.object;
+                    let object = Address {
+                        root: p.root,
+                        returned: p.call.is_some(),
+                        path: p.path.clone(),
+                    };
                     d.objects
                         .entry(at)
                         .or_default()
-                        .entry(object.root)
+                        .entry(object)
                         .or_default()
-                        .put(row, object.since)?;
+                        .put(row, contents.since)?;
                 }
                 match &e.action {
                     Compute { args, .. } => {
@@ -205,6 +213,11 @@ impl Deliveries {
                         input: Input::From(k),
                         ..
                     }
+                    | WriteField {
+                        target,
+                        input: Input::From(k),
+                        ..
+                    }
                     | Store {
                         target,
                         input: Input::From(k),
@@ -213,17 +226,22 @@ impl Deliveries {
                         to[*k] = Use::Write(i, *target);
                         if let Save { choice, .. } = h.events[*k].action {
                             let through = matches!(h.events[i].action, Store { .. });
+                            let field = h.events[i]
+                                .action
+                                .destination_field()
+                                .map(|s| (s.token, s.spelling.clone()));
                             let w = d.results.entry(choice.into()).or_insert_with(|| Waiting {
                                 target: *target,
+                                field: field.clone(),
                                 through,
                                 occupied: 0,
                                 assignments: BTreeMap::new(),
                             });
                             ensure!(
-                                w.target == *target && w.through == through,
+                                w.target == *target && w.through == through && w.field == field,
                                 "different targets of one saved result"
                             );
-                            if !through {
+                            if !through && field.is_none() {
                                 w.observe(t, row, *k, choice)?;
                             }
                         }
@@ -272,7 +290,7 @@ impl Deliveries {
                             } => {
                                 let same = match receipt.action {
                                     Store { .. } => source.slot == target.slot,
-                                    _ => d.objects[&date].contains_key(&target.slot),
+                                    _ => d.objects[&date].keys().any(|p| p.root == target.slot),
                                 };
                                 if !same && !t.payments.ends.contains_key(&date) {
                                     continue;

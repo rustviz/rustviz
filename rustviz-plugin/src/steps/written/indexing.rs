@@ -48,6 +48,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let borrow = self.lent(
             base,
             receiver,
+            None,
             Access {
                 kind: access,
                 through,

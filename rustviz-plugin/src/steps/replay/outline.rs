@@ -3,19 +3,19 @@
 //! of declarations and statement boundaries that emit no instruction.
 //! All points are byte boundaries. A display row alone cannot order
 //! a receipt, inner drops and a later operation on that same row.
-use super::{Check, Error};
+use super::{Check, Error, Target};
 use crate::steps::{
     file::{File, Site},
     history::{Arm, Fork, Label},
     lowered,
     paths::Choice,
-    written::{Place, Slot, Target},
+    written::{Place, Slot, TargetPath},
     Kind,
 };
 use rustc_hir::{
     self as hir,
     def::Res,
-    def_id::LocalDefId,
+    def_id::{DefId, LocalDefId},
     intravisit::{self, Visitor},
     ExprKind as E, StmtKind as S,
 };
@@ -33,6 +33,7 @@ pub(super) struct Var {
     pub name: String,
     pub token: Site,
     pub kind: Kind,
+    pub members: Vec<crate::steps::history::Member>,
     pub mutable: bool,
     pub declared: Site,
     pub scope: Site,
@@ -41,6 +42,14 @@ pub(super) struct Var {
     pub local: Local,
 }
 
+impl Var {
+    pub fn owned(&self) -> &[crate::steps::history::Member] {
+        match self.kind {
+            Kind::Value(_) => &self.members,
+            Kind::Shared(_) | Kind::Mutable(_) => &[],
+        }
+    }
+}
 pub(super) struct Between {
     pub left: Option<Site>,
     pub start: usize,
@@ -88,6 +97,9 @@ pub(super) struct Stage {
 
 pub(super) struct Call {
     pub sites: Vec<Site>,
+    // A format expansion has its own checked sequence of calls.
+    // An ordinary call selects a single function or method.
+    pub definition: Option<DefId>,
     pub finish: usize,
     pub point: usize,
     pub wait: usize,
@@ -118,8 +130,6 @@ pub(super) struct Outline {
     pub stores: VecDeque<Store>,
     pub stages: BTreeMap<Local, Stage>,
     pub borrows: VecDeque<Place>,
-    /// Only the two source tokens. MIR supplies the field index.
-    pub projection: Option<(Place, Site)>,
     // Base token to its place and the end of the operand of '*'.
     pub loads: BTreeMap<usize, (Place, Site)>,
     pub calculations: VecDeque<Calculation>,
@@ -138,6 +148,24 @@ pub(super) fn site(file: &File, span: Span) -> Check<Site> {
         return Err(Error::Source);
     }
     file.original_site(span).ok_or(Error::Source)
+}
+
+pub(super) fn storage_end(
+    file: &File,
+    formats: &crate::steps::formatting::instructions::Program,
+    body: &Body<'_>,
+    loc: rustc_middle::mir::Location,
+) -> Check<crate::steps::Site> {
+    let span = body.source_info(loc).span;
+    if span.from_expansion() && formats.support.contains(&loc) {
+        // The format walk identified the private reference
+        // and required this expansion's sink before its death.
+        // Use the closing delimiter for this hidden boundary.
+        let invocation = site(file, span.source_callsite())?;
+        let last = invocation.end.checked_sub(1).ok_or(Error::Source)?;
+        return file.range(last, invocation.end).ok_or(Error::Source);
+    }
+    site(file, span)
 }
 
 pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
@@ -207,13 +235,20 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         // The generated bindings belong to the instruction reader.
-        // Keep only the written invocation in the lexical outline.
+        // Keep the invocation and its original call operands.
         if e.span.from_expansion() {
             self.calls.push(e);
+            crate::steps::expansion::visit_written_calls(e, self);
             return;
         }
         match e.kind {
             E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
+            // A star inside a selection belongs to the projection,
+            // never to a separate value load.
+            E::Field(base, _) if matches!(base.kind, E::Unary(hir::UnOp::Deref, _)) => {
+                intravisit::walk_expr(self, base);
+                return;
+            }
             E::Unary(hir::UnOp::Deref, _) => {
                 self.stars.push(e);
             }
@@ -921,7 +956,12 @@ impl Outline {
                 });
             }
             let uninitialized = index >= b.arg_count && init.is_none();
+            let root = program.roots.get(index).ok_or(Error::Binding)?;
+            if root.local != local.index() || root.token != token {
+                return Err(Error::Binding);
+            }
             vars.push(Var {
+                members: root.members.clone(),
                 name: name.to_string(),
                 token,
                 kind: kind.clone(),
@@ -939,13 +979,16 @@ impl Outline {
         }
         // An ordinary method loan borrows the receiver. An existing
         // &T sent to a local shared receiver, String::as_str or
-        // str::trim or len supplies the argument by copy. A written
+        // an inherent str method supplies a copy. A written
         // & contributes its own place.
         for &e in &syntax.calls {
             let E::MethodCall(_, receiver, _, _) = e.kind else {
                 continue;
             };
-            if e.span.from_expansion() || matches!(receiver.kind, E::AddrOf(..)) {
+            if e.span.from_expansion()
+                || !types.expr_ty_adjusted(receiver).is_ref()
+                || matches!(receiver.kind, E::AddrOf(..))
+            {
                 continue;
             }
             // For a string slice MIR passes the reference returned by
@@ -959,7 +1002,7 @@ impl Outline {
             let copy = matches!(
                 types.expr_ty(receiver).kind(),
                 rustc_middle::ty::Ref(_, _, hir::Mutability::Not)
-            ) && (method.is_local()
+            ) && ((method.is_local() && tcx.inherent_impl_of_assoc(method).is_some())
                 || tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), method)
                 || tcx.inherent_impl_of_assoc(method).is_some_and(|imp| {
                     tcx.type_of(imp)
@@ -980,7 +1023,10 @@ impl Outline {
                     types.expr_ty(e).kind(),
                     rustc_middle::ty::Ref(_, _, hir::Mutability::Mut)
                 )
-                && !types.expr_adjustments(e).is_empty()
+                && matches!(
+                    types.expr_adjustments(e).last().map(|a| &a.kind),
+                    Some(rustc_middle::ty::adjustment::Adjust::Borrow(_))
+                )
             {
                 syntax.addresses.push(e);
             }
@@ -992,9 +1038,22 @@ impl Outline {
         // places for a borrow or a store. The remaining occurrences
         // must each be reached by a distinct copy instruction.
         let place = |e: &hir::Expr<'tcx>| -> Check<Target> {
-            let (expression, through) = match e.kind {
-                E::Unary(hir::UnOp::Deref, ptr) => (ptr, true),
-                _ => (e, false),
+            let (expression, path) = match e.kind {
+                E::Unary(hir::UnOp::Deref, ptr) => (ptr, TargetPath::Through(None)),
+                E::Field(mut base, ident) => {
+                    while let E::Field(inner, _) = base.kind {
+                        base = inner;
+                    }
+                    let mark = token(file, ident.span, false)?;
+                    match base.kind {
+                        E::Unary(hir::UnOp::Deref, ptr) => (ptr, TargetPath::Through(Some(mark))),
+                        _ if types.expr_ty(base).is_ref() => {
+                            (base, TargetPath::Through(Some(mark)))
+                        }
+                        _ => (base, TargetPath::Field(mark)),
+                    }
+                }
+                _ => (e, TargetPath::Binding),
             };
             let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
                 return Err(Error::Binding);
@@ -1006,25 +1065,16 @@ impl Outline {
             let token = token(file, expression.span, false)?;
             Ok(Target {
                 place: Place { slot, token },
-                through,
+                path,
             })
         };
         let mut places = HashSet::new();
-        let mut projection = None;
         for address in syntax.addresses {
             if temporary.remove(&address.hir_id) {
                 continue;
             }
             places.insert(address.hir_id);
-            if let E::Field(base, name) = address.kind {
-                let target = place(base)?;
-                let field = site(file, name.span)?;
-                if target.through || projection.replace((target.place, field)).is_some() {
-                    return Err(Error::Binding);
-                }
-            } else {
-                borrows.push_back(place(address)?.place);
-            }
+            borrows.push_back(place(address)?.place);
         }
         if !temporary.is_empty() {
             return Err(Error::Binding);
@@ -1057,7 +1107,7 @@ impl Outline {
             }
             if route.selected.contains_key(&rhs.hir_id) {
                 let slot = target.place.slot;
-                if !target.through && vars[slot].kind.is_reference() {
+                if target.path == TargetPath::Binding && vars[slot].kind.is_reference() {
                     // Even for a replacement the RHS crosses
                     // the join in its own private operand. Check
                     // its whole transfer chain at this store.
@@ -1080,7 +1130,9 @@ impl Outline {
                     target,
                     install: site(
                         file,
-                        if types.expr_ty(left).needs_drop(tcx, env) {
+                        if crate::steps::query::properties(tcx, env, types.expr_ty(left))
+                            .needs_drop()
+                        {
                             left.span
                         } else {
                             e.span
@@ -1200,17 +1252,19 @@ impl Outline {
                     continue;
                 }
                 let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
-                if calls
-                    .insert(
-                        op.path.start,
-                        Call {
-                            sites: vec![],
-                            point: outer.end,
-                            finish: outer.last,
-                            wait,
-                        },
-                    )
-                    .is_some()
+                if op.site != outer
+                    || calls
+                        .insert(
+                            op.path.start,
+                            Call {
+                                definition: None,
+                                sites: vec![],
+                                point: outer.end,
+                                finish: outer.last,
+                                wait,
+                            },
+                        )
+                        .is_some()
                 {
                     return Err(Error::Operand);
                 }
@@ -1220,6 +1274,11 @@ impl Outline {
                 let path = site(file, brackets)?;
                 let call = Call {
                     sites: vec![site(file, receiver.span)?],
+                    definition: Some(
+                        types
+                            .type_dependent_def_id(e.hir_id)
+                            .ok_or(Error::Operand)?,
+                    ),
                     point: path.end,
                     finish: path.last,
                     wait: 0,
@@ -1229,20 +1288,28 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, receiver, args, finish) = match e.kind {
-                E::Call(f, _)
-                    if matches!(*types.expr_ty(f).kind(),
-                    rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
-                {
-                    syntax.potential.push(e);
-                    continue;
+            let (callee, receiver, args, finish, definition) = match e.kind {
+                E::Call(f, args) => {
+                    let rustc_middle::ty::FnDef(id, _) = *types.expr_ty(f).kind() else {
+                        return Err(Error::Operand);
+                    };
+                    if matches!(tcx.def_kind(id), hir::def::DefKind::Ctor(..)) {
+                        syntax.potential.push(e);
+                        continue;
+                    }
+                    (f.span, None, args, free_call_end(file, e.span, f.span)?, id)
                 }
-                E::Call(f, args) => (f.span, None, args, free_call_end(file, e.span, f.span)?),
                 // Rustc retains a separate span from the name of the
                 // method through the closing ')' of its arguments.
-                E::MethodCall(s, recv, args, inputs) => {
-                    (s.ident.span, Some(recv), args, site(file, inputs)?.last)
-                }
+                E::MethodCall(s, recv, args, inputs) => (
+                    s.ident.span,
+                    Some(recv),
+                    args,
+                    site(file, inputs)?.last,
+                    types
+                        .type_dependent_def_id(e.hir_id)
+                        .ok_or(Error::Operand)?,
+                ),
                 _ => return Err(Error::Operand),
             };
             let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
@@ -1272,6 +1339,7 @@ impl Outline {
                         } else {
                             vec![]
                         },
+                        definition: Some(definition),
                         point,
                         wait,
                         finish,
@@ -1335,10 +1403,9 @@ impl Outline {
             tail,
             vars,
             borrows,
-            projection,
             loads,
             stores: stores.into(),
-            stages: stages(file, b, program, &slot, choices, arguments)?,
+            stages: stages(tcx, file, b, program, &slot, choices, arguments)?,
             slot,
             calculations: calculations.into(),
             calls,
@@ -1354,6 +1421,15 @@ impl Outline {
     // a drop of the subject and storage ends of argument temporaries.
     pub fn completion(&self, extent: Site) -> Site {
         self.detached.get(&extent.end).copied().unwrap_or(extent)
+    }
+
+    // A printed name alone cannot identify a trait item. Check the
+    // actual function operand against this particular occurrence.
+    pub fn take_call(&mut self, path: Site, definition: Option<DefId>) -> Check<Call> {
+        self.calls
+            .remove(&path.start)
+            .filter(|call| call.definition == definition)
+            .ok_or(Error::Operand)
     }
 
     pub fn named(&self, local: Local) -> Option<Slot> {
@@ -1380,9 +1456,10 @@ struct Argument {
 // Work backwards from the actual consuming move. A replacing store
 // has the span of just the left side. The cleanup copy of the
 // store is never an alternative on the normal graph.
-fn stages(
+fn stages<'tcx>(
+    tcx: TyCtxt<'tcx>,
     file: &File,
-    b: &Body<'_>,
+    b: &Body<'tcx>,
     program: &lowered::Program,
     slots: &[Option<Slot>],
     choices: Vec<Assignment>,
@@ -1459,8 +1536,8 @@ fn stages(
             .ok_or(Error::Destination)?;
             if slots[src.index()].is_some()
                 || src == rustc_middle::mir::RETURN_PLACE
-                || a.target.through != !pair.0.projection.is_empty()
-                || lowered::place_type(b, pair.0, true) != Some(b.local_decls[src].ty)
+                || matches!(a.target.path, TargetPath::Through(_)) != pair.0.is_indirect()
+                || lowered::place_type(tcx, b, pair.0, true) != Some(b.local_decls[src].ty)
                 || !seen.insert(a.target.place.token.start)
             {
                 return Err(Error::Destination);

@@ -11,11 +11,13 @@ use stops::Stop::{self, *};
 
 mod collect;
 mod common;
+mod products;
 mod release;
 
 #[derive(Default)]
 struct Drafts {
     points: BTreeMap<Stop, On<Moment>>,
+    products: BTreeMap<Stop, BTreeMap<Slot, On<Option<Brush>>>>,
     breaks: BTreeMap<(Date, Slot), On<Interval>>,
 }
 
@@ -42,6 +44,7 @@ impl Table<'_> {
         let mut request = None;
         let mut tokens = BTreeMap::new();
         let mut calls = BTreeMap::new();
+        let mut prefixes = BTreeMap::new();
         let mut walks = vec![];
         let mut changing = vec![];
         let mut drafts = Drafts::default();
@@ -74,6 +77,12 @@ impl Table<'_> {
             for (_, pair) in std::mem::take(&mut b.calls) {
                 calls.insert(pair.1.start, pair);
             }
+            for (token, steps) in std::mem::take(&mut b.prefixes) {
+                ensure!(
+                    *prefixes.entry(token).or_insert_with(|| steps.clone()) == steps,
+                    "different paths to one selector"
+                );
+            }
             walks.push(Walk::read(&mut b));
             drafts.add(self, r, &mut b)?;
             common.get_or_insert(b);
@@ -99,6 +108,8 @@ impl Table<'_> {
             page.strokes.iter().flatten().all(Option::is_none),
             "unclosed stroke"
         );
+        ensure!(page.drafts.products.is_empty(), "unpaid changes to fields");
+        b.prefixes = prefixes;
         b.tokens = tokens.into_values().collect();
         b.calls = calls;
         b.intervals.resize_with(b.columns.len(), Vec::new);
@@ -195,7 +206,7 @@ impl Page<'_, '_> {
                             },
                         );
                         for (&s, &width) in &arm.widths {
-                            let before = if let Some(b) = f.bindings.get(s) {
+                            let before = if let Some(b) = f.bindings.get(t.groups.place(s).slot) {
                                 b.token.start < fork.extent.start
                             } else {
                                 // A discarded result is received after its
@@ -203,7 +214,7 @@ impl Page<'_, '_> {
                                 // Only saved or tested results can span a fork.
                                 t.labels
                                     .columns
-                                    .get(s - f.bindings.len())
+                                    .get(s - t.groups.named())
                                     .is_some_and(|p| p.choice.start <= fork.extent.start)
                             };
                             if before {
@@ -235,6 +246,11 @@ impl Page<'_, '_> {
                     out.widths.entry(t.labels.slot(p)?).or_insert(1);
                 }
                 let stage = self.level(level, ways)?;
+                if let Stage::Point(_, _, cuts) = &stage {
+                    for &s in cuts.keys() {
+                        out.widths.entry(s).or_insert(1);
+                    }
+                }
                 out.stages.push(stage);
             }
         }
@@ -247,7 +263,7 @@ impl Page<'_, '_> {
 // final brush on the last affected dot. The layout preserves
 // the intervening double line up to the restoration contact.
 struct Transition {
-    cuts: Vec<Slot>,
+    cuts: BTreeMap<Slot, Option<Brush>>,
     after: BTreeMap<Slot, Option<Brush>>,
 }
 
@@ -259,22 +275,39 @@ impl Page<'_, '_> {
         dots: &BTreeMap<Slot, On<Dot>>,
     ) -> Result<Transition> {
         let mut result = Transition {
-            cuts: vec![],
+            cuts: BTreeMap::new(),
             after: BTreeMap::new(),
         };
+        let changes = self
+            .drafts
+            .products
+            .remove(&level.anchor)
+            .unwrap_or_default();
+        let mut accounts = BTreeMap::new();
         for (&p, c) in &level.columns {
-            let slot = self.table.labels.slot(p)?;
+            let s = self.table.labels.slot(p)?;
+            ensure!(
+                accounts.insert(s, schedule::Contact { ..*c }).is_none(),
+                "two ports on one column"
+            );
+        }
+        // A member can change without an operation of its own.
+        // Charge that transition only on visits actually affected.
+        for (&s, visits) in &changes {
+            accounts.entry(s).or_default().restored |= visits.ways;
+        }
+        for (slot, c) in accounts {
             let local = dots.get(&slot);
             ensure!(
                 local.map_or(0, |d| d.ways) == c.dots,
                 "wrong dot support at {:?} column {slot}",
                 level.anchor
             );
-            if c.lost != 0 {
-                result.cuts.push(slot);
-            }
             let before = |r: Row| self.strokes[r.0][slot];
             let outgoing = c.outgoing(ways, before, |r| {
+                if let Some(&paint) = changes.get(&slot).and_then(|a| a.get(r)) {
+                    return Ok(paint);
+                }
                 if let Some(d) = local.and_then(|o| o.get(r)) {
                     return Ok(d.after);
                 }
@@ -288,16 +321,17 @@ impl Page<'_, '_> {
             for (r, &b) in outgoing.iter() {
                 self.strokes[r.0][slot] = b;
             }
-            if c.dots != 0 {
+            if c.dots != 0 || c.lost != 0 || changes.contains_key(&slot) {
                 ensure!(
                     outgoing.unanimous(|_, b| Some(b.is_some())).is_some(),
                     "unequal scopes at a contact"
                 );
                 let brush = outgoing.iter().filter_map(|(_, b)| *b).reduce(Brush::meet);
-                ensure!(
-                    result.after.insert(slot, brush).is_none(),
-                    "two ports on one column"
-                );
+                if c.dots != 0 {
+                    result.after.insert(slot, brush);
+                } else {
+                    result.cuts.insert(slot, brush);
+                }
             }
         }
         ensure!(result.after.len() == dots.len(), "unexpected column");
@@ -337,13 +371,15 @@ impl On<Dot> {
     // destruction number. Each charge travels in its own row.
     fn finish(self, words: Vec<Word>, support: Ways) -> Result<Dot> {
         ensure!(!words.is_empty(), "unexplained dot");
-        let (slot, through) = self
-            .unanimous(|_, d| Some((d.slot, d.through)))
+        let (slot, through, label, own_track) = self
+            .unanimous(|_, d| Some((d.slot, d.through, d.label.clone(), d.own_track)))
             .context("inconsistent dot role")?;
         let paid = (self.ways != support).then_some(self.ways);
         let witnesses = self.into_rows().flat_map(|(_, d)| d.witnesses).collect();
         Ok(Dot {
             slot,
+            label,
+            own_track,
             through,
             paid,
             witnesses,

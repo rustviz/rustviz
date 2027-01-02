@@ -53,6 +53,7 @@ pub(in crate::steps) enum Entry {
     Body,
     Value(Input),
     Path,
+    Prefix,
     Destination,
     Address,
     Condition,
@@ -124,15 +125,23 @@ impl Role {
                 Entry::Path
             }
             Self::Callee => Exclude(Reason::Call),
+            Self::Projection if matches!(form, Form::Unary | Form::Field) => Entry::Prefix,
             Self::Pointer | Self::Projection | Self::Object => Exclude(Reason::Projection),
-            Self::Target | Self::UpdateTarget if matches!(form, Form::Path | Form::Unary) => {
+            Self::Target | Self::UpdateTarget
+                if matches!(form, Form::Path | Form::Unary | Form::Field) =>
+            {
                 Entry::Destination
             }
             Self::Target | Self::UpdateTarget => Exclude(Reason::Projection),
             Self::Address
                 if matches!(
                     form,
-                    Form::Path | Form::Unary | Form::Index | Form::Field | Form::MethodCall
+                    Form::Path
+                        | Form::Unary
+                        | Form::Index
+                        | Form::Field
+                        | Form::Call
+                        | Form::MethodCall
                 ) =>
             {
                 Entry::Address

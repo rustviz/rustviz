@@ -186,7 +186,11 @@ impl Drafts {
         let word = |w: &mut Word| {
             let at = w.pieces[0].start;
             w.fact = match w.fact {
-                Fact::Event(_) if matches!(w.claim, Claim::Replaced(..)) => Fact::Prior(at),
+                Fact::Event(_)
+                    if matches!(w.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)) =>
+                {
+                    Fact::Prior(at)
+                }
                 Fact::Event(k) => {
                     use history::Input;
                     let op = &h.events[k].action;
@@ -218,6 +222,7 @@ impl Drafts {
                     }
                 }
                 Fact::Direct(..) => Fact::DirectAt(at),
+                Fact::Remaining(_) => Fact::RemainingAt(w.pieces.last().unwrap().start),
                 Fact::Release(r) => {
                     let Action::Borrow { source, .. } = h.events[h.shared.ends[r].issue].action
                     else {
@@ -286,6 +291,83 @@ impl Drafts {
                 sign.port = port(h, sign.port);
             }
             self.points.entry(key).or_default().put(r, m)?;
+        }
+        self.products(t, r, b)
+    }
+
+    // Read each family's local facts before meeting any colours.
+    // A position index here has exactly the order of its horizontal
+    // levels. Constituents packed onto one level have one date.
+    fn products(&mut self, t: &Table<'_>, r: Row, body: &mut Body) -> Result<()> {
+        if body.bends.is_empty() {
+            return Ok(());
+        }
+        let levels = t.schedule.at.values().flatten().collect::<Vec<_>>();
+        let order = levels
+            .iter()
+            .enumerate()
+            .map(|(rank, level)| (level.anchor, rank))
+            .collect::<BTreeMap<_, _>>();
+        let mut dates = BTreeMap::new();
+        let mut stops = vec![BTreeMap::new(); body.groups.named()];
+        let mut losses = BTreeMap::<Slot, BTreeMap<usize, bool>>::new();
+        for (key, visits) in &self.points {
+            let Some(moment) = visits.get(r) else {
+                continue;
+            };
+            let at = order[&t.schedule.carrier[key]];
+            for dot in &moment.dots {
+                for &fact in &dot.witnesses[0].1 {
+                    ensure!(*dates.entry(fact).or_insert(at) == at, "fact on two levels");
+                }
+                if body.bends.contains_key(&dot.slot) {
+                    stops[dot.slot].insert(at, dot.after);
+                    if dot.install.is_some()
+                        && !dot.through
+                        && body.groups.place(dot.slot).field.is_none()
+                    {
+                        losses.entry(dot.slot).or_default().insert(at, false);
+                    }
+                }
+            }
+        }
+        for (i, level) in levels.iter().enumerate() {
+            for (&p, c) in &level.columns {
+                let Endpoint::Binding(s) = p else { continue };
+                if c.lost & r.bit() != 0 && body.groups.families.contains_key(&s) {
+                    // A loss at a replacement belongs to the old receipt.
+                    losses.entry(s).or_default().entry(i).or_insert(true);
+                }
+            }
+        }
+        body.family_stops(&dates, &mut stops);
+        for (s, mut changes) in stops.into_iter().enumerate() {
+            let root = body.groups.place(s).slot;
+            if let Some(denials) = losses.get(&root) {
+                for (&date, &lost) in denials {
+                    if lost {
+                        changes.entry(date).or_insert(Some(Brush::Missing));
+                    }
+                }
+                for (date, state) in &mut changes {
+                    if state.is_some()
+                        && denials
+                            .range(..=*date)
+                            .next_back()
+                            .is_some_and(|(_, lost)| *lost)
+                    {
+                        *state = Some(Brush::Missing);
+                    }
+                }
+            }
+            for (at, state) in changes {
+                self.products
+                    .entry(levels[at].anchor)
+                    .or_default()
+                    .entry(s)
+                    .or_default()
+                    .put(r, state)?;
+            }
         }
         Ok(())
     }

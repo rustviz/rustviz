@@ -20,6 +20,7 @@ fn both(c: bool, list: Vec<String>) {
 }
 
 fn text(c: bool, n: u8) {
+    println!("{}", n);
     let word = if c {
         format!("{sum}", sum = n + 1)
     } else {

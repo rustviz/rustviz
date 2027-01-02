@@ -9,11 +9,26 @@ use crate::steps::{
 
 type Point = (Id, usize);
 
+// The local proof accounts for the selected place and operation.
+// For incidence count the source operation, including visits where
+// this very action caused no loss.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Operation {
+    Move,
+    Read,
+    Store,
+    Shared,
+    Borrow,
+    Reserve,
+    Activate,
+    Close,
+}
+
 #[derive(Default)]
 pub(super) struct Occurrences {
     // A read and a write can concern the same written place.
     // Different actions on a single row must stay distinct.
-    actions: BTreeMap<(usize, Change), Vec<(usize, Point)>>,
+    actions: BTreeMap<(usize, Operation), Vec<(usize, Point)>>,
     gaps: BTreeMap<Position, BTreeMap<usize, Point>>,
 }
 
@@ -34,7 +49,7 @@ impl Occurrences {
                         source,
                         mode: Mode::Move,
                         ..
-                    } => (source.token, Change::Move),
+                    } => (source.token, Operation::Move),
                     Action::Read {
                         source,
                         mode: Mode::Copy | Mode::Share,
@@ -44,23 +59,23 @@ impl Occurrences {
                         source,
                         implicit: false,
                         ..
-                    } => (source.token, Change::Read),
-                    Action::Store { target, .. } | Action::Write { target, .. } => {
-                        (target.token, Change::Assignment)
-                    }
+                    } => (source.token, Operation::Read),
+                    Action::WriteField { target, .. }
+                    | Action::Store { target, .. }
+                    | Action::Write { target, .. } => (target.token, Operation::Store),
                     Action::Borrow { source, access, .. } => (
                         source.token,
                         match access.kind {
-                            BorrowKind::Shared => Change::SharedBorrow,
-                            BorrowKind::Mutable => Change::Borrow,
-                            BorrowKind::Reserved => Change::Reservation,
+                            BorrowKind::Shared => Operation::Shared,
+                            BorrowKind::Mutable => Operation::Borrow,
+                            BorrowKind::Reserved => Operation::Reserve,
                         },
                     ),
                     Action::Complete { call } => {
                         let Action::Call { path, .. } = h.events[call].action else {
                             bail!("missing call")
                         };
-                        (path, Change::Activation(None))
+                        (path, Operation::Activate)
                     }
                     _ => continue,
                 };
@@ -74,7 +89,7 @@ impl Occurrences {
                 let at = c.block.end - 1;
                 result
                     .actions
-                    .entry((at, Change::End))
+                    .entry((at, Operation::Close))
                     .or_default()
                     .push((v, (c.cut, at)));
             }
@@ -93,7 +108,7 @@ impl Occurrences {
     ) -> Result<u64> {
         let hits = self
             .actions
-            .get(&(token, Change::Move))
+            .get(&(token, Operation::Move))
             .context("missing move")?;
         let actual = hits.iter().fold(0, |mask, (i, _)| mask | (1 << i));
         ensure!(
@@ -117,10 +132,14 @@ impl Occurrences {
         gap: Option<Position>,
     ) -> Result<Act> {
         let operation = match &change {
-            Change::Formatting => Change::SharedBorrow,
-            Change::Activation(_) => Change::Activation(None),
-            Change::Update => Change::Assignment,
-            other => other.clone(),
+            Change::Formatting(_) | Change::SharedBorrow(_) => Operation::Shared,
+            Change::Activation { .. } => Operation::Activate,
+            Change::Update(_) | Change::Assignment(_) => Operation::Store,
+            Change::Borrow(_) => Operation::Borrow,
+            Change::Reservation(_) => Operation::Reserve,
+            Change::Read(_) => Operation::Read,
+            Change::Move(_) => Operation::Move,
+            Change::End => Operation::Close,
         };
         let hits = self
             .actions

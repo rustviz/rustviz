@@ -65,11 +65,7 @@ fn choices_in_receivers_fields_and_stores_leave_the_other_functions_drawn() {
     examples(
         "75/through_a_star",
         include_str!("../75/through_a_star.rs"),
-        &[
-            ("id", "", ""),
-            ("store", "", ""),
-            ("local", "", ""),
-        ],
+        &[("id", "", ""), ("store", "", ""), ("local", "", "")],
     );
 }
 
@@ -202,12 +198,8 @@ fn distinguish_a_printing_call_from_a_calculated_argument() {
         include_str!("../50/print_length.rs"),
         &[
             ("length", "", ""),
-            (
-                "together",
-                "FormatArgument",
-                r#"println!("{}", list.len())"#,
-            ),
-            ("both", "FormatArgument", r#"println!("{}", list.len())"#),
+            ("together", "", ""),
+            ("both", "", ""),
             ("text", "FormatArgument", r#"format!("{sum}", sum = n + 1)"#),
         ],
     );
@@ -222,7 +214,7 @@ fn the_same_operator_can_have_different_roles() {
             ("reversed", "", ""),
             ("earlier", "NotPosition", "!c"),
             ("string", "StringComparison", r#"s == "ready""#),
-            ("method", "EmptyTest", "is_empty"),
+            ("method", "", ""),
             ("calculation", "CalculationChoice", "if c { 1 } else { 0 }"),
             ("surprise", "Unreachable", "unreachable!()"),
             ("number", "", ""),

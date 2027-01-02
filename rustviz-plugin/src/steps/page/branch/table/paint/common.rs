@@ -78,7 +78,9 @@ impl Page<'_, '_> {
         let mut incoming = ds
             .unanimous(|_, d| {
                 let skip = usize::from(d.drop.is_some() && d.install.is_some() && !d.through);
-                Some(d.words[skip..].to_vec())
+                let end = d.words.len()
+                    - usize::from(matches!(d.words.last()?.fact, Fact::RemainingAt(_)));
+                d.words.get(skip..end).map(|slice| slice.to_vec())
             })
             .with_context(|| {
                 format!(
@@ -88,14 +90,6 @@ impl Page<'_, '_> {
             })?;
         if older != 0 {
             ensure!(older == destroyed, "mixed destruction roles");
-            let mut before = On::default();
-            for (r, d) in ds.iter().filter(|(r, _)| r.bit() & older != 0) {
-                before.put(r, d.words[0].clone())?;
-            }
-            let mut old = before.common(older)?;
-            let Claim::Replaced(name, ty) = old.claim else {
-                bail!("replacement without a previous receipt")
-            };
             let mut places = level
                 .parts
                 .iter()
@@ -106,39 +100,65 @@ impl Page<'_, '_> {
                     && t.stops.drops[&(place, Place::Binding(slot))].ways == older,
                 "wrong installation"
             );
-            let previous = t
-                .stops
-                .previous
-                .get(&(place, slot))
-                .is_some_and(|o| o.ways == ways);
-            // This dot gives the old and the new receipt in time
-            // order, even when the old one exists on just one way.
-            let received = incoming.last_mut().context("no incoming value")?;
-            let result = matches!(received.claim, Claim::Install { .. });
-            if result {
-                debug_assert!(ty.moves() && ty.needs_drop());
-                received.claim = Claim::AfterDrop(name.clone());
-            } else if let Claim::Finish { number, .. } = &received.claim {
-                // Order the old drop before the installation.
-                // Private packing can be on either side of it.
-                received.claim = Claim::Move(
-                    format!("◇{number}"),
-                    crate::steps::words::To::Named(name.clone()),
-                );
-            }
-            old.claim = if destroyed != ways {
-                Claim::MaybeReplaced {
-                    name,
-                    ty,
-                    still: previous,
+            let root = t.groups.place(slot).slot;
+            let mut before = On::default();
+            let parts = t
+                .groups
+                .families
+                .contains_key(&root)
+                .then(|| self.destroyed(root, ds))
+                .transpose()?;
+            for (r, d) in ds.iter().filter(|(r, _)| r.bit() & older != 0) {
+                let mut word = d.words[0].clone();
+                if let Some(fields) = &parts {
+                    ensure!(
+                        matches!(word.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)),
+                        "wrong field receipt"
+                    );
+                    word.claim = Claim::OldParts(fields.clone());
                 }
-            } else if result {
-                Claim::OldValue(name, ty)
-            } else {
-                Claim::Replaced(name, ty)
-            };
+                before.put(r, word)?;
+            }
+            let mut old = before.common(older)?;
+            if parts.is_none() {
+                let Claim::Replaced(name, ty) = old.claim else {
+                    bail!("replacement without a previous receipt")
+                };
+                let previous = t
+                    .stops
+                    .previous
+                    .get(&(place, slot))
+                    .is_some_and(|o| o.ways == ways);
+                // This dot gives the old and the new receipt in time
+                // order, even when the old one exists on just one way.
+                let received = incoming.last_mut().context("no incoming value")?;
+                let result = matches!(received.claim, Claim::Install { .. });
+                if result {
+                    debug_assert!(ty.moves() && ty.needs_drop());
+                    received.claim = Claim::AfterDrop(name.clone());
+                } else if let Claim::Finish { number, .. } = &received.claim {
+                    // Order the old drop before the installation.
+                    // Private packing can be on either side of it.
+                    received.claim = Claim::Move(
+                        format!("◇{number}"),
+                        crate::steps::words::To::Named(name.clone()),
+                    );
+                }
+                old.claim = if destroyed != ways {
+                    Claim::MaybeReplaced {
+                        name,
+                        ty,
+                        still: previous,
+                    }
+                } else if result {
+                    Claim::OldValue(name, ty)
+                } else {
+                    Claim::Replaced(name, ty)
+                };
+            }
             incoming.insert(0, old);
         }
+        incoming.extend(self.balance(ds)?);
         Ok(incoming)
     }
 
@@ -211,7 +231,9 @@ impl Page<'_, '_> {
         let Claim::Leaves(_, _, why) = &mut word.claim else {
             unreachable!()
         };
-        *why = if destroyed == ways {
+        *why = if states.partial != 0 {
+            self.at_exit(slot, ds, destroyed)?
+        } else if destroyed == ways {
             Exit::Dropped
         } else if destroyed != 0 {
             Exit::MaybeDropped {
@@ -288,15 +310,22 @@ impl Page<'_, '_> {
 // A statement about a remaining restriction is certain only
 // on its full crossing, including non-paying arrivals.
 pub(super) fn remaining(values: &On<Remaining>, support: Ways) -> Result<Option<Remaining>> {
-    if values.ways & support == 0 {
-        return Ok(None);
+    let mut claims = vec![];
+    for (row, rest) in values.iter() {
+        if row.bit() & support == 0 {
+            continue;
+        }
+        for (subject, mask) in &rest.0 {
+            ensure!(row.bit() & mask.on != 0, "no evidence on a paying visit");
+            if let Some((_, old)) = claims.iter().find(|(place, _)| place == subject) {
+                ensure!(
+                    old == mask,
+                    "inconsistent support for surviving restriction"
+                );
+            } else {
+                claims.push((subject.clone(), *mask));
+            }
+        }
     }
-    let remaining = values
-        .unanimous(|_, v| Some(*v))
-        .context("different remaining restrictions")?;
-    ensure!(
-        values.ways & !remaining.coverage.on == 0,
-        "no evidence on a paying visit"
-    );
-    Ok(Some(remaining))
+    Ok((!claims.is_empty()).then_some(Remaining(claims)))
 }

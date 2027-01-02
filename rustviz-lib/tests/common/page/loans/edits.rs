@@ -159,12 +159,25 @@ impl Question<'_> {
                 .annotation
                 .as_ref()
                 .expect("unexpected inference error");
-            assert!(!allowed && pointed && at.end <= offset);
+            assert!(!allowed && (pointed || name.contains('.')) && at.end <= offset);
+            let start = offset + 2 + op.len();
+            let use_site = if pointed {
+                start - 1..start + name.len()
+            } else {
+                start..start + name.find('.').unwrap()
+            };
             assert!(errors[0]["spans"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|span| covers(span, at)));
+                .any(|span| span["is_primary"] == false
+                    && covers(span, &use_site)
+                    && span["label"] == "type must be known at this point"));
+            assert!(errors[0]["spans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|span| span["is_primary"] == true && covers(span, at)));
             let stated = format!(": {ty}");
             let mut typed = source.text.to_owned();
             typed.insert_str(at.end, &stated);
@@ -213,6 +226,7 @@ impl Question<'_> {
         let mut expired = BTreeSet::new();
         let mut reasons = BTreeSet::new();
         let mut spent = false;
+        let mut partial = false;
         let mut empty = false;
         let mut loan = false;
         let mut moved = BTreeSet::new();
@@ -390,6 +404,10 @@ impl Question<'_> {
                     continue;
                 }
                 match code {
+                    "E0382" if !self.missing.is_empty() => {
+                        assert!(self.missing.iter().any(secondary), "{}", context());
+                        partial = true;
+                    }
                     "E0382" if self.moved_pointer && self.spent.is_empty() => spent = true,
                     "E0381" if self.may_be_empty && !self.read => empty = true,
                     "E0382" if !self.spent.is_empty() => {
@@ -416,6 +434,7 @@ impl Question<'_> {
             }
         }
         assert_eq!(spent, self.moved_pointer, "{}", context());
+        assert_eq!(partial, !self.missing.is_empty(), "{}", context());
         if self.may_be_empty && !self.spent.is_empty() {
             // On this compiler a reachable move takes priority over
             // missing initialization. Demand the exact move sites on

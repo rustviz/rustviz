@@ -9,7 +9,7 @@ for q one still has to find every loan q needs.
 ## The boundary
 
 Consider a complete function selected for drawing through
-[19](19-pointers.md). The artist has the proposed history.
+[73](73-through-fields.md). The artist has the proposed history.
 The [page reader](../src/steps/audit/mod.rs) has the agreed
 operations of the compiler walk. These are the premises for
 reading its two panels.
@@ -31,6 +31,12 @@ types again or run the borrow checker. If both walks omit a
 whole operation and all its evidence, the argument for A and D1
 still matters. Likewise it assumes the meaning of each proposed
 edit, including an independent replacement of sufficient lifetime.
+
+With [calls inside formats](printing-calls.md), the
+[expression walk](../src/steps/audit/contract/basis/blocks.rs)
+pairs every written call with a call event in evaluation order.
+This also checks each input of a formatting tuple, including
+the identities and dates of scalar producers with no result arrow.
 
 The typed program also carries cached results. Recount declaration
 numbers by symbol and byte offset. Require the declared extent and
@@ -61,10 +67,19 @@ with no hover and fields omitted in the serialized trace.
 | Every close with its statements, slots, cut and outer flag, the discard sites and every private forwarding step | [Blocks and adjustments](../src/steps/audit/contract/basis/blocks.rs) |
 | Every break with its first and last row, optional same-row byte, cut and active slots | Whole-body token stream, complete item extents and operation positions |
 | State at exit, reference suppliers, loans and their parents | [Installations and uses](../src/steps/audit/contract/basis/chains.rs) |
+| The parts of each owned record, receipts, missing fields and surviving drops | [One scan per member](../src/steps/audit/contract/basis/members.rs) including the effect of a whole transfer. No local child installations behind pointers. |
 | First loss and the affected link of every reference, including absence | [Next incompatible access](../src/steps/audit/contract/basis/conflicts.rs) |
 | Waiting operands, each restriction end and its witness, including a later demand across the close | The intervals of all holders on all paths from suppliers and a reverse scan over deliveries between holders |
-| Objects reached by references, contents and grants of write access at calls | [Objects and versions](../src/steps/audit/contract/basis/contents.rs) |
-| Readers at a reservation and all answers at a break | [Permissions](../src/steps/audit/contract/basis/permissions.rs), including state, lookup, exact keepers, loss, read, exclusive borrow, move, assignment and both accesses through a mutable reference |
+| The root and ordered selectors at each pointer receipt, including narrower shared addresses, contents and grants of write access at calls | [Objects and versions](../src/steps/audit/contract/basis/contents.rs), unwinding the suppliers including selections without a fresh issue |
+| Readers at a reservation and all answers at a break, for the whole and each field | [Permissions](../src/steps/audit/contract/basis/permissions.rs), including state, lookup, exact keepers, loss, read, exclusive borrow, move, assignment and both accesses through a mutable reference |
+
+For a field occurrence the [independent syntax walk](../src/steps/audit/listing/fields.rs)
+also recovers the base declaration, both tokens, field definition,
+type, adjustments and role. It requires one account for each
+occurrence, including the paired read and write of an update.
+The [rule for paths](73-through-fields.md) explains why the
+address in the object table and the subject of a restriction
+can be different even at the same use.
 
 The [sentence tables below](#b-and-f--what-the-sentences-assert)
 give the next comparison, from these answers to the words and
@@ -136,15 +151,19 @@ exactly the projection of the due holders. Check both the full
 ordered lists and this projection. Just before a reservation
 collect earlier receipts still to be used on that place and
 require them to cover the earlier loans surviving to this
-point. Every such loan must end before activation.
+point, restricting the search to overlapping subjects. Every
+such loan must end before activation. In [add](73/queues.rs),
+the older reader of old can survive the call on new. In whole,
+the reader of old requires the original loan of all of inbox.
 
 A possible **additional** use asks a different question. In a
-reverse scan keep the next incompatible operation at each base
+reverse scan keep the next incompatible operation at each place
 for a shared and for an active mutable loan. A read, shared
 borrow or reservation obstructs an active mutable loan. A move,
 replacement, mutable borrow or activation obstructs both kinds.
 The implicit read in an update comes first and cites the store.
-Query before adding the current borrow. The next conflicting
+At a whole include every child. At a child include only the
+whole and that child. Query before adding the current borrow. The next conflicting
 access cannot be to a different value installed later in that
 slot, since removing the current value is itself a conflict.
 For a direct owner include its lexical close. The close of a
@@ -247,7 +266,7 @@ first push. The answer to the first question then changes.
 An editable line has its own [vocabulary](../src/steps/words.rs)
 `Line`. The checker rejects an event sentence at a break and a
 line sentence on a dot. Every editable line carries [permissions](../src/steps/answer.rs) obtained
-from a whole answer. Only this module can construct them.
+from the particular binding or field answer. Only this module can construct them.
 In particular, neither the explanation of a loss nor the
 description of a restriction takes a mutability flag to
 authorize reassignment. The [check of assertions](../src/steps/audit/contract/statements.rs)
@@ -278,8 +297,12 @@ specific comparison named there.
 | “moved on L…”, “so you can’t use …” | The last occupant moved. No read, exclusive borrow, move or through access works. | `Lost` and the move event |
 | “moved”, “was reassigned”, “went out of scope”, “was updated”, “was read”, “was borrowed …”, “once … arguments were ready” causing loss | The first incompatible operation on the required chain, with its subject, kind and date. No use of this pointer works. | `Invalid`, [first conflict](../src/steps/audit/contract/basis/conflicts.rs) and [witness](../src/steps/audit/contract/loans.rs) |
 | “borrowed … by”, “still borrowed … through”, “has reserved” | All the named holders and waiting calls, the right kind of issue and the right place. A shared child can require a mutable ancestor. | `Borrowed` and the receipt, operand and issue checks in `Loans::gaps` |
+| “p.x was borrowed immutably …” in [a field print](60-print-fields.md) | The original loan concerns p. Its first obstruction takes the shared address of the named field. | `Invalid` checks the original owner and the selector from `SharedBorrow` separately. Both tokens of the conflicting access must be linked. |
+| “You can’t use … as a whole”, “can still read”, “can also move”, “can assign to” | On a partial or blocked whole, each list enumerates the corresponding yes answers, in declaration order. Refill names only moved members. | `Record` against the parent and every child, including fields without columns |
+| “has no value yet” or “moved” on the parent of an absent field | No child is installed or usable via this base. | `MissingRoot` against parent and child |
+| A list of restrictions, possibly on r, `*r` and r.x at once | Every required issue on a comparable place, with the right subject, holders, kind and end. Only a restriction through r can leave a shallow assignment available. | `Record`, [field loans](../src/steps/audit/contract/loans/record.rs) and `through` |
 | “this borrow ends”, “the last of these borrows ends” | One or several distinct issues respectively. The stated row contains the last demand for this group. | Both derivations of U above |
-| “you can’t use … here” on the owner | An active exclusive issue on that slot prevents every use and assignment. | `Borrowed`, read, exclusive access, move and assignment |
+| “you can’t use … here” on the owner | An active exclusive issue on that slot prevents every use and assignment of the whole. | `Borrowed`, read, exclusive access, move and assignment |
 | “until … begins”, “while it’s borrowed”, “only read … or borrow it immutably” | A reservation or shared restriction on the variable. Short shared access works. Exclusive access, moving and replacement fail. | `Borrowed` and the [phase table](16-exclusive.md#b--which-edits-work) |
 | “can’t move … or read or write through”, “can read through … but …” | No move and no write through the pointer. The first forbids a through read, the second permits it. | `Borrowed` against `take` and both `through` answers |
 | “until you assign it a new value”, “you can reassign” | `assign` is yes **here**. The assignment replaces the slot, even when access to the old value fails. | `Lost`, `Invalid` and `Borrowed`, plus `Reader::offer` |
@@ -310,11 +333,13 @@ the suffix too.
 |---|---|
 | Fact on an intervening stroke, including a release date, withdrawal of a value, or an unfinished operation | Each row of the [stroke table](19-strokes.md) gives the subject, the evidence and the comparison at the two measured ends of the stroke. A `Between` or `Departure` fact never carries `Permissions`. |
 | Type, “can be moved”, “can be copied”, “isn’t mut”, scope and numbered names | A property of the declaration, type or lookup order. [Declarations](../src/steps/audit/contract.rs) check these against bindings and source, including the semicolon. |
+| “You can’t move it out through r” | A non-Copy member of the record reached by r. A field behind a reference never grants a move. |
 | “reading it makes a copy”, “can’t move the … out of `*r`” | The transfer mode of the pointee and the [rule for a direct read](18-dereference.md). This says nothing about calling a function that replaces the contents. |
 | Entry, installation, move, copy, calculation, transfer across a block, result and return, “isn’t kept” | The named operation, receipt, consumer and type in the [contract](../src/steps/audit/contract.rs). “Point to the same value” at a copy means the same referent then. |
 | “through …”, “what … points to”, “old value … dropped first” | Pointer and object, mode of access, saved input and preceding destruction, if any. See [indirect accesses](../src/steps/audit/contract/indirect.rs) and the object table. |
 | Part of a construction, field number, variant, empty vector, finished result | The supplied operand, product and destination of the [checked construction](../src/steps/audit/contract/construction.rs). A type alone cannot establish the variant or emptiness. |
 | Borrow, reborrow, weakening, reservation, allowed readers, activation, return and surviving borrow | Place and issue, effective argument, live predecessors, phase or particular release. [Loan checks](../src/steps/audit/contract/loans.rs) distinguish a closing pointer's storage from the surviving object. |
+| “stay borrowed” at a closing pointer | Surviving places and holders after that close. Include its whole pointee even if a field loan survives too. See [send](73/remaining.rs). |
 | “goes out of scope”, destruction and temporary | Lexical close, exit state and the actual named or temporary drop, checked by the contract. |
 | Function name and “Not drawn” | The linked call or the [inventory and exclusion evidence](../src/steps/audit/listing.rs). |
 

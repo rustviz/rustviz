@@ -327,13 +327,17 @@ fn the_borrow_in_another_column_stops_a_returned_reference() {
         (first, second)
     };
     let change = marks(&doc, "dot")
-        .filter(|&m| at(m, "22", "b")).map(center).find(|&y| y > second).unwrap();
+        .filter(|&m| at(m, "22", "b"))
+        .map(center)
+        .find(|&y| y > second)
+        .unwrap();
     let last = marks(&doc, "scope")
         .find(|&m| at(m, "21", "r") && ends(m).1 == first)
         .unwrap();
     assert_eq!(faded(last), ["1.6", "1.6"]);
     let bridge = marks(&doc, "connector")
-        .find(|&m| at(m, "22", "r") && ends(m) == (first, second)).unwrap();
+        .find(|&m| at(m, "22", "r") && ends(m) == (first, second))
+        .unwrap();
     assert_eq!(faded(bridge), ["1.6", "1.6"]);
     let mut lines = marks(&doc, "line").filter(|&m| at(m, "22", "r"));
     let active = lines.next().unwrap();
@@ -363,11 +367,19 @@ fn the_borrow_in_another_column_stops_a_returned_reference() {
         let join = marks(&doc, "connector")
             .find(|&m| m.attribute("data-rv-label") == Some("r") && ends(m) == (start, end))
             .unwrap();
-        let strokes: Vec<_> = join.children()
+        let strokes: Vec<_> = join
+            .children()
             .filter(|p| p.is_element())
             .map(|p| (p.attribute("class"), p.attribute("stroke-dasharray")))
             .collect();
-        assert_eq!(strokes, [(Some("hit"), None), (None, Some("4 3")), (None, Some("4 3"))]);
+        assert_eq!(
+            strokes,
+            [
+                (Some("hit"), None),
+                (None, Some("4 3")),
+                (None, Some("4 3"))
+            ]
+        );
         if close == "28" {
             assert_eq!(
                 join.attribute("data-rv-state"),

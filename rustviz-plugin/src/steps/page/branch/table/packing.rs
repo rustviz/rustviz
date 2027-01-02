@@ -35,7 +35,7 @@ impl Table<'_> {
             let Local::Event(operand) = local else {
                 return None;
             };
-            let Action::Borrow { source, access, .. } = h.events[operand].action else {
+            let Action::Borrow { source, access, ref field,.. } = h.events[operand].action else {
                 return None;
             };
             if access.kind != BorrowKind::Shared {
@@ -54,8 +54,8 @@ impl Table<'_> {
                 let Input::From(k) = *a.address(&h.events) else {
                     return None;
                 };
-                matches!(h.events[k].action, Action::Borrow {source:p,access:b,..}
-                    if p.slot == source.slot && b == access)
+                matches!(h.events[k].action, Action::Borrow {source:p,access:b,field:ref selected,..}
+                    if p.subject(selected.as_ref()) == source.subject(field.as_ref()) && b == access)
                 .then_some((i + 1, k))
             });
             let (first, k) = same.next()?;
@@ -294,6 +294,15 @@ impl Table<'_> {
         let [a, b] = debts.as_slice() else {
             return None;
         };
+        // A field release carries a path and can stop other columns.
+        // Keep each complete return beside its own group.
+        if [a.owner, b.owner].iter().any(|&s| {
+            self.groups
+                .families
+                .contains_key(&self.groups.place(s).slot)
+        }) {
+            return None;
+        }
         if a.owner == b.owner || a.arrows | b.arrows != 3 || a.arrows & b.arrows != 0 {
             return None;
         }

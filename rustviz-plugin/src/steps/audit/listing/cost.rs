@@ -5,7 +5,7 @@ use super::*;
 use crate::steps::{
     history::BorrowKind,
     lowered::{self, Program},
-    written::{Action, Expr, Form, Scope},
+    written::{Action, Expr, Form, FormatInput, Scope},
 };
 use rustc_hir::{intravisit, intravisit::Visitor as HirVisitor};
 use rustc_middle::{
@@ -69,10 +69,12 @@ impl Rows {
                 }
                 self.add(e.ungrouped.last, 1);
             }
-            Form::Read(p) if !arithmetic || self.exposed.contains(&p.slot) => {
+            Form::Read { source: p, field }
+                if field.is_some() || !arithmetic || self.exposed.contains(&p.slot) =>
+            {
                 self.add(p.token.first, 1)
             }
-            Form::FieldAddress { source: p, .. } | Form::Load(p) | Form::Share(p) => {
+            Form::Load { source: p, .. } | Form::Share { source: p, .. } => {
                 self.add(p.token.first, 1)
             }
             Form::Slice(inner) | Form::Element(inner) => self.term(inner, arithmetic),
@@ -84,6 +86,7 @@ impl Rows {
                 source,
                 access,
                 forward,
+                ..
             } => {
                 self.add(source.token.first, 1);
                 if !access.through
@@ -93,10 +96,10 @@ impl Rows {
                     self.exposed.insert(source.slot);
                 }
             }
-            Form::Read(_) | Form::Literal(_) => {}
+            Form::Read { .. } | Form::Literal(_) => {}
             Form::Block(b) => self.block(b, arithmetic),
             Form::Assign { target, value, .. } | Form::Update { target, value, .. } => {
-                if target.through {
+                if !matches!(target.path, crate::steps::written::TargetPath::Binding) {
                     self.add(target.place.token.first, 1);
                 }
                 self.term(value, matches!(e.form, Form::Update { .. }));
@@ -115,7 +118,12 @@ impl Rows {
             }
             Form::Format { path, args, .. } => {
                 self.add(path.first, 1);
-                self.add(e.site.last, args.len());
+                for (arg, at) in format_sites(args, e.ungrouped) {
+                    if let FormatInput::Scalar(x) = arg {
+                        self.term(x, false);
+                    }
+                    self.add(at.last, 1);
+                }
             }
             Form::Call { path, args, .. } => {
                 for arg in args {
@@ -285,7 +293,54 @@ fn machine(
             }
         }
     }
-    let mut width = bases.saturating_add(middle);
+    // Even an early bound is accountable. On that path the MIR
+    // reader returns no Program. Recover the public declarations
+    // from the surviving debug places and the checked source list.
+    let source = record
+        .written
+        .as_ref()
+        .ok()
+        .context("missing source inventory")?;
+    let mut public = body
+        .var_debug_info
+        .iter()
+        .filter_map(|info| {
+            if info.source_info.span.from_expansion() {
+                return None;
+            }
+            let mir::VarDebugInfoContents::Place(p) = info.value else {
+                return None;
+            };
+            Some((info.source_info.span.lo(), p.local, info.name))
+        })
+        .collect::<Vec<_>>();
+    public.sort_by_key(|p| p.0);
+    ensure!(
+        public.len() == source.bindings.len(),
+        "wrong number of charged names"
+    );
+    let mut fields = 0usize;
+    for ((_, local, name), root) in public.into_iter().zip(&source.bindings) {
+        ensure!(root.name == name.as_str(), "charged different name");
+        let ty = body
+            .local_decls
+            .get(local)
+            .context("missing root")?
+            .ty
+            .peel_refs();
+        let mut levels = vec![ty];
+        let mut count = 0;
+        while let Some(parent) = levels.pop() {
+            let next = super::fields::components(tcx, parent, false);
+            count += next.len();
+            ensure!(count <= root.members.len(), "family cost understated");
+            levels.extend(next.map(|c| c.ty));
+        }
+        ensure!(count == root.members.len(), "family cost overstated");
+        fields = fields.saturating_add(count);
+    }
+
+    let mut width = bases.saturating_add(middle).saturating_add(fields);
     for (local, decl) in body.local_decls.iter_enumerated() {
         if decl.ty.is_ref() {
             let paid = usize::from(local.index() == 0 || local.index() > body.arg_count);
@@ -300,6 +355,7 @@ fn machine(
                 == lowered::Size {
                     ways,
                     locals,
+                    fields,
                     locations,
                     rows,
                     occurrences: uses,
@@ -311,7 +367,9 @@ fn machine(
             "MIR cost differs"
         );
     }
-    let a = height.saturating_mul(locals.max(1)).saturating_mul(ways);
+    let a = height
+        .saturating_mul(locals.saturating_add(fields).max(1))
+        .saturating_mul(ways);
     let b = usize::max(uses, locations)
         .saturating_mul(uses)
         .saturating_mul(ways);
@@ -524,6 +582,25 @@ pub(super) fn inspect(
                     limit,
                 }
             }
+            // The source visitor checks both tokens at this site.
+            Reason::MembersLimit(measured) => {
+                let limit = history::Member::BYTES;
+                ensure!(measured > limit, "member list within limit");
+                Decision::TooLarge {
+                    dimension: "members",
+                    measured,
+                    limit,
+                }
+            }
+            Reason::SelectionLimit(measured) => {
+                let limit = history::Selection::MAX_BYTES;
+                ensure!(measured > limit, "field name within limit");
+                Decision::TooLarge {
+                    dimension: "field",
+                    measured,
+                    limit,
+                }
+            }
             Reason::TypeLimit(measured, limit) => {
                 types(tcx, file, r, measured, limit, locate)?;
                 Decision::TooLarge {
@@ -586,6 +663,7 @@ pub(super) fn inspect(
                         d.token == b.token
                             && d.name == b.name
                             && d.ty == b.ty
+                            && d.members == b.members
                             && d.mutable == b.mutable
                             && if i >= f.parameters {
                                 d.local > f.parameters

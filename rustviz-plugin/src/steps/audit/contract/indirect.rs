@@ -5,6 +5,23 @@ use written::Place;
 impl Contract {
     // An arrow ending at a star delivers the inner value.
     pub(super) fn receives(&self, h: &Facts<'_>, write: Id, slot: Slot) -> Result<Kind> {
+        if let Some(s) = h.events[write].action.destination_field() {
+            ensure!(
+                match h.events[write].action {
+                    Action::Store { target, .. } =>
+                        target.slot == slot
+                            && h.indirect.contains_key(&write)
+                            && matches!(self.columns[slot].kind, Kind::Mutable(_)),
+                    Action::WriteField { target, .. } =>
+                        target.slot == slot
+                            && !h.indirect.contains_key(&write)
+                            && matches!(self.columns[slot].kind, Kind::Value(_)),
+                    _ => false,
+                },
+                "wrong field route"
+            );
+            return Ok(s.ty.clone());
+        }
         let ty = &self.columns[slot].kind;
         if !h.indirect.contains_key(&write) {
             return Ok(ty.clone());
@@ -20,16 +37,21 @@ impl Contract {
         h: &Facts<'_>,
         id: Id,
         usage: ReadFor,
-        target: Option<Site>,
+        target: Option<(Site, Option<Site>)>,
     ) -> Result<()> {
-        let Action::Load { source, .. } = h.events[id].action else {
+        let Action::Load {
+            source, ref field, ..
+        } = h.events[id].action
+        else {
             bail!("missing indirect read")
         };
         let (p, link) = h.indirect.get(&id).context("missing pointer")?;
         let word = Sentence::event(id, Claim::IndirectCopy(p.clone(), usage), source.token)
-            .to(target)
+            .to(field.as_ref().map(|f| f.token))
+            .to(target.map(|t| t.0))
+            .to(target.and_then(|t| t.1))
             .with_sites(link);
-        let column = &mut self.columns[source.slot];
+        let column = &mut self.columns[self.places.column(source.subject(field.as_ref()))];
         column.add(id, h.events[id].row, word, column.full);
         Ok(())
     }
@@ -52,7 +74,10 @@ impl Contract {
         let finish = h.events[write].row;
         ensure!(event.row <= finish, "receipt before input");
         let via = h.indirect.get(&write);
-        let dest = self.columns[target.slot].label.clone();
+        let target_field = h.events[write].action.destination_field();
+        let (_, dest, kind) = self.operand(target, target_field);
+        let field = event.action.selection().map(|(_, f)| f);
+        let link = target_field.map(|f| f.token);
         let (from, claim) = match event.action {
             Action::Load {
                 source,
@@ -68,8 +93,8 @@ impl Contract {
                 if !separate {
                     return Ok(None);
                 }
-                self.load(h, read, ReadFor::Assignment, Some(target.token))?;
-                let pointer = self.columns[source.slot].label.clone();
+                self.load(h, read, ReadFor::Assignment, Some((target.token, link)))?;
+                let (_, pointer, _) = self.operand(source, field);
                 ensure!(
                     *result == self.receives(h, write, target.slot)?,
                     "different saved copy type"
@@ -88,15 +113,17 @@ impl Contract {
             Action::Read {
                 source, ref mode, ..
             } if event.row != finish => {
-                let col = &mut self.columns[source.slot];
-                let name = col.label.clone();
+                let (slot, name, ty) = self.operand(source, field);
+                let col = &mut self.columns[slot];
                 let moves = *mode == Mode::Move;
                 let sent = Sentence::event(
                     read,
                     Claim::ForAssignment(name.clone(), moves),
                     source.token,
                 )
-                .to(Some(target.token));
+                .to(field.map(|f| f.token))
+                .to(Some(target.token))
+                .to(link);
                 col.add(
                     read,
                     event.row,
@@ -104,32 +131,32 @@ impl Contract {
                     if moves { Access::None } else { col.full },
                 );
                 let receipt = match via {
-                    Some((p, _)) => {
-                        Claim::IndirectWrite(p.clone(), col.kind.clone(), WriteFrom::Value(name))
-                    }
+                    Some((p, _)) => Claim::IndirectWrite(p.clone(), ty, WriteFrom::Value(name)),
                     None => Claim::Received(name, dest),
                 };
                 (source, receipt)
             }
             Action::Borrow { source, access, .. } if event.row != finish => {
-                let col = &mut self.columns[source.slot];
+                let (slot, name, _) = self.operand(source, field);
+                let col = &mut self.columns[slot];
                 let sent = Sentence::event(
                     read,
-                    Claim::BorrowForAssignment(col.label.clone(), access),
+                    Claim::BorrowForAssignment(name, access.named(field.is_some())),
                     source.token,
                 )
-                .to(Some(target.token));
+                .to(field.map(|f| f.token))
+                .to(Some(target.token))
+                .to(link);
                 col.add(read, event.row, sent, col.full);
-                (
-                    source,
-                    Claim::Assigned(dest, self.columns[target.slot].kind.clone()),
-                )
+                (source, Claim::Assigned(dest, kind))
             }
             _ => return Ok(None),
         };
         Ok(Some(
             Sentence::event(write, claim, from.token)
+                .to(event.action.selection().map(|(_, s)| s.token))
                 .to(Some(target.token))
+                .to(h.events[write].action.destination_field().map(|s| s.token))
                 .with_sites(via.map_or(&[][..], |p| p.1.as_slice())),
         ))
     }

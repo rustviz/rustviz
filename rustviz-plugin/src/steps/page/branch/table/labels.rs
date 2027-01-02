@@ -114,9 +114,14 @@ impl Labels {
                 if i > 0 {
                     label.push_str(&crate::steps::words::number(i + 1));
                 }
-                place.slot = f.bindings.len() + i;
+                place.slot = t.groups.named() + i;
                 let name = f.bindings[target.slot].label.clone();
-                let claim = if waiting.through {
+                let claim = if let Some((_, path)) = &waiting.field {
+                    Claim::FieldColumn {
+                        name: format!("{name}.{path}"),
+                        keyword: place.keyword,
+                    }
+                } else if waiting.through {
                     Claim::StoreColumn {
                         pointer: name,
                         keyword: place.keyword,
@@ -130,7 +135,9 @@ impl Labels {
                 };
                 let mut heading =
                     Word::new(Fact::ResultColumn(start), claim, target.token).also(place.token);
-                if !waiting.through && !still {
+                if let Some((field, _)) = &waiting.field {
+                    heading = heading.also(*field);
+                } else if !waiting.through && !still {
                     let mut links = BTreeMap::new();
                     for assignments in waiting.assignments.values() {
                         let token = assignments
@@ -193,7 +200,7 @@ impl Labels {
                     if pattern.is_some() { "if" } else { "match" },
                 )
                 .expect("test keyword");
-            let slot = dropped.then_some(f.bindings.len() + result.columns.len());
+            let slot = dropped.then_some(t.groups.named() + result.columns.len());
             let keyword = if pattern.is_some() { "if let" } else { "match" };
             result.tested.insert(
                 start,
@@ -227,7 +234,7 @@ impl Labels {
 
         // A discarded value lives in just the frames which
         // contain its statement. Reserve the same number on all rows.
-        let base = f.bindings.len() + result.columns.len();
+        let base = t.groups.named() + result.columns.len();
         let discarded = f
             .discards
             .iter()

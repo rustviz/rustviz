@@ -58,6 +58,25 @@ The [pointer examples](steps/19-pointers.md) include `let q = &*r;`,
 in a call that takes a mutable reference. In `let r = &v; v.push(r.len());`,
 hover over the reservation to see [why r can still be used](steps/19/activation.rs).
 
+A [method](steps/methods.md) can borrow the receiver, as in `s.clear()`,
+or [take it by value](steps/everyday.md), as in `item.unwrap_or(0)`.
+In [`println!("{}", v.len())`](steps/printing-calls.md) the borrow
+of v ends when `len` returns. Try changing v in the next argument,
+as in [`again`](steps/everyday/measure.rs).
+
+A [print can borrow a named field](steps/60-print-fields.md)
+of a struct. In [`show`](steps/60/field_prints.rs), follow the
+arrows for `user.name` and `user.age`. Printing leaves both fields
+in `user`. In `expires`, try the dashes beside `r` to see why
+this reference to the whole user can no longer be used.
+
+[Moving one field](steps/61-places.md) can leave the others usable.
+Compare [taking a name and printing an age](tests/book/c4_14_partial_move_field.rs)
+with [borrowing one field and moving another](steps/61/letters.rs).
+Under a bracket, the first line is for the whole variable. In
+`letters`, point at the dashes on `p` above and below `let q = r`.
+When could you also take `p.name`?
+
 [Compare two functions named `drop`](steps/19/which_calls.rs).
 The standard `drop` gets an explanation. A call to the lesson's own
 `drop` can have a drawing. The same example compares `vec![]` with
@@ -88,7 +107,7 @@ RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
 return. You can follow a [getter returning a field as a slice](steps/50-field-slices.md).
 Compare [two getters](steps/57-getters.md) that select the same field
-and keep different arguments borrowed. Other field access and features
+and keep different arguments borrowed. Features
 beyond the lesson get a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave out a function's drawing. On a `let`, the directive asks
 to omit its variables when every other drawing can still be read.

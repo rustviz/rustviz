@@ -2,40 +2,140 @@
 //! arrow attached to it carries the pointee, never the pointer.
 use super::*;
 
-impl Book<'_> {
-    fn objects(&self, id: Id) -> impl Iterator<Item = (Slot, &crate::steps::written::Binding)> {
-        self.view.objects(id).map(|s| (s, &self.f.bindings[s]))
+// Keep a written trail through projections only. A pointer not
+// selecting any part has its ordinary parameter or result history.
+pub(super) fn addresses(f: &Function, h: &History) -> BTreeMap<Id, (Referent, Vec<Site>)> {
+    let mut out = BTreeMap::<Id, (Referent, Vec<Site>)>::new();
+    for (&id, object) in &h.shared.targets {
+        if object.path.is_empty() {
+            continue;
+        }
+        let root = &f.bindings[object.root];
+        let Write {
+            ref input, target, ..
+        } = h.events[id].action
+        else {
+            unreachable!()
+        };
+        let Input::From(k) = *input.address(&h.events) else {
+            unreachable!()
+        };
+        let (Read {
+            receipt,
+            source,
+            field,
+            ..
+        }
+        | Borrow {
+            receipt,
+            source,
+            field,
+            ..
+        }) = &h.events[k].action
+        else {
+            unreachable!()
+        };
+        let (prefix, mut steps) = out.get(receipt).cloned().unwrap_or_else(|| {
+            let name = if object.call.is_none()
+                && (!root.ty.is_reference() || !root.mutable && source.slot == object.root)
+            {
+                Referent::Local(root.label.clone())
+            } else {
+                referent(root)
+            };
+            (name, vec![root.token])
+        });
+        let name = if let Some(selection) = field {
+            steps.extend([source.token, selection.token]);
+            if let Referent::Local(base) = prefix {
+                let component = &f.bindings[source.slot].members[selection.index];
+                Referent::Local(format!("{base}.{}", component.name))
+            } else {
+                let (Kind::Mutable(t) | Kind::Shared(t)) = &f.bindings[target.slot].ty else {
+                    unreachable!()
+                };
+                Referent::External(t.clone(), root.label.clone())
+            }
+        } else if let Referent::External(_, name) = prefix {
+            let (Kind::Mutable(t) | Kind::Shared(t)) = &f.bindings[target.slot].ty else {
+                unreachable!()
+            };
+            Referent::External(t.clone(), name)
+        } else {
+            prefix
+        };
+        out.insert(id, (name, steps));
     }
-    pub(super) fn pointed(&self, id: Id, slot: Slot) -> Pointee {
-        let objects: Vec<_> = self.objects(id).collect();
-        let (owner, alternatives) = match objects.as_slice() {
-            [(_, b)] => ((!b.ty.is_reference()).then(|| b.label.clone()), vec![]),
-            _ => (
-                None,
-                objects
-                    .into_iter()
-                    .map(|(s, b)| {
-                        if s >= self.f.parameters && b.ty.is_reference() {
-                            Referent::Received(b.label.clone())
-                        } else {
-                            referent(b)
-                        }
-                    })
-                    .collect(),
-            ),
+    out
+}
+
+impl Book<'_> {
+    fn object_name(&self, object: &super::super::branch::Address) -> Referent {
+        let root = &self.f.bindings[object.root];
+        if object.path.is_empty() {
+            if object.returned {
+                return Referent::Received(root.label.clone());
+            }
+            return referent(root);
+        }
+        let name = &root
+            .members
+            .iter()
+            .find(|m| m.path == object.path)
+            .unwrap()
+            .name;
+        if root.ty.is_reference() {
+            Referent::Projected {
+                base: root.label.clone(),
+                input: !object.returned,
+                field: name.clone(),
+            }
+        } else {
+            Referent::Local(format!("{}.{name}", root.label))
+        }
+    }
+    pub(super) fn pointed(&self, id: Id) -> Pointee {
+        let (Load {
+            source: p, field, ..
+        }
+        | Store {
+            target: p, field, ..
+        }) = &self.h.events[id].action
+        else {
+            unreachable!()
+        };
+        let pointer = self.f.bindings[p.slot].label.clone();
+        let field = field.as_ref().map(|s| format!("{pointer}.{}", s.spelling));
+        let mut alternatives: Vec<_> = self.view.objects(id).map(|p| self.object_name(p)).collect();
+        let owner = if alternatives.len() == 1 {
+            match alternatives.pop().unwrap() {
+                Referent::Local(x) => Some(x),
+                _ => None,
+            }
+        } else {
+            None
         };
         Pointee {
-            pointer: self.f.bindings[slot].label.clone(),
+            pointer,
+            field,
             owner,
             alternatives,
         }
     }
 
     pub(super) fn link_owner(&self, id: Id, word: Word) -> Word {
-        let several = self.objects(id).nth(1).is_some();
-        self.objects(id)
-            .filter(|(_, b)| several || !b.ty.is_reference())
-            .fold(word, |w, (_, b)| w.also(b.token))
+        let several = self.view.objects(id).nth(1).is_some();
+        self.view
+            .objects(id)
+            .map(|p| &self.f.bindings[p.root])
+            .filter(|b| several || !b.ty.is_reference())
+            .fold(word, |w, b| {
+                if w.pieces.contains(&b.token) {
+                    w
+                } else {
+                    w.also(b.token)
+                }
+            })
     }
 
     pub(super) fn starred(&self, id: Id, slot: Slot, word: Word) -> Dot {
@@ -55,16 +155,25 @@ impl Book<'_> {
             Destination::Unused => (ReadFor::Unused, None),
             _ => return None,
         };
-        let from = self.pointed(id, source.slot);
+        let from = self.pointed(id);
         let mut word = Word::new(
             Fact::Event(id),
             Claim::IndirectCopy(from, usage),
             source.token,
         );
+        word = self.link_field(id, word);
         if let Some(s) = link {
-            word = word.also(s)
+            let Destination::Store(w, _) = self.to[id] else {
+                unreachable!()
+            };
+            word = self.link_field(w, word.also(s))
         }
-        Some(self.starred(id, source.slot, self.link_owner(id, word)))
+        let p = self.h.events[id].action.selection().map(|(_, s)| s);
+        Some(self.starred(
+            id,
+            self.body.groups.column(source.subject(p)),
+            self.link_owner(id, word),
+        ))
     }
 
     pub(super) fn receive_saved(&self, id: Id, target: Place, input: &Input) -> Dot {
@@ -72,41 +181,46 @@ impl Book<'_> {
             unreachable!()
         };
         let via = matches!(self.h.events[id].action, Store { .. });
-        let dest = &self.f.bindings[target.slot];
+        let (_, dest, kind) = self.receiving(id, target);
         let (source, claim) = match &self.h.events[k].action {
             Read { source, .. } => {
                 let var = &self.f.bindings[source.slot];
+                let name = self.operand_name(k, source.slot);
+                let ty = self.h.events[k]
+                    .action
+                    .selection()
+                    .map_or_else(|| var.ty.clone(), |(_, s)| s.ty.clone());
                 let claim = if via {
-                    Claim::IndirectWrite(
-                        self.pointed(id, target.slot),
-                        var.ty.clone(),
-                        WriteFrom::Value(var.label.clone()),
-                    )
+                    Claim::IndirectWrite(self.pointed(id), ty, WriteFrom::Value(name))
                 } else {
-                    Claim::Received(var.label.clone(), dest.label.clone())
+                    Claim::Received(name, dest)
                 };
                 (source, claim)
             }
-            Borrow { source, .. } => (source, Claim::Assigned(dest.label.clone(), dest.ty.clone())),
+            Borrow { source, .. } => (source, Claim::Assigned(dest, kind)),
             Load { source, result, .. } => {
-                let pointer = self.f.bindings[source.slot].label.clone();
+                let pointer = self.operand_name(k, source.slot);
                 let claim = if via {
                     Claim::IndirectWrite(
-                        self.pointed(id, target.slot),
+                        self.pointed(id),
                         result.clone(),
                         WriteFrom::Saved(pointer),
                     )
                 } else {
                     Claim::SavedCopy {
                         pointer,
-                        owner: dest.label.clone(),
+                        owner: dest,
                     }
                 };
                 (source, claim)
             }
             _ => unreachable!(),
         };
-        let mut word = Word::new(Fact::Event(id), claim, source.token).also(target.token);
+        let mut word = self.link_field(
+            id,
+            self.link_field(k, Word::new(Fact::Event(id), claim, source.token))
+                .also(target.token),
+        );
         if via {
             word = self.link_owner(id, word)
         }
@@ -122,9 +236,15 @@ impl Book<'_> {
         } else {
             WriteFrom::Literal
         };
-        let claim =
-            Claim::IndirectWrite(self.pointed(id, target.slot), Kind::Value(t.clone()), from);
-        let word = self.link_owner(id, Word::new(Fact::Event(id), claim, target.token));
+        let ty = self.h.events[id]
+            .action
+            .destination_field()
+            .map_or_else(|| Kind::Value(t.clone()), |s| s.ty.clone());
+        let claim = Claim::IndirectWrite(self.pointed(id), ty, from);
+        let word = self.link_owner(
+            id,
+            self.link_field(id, Word::new(Fact::Event(id), claim, target.token)),
+        );
         self.receipt(id, target, word)
     }
 }

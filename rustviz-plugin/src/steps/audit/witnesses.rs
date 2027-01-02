@@ -7,10 +7,9 @@ pub(super) use holders::Continuations;
 
 use super::*;
 use crate::steps::{
-    history::{Action::*, BorrowKind, Cause, History, Input, Loss, Mode, Origin, State, Waiting},
+    history::{Action::*, BorrowKind, Cause, History, Input, Mode, Origin, Waiting},
     replay::Proof,
 };
-use std::cmp::Reverse;
 
 // Outlives edges are instantiated at this one application. Start with
 // the destination itself and repeatedly close under the declarations.
@@ -165,9 +164,14 @@ fn arguments(h: &History) -> Result<()> {
             };
             let mut issues = Vec::new();
             let origin = match h.events[k].action {
-                Borrow { receipt, .. } => {
+                Borrow {
+                    receipt, access, ..
+                } => {
                     issues.push(k);
-                    if format.is_some() {
+                    // Printing a reference holds its value too. When
+                    // formatting through it the parent comes instead
+                    // from the loan chain of the projected address.
+                    if format.is_some() && !access.through {
                         shared.references.get(&receipt).map(|v| v.origin)
                     } else {
                         None
@@ -205,215 +209,81 @@ pub(super) fn issues<'a>(h: &'a History, origin: &'a Origin) -> Result<&'a [Id]>
     })
 }
 
-// Compare a loan with the earliest incompatible operation ahead.
-// Working backwards, a read changes the answer for an exclusive
-// loan only. A write changes both answers. Keep the event that
-// caused the conflict even when the visible dot belongs to a later
-// part of the same operation.
-fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
-    let mut any = BTreeMap::new();
-    let mut writes = BTreeMap::new();
-    let mut conflicts = BTreeMap::new();
-    for (i, e) in h.events.iter().enumerate().rev() {
-        let (slot, loss) = match e.action {
-            Borrow { source, access, .. } => {
-                let slot = source.slot;
-                let (future, cause) = match access.kind {
-                    BorrowKind::Shared => (&writes, Loss::SharedBorrow(i)),
-                    BorrowKind::Mutable => (&any, Loss::Borrow(i)),
-                    BorrowKind::Reserved => {
-                        any.insert(slot, (i, Loss::Reservation(i)));
-                        continue;
-                    }
-                };
-                if let Some(&hit) = future.get(&slot) {
-                    conflicts.insert(i, hit);
-                }
-                (slot, cause)
-            }
-            Call { ref args, .. } => {
-                for input in args {
-                    let Input::From(k) = *input.address(&h.events) else {
-                        continue;
-                    };
-                    if let Borrow { source, access, .. } = h.events[k].action {
-                        if access.kind == BorrowKind::Reserved {
-                            any.insert(source.slot, (i, Loss::Activation(i)));
-                            writes.insert(source.slot, (i, Loss::Activation(i)));
-                        }
-                    }
-                }
-                continue;
-            }
-            Read {
-                source,
-                mode: Mode::Move,
-                ..
-            } => (source.slot, Loss::Move(i)),
-            Read {
-                source,
-                mode: Mode::Update,
-                ..
-            }
-            | Load {
-                source,
-                implicit: true,
-                ..
-            } => (source.slot, Loss::Update(i + 2)),
-            Read { source, .. } | Load { source, .. } => (source.slot, Loss::Read(i)),
-            Drop {
-                cause: Cause::Replace(slot),
-                ..
-            } => (slot, Loss::Replace(i)),
-            Write { target, .. } if h.shared.references.contains_key(&i) => {
-                // After a new installation, using the pointer says
-                // nothing about access through the former pointer.
-                writes.remove(&target.slot);
-                any.remove(&target.slot);
-                continue;
-            }
-            Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => {
-                (target.slot, Loss::Replace(i))
-            }
-            _ => continue,
-        };
-        any.insert(slot, (i, loss));
-        if matches!(loss, Loss::Borrow(_) | Loss::Move(_) | Loss::Replace(_)) {
-            writes.insert(slot, (i, loss));
-        }
-    }
-    conflicts
-}
-
-// A cut is before the event at its index. Within one closing brace
-// storage ends in reverse declaration order. Compare all causes in
-// this order, including changes with identical printed line numbers.
-fn losses(f: &Function, h: &History) -> Result<()> {
-    if h.shared.references.is_empty() {
-        return Ok(());
-    }
-    let mut closes = BTreeMap::new();
-    for c in &h.closes {
-        for &slot in &c.slots {
-            ensure!(closes.insert(slot, c).is_none(), "repeated close");
-        }
-    }
-    let moved = h
-        .events
-        .iter()
-        .filter_map(|e| match e.action {
-            Read {
-                mode: Mode::Move,
-                receipt,
-                ..
-            } => Some(receipt),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
-    let mut later = BTreeMap::new();
-    let changes = effects(h);
-    for (&id, value) in h.shared.references.iter().rev() {
-        let mut first = None;
-        let mut conflicts = Vec::new();
-        let stop = closes.get(&value.slot).context("missing reference close")?;
-        // A moved pointer is no longer a candidate for extension
-        // from this name. Its new holder has its own receipt.
-        let until = later.insert(value.slot, id).unwrap_or(stop.cut);
-        if !moved.contains(&id) {
-            for issue in holders::chain(h, issues(h, &value.origin)?)? {
-                let owner = h.shared.loans[&issue].owner;
-                let end = closes.get(&owner).context("missing owner close")?;
-                let (order, loss) = match changes.get(&issue) {
-                    Some(&(i, reason)) if i < until => ((i, usize::MAX, Reverse(0)), reason),
-                    _ if !matches!(f.bindings[owner].ty, Kind::Mutable(_) | Kind::Shared(_))
-                        && end.cut <= until
-                        && end.block.end < stop.block.end =>
-                    {
-                        ((end.cut, end.block.end, Reverse(owner)), Loss::Close(owner))
-                    }
-                    _ => continue,
-                };
-                conflicts.push((issue, loss));
-                if first.is_none_or(|(k, _, _)| order < k) {
-                    first = Some((order, issue, loss));
-                }
-            }
-        }
-        conflicts.sort_by_key(|p| p.0);
-        // Several selected operands can reborrow one mutable
-        // pointer. Its original issue still has just one loss.
-        conflicts.dedup();
-        ensure!(value.conflicts == conflicts, "wrong conflicts");
-        let parent = first.and_then(|(_, issue, _)| {
-            matches!(value.origin, Origin::Issue(head) if head != issue).then_some(issue)
-        });
+// Reborrows are grouped by destination in the region evidence.
+// Match them to events by instruction, including a read through
+// a shared pointer that has no corresponding loan. Format operands
+// use a separate sequence of private pointers checked by the format
+// reader. Conflicts and their first visible date are reconstructed
+// for every overlapping place in contract::basis::conflicts.
+fn projected_addresses(file: &File, f: &Function, proof: &Proof) -> Result<()> {
+    use rustc_lexer::{FrontmatterAllowed, TokenKind as K};
+    let dates = &proof.loans.instructions;
+    let mut actual = BTreeMap::new();
+    for (at, local, field, span) in proof.loans.fields() {
         ensure!(
-            value.lost == first.map(|(_, _, loss)| loss) && value.ancestor == parent,
-            "wrong first loss"
+            actual.insert(at, (local, field, span)).is_none(),
+            "repeated projected field"
         );
     }
-    for gap in &h.gaps {
-        for answer in &gap.slots {
-            let lost = match answer.state {
-                State::Full(k) => h.shared.references.get(&k).and_then(|v| v.lost),
-                _ => None,
-            };
-            let past = lost.filter(|loss| match *loss {
-                Loss::Close(owner) => {
-                    let block = closes[&owner].block;
-                    gap.inline
-                        .map_or(block.last < gap.first, |byte| block.end <= byte)
-                }
-                Loss::Activation(k)
-                | Loss::Move(k)
-                | Loss::Replace(k)
-                | Loss::Borrow(k)
-                | Loss::SharedBorrow(k)
-                | Loss::Read(k)
-                | Loss::Reservation(k)
-                | Loss::Update(k) => k < gap.cut,
-            });
-            ensure!(
-                answer.invalid == past,
-                "wrong loss at gap (wrong cause or date of expiry)"
-            );
-        }
-    }
-    Ok(())
-}
-
-// Read the field projection retained on the MIR Ref. Check both
-// underlined tokens, ignoring grouping and comments inside its span.
-// A later shared reborrow has only Deref, so it cannot provide a
-// second instance of this projection.
-fn returned_field(file: &File, f: &Function, proof: &Proof) -> Result<()> {
-    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-
-    let mut actual = proof.loans.fields();
-    for e in &proof.observed.events {
-        let Read {
-            source,
-            mode: Mode::Field(field),
+    let events = &proof.observed.events;
+    let mut printing = BTreeSet::new();
+    for e in events {
+        if let Call {
+            format: Some(_),
+            args,
             ..
         } = &e.action
-        else {
-            continue;
+        {
+            printing.extend(args.iter().filter_map(|v| match v {
+                Input::From(k) => Some(*k),
+                _ => None,
+            }));
+        }
+    }
+    for (i, e) in events.iter().enumerate() {
+        let (source, field, shared) = match &e.action {
+            Read {
+                source,
+                mode: Mode::Share,
+                field: Some(field),
+                ..
+            } => (source, field, true),
+            Borrow {
+                source,
+                access,
+                field: Some(field),
+                ..
+            } if access.through => (source, field, false),
+            _ => continue,
         };
-        let (local, index, span) = actual.next().context("missing field instruction")?;
+        if printing.contains(&i) {
+            continue;
+        }
+        let location = holders::location(dates, i)?;
+        let (local, index, span) = actual
+            .remove(&location)
+            .context("missing field instruction")?;
+        let binding = f.bindings.get(source.slot).context("missing pointer")?;
         ensure!(
-            index == field.index
-                && source.slot < f.parameters
-                && local == source.slot + 1
-                && matches!(f.bindings[source.slot].ty, Kind::Shared(_)),
+            dates.named.get(&source.slot) == Some(&local)
+                && index == field.index
+                && binding
+                    .members
+                    .get(index)
+                    .is_some_and(|m| m.path == field.path)
+                && matches!(
+                    (&binding.ty, shared),
+                    (Kind::Shared(_), true) | (Kind::Mutable(_), false)
+                ),
             "wrong projected field"
         );
         let outer = file.site(span).context("missing address span")?;
-        let mut offset = outer.start;
-        let mut parts = Vec::new();
-        for t in tokenize(file.snippet(outer), FrontmatterAllowed::No) {
-            let start = offset;
-            offset += t.len as usize;
-            if matches!(
+        let mut pos = outer.start;
+        let mut tokens = vec![];
+        for t in crate::steps::file::selector_tokens(file.snippet(outer), FrontmatterAllowed::No) {
+            let start = pos;
+            pos += t.len as usize;
+            if !matches!(
                 t.kind,
                 K::Whitespace
                     | K::BlockComment { .. }
@@ -421,30 +291,55 @@ fn returned_field(file: &File, f: &Function, proof: &Proof) -> Result<()> {
                     | K::OpenParen
                     | K::CloseParen
             ) {
-                continue;
+                tokens.push((
+                    t.kind,
+                    file.range(start, pos).context("missing field token")?,
+                ));
             }
-            parts.push(file.range(start, offset).context("missing address token")?);
         }
-        let [ampersand, base, dot, last] = parts[..] else {
-            bail!("expected shared field address")
+        let mut parts = tokens.as_slice();
+        if let [(K::And, _), tail @ ..] = parts {
+            parts = match tail {
+                [(K::Ident, name), rest @ ..] if file.snippet(*name) == "mut" => rest,
+                _ => tail,
+            };
+        } else {
+            ensure!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e.action, Return{input:Input::From(k)} if k==i)),
+                "missing returned address"
+            );
+        }
+        if let [(K::Star, _), tail @ ..] = parts {
+            parts = tail;
+        }
+        let [(K::Ident | K::RawIdent, base), names @ ..] = parts else {
+            bail!("missing field base")
         };
+        let mut spellings = vec![];
+        let mut suffix = names.chunks_exact(2);
+        let mut expected = field.tokens();
+        for pair in &mut suffix {
+            let [(K::Dot, _), (K::Ident | K::RawIdent, at)] = pair else {
+                bail!("missing field tokens")
+            };
+            ensure!(expected.next() == Some(*at), "wrong field tokens");
+            spellings.push(file.snippet(*at));
+        }
         ensure!(
-            file.snippet(ampersand) == "&"
-                && base == source.token
-                && last == field.token
-                && file.snippet(dot) == "."
-                && rustc_parse::lexer::nfc_normalize(file.snippet(base).trim_start_matches("r#"))
+            *base == source.token
+                && suffix.remainder().is_empty()
+                && expected.next().is_none()
+                && spellings.join(".") == field.spelling
+                && rustc_parse::lexer::nfc_normalize(file.snippet(*base).trim_start_matches("r#"))
                     .as_str()
-                    == f.bindings[source.slot].name
-                && file.snippet(last) == field.name,
+                    == binding.name,
             "wrong field tokens"
         );
-        // The address instruction can span several lines. The
-        // parameter is read where its name occurs, even if the field
-        // token or the end of the grouping is on a later line.
         ensure!(e.row == base.first, "wrong field date");
     }
-    ensure!(actual.next().is_none(), "unexplained field instruction");
+    ensure!(actual.is_empty(), "unexplained field instruction");
     Ok(())
 }
 
@@ -475,6 +370,7 @@ fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
             source,
             receipt,
             access,
+            field: None,
         } = e.action
         else {
             continue;
@@ -733,9 +629,8 @@ pub(super) fn verify(
     future: &Continuations,
 ) -> Result<()> {
     temporary_borrows(file, f, proof)?;
-    returned_field(file, f, proof)?;
+    projected_addresses(file, f, proof)?;
     results(file, proof)?;
     arguments(&proof.observed)?;
-    holders::verify(file, f, proof, future)?;
-    losses(f, &proof.observed)
+    holders::verify(file, f, proof, future)
 }

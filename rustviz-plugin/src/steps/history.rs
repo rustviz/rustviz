@@ -27,6 +27,32 @@ pub(super) struct History {
     /// Each departing slot just before destruction in its own frame.
     /// Slots without a close on this path are inactive, padded by Empty.
     pub exit: Vec<State>,
+    #[serde(skip_serializing_if = "Parts::empty")]
+    pub parts: Parts,
+}
+
+/// One field of a particular installation. Two members backed by
+/// the same Enter or Write are still distinct.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Portion {
+    pub index: usize,
+    pub receipt: Id,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub(super) struct Parts {
+    /// Just after each field move or installation, even within one row.
+    pub remaining: std::collections::BTreeMap<Id, Vec<Portion>>,
+    /// One ordered list per actual destruction of a named record.
+    pub drops: std::collections::BTreeMap<Id, Vec<Portion>>,
+    /// Children by binding number just before leaving its scope.
+    pub exit: std::collections::BTreeMap<Slot, Vec<State>>,
+}
+
+impl Parts {
+    fn empty(&self) -> bool {
+        self.exit.is_empty() && self.remaining.is_empty() && self.drops.is_empty()
+    }
 }
 
 /// The subject is the actual tested operand. The extent includes the
@@ -133,11 +159,10 @@ impl History {
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
         match &self.events.get(id)?.action {
-            Action::Read {
-                mode: Mode::Field(_),
-                ..
-            } => Some(&f.result),
-            Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
+            Action::Read { source, field, .. } => Some(match field {
+                Some(member) => &member.ty,
+                None => &f.bindings.get(source.slot)?.ty,
+            }),
             Action::Call { result, .. }
             | Action::Build { result, .. }
             | Action::Load { result, .. }
@@ -212,6 +237,206 @@ pub(super) enum Constructor {
     Tuple,
     Struct,
     Variant { index: usize, name: String },
+}
+
+/// A subject indexes one binding's inventory. Indices are local
+/// to that inventory. Even two visits to the same field definition
+/// may have different indices, as in p.left.x and p.right.x.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(super) struct Subject {
+    pub slot: Slot,
+    pub field: Option<usize>,
+}
+
+impl Subject {
+    pub fn root(slot: Slot) -> Self {
+        Self { slot, field: None }
+    }
+
+    pub fn member(slot: Slot, index: usize) -> Self {
+        Self {
+            slot,
+            field: Some(index),
+        }
+    }
+
+    pub fn overlaps(self, other: Self, members: &[Member]) -> bool {
+        self.slot == other.slot && members.meet(self.field, other.field)
+    }
+}
+
+/// All exposed descendants in preorder, including ones with no written
+/// occurrence or MIR move path. Path components are declaration indices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Member {
+    pub path: Vec<usize>,
+    /// Tuple positions have an index but no declaration.
+    pub definition: Option<u32>,
+    pub name: String,
+    pub visible: bool,
+    pub transfer: super::words::Transfer,
+}
+
+impl Member {
+    /// Charge the repeated owner, the separator and the field,
+    /// allowing for two raw identifiers and the subscript.
+    pub const BYTES: usize = 4096;
+    pub const OVERHEAD: usize = 16;
+
+    pub fn moves(&self) -> bool {
+        self.transfer != super::words::Transfer::Copy
+    }
+
+    pub fn drops(&self) -> bool {
+        self.transfer == super::words::Transfer::MoveWithDrop
+    }
+}
+
+/// The root (None) is implicit. Each subtree occupies a single
+/// interval. These operations express only the shape, never availability,
+/// history or which portions have to be destroyed.
+pub(super) trait Family {
+    fn index_of(&self, path: &[usize]) -> Option<usize>;
+    fn parent_of(&self, i: usize) -> Option<usize>;
+    fn subtree(&self, at: Option<usize>) -> std::ops::Range<usize>;
+    fn leaf(&self, i: usize) -> bool;
+    fn contains_path(&self, outer: Option<usize>, inner: usize) -> bool;
+    fn meet(&self, a: Option<usize>, b: Option<usize>) -> bool;
+}
+
+impl Family for [Member] {
+    fn index_of(&self, path: &[usize]) -> Option<usize> {
+        self.binary_search_by(|m| m.path.as_slice().cmp(path)).ok()
+    }
+    fn parent_of(&self, i: usize) -> Option<usize> {
+        let (_, prefix) = self[i].path.split_last()?;
+        self.index_of(prefix)
+    }
+    fn subtree(&self, at: Option<usize>) -> std::ops::Range<usize> {
+        let Some(i) = at else { return 0..self.len() };
+        let n = self[i..].partition_point(|m| m.path.starts_with(&self[i].path));
+        i..i + n
+    }
+    fn leaf(&self, i: usize) -> bool {
+        self.get(i + 1)
+            .is_none_or(|m| m.path.len() <= self[i].path.len())
+    }
+    fn contains_path(&self, outer: Option<usize>, inner: usize) -> bool {
+        outer.is_none_or(|a| self[inner].path.starts_with(&self[a].path))
+    }
+    fn meet(&self, a: Option<usize>, b: Option<usize>) -> bool {
+        match (a, b) {
+            // A final format address of a packed field has no family.
+            (Some(i), Some(j)) if self.is_empty() => i == j,
+            (Some(i), Some(j)) => self.contains_path(Some(i.min(j)), i.max(j)),
+            _ => true,
+        }
+    }
+}
+
+/// A projection out of one particular struct. The two occurrences
+/// in `p.x, p.x` share a field definition but have distinct tokens.
+/// Keep the spelling from this use, including a possible `r#`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Selection {
+    /// The actual field projections. The index below selects this
+    /// path in the inventory of the base, never another binding.
+    pub path: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prefix: Vec<Site>,
+    /// Tuple positions have an index but no declaration.
+    pub definition: Option<u32>,
+    pub index: usize,
+    pub token: Site,
+    pub spelling: String,
+    pub ty: Kind,
+}
+
+impl Action {
+    /// A field change always leaves the owner in place. The result
+    /// lists in Parts are indexed by precisely these events.
+    pub fn field_change(&self) -> Option<(Place, &Selection)> {
+        match self {
+            Self::Read {
+                source,
+                field: Some(f),
+                mode: Mode::Move,
+                ..
+            }
+            | Self::WriteField {
+                target: source,
+                field: f,
+                ..
+            } => Some((*source, f)),
+            _ => None,
+        }
+    }
+
+    pub fn destination_field(&self) -> Option<&Selection> {
+        match self {
+            Self::WriteField { field, .. }
+            | Self::Store {
+                field: Some(field), ..
+            } => Some(field),
+            _ => None,
+        }
+    }
+
+    /// For a heading or a source link, either side can supply the
+    /// first occurrence. An implicit read shares the write's tokens.
+    pub fn occurrence(&self) -> Option<(Place, &Selection)> {
+        match self {
+            Self::WriteField { target, field, .. }
+            | Self::Store {
+                target,
+                field: Some(field),
+                ..
+            } => Some((*target, field)),
+            _ => self.selection(),
+        }
+    }
+
+    /// A field used as an operand, including the read of an update.
+    pub fn selection(&self) -> Option<(Place, &Selection)> {
+        match self {
+            Self::Read {
+                source,
+                field: Some(f),
+                ..
+            }
+            | Self::Load {
+                source,
+                field: Some(f),
+                ..
+            }
+            | Self::Borrow {
+                source,
+                field: Some(f),
+                ..
+            } => Some((*source, f)),
+            _ => None,
+        }
+    }
+}
+
+impl Place {
+    pub fn subject(self, field: Option<&Selection>) -> Subject {
+        Subject {
+            slot: self.slot,
+            field: field.map(|s| s.index),
+        }
+    }
+}
+
+impl Selection {
+    pub fn tokens(&self) -> impl Iterator<Item = Site> + '_ {
+        self.prefix.iter().copied().chain([self.token])
+    }
+
+    /// Combined source bytes of the identifiers and dots.
+    /// As with a type name, never expand an unbounded name at
+    /// every break where it can explain a loss.
+    pub const MAX_BYTES: usize = 512;
 }
 
 /// A record can supply its positions in any order. A shorthand
@@ -316,10 +541,12 @@ pub(super) enum Action {
     },
     Read {
         source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
         mode: Mode,
     },
-    /// Copy the whole value behind this pointer. An implicit
+    /// Copy a value reached through this pointer. An implicit
     /// read belongs to one built-in compound update.
     Load {
         source: Place,
@@ -327,6 +554,8 @@ pub(super) enum Action {
         // For an implicit read retain the target token itself.
         #[serde(skip)]
         base_end: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
         result: Kind,
         implicit: bool,
@@ -341,11 +570,15 @@ pub(super) enum Action {
     /// identifies the pointer, never the departing contents.
     DropThrough {
         target: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
     },
     /// Install new contents without installing a pointer.
     Store {
         target: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
         // The right operand can finish several rows after its value
         // first appears in the drawing. Compare it in both readings.
@@ -355,6 +588,8 @@ pub(super) enum Action {
     },
     Borrow {
         source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
         #[serde(skip_serializing_if = "Access::direct_shared")]
         access: Access,
@@ -421,13 +656,20 @@ pub(super) enum Action {
         rhs: Site,
         input: Input,
     },
+    /// Fill just this position in a still installed record. The
+    /// receipt has no authority over the owner or any sibling.
+    WriteField {
+        target: Place,
+        field: Selection,
+        input: Input,
+    },
     /// A discarded whole whose temporary goes dead without drop glue.
     /// Its producer still has exactly one consumer.
     Unused {
         value: Id,
     },
     Drop {
-        /// A named occupant has an Enter or Write receipt.
+        /// A named occupant has an Enter, Write or WriteField receipt.
         /// An unkept expression has a Read, Call or Build operand.
         value: Id,
         cause: Cause,
@@ -450,15 +692,6 @@ pub(super) enum Mode {
     /// One address copy, with no new borrow in the BorrowSet.
     Share,
     Move,
-    /// Read the shared parameter to borrow this one field.
-    Field(ProjectedField),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct ProjectedField {
-    pub index: usize,
-    pub token: Site,
-    pub name: String,
 }
 
 /// Only the provenance of a scalar matters. A constant has no
@@ -486,9 +719,13 @@ impl Input {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Cause {
     Replace(Slot),
+    Field {
+        slot: Slot,
+        index: usize,
+    },
     Exit(Slot),
     Discard,
     /// Drop the enum held for this turn's discriminant test.
@@ -520,6 +757,16 @@ pub(super) struct Gap {
 pub(super) type Position = (usize, Option<usize>);
 
 impl Gap {
+    /// A question has a declaration and optionally a selected member.
+    /// Columns and event numbers are not indices in this table.
+    pub fn answer(&self, p: Subject) -> Option<&Answer> {
+        let root = self.slots.get(self.active.binary_search(&p.slot).ok()?)?;
+        match p.field {
+            None => Some(root),
+            Some(i) => root.fields.get(i),
+        }
+    }
+
     pub fn key(&self) -> Position {
         (self.first, self.inline)
     }
@@ -551,6 +798,10 @@ pub(super) struct Shared {
     pub slices: std::collections::BTreeSet<Id>,
     /// Keyed by the Enter or Write supplying the reference.
     pub references: std::collections::BTreeMap<Id, Reference>,
+    /// The loan of a shared pointer can stay the same even as a
+    /// selection changes what a copy of its address points at.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub targets: std::collections::BTreeMap<Id, Object>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
     /// The final reborrow of a mutable parameter. No local release
@@ -600,32 +851,61 @@ pub(super) struct Shared {
     pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
 }
 
-/// Two results installed at the same name can still both be read.
-/// Keep their histories separate even though they share a column.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Object {
-    Binding(Slot),
-    Result { call: Id, first: Slot },
+/// Local storage or the object reached through an incoming pointer
+/// starts at its slot. For a returned pointer, distinguish two calls
+/// even when their first receiving slot is the same. The signature
+/// says which grants to keep. It never identifies the returned place.
+/// Append a path of field indices relative to that starting type.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(super) struct Object {
+    pub root: Slot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call: Option<Id>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<usize>,
 }
 
 impl Object {
-    pub fn slot(self) -> Slot {
-        match self {
-            Self::Binding(s) | Self::Result { first: s, .. } => s,
+    pub fn root(root: Slot) -> Self {
+        Self {
+            root,
+            call: None,
+            path: vec![],
         }
+    }
+
+    pub fn result(call: Id, first: Slot) -> Self {
+        Self {
+            call: Some(call),
+            ..Self::root(first)
+        }
+    }
+
+    pub fn base(&self) -> (Slot, Option<Id>) {
+        (self.root, self.call)
+    }
+
+    pub fn select(mut self, field: Option<&Selection>) -> Self {
+        if let Some(f) = field {
+            self.path.extend_from_slice(&f.path);
+        }
+        self
+    }
+
+    /// Comparability of paths in one history of contents. Distinct
+    /// results can of course denote the same external storage.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.base() == other.base()
+            && (self.path.starts_with(&other.path) || other.path.starts_with(&self.path))
     }
 }
 
-/// A local object, an incoming pointer's referent, or an unknown
-/// place reached through a result. Its first receiving slot names
-/// this last history across copies and moves. Two such results can
-/// point to the same value. Their slots do not imply disjointness.
-/// The last known description is an Enter, Write, Store or opaque
-/// Call. Stores through a returned pointer need not change the
-/// caller's original argument.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+/// Most recent covering installation, change of a part or
+/// possible change through a mutable argument.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Contents {
-    pub root: Slot,
+    #[serde(flatten)]
+    pub object: Object,
     pub since: Id,
 }
 
@@ -643,43 +923,10 @@ impl Shared {
         std::iter::successors(Some(head), |&k| self.loans[&k].parent)
     }
 
-    /// Follow moves even when the first public loan is through a
-    /// local pointer. Its address can still be an incoming parameter.
-    /// A string literal has no slot of its own.
+    /// A literal has no slot of its own. Several fields can still
+    /// share this base, so use the full address for contents.
     pub fn referent(&self, receipt: Id) -> Option<Slot> {
-        self.object(receipt).map(Object::slot)
-    }
-
-    pub fn object(&self, mut receipt: Id) -> Option<Object> {
-        loop {
-            let r = self.references.get(&receipt)?;
-            match r.origin {
-                Origin::Parameter(s) => return Some(Object::Binding(s)),
-                // The first name receiving this call's result
-                // supplies its history of contents across copies.
-                Origin::Result(call) => {
-                    return self
-                        .references
-                        .range(..=receipt)
-                        .find(|(_, p)| p.origin == Origin::Result(call))
-                        .map(|(_, p)| Object::Result {
-                            call,
-                            first: p.slot,
-                        });
-                }
-                Origin::Literal => return None,
-                Origin::Issue(k) => {
-                    let loan = self.loans.get(&k)?;
-                    if !self.references.contains_key(&loan.receipt) {
-                        return Some(Object::Binding(loan.owner));
-                    }
-                    if loan.receipt >= receipt {
-                        return None;
-                    }
-                    receipt = loan.receipt;
-                }
-            }
-        }
+        self.targets.get(&receipt).map(|p| p.root)
     }
 
     /// Issues needed by this particular incoming value. This is a
@@ -714,6 +961,7 @@ impl Shared {
         self.caller_bound.is_empty()
             && self.slices.is_empty()
             && self.references.is_empty()
+            && self.targets.is_empty()
             && self.loans.is_empty()
             && self.returned.is_none()
             && self.results.is_empty()
@@ -809,9 +1057,20 @@ pub(super) struct Forward {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Loan {
     pub owner: Slot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<usize>,
     pub receipt: Id,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Id>,
+}
+
+impl Loan {
+    pub fn place(&self) -> Subject {
+        Subject {
+            slot: self.owner,
+            field: self.field,
+        }
+    }
 }
 
 /// Exactly one end per issue *on this word*. A use on an unchosen

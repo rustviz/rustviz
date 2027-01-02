@@ -90,24 +90,10 @@ impl Application<'_> {
             .chain(target)
             .chain(requires.iter().map(|r| r.site));
         ensure!(sites.eq(word.sites.iter().copied()), "wrong result links");
-        let mut seen = BTreeSet::new();
-        let mut labels = owners.iter();
-        for issue in h.issues(&Origin::Result(k))? {
-            let Action::Borrow { source, access, .. } = h.events[*issue].action else {
-                bail!("no borrowed owner")
-            };
-            if seen.insert((source.slot, access.through)) {
-                ensure!(
-                    labels.next()
-                        == Some(&crate::steps::audit::borrowed_name(
-                            &self.f.bindings[source.slot].label,
-                            access.through
-                        )),
-                    "missing or wrong result owner"
-                );
-            }
-        }
-        ensure!(labels.next().is_none(), "extra result owner");
+        ensure!(
+            *owners == h.result_owners(self.f, k)?,
+            "missing or wrong result owner"
+        );
         let view = slice_of
             .filter(|_| matches!(to, Receipt::Binding(_)))
             .map(|s| &self.f.bindings[s]);
@@ -133,14 +119,14 @@ impl Application<'_> {
 
     fn argument(&self, k: Id, word: &Sentence) -> Result<()> {
         let h = self.h;
-        let saved = h
-            .shared
-            .arguments
-            .get(&k)
-            .context("missing saved operand")?;
-        let issues = h.shared.results.get(&saved.call);
+        let arrow = self.transfers.get(&k).context("missing borrowed operand")?;
+        let Subject::Call(destination) = arrow.to else {
+            bail!("wrong destination of borrowed argument")
+        };
+        let issues = h.shared.results.get(&destination);
         let Claim::CallBorrow {
             argument,
+            field,
             owner,
             call,
             access,
@@ -156,30 +142,69 @@ impl Application<'_> {
         else {
             bail!("missing argument claim")
         };
-        let Action::Call { path, .. } = h.events[saved.call].action else {
+        let Action::Call { path, ref args, .. } = h.events[destination].action else {
             bail!("missing destination call")
         };
-        let Action::Borrow {
-            source,
-            access: kind,
-            ..
-        } = h.events[k].action
-        else {
-            bail!("not a borrow")
+        ensure!(
+            args.iter().any(|a| *a.address(h.events) == Input::From(k)),
+            "no matching argument"
+        );
+        let (source, kind, selected) = match h.events[k].action {
+            Action::Borrow {
+                source,
+                access,
+                ref field,
+                ..
+            } => {
+                ensure!(
+                    h.shared.arguments.get(&k).is_some_and(
+                        |saved| saved.call == destination && saved.issues.first() == Some(&k)
+                    ),
+                    "missing saved operand"
+                );
+                (source, access, field)
+            }
+            Action::Read {
+                source,
+                mode: Mode::Share,
+                field: ref sel @ Some(_),
+                ..
+            } => {
+                ensure!(
+                    h.shared
+                        .arguments
+                        .get(&k)
+                        .is_none_or(|saved| saved.call == destination)
+                        && !h.shared.loans.contains_key(&k),
+                    "unexpected projected borrow"
+                );
+                (source, history::Access::SHARED, sel)
+            }
+            _ => bail!("not a borrow"),
         };
+        ensure!(
+            *field
+                == selected
+                    .as_ref()
+                    .map(|s| crate::steps::audit::selected_name(owner, Some(s)))
+                && selected
+                    .as_ref()
+                    .is_none_or(|s| word.sites.contains(&s.token)),
+            "wrong projected argument"
+        );
         ensure!(
             self.columns
                 .get(source.slot)
                 .is_some_and(|b| *owner == b.label)
-                && *call == self.name(saved.call)?
-                && *argument == Contract::argument_number(h, saved.call, k)?
-                && *access == kind
+                && *call == self.name(destination)?
+                && *argument == Contract::argument_number(h, destination, k)?
+                && *access == kind.named(selected.is_some())
                 && *as_slice == h.shared.slices.contains(&k)
                 && *weakened == h.shared.weakens(k)
                 && *closes
                     == h.shared.ends.iter().any(|e| e.issue == k
                         && e.last().is_some_and(
-                            |u| u.after < saved.call && matches!(u.by, Holder::Storage { .. })
+                            |u| u.after < destination && matches!(u.by, Holder::Storage { .. })
                         )),
             "wrong borrow for call"
         );
@@ -195,7 +220,7 @@ impl Application<'_> {
             _ => ensure!(!joined && still.is_none(), "end without release"),
         }
         if let Some(c) = result {
-            let to = self.target(saved.call, &c.to)?;
+            let to = self.target(destination, &c.to)?;
             if matches!(c.to, Receipt::Caller) {
                 ensure!(
                     to.is_none()
@@ -209,7 +234,7 @@ impl Application<'_> {
                 return Ok(());
             }
             let holder = Holder::Argument {
-                call: saved.call,
+                call: destination,
                 operand: k,
             };
             let mut end = *h
@@ -243,7 +268,7 @@ impl Application<'_> {
             let test = h
                 .turns
                 .iter()
-                .find(|t| t.start > saved.call && (t.start, t.fork.test.end) <= end)
+                .find(|t| t.start > destination && (t.start, t.fork.test.end) <= end)
                 .map(|t| t.fork.test);
             let (expected, last, finish) = match test {
                 Some(site) => (BorrowDate::AtChoice { line: site.first }, site, None),
@@ -265,10 +290,12 @@ impl Application<'_> {
                 }
             };
             ensure!(
-                c.slice_result == h.shared.slices.contains(&saved.call) && c.until == expected,
+                c.slice_result == h.shared.slices.contains(&destination) && c.until == expected,
                 "wrong adjustment or date through result"
             );
-            let mut links = vec![source.token, path];
+            let mut links = vec![source.token];
+            links.extend(selected.as_ref().map(|s| s.token));
+            links.push(path);
             links.extend(to);
             let finish = finish.filter(|end| end.end != path.end);
             for site in [Some(last), finish].into_iter().flatten() {
@@ -318,11 +345,12 @@ impl Application<'_> {
         ensure!(
             matches!(h.events[after].action,Action::Complete{call:k} if k==call)
                 && *name == self.name(call)?
-                && self
-                    .columns
-                    .get(source.slot)
-                    .is_some_and(|b| *owner == b.label)
-                && *access == kind,
+                && self.columns.get(source.slot).is_some_and(|b| *owner
+                    == crate::steps::audit::selected_name(
+                        &b.label,
+                        h.events[end.issue].action.selection().map(|(_, s)| s)
+                    ))
+                && *access == kind.named(h.events[end.issue].action.selection().is_some()),
             "wrong release by call"
         );
         let discarded = h.recipients.get(&call) == Some(&None)

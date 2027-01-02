@@ -49,6 +49,7 @@ pub(super) struct Grid {
     pub slope_below: BTreeSet<Px>,
     pub slope_above: BTreeSet<Px>,
     pub call_colors: BTreeMap<usize, usize>,
+    selectors: BTreeMap<(usize, usize), Vec<Site>>,
 }
 
 impl Grid {
@@ -127,6 +128,7 @@ impl Grid {
             slope_below: BTreeSet::new(),
             slope_above: BTreeSet::new(),
             call_colors: BTreeMap::new(),
+            selectors: BTreeMap::new(),
         }
     }
 
@@ -210,14 +212,21 @@ impl Grid {
 
     pub fn ranges(&self, s: Site) -> Result<Vec<[usize; 3]>> {
         let mut parts = vec![];
-        for (i, row) in self.rows[s.first - 1..s.last].iter().enumerate() {
-            let start = s.start.max(row.content);
-            let end = s.end.min(row.end);
-            if start < end {
-                parts.push([s.first + i, row.units(start), row.units(end)]);
+        let links = self
+            .selectors
+            .get(&(s.start, s.end))
+            .map_or(std::slice::from_ref(&s), Vec::as_slice);
+        for &s in links {
+            let before = parts.len();
+            for (i, row) in self.rows[s.first - 1..s.last].iter().enumerate() {
+                let start = s.start.max(row.content);
+                let end = s.end.min(row.end);
+                if start < end {
+                    parts.push([s.first + i, row.units(start), row.units(end)]);
+                }
             }
+            ensure!(before < parts.len(), "empty link");
         }
-        ensure!(!parts.is_empty(), "empty link");
         Ok(parts)
     }
 }
@@ -296,7 +305,8 @@ fn read_line<'a>(
 // a path. A single spelling can have several module instantiations.
 #[derive(Default)]
 struct Links {
-    by_start: BTreeMap<usize, Vec<(u32, Subject)>>,
+    selectors: BTreeMap<(usize, usize), Vec<Site>>,
+    by_start: BTreeMap<usize, Vec<(u32, Subject, usize)>>,
 }
 
 impl Links {
@@ -307,9 +317,13 @@ impl Links {
                 if matches!(subject,Subject::Slot(s) if m.contracts[0].omitted.contains(&s)) {
                     return;
                 }
+                let color = match subject {
+                    Subject::Slot(s) => Subject::Slot(m.places.place(s).slot).color(),
+                    _ => subject.color(),
+                };
                 let list = links.by_start.entry(at).or_default();
-                if m.visits.len() == 1 || list.last() != Some(&(m.owner, subject)) {
-                    list.push((m.owner, subject));
+                if m.visits.len() == 1 || list.last() != Some(&(m.owner, subject, color)) {
+                    list.push((m.owner, subject, color));
                 }
             };
             for (i, b) in m.f.bindings.iter().enumerate() {
@@ -333,10 +347,27 @@ impl Links {
                         let history::Input::From(id) = *arg else {
                             bail!("missing formatting address")
                         };
-                        let history::Action::Borrow { source, .. } = h.events[id].action else {
-                            bail!("format operand")
-                        };
                         let lit = shape.template.context("missing format string")?;
+                        let source = match &h.events[id].action {
+                            history::Action::Borrow { source, .. } => source,
+                            history::Action::Read {
+                                source,
+                                mode: history::Mode::Share,
+                                field: Some(field),
+                                ..
+                            } if source.token.start >= lit.end
+                                && field.token.start > source.token.end =>
+                            {
+                                source
+                            }
+                            history::Action::Call {
+                                path,
+                                format: None,
+                                result,
+                                ..
+                            } if path.start >= lit.end && scalar(result) => continue,
+                            _ => bail!("format operand"),
+                        };
                         if source.token.start < lit.end {
                             ensure!(
                                 source.token.start >= lit.start
@@ -350,9 +381,12 @@ impl Links {
                 for (id, e) in h.events.iter().enumerate() {
                     use history::Action::*;
                     match e.action {
-                        Write { target, .. } | Store { target, .. }
-                            if target.token != m.f.bindings[target.slot].token =>
-                        {
+                        Write { target, .. }
+                        | Store {
+                            target,
+                            field: None,
+                            ..
+                        } if target.token != m.f.bindings[target.slot].token => {
                             add(target.token.start, Subject::Slot(target.slot))
                         }
                         Read {
@@ -362,6 +396,26 @@ impl Links {
                         | Load { implicit: true, .. } => {}
                         Borrow { source, .. }
                             if captures.contains(&id) || source.slot >= m.f.bindings.len() => {}
+                        _ if e.action.occurrence().is_some() => {
+                            let (source, field) = e.action.occurrence().unwrap();
+                            add(source.token.start, Subject::Slot(source.slot));
+                            if !field.prefix.is_empty() {
+                                let key = (field.token.start, field.token.end);
+                                let selectors = field.tokens().collect::<Vec<_>>();
+                                ensure!(
+                                    links
+                                        .selectors
+                                        .entry(key)
+                                        .or_insert_with(|| selectors.clone())
+                                        == &selectors,
+                                    "conflicting paths"
+                                );
+                            }
+                            let col = m.places.column(source.subject(Some(field)));
+                            for token in field.tokens() {
+                                add(token.start, Subject::Slot(col))
+                            }
+                        }
                         Read { source, .. }
                         | Borrow { source, .. }
                         | Mention { source, .. }
@@ -403,13 +457,15 @@ impl Links {
             (links, colors) = drawing::one(m.owner, || gather(m, links, colors))?;
         }
         grid.call_colors = colors;
+        grid.selectors = std::mem::take(&mut links.selectors);
         Ok(links)
     }
 }
 fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
     let mut offset = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
     let mut row = 0;
-    for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
+    for token in crate::steps::file::selector_tokens(&file.text[offset..], FrontmatterAllowed::Yes)
+    {
         let end = offset + token.len as usize;
         let raw = &file.text[offset..end];
         let subjects = links.by_start.remove(&offset);
@@ -476,10 +532,10 @@ fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_
                 if let Some(names) = &subjects {
                     let keys = names
                         .iter()
-                        .map(|&(owner, p)| p.key(owner))
+                        .map(|&(owner, p, _)| p.key(owner))
                         .collect::<Vec<_>>()
                         .join(" ");
-                    tag.expect("style", ink(names[0].1.color()))?;
+                    tag.expect("style", ink(names[0].2))?;
                     if class == "fn" {
                         tag.expect("hash", keys)?;
                         tag.expect("data-hash", "0")?;

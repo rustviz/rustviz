@@ -5,7 +5,7 @@
 //! For adjacent items on a row their shared margin supplies
 //! exactly one byte, just past the first item's final token.
 use super::*;
-use written::{Enclosure, Expr, Form, Forwarding, Outgoing, Scope};
+use written::{Enclosure, Expr, Form, FormatInput, Forwarding, Outgoing, Scope};
 mod arms;
 mod calls;
 mod order;
@@ -170,13 +170,12 @@ impl Scan<'_> {
                         // surrounding group can still delay inspection.
                         if matches!(
                             e.form,
-                            Form::Read(_)
-                                | Form::Share(_)
+                            Form::Read { .. }
+                                | Form::Share { .. }
                                 | Form::Borrow { .. }
                                 | Form::Call { .. }
                                 | Form::Element(_)
-                                | Form::Load(_)
-                                | Form::FieldAddress { .. }
+                                | Form::Load { .. }
                         ) {
                             let source = supplied.context("direct receipt without a supplier")?;
                             ensure!(
@@ -307,29 +306,29 @@ impl Scan<'_> {
             }
             Form::Borrow {
                 source,
+                field,
                 access,
                 forward,
             } => {
-                let id = self.address(*source, *access, source.token.first)?;
+                let id = self.address(*source, field.as_ref(), *access, source.token.first)?;
                 if let Some(step) = forward {
                     self.adjust(Some(id), *step, id + 1)?;
                 }
                 id
             }
-            Form::Read(p) | Form::Share(p) => {
-                let k = self.need(At::Read(*p))?;
-                ensure!(self.basis.events[k].row == p.token.first, "wrong read date");
-                let Action::Read { mode, .. } = &self.basis.events[k].action else {
-                    unreachable!()
-                };
+            Form::Read { source, field } | Form::Share { source, field } => {
+                let k = self.need(At::Read(*source))?;
                 ensure!(
-                    !matches!(mode, Mode::Field(_))
-                        && matches!(mode, Mode::Share) == matches!(e.form, Form::Share(_)),
-                    "wrong address copy"
+                    self.basis.events[k].row == source.token.first,
+                    "wrong read date"
+                );
+                ensure!(
+                    matches!(&self.basis.events[k].action, Action::Read{mode,field:actual,..}
+                    if actual==field && matches!(mode,Mode::Share)==matches!(e.form, Form::Share{..})),
+                    "wrong read or projected address"
                 );
                 k
             }
-            Form::FieldAddress { source, field } => self.projected(*source, field)?,
             Form::Element(call) => return self.expression(call),
             Form::Slice(value) => {
                 let k = self.expression(value)?.context("missing slice producer")?;
@@ -351,15 +350,24 @@ impl Scan<'_> {
                     slot: self.next_temporary,
                     token: e.site,
                 };
-                let id = self.address(place, history::Access::SHARED, self.basis.events[k].row)?;
+                let id = self.address(
+                    place,
+                    None,
+                    history::Access::SHARED,
+                    self.basis.events[k].row,
+                )?;
                 ensure!(
                     matches!(self.basis.events[id].action,Action::Borrow{receipt,..} if receipt==k),
                     "wrong temporary receipt"
                 );
                 id
             }
-            Form::Load(p) => {
-                let id = self.need(At::Load(*p, e.ungrouped.end))?;
+            Form::Load { source, field } => {
+                let id = self.need(At::Load(*source, e.ungrouped.end))?;
+                ensure!(
+                    matches!(&self.basis.events[id].action, Action::Load { field:actual,implicit:false,.. } if actual==field),
+                    "wrong load"
+                );
                 ensure!(
                     self.basis.events[id].row == e.ungrouped.last,
                     "wrong dereference row"
@@ -382,17 +390,49 @@ impl Scan<'_> {
             Form::Update { target, value, op } => {
                 ensure!(value.site.end == e.ungrouped.end, "incomplete update");
                 let right = self.operand(value)?;
-                let read = self.need(if target.through {
-                    At::Load(target.place, target.place.token.end)
-                } else {
-                    At::Read(target.place)
-                })?;
+                let read =
+                    self.need(if matches!(target.path, written::TargetPath::Through(_)) {
+                        At::Load(target.place, target.place.token.end)
+                    } else {
+                        At::Read(target.place)
+                    })?;
                 ensure!(
                     self.basis.events[read].row == value.site.last,
                     "early read of update target"
                 );
+                use written::TargetPath::*;
+                ensure!(
+                    match (&target.path, &self.basis.events[read].action) {
+                        (
+                            Binding,
+                            Action::Read {
+                                field: None,
+                                mode: Mode::Update,
+                                ..
+                            },
+                        ) => true,
+                        (
+                            Through(field),
+                            Action::Load {
+                                field: actual,
+                                implicit: true,
+                                ..
+                            },
+                        ) => field == actual,
+                        (
+                            Field(field),
+                            Action::Read {
+                                field: Some(actual),
+                                mode: Mode::Update,
+                                ..
+                            },
+                        ) => field == actual,
+                        _ => false,
+                    },
+                    "wrong update place"
+                );
                 let operation = self.need(At::Compute(e.site))?;
-                let installed = self.store(*target, value.site)?;
+                let installed = self.store(target, value.site)?;
                 ensure!(
                     matches!(&self.basis.events[operation].action,
                     Action::Compute { operator, args, .. }
@@ -401,7 +441,7 @@ impl Scan<'_> {
                 );
                 ensure!(
                     matches!(&self.basis.events[installed].action,
-                    Action::Write { input, .. } | Action::Store { input, .. }
+                    Action::Write { input, .. } | Action::Store { input, .. }|Action::WriteField{input,..}
                     if *input == Input::Computed(operation)),
                     "wrong update result"
                 );
@@ -420,12 +460,13 @@ impl Scan<'_> {
                 } else {
                     self.operand(value)?
                 };
-                let installed = self.store(*target, *rhs)?;
+                let installed = self.store(target, *rhs)?;
                 if reference(&value.ty) || matches!(value.form, Form::Element(_)) {
                     self.deliver(supplied, installed)?;
                 } else {
-                    let (Action::Write { input, .. } | Action::Store { input, .. }) =
-                        &self.basis.events[installed].action
+                    let (Action::Write { input, .. }
+                    | Action::Store { input, .. }
+                    | Action::WriteField { input, .. }) = &self.basis.events[installed].action
                     else {
                         bail!("missing assignment")
                     };
@@ -439,17 +480,50 @@ impl Scan<'_> {
                 args,
                 format,
             } => {
-                let mut actual = Vec::new();
-                for &source in args {
-                    let k = self.address(source, history::Access::SHARED, e.ungrouped.last)?;
+                let mut actual = Vec::with_capacity(args.len());
+                let mut packed = false;
+                for (arg, at) in format_sites(args, e.ungrouped) {
+                    let k = match arg {
+                        FormatInput::Address { source, field } => {
+                            let binding = &self.basis.f.bindings[source.slot];
+                            packed |= field.is_some() && binding.members.is_empty();
+                            self.address(
+                                *source,
+                                field.as_ref(),
+                                history::Access {
+                                    kind: history::BorrowKind::Shared,
+                                    through: field.is_some() && reference(&binding.ty),
+                                },
+                                at.last,
+                            )?
+                        }
+                        FormatInput::Scalar(x) => {
+                            ensure!(!packed, "packed field loan before computed input");
+                            ensure!(
+                                scalar(&x.ty) && matches!(x.form, Form::Call { .. }),
+                                "wrong format result"
+                            );
+                            self.expression(x)?.context("missing scalar producer")?
+                        }
+                    };
+                    ensure!(
+                        self.basis.positions[k] == at.end,
+                        "wrong format operand position"
+                    );
                     actual.push(Input::From(k));
                 }
                 if !args.is_empty() {
-                    self.need(At::Complete)?;
+                    let i = self.need(At::Complete)?;
+                    ensure!(
+                        self.basis.events[i].row == e.ungrouped.last
+                            && self.basis.positions[i] == e.site.end,
+                        "wrong format completion"
+                    );
                 }
                 let k = self.need(At::Call(*path))?;
                 ensure!(
-                    matches!(&self.basis.events[k].action,Action::Call{path:_,definition:name,args:inputs,result,requires,slice_of:None,range:None,format:Some(read)}
+                    self.basis.positions[k] == e.site.end
+                        && matches!(&self.basis.events[k].action,Action::Call{path:_,definition:name,args:inputs,result,requires,slice_of:None,range:None,format:Some(read)}
                     if name==definition && inputs==&actual && *result==e.ty && requires.is_empty() && read==format),
                     "wrong formatting call"
                 );
@@ -460,14 +534,44 @@ impl Scan<'_> {
         Ok(Some(value))
     }
 
-    fn address(&mut self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
-        let id = self.need(At::Address(name))?;
+    fn address(
+        &mut self,
+        name: written::Place,
+        member: Option<&history::Selection>,
+        kind: history::Access,
+        dot: usize,
+    ) -> Result<Id> {
+        let id = self.need(
+            if kind.through && matches!(self.basis.f.bindings[name.slot].ty, Kind::Shared(_)) {
+                At::Read(name)
+            } else {
+                At::Address(name)
+            },
+        )?;
         let event = &self.basis.events[id];
-        ensure!(
-            matches!(event.action,Action::Borrow{source,access,..} if source==name && access==kind)
-                && event.row == dot,
-            "wrong address or borrow dot"
-        );
+        let ignored =
+            kind.through && matches!(self.basis.f.bindings[name.slot].ty, Kind::Shared(_));
+        let correct = match &event.action {
+            Action::Borrow {
+                source,
+                field,
+                access,
+                ..
+            } => !ignored && *source == name && field.as_ref() == member && *access == kind,
+            Action::Read {
+                source,
+                field,
+                mode: history::Mode::Share,
+                ..
+            } => {
+                ignored
+                    && kind.kind == history::BorrowKind::Shared
+                    && *source == name
+                    && field.as_ref() == member
+            }
+            _ => false,
+        };
+        ensure!(correct && event.row == dot, "wrong address or borrow dot");
         Ok(id)
     }
 

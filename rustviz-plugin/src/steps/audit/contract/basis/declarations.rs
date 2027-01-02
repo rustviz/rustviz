@@ -8,7 +8,6 @@ use crate::steps::{history::SliceRange, Lifetime, Signature};
 use rustc_hir::{
     def::DefKind,
     def_id::{DefId, LocalDefId},
-    ExprKind as E,
 };
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::Symbol;
@@ -31,7 +30,6 @@ pub(super) struct Occurrence {
 pub(in crate::steps::audit) struct Program {
     pub(super) calls: BTreeMap<usize, Occurrence>,
     pub(super) selected: BTreeMap<u32, Vec<usize>>,
-    pub(super) fields: BTreeMap<usize, (Slot, Site, history::ProjectedField)>,
 }
 
 // The arguments that an additional use of this return value needs.
@@ -153,61 +151,12 @@ impl Program {
         let types = tcx.typeck(def);
         let mut calls = BTreeMap::new();
         let mut declarations = BTreeMap::from([(def.local_def_index.as_u32(), def.to_def_id())]);
-        let mut fields = BTreeMap::new();
         let site = |s: rustc_span::Span| {
             file.site(s.source_callsite())
                 .context("missing call operand")
         };
         for e in listing::expressions(tcx, def) {
             if e.span.from_expansion() {
-                continue;
-            }
-            if let E::Field(base, ident) = e.kind {
-                if let ty::Ref(_, receiver, rustc_hir::Mutability::Not) =
-                    *types.expr_ty(base).kind()
-                {
-                    if let ty::Adt(owner, _) = *receiver.kind() {
-                        if owner.is_struct() && owner.did().is_local() {
-                            let token = site(ident.span)?;
-                            let index = types.field_index(e.hir_id);
-                            let member = owner
-                                .non_enum_variant()
-                                .fields
-                                .get(index)
-                                .context("missing field")?;
-                            ensure!(member.name == ident.name, "wrong resolved field");
-                            let field = history::ProjectedField {
-                                index: index.index(),
-                                token,
-                                name: file.snippet(token).to_owned(),
-                            };
-                            // Resolve the use to its original parameter. Two
-                            // identical structs can supply different addresses.
-                            let E::Path(q) = &base.kind else { continue };
-                            let rustc_hir::def::Res::Local(binding) =
-                                types.qpath_res(q, base.hir_id)
-                            else {
-                                continue;
-                            };
-                            let params = tcx.hir_body_owned_by(def).params;
-                            let selected = |p: &rustc_hir::Param<'_>| {
-                                matches!(p.pat.kind, rustc_hir::PatKind::Binding(_, id, _, None)
-                                        if id == binding)
-                            };
-                            let Some(slot) = params.iter().position(selected) else {
-                                continue;
-                            };
-                            let base = file
-                                .ungrouped(base)
-                                .ok()
-                                .context("unknown field parameter")?;
-                            ensure!(
-                                fields.insert(token.start, (slot, base, field)).is_none(),
-                                "duplicate field occurrence"
-                            );
-                        }
-                    }
-                }
                 continue;
             }
             let Some(call) = Application::find(types, e) else {
@@ -251,7 +200,11 @@ impl Program {
                     (site(brackets)?, id)
                 }
             };
-            let target = if id.is_local() {
+            // A local trait method with independent inputs has a
+            // ground result and no local signature in the lesson.
+            let target = if id.is_local()
+                && (tcx.def_kind(id) == DefKind::Fn || tcx.inherent_impl_of_assoc(id).is_some())
+            {
                 declarations.insert(id.index.as_u32(), id);
                 Callee::Local(id)
             } else if let Head::Index(_, key) = call.head {
@@ -314,10 +267,6 @@ impl Program {
             );
             selected.insert(index, actual.selected);
         }
-        Ok(Self {
-            calls,
-            selected,
-            fields,
-        })
+        Ok(Self { calls, selected })
     }
 }

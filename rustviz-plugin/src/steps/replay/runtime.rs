@@ -12,11 +12,20 @@ use rustc_middle::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// One earlier terminator may turn into several projected drops.
+/// Preserve their order and check it against the live children.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Group {
+    pub candidate: BasicBlock,
+    pub fields: Option<Vec<Vec<usize>>>,
+}
+
 pub(super) struct Runtime<'tcx> {
     body: Body<'tcx>,
     // Indices in the private source-scope table to original blocks.
     labels: BTreeMap<usize, BasicBlock>,
     flags: BTreeSet<Local>,
+    parts: BTreeMap<BasicBlock, Vec<usize>>,
 }
 
 impl<'tcx> Runtime<'tcx> {
@@ -40,8 +49,37 @@ impl<'tcx> Runtime<'tcx> {
         }
         rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut body);
         let mut flags = BTreeSet::new();
-        for block in body.basic_blocks.iter().filter(|bb| !bb.is_cleanup) {
+        let mut parts = BTreeMap::new();
+        for (bb, block) in body
+            .basic_blocks
+            .iter_enumerated()
+            .filter(|(_, bb)| !bb.is_cleanup)
+        {
             let term = block.terminator();
+            if let T::Drop { place, .. } = term.kind {
+                let &source = labels
+                    .get(&term.source_info.scope.index())
+                    .ok_or(Error::RuntimeDrop)?;
+                let T::Drop {
+                    place: expected, ..
+                } = original[source].terminator().kind
+                else {
+                    return Err(Error::RuntimeDrop);
+                };
+                if place != expected {
+                    let (path, _, _) =
+                        lowered::member(tcx, original, place).ok_or(Error::RuntimeDrop)?;
+                    if expected.local != place.local
+                        || !place
+                            .projection
+                            .as_ref()
+                            .starts_with(expected.projection.as_ref())
+                    {
+                        return Err(Error::RuntimeDrop);
+                    }
+                    parts.insert(bb, path);
+                }
+            }
             let T::SwitchInt { discr, targets } = &term.kind else {
                 continue;
             };
@@ -77,8 +115,36 @@ impl<'tcx> Runtime<'tcx> {
                 _ => return Err(Error::RuntimePath),
             }
         }
+        // Erasing the private labels after an expansion must leave
+        // exactly the ordinary elaboration, including cleanup edges.
+        if !parts.is_empty() {
+            let mut plain = original.clone();
+            rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut plain);
+            if plain.basic_blocks.len() != body.basic_blocks.len()
+                || plain
+                    .local_decls
+                    .iter()
+                    .map(|d| d.ty)
+                    .ne(body.local_decls.iter().map(|d| d.ty))
+                || plain
+                    .basic_blocks
+                    .iter()
+                    .zip(body.basic_blocks.iter())
+                    .any(|(a, b)| {
+                        a.is_cleanup != b.is_cleanup
+                            || a.terminator().kind != b.terminator().kind
+                            || a.statements
+                                .iter()
+                                .map(|s| &s.kind)
+                                .ne(b.statements.iter().map(|s| &s.kind))
+                    })
+            {
+                return Err(Error::RuntimeDrop);
+            }
+        }
         Ok(Self {
             body,
+            parts,
             labels,
             flags,
         })
@@ -89,13 +155,13 @@ impl<'tcx> Runtime<'tcx> {
         original: &Body<'tcx>,
         program: &lowered::Program,
         via: &[Choice],
-    ) -> Check<VecDeque<BasicBlock>> {
+    ) -> Check<VecDeque<Group>> {
         let mut choices = via.iter();
         let mut flags = BTreeMap::new();
         let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();
         let mut spent = BTreeSet::new();
-        let mut kept = VecDeque::new();
+        let mut kept = VecDeque::<Group>::new();
         loop {
             let block = &self.body[bb];
             if block.is_cleanup || !seen.insert(bb) {
@@ -126,12 +192,29 @@ impl<'tcx> Runtime<'tcx> {
                 } => *target,
                 T::Drop { place, target, .. } => {
                     let source = label().ok_or(Error::RuntimeDrop)?;
-                    if !spent.insert(source)
-                        || !matches!(&original[source].terminator().kind, T::Drop { place: expected, .. } if place == expected)
-                    {
-                        return Err(Error::RuntimeDrop);
+                    if let Some(path) = self.parts.get(&bb) {
+                        if spent.insert(source) {
+                            kept.push_back(Group {
+                                candidate: source,
+                                fields: Some(vec![]),
+                            });
+                        }
+                        kept.back_mut()
+                            .filter(|g| g.candidate == source)
+                            .and_then(|g| g.fields.as_mut())
+                            .ok_or(Error::RuntimeDrop)?
+                            .push(path.clone());
+                    } else {
+                        if !spent.insert(source)
+                            || !matches!(&original[source].terminator().kind, T::Drop {place:expected,..} if place==expected)
+                        {
+                            return Err(Error::RuntimeDrop);
+                        }
+                        kept.push_back(Group {
+                            candidate: source,
+                            fields: None,
+                        });
                     }
-                    kept.push_back(source);
                     *target
                 }
                 T::SwitchInt { discr, targets } => {

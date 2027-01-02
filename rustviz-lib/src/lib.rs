@@ -535,7 +535,6 @@ pub enum Notice {
     FormatArgument,
     VectorRepeat,
     Unreachable,
-    EmptyTest,
     StringComparison,
     NotPosition,
     IfArgument,
@@ -547,15 +546,12 @@ pub enum Notice {
     AssignmentValue,
     PatternBinding,
     PatternFields,
+    Field(FieldLimit),
     BlockAssignment,
     ReassignedReference,
     MutableBlock,
     /// The method or associated function belongs to a trait implementation.
     Impl,
-    /// The first argument is a mutable reference to the implementing type.
-    MutableReceiver,
-    /// The method uses another unsupported form of self.
-    Receiver,
     /// Older pages omitted a copy through a returned reference.
     ResultPlace,
     /// A result could extend a reborrow through a mutable pointer.
@@ -570,6 +566,18 @@ pub enum Notice {
     PageLimit,
     Unchecked,
     InternalError,
+}
+
+/// Written use of a field outside the fragment that can be drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+pub enum FieldLimit {
+    Pattern,
+    Update,
+    Reference,
+    Through,
+    Temporary,
+    Packed,
+    Base,
 }
 
 /// A rendered RustViz visualization: the code panel, the timeline

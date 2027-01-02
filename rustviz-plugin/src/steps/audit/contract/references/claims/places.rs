@@ -21,6 +21,7 @@ impl Application<'_> {
                     source,
                     access,
                     receipt,
+                    ..
                 } => {
                     if !access.through {
                         return Ok(Some(source.slot));
@@ -38,61 +39,98 @@ impl Application<'_> {
 
     fn place(&self, id: Id, p: &Pointee) -> Result<()> {
         let h = self.h;
-        let (source, receipt) = match h.events[id].action {
+        let (source, receipt, field) = match h.events[id].action {
             Action::Load {
-                source, receipt, ..
+                source,
+                receipt,
+                ref field,
+                ..
             }
             | Action::Store {
                 target: source,
                 receipt,
+                ref field,
                 ..
             }
             | Action::DropThrough {
                 target: source,
                 receipt,
-            } => (source, receipt),
+                ref field,
+            } => (source, receipt, field),
             _ => bail!("no pointer at this event"),
         };
         let owner = self.local_owner(receipt)?;
         let (object, links) = h.indirect.get(&id).context("missing pointer access")?;
         ensure!(
-            object == p && p.pointer == self.f.bindings[source.slot].label,
+            object == p
+                && p.pointer == self.f.bindings[source.slot].label
+                && p.field
+                    == field
+                        .as_ref()
+                        .map(|s| format!("{}.{}", p.pointer, s.spelling)),
             "wrong name or owner behind pointer"
         );
+        let target = &h
+            .shared
+            .contents
+            .get(&id)
+            .context("missing reached place")?
+            .object;
+        let root = target.root;
+        let binding = &self.f.bindings[root];
+        ensure!(
+            owner == matches!(binding.ty, Kind::Value(_)).then_some(root)
+                && target == &h.shared.targets[&receipt].clone().select(field.as_ref()),
+            "wrong pointer target"
+        );
+        let part = if target.path.is_empty() {
+            None
+        } else {
+            Some(
+                &binding
+                    .members
+                    .iter()
+                    .find(|m| m.path == target.path)
+                    .context("missing member of object")?
+                    .name,
+            )
+        };
+        let label = part.map_or_else(
+            || binding.label.clone(),
+            |x| format!("{}.{}", binding.label, x),
+        );
         if p.alternatives.is_empty() {
-            let local = owner.map(|slot| &self.f.bindings[slot]);
             ensure!(
-                p.owner.as_ref() == local.map(|b| &b.label)
-                    && links.iter().copied().eq(local.map(|b| b.token)),
+                p.owner == owner.map(|_| label)
+                    && links.iter().copied().eq(owner.map(|_| binding.token)),
                 "wrong object or link behind pointer"
             );
         } else {
-            let root = h.targets[&receipt];
-            ensure!(
-                owner.is_none_or(|slot| slot == root)
-                    && p.owner.is_none()
-                    && links.len() == p.alternatives.len()
-                    && links.len() >= 2,
-                "wrong choice of objects"
-            );
-            let binding = &self.f.bindings[root];
-            let n = links
-                .iter()
-                .position(|&site| site == binding.token)
-                .context("missing pointer source")?;
-            let target = &p.alternatives[n];
             use crate::steps::words::Referent;
             ensure!(
-                match (owner, target) {
-                    (Some(_), Referent::Local(name)) => name == &binding.label,
-                    (None, Referent::External(_, name)) =>
-                        root < self.f.parameters && name == &binding.label,
-                    (None, Referent::Received(name)) =>
-                        root >= self.f.parameters && name == &binding.label,
-                    _ => false,
-                },
-                "wrong possible object"
+                p.owner.is_none()
+                    && p.alternatives.len() >= 2
+                    && links.contains(&binding.token)
+                    && links.len() <= p.alternatives.len()
+                    && links.iter().map(|s| s.start).is_sorted(),
+                "wrong choice of objects"
             );
+            let this = match (&binding.ty, target.call, part) {
+                (Kind::Value(_), None, _) => Referent::Local(label),
+                (_, call, Some(path)) => Referent::Projected {
+                    base: binding.label.clone(),
+                    field: path.clone(),
+                    input: call.is_none(),
+                },
+                (Kind::Shared(t) | Kind::Mutable(t), None, None) if root < self.f.parameters => {
+                    Referent::External(t.clone(), binding.label.clone())
+                }
+                (Kind::Shared(_) | Kind::Mutable(_), Some(_), None) => {
+                    Referent::Received(binding.label.clone())
+                }
+                _ => bail!("wrong kind of alternative"),
+            };
+            ensure!(p.alternatives.contains(&this), "wrong possible object");
         }
         Ok(())
     }
@@ -130,7 +168,10 @@ impl Application<'_> {
                 // calculation or previously saved copy has a store dot.
                 let write = self.stores.get(&k).copied().unwrap_or(k);
                 let Action::Store {
-                    target, ref input, ..
+                    target,
+                    ref input,
+                    ref field,
+                    ..
                 } = self.h.events[write].action
                 else {
                     bail!("missing write through pointer")
@@ -138,7 +179,7 @@ impl Application<'_> {
                 self.place(write, p)?;
                 ensure!(
                     matches!((&self.f.bindings[target.slot].ty, ty),
-                    (Kind::Mutable(inner), Kind::Value(t)) if t==inner),
+                    (Kind::Mutable(inner), Kind::Value(t)) if field.as_ref().map_or(t==inner,|s|s.ty==*ty)),
                     "wrong type stored through pointer"
                 );
                 let valid = match (input, from) {
@@ -149,18 +190,40 @@ impl Application<'_> {
                             self.place(k, q)?;
                             true
                         }
-                        (Action::Load { source, .. }, WriteFrom::Saved(name)) if k == write => {
-                            *name == self.f.bindings[source.slot].label
+                        (Action::Load { source, field, .. }, WriteFrom::Saved(name))
+                            if k == write =>
+                        {
+                            *name
+                                == crate::steps::audit::selected_name(
+                                    &self.f.bindings[source.slot].label,
+                                    field.as_ref(),
+                                )
                         }
-                        (Action::Read { source, .. }, WriteFrom::Binding(name)) if k == *i => {
-                            *name == self.f.bindings[source.slot].label
+                        (Action::Read { source, field, .. }, WriteFrom::Binding(name))
+                            if k == *i =>
+                        {
+                            *name
+                                == crate::steps::audit::selected_name(
+                                    &self.f.bindings[source.slot].label,
+                                    field.as_ref(),
+                                )
                         }
-                        (Action::Read { source, .. }, WriteFrom::Value(name)) if k == write => {
+                        (Action::Read { source, field, .. }, WriteFrom::Value(name))
+                            if k == write =>
+                        {
+                            let binding = &self.f.bindings[source.slot];
+                            let links = std::iter::once(source.token)
+                                .chain(field.as_ref().map(|s| s.token))
+                                .chain([target.token]);
                             *i < write
                                 && self.h.events[*i].row < self.h.events[write].row
-                                && *name == self.f.bindings[source.slot].label
-                                && self.f.bindings[source.slot].ty == *ty
-                                && word.sites.starts_with(&[source.token, target.token])
+                                && *name
+                                    == crate::steps::audit::selected_name(
+                                        &binding.label,
+                                        field.as_ref(),
+                                    )
+                                && field.as_ref().map_or(&binding.ty, |s| &s.ty) == ty
+                                && word.sites.starts_with(&links.collect::<Vec<_>>())
                         }
                         (Action::Call { .. }, WriteFrom::Call(name)) if k == *i => {
                             *name == self.name(*i)?

@@ -1,6 +1,6 @@
 //! The borrower can be a private pointer for an already exclusive
 //! operand. Identify it by the temporary which the Call consumes.
-use super::{bad, position, Check, Walk};
+use super::{bad, overlaps, position, Check, Walk};
 use crate::steps::history::{Action, BorrowKind, Demand, History, Holder};
 use rustc_borrowck::consumers::{BorrowSet, TwoPhaseActivation};
 use rustc_middle::mir::{self, Location};
@@ -26,7 +26,7 @@ fn activate(set: &BorrowSet<'_>, loc: Location, i: usize, live: &BTreeSet<usize>
         }
         let place = base(index)?;
         for &k in live {
-            if k != index && base(k)? == place {
+            if k != index && overlaps(place, base(k)?) {
                 return Err(bad(i, "other loan at activation"));
             }
         }
@@ -52,7 +52,7 @@ impl Walk<'_, '_> {
         let mut earlier = BTreeSet::new();
         for &k in live {
             let (_, other) = loans.get_index(k).ok_or(bad(i, "missing active loan"))?;
-            if other.borrowed_place() == loan.borrowed_place() {
+            if overlaps(loan.borrowed_place(), other.borrowed_place()) {
                 if !matches!(other.kind(), mir::BorrowKind::Shared) {
                     return Err(bad(i, "exclusive loan at reservation"));
                 }
@@ -250,44 +250,60 @@ fn the_private_issue_and_the_edge_at_its_point_are_both_required() {
 fn an_old_reader_must_be_gone_at_activation_on_this_place() {
     use super::{Error, Machine};
     use crate::steps::{compiler_test::with_compiler, lowered};
-    with_compiler("19/earlier", |tcx, file| {
-        let def = tcx
-            .hir_body_owners()
-            .find(|&d| tcx.def_path_str(d) == "other")
-            .unwrap();
-        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-        let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
-        let _ = m.trace().unwrap();
-        let set = &m.facts.borrow_set;
-        let (&loc, active) = set.activation_map().iter().next().unwrap();
-        let k = m.path.iter().position(|&p| p == loc).unwrap();
-        assert_eq!(active.len(), 1);
-        let push = active[0].as_usize();
-        let readers = set
-            .location_map()
-            .values()
-            .enumerate()
-            .filter(|(_, b)| matches!(b.kind(), mir::BorrowKind::Shared))
-            .map(|(id, _)| id)
-            .collect::<Vec<_>>();
-        let [a, b] = readers[..] else { panic!() };
-        activate(set, loc, k, &BTreeSet::from([push])).unwrap();
-        // Simulate a delayed end for b, then for a. Only a has
-        // the same borrowed place as the reservation.
-        activate(set, loc, k, &BTreeSet::from([b, push])).unwrap();
-        assert!(matches!(
-            activate(set, loc, k, &BTreeSet::from([a, push])),
-            Err(Error::Loan {
-                reason: "other loan at activation",
-                ..
-            })
-        ));
-        assert!(matches!(
-            activate(set, loc, k, &BTreeSet::from([b])),
-            Err(Error::Loan {
-                reason: "activation after expiry",
-                ..
-            })
-        ));
-    })
+    for (file, function, second_inside) in [
+        ("19/earlier", "other", false),
+        ("61/operands", "arguments", true),
+    ] {
+        with_compiler(file, |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == function)
+                .unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let _ = m.trace().unwrap();
+            let set = &m.facts.borrow_set;
+            let (&loc, active) = set.activation_map().iter().next().unwrap();
+            let k = m.path.iter().position(|&p| p == loc).unwrap();
+            assert_eq!(active.len(), 1);
+            let push = active[0].as_usize();
+            let readers = set
+                .location_map()
+                .values()
+                .enumerate()
+                .filter(|(_, b)| matches!(b.kind(), mir::BorrowKind::Shared))
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>();
+            let [a, b] = readers[..] else { panic!() };
+            activate(set, loc, k, &BTreeSet::from([push])).unwrap();
+            // Delay the two ends in turn. The second loan is of a
+            // different variable in 'other', a sibling in 'arguments'.
+            let delayed = activate(set, loc, k, &BTreeSet::from([b, push]));
+            if second_inside {
+                assert!(matches!(
+                    delayed,
+                    Err(Error::Loan {
+                        reason: "other loan at activation",
+                        ..
+                    })
+                ));
+            } else {
+                delayed.unwrap();
+            }
+            assert!(matches!(
+                activate(set, loc, k, &BTreeSet::from([a, push])),
+                Err(Error::Loan {
+                    reason: "other loan at activation",
+                    ..
+                })
+            ));
+            assert!(matches!(
+                activate(set, loc, k, &BTreeSet::from([b])),
+                Err(Error::Loan {
+                    reason: "activation after expiry",
+                    ..
+                })
+            ));
+        })
+    }
 }

@@ -132,7 +132,12 @@ impl<'h> Questions<'h> {
                 };
                 &t.history(r).gaps[i]
             });
-            let slots = gaps.partition(|_, &g| g.active.iter().copied().zip(&g.slots))?;
+            let slots = gaps.partition(|_, &g| {
+                g.active
+                    .iter()
+                    .flat_map(|&s| t.groups.family(s))
+                    .map(move |col| (col, g.answer(t.groups.place(col)).expect("active place")))
+            })?;
             for (slot, answers) in slots {
                 ensure!(
                     answers.ways == gaps.ways,
@@ -186,7 +191,9 @@ impl<'h> Questions<'h> {
                             q.losses.entry((owner, at)).or_default().put(row, k)?;
                         }
                         State::Full(k)
-                            if f.bindings[slot].ty.is_reference() && hidden.is_none() =>
+                            if slot < f.bindings.len()
+                                && f.bindings[slot].ty.is_reference()
+                                && hidden.is_none() =>
                         {
                             let target = match h.shared.references[&k].origin {
                                 Origin::Literal => Target::Literal,
@@ -194,7 +201,7 @@ impl<'h> Questions<'h> {
                             };
                             q.targets.entry(target).or_default().put(row, k)?;
                         }
-                        State::Full(_) => {}
+                        State::Full(_) | State::Partial(_) => {}
                     }
                     let mut reasons = BTreeMap::new();
                     let mut last = None;

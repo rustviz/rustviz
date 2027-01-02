@@ -107,16 +107,14 @@ pub(super) fn verify(
                         Rvalue::Use(Operand::Copy(place) | Operand::Move(place)),
                     ) if place.as_local().is_some_and(|v| v.index() == l) => local(l)?,
                     (Source::Literal, Rvalue::Use(Operand::Constant(c))) => region(c.const_.ty())?,
-                    (Source::Borrow(None), Rvalue::Ref(r, _, place))
-                        if place.projection.is_empty() =>
-                    {
+                    (Source::Borrow(None), Rvalue::Ref(r, _, place)) if !place.is_indirect() => {
                         let ty::ReVar(v) = r.kind() else {
                             bail!("missing issue region")
                         };
                         v.as_usize()
                     }
                     (Source::Borrow(Some(l)) | Source::Reborrow(l), Rvalue::Ref(r, _, place))
-                        if !place.projection.is_empty() && place.local.index() == l =>
+                        if place.is_indirect() && place.local.index() == l =>
                     {
                         let ty::ReVar(v) = r.kind() else {
                             bail!("missing reborrow region")

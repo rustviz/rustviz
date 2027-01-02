@@ -3,7 +3,7 @@
 //! even on an arrival with no such payment.
 use super::super::{Fact, Word};
 use super::*;
-use crate::steps::words::{Claim, KeptBy, Survival};
+use crate::steps::words::{Claim, KeptBy, Lent, Survival};
 use history::{AcrossStorage, Holder};
 
 pub(super) struct Run {
@@ -13,7 +13,8 @@ pub(super) struct Run {
 pub(super) struct Object {
     pub owner: Slot,
     pub place: Slot,
-    pub sources: BTreeMap<Id, Site>,
+    pub sources: BTreeMap<Id, Vec<Site>>,
+    grants: Lent,
 }
 
 pub(super) struct Need {
@@ -40,6 +41,7 @@ impl Retirement {
         across: &AcrossStorage,
     ) -> Result<()> {
         let mut owners = BTreeSet::new();
+        let mut outside = BTreeMap::new();
         let mut sources = BTreeMap::new();
         let mut users = BTreeMap::new();
         let later = h.events[at + 1..]
@@ -54,7 +56,9 @@ impl Retirement {
             })
             .collect::<BTreeSet<_>>();
         for (&id, holders) in across {
-            let base = &h.shared.loans[&h.shared.lineage(id).last().unwrap()];
+            let outer = h.shared.lineage(id).last().unwrap();
+            let base = &h.shared.loans[&outer];
+            outside.entry(base.field).or_insert(outer);
             // The earliest public issue can be a reborrow on a
             // local which received an incoming pointer by move.
             let owner = if f.bindings[base.owner].ty.is_mutable_reference() {
@@ -68,7 +72,17 @@ impl Retirement {
             let Action::Borrow { source, .. } = h.events[id].action else {
                 bail!("missing reborrow")
             };
-            sources.insert(id, source.token);
+            let mut tokens = vec![source.token];
+            if let Some((_, field)) = h.events[id].action.selection() {
+                tokens.extend(field.tokens());
+            }
+            if outer != id {
+                if let Some((p, field)) = h.events[outer].action.selection() {
+                    tokens.push(p.token);
+                    tokens.extend(field.tokens());
+                }
+            }
+            sources.insert(id, tokens);
             for &by in holders {
                 let (user, site, value) = match by {
                     Holder::Named { slot, receipt } => (
@@ -119,9 +133,30 @@ impl Retirement {
             issues.iter().all(|i| sources.contains_key(i)),
             "storage without a surviving issue"
         );
+        // An initial borrow of the whole is one grant, even if its
+        // borrower lends two fields. Independent borrows of two
+        // fields, including through one pointer, are two grants.
+        let incoming = f.bindings[owner].ty.is_mutable_reference();
+        let grants = if incoming && outside.len() == 1 && outside.contains_key(&None) {
+            Lent::Pointee
+        } else {
+            Lent::Places(
+                outside
+                    .into_iter()
+                    .map(|(field, k)| {
+                        if incoming && field.is_none() {
+                            format!("*{}", f.bindings[place].label)
+                        } else {
+                            super::loan_name(f, h, k)
+                        }
+                    })
+                    .collect(),
+            )
+        };
         self.objects.put(
             r,
             Object {
+                grants,
                 owner,
                 place,
                 sources,
@@ -178,7 +213,7 @@ impl Retirement {
         }
         cited
             .into_iter()
-            .map(|i| object.sources[&i])
+            .flat_map(|i| object.sources[&i].iter().copied())
             .chain(sites)
             .collect()
     }
@@ -217,7 +252,7 @@ impl Retirement {
                 let mut owners = BTreeSet::new();
                 let mut pieces = Vec::new();
                 for (r, obj) in self.objects.iter().filter(|(r, _)| on & r.bit() != 0) {
-                    owners.insert(obj.owner);
+                    owners.insert((obj.owner, &obj.grants));
                     let names = [obj.owner, obj.place]
                         .into_iter()
                         .map(|s| f.bindings[s].token);
@@ -228,9 +263,8 @@ impl Retirement {
                     }
                 }
                 let mut objects = Vec::new();
-                for s in owners {
-                    let b = &f.bindings[s];
-                    let name = (!b.ty.is_mutable_reference()).then(|| b.label.clone());
+                for (_, grant) in owners {
+                    let name = grant.clone();
                     // Different incoming objects share the generic phrase.
                     if !objects.contains(&name) {
                         objects.push(name);

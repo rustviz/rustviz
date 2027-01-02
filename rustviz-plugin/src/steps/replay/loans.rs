@@ -30,6 +30,29 @@ use rustc_mir_dataflow::Analysis;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// Either end can be the parent. A projection through a pointer
+/// lives in a different object from the pointer itself.
+fn overlaps<'tcx>(a: mir::Place<'tcx>, b: mir::Place<'tcx>) -> bool {
+    a.local == b.local
+        && a.is_indirect() == b.is_indirect()
+        && (a.projection.as_ref().starts_with(b.projection.as_ref())
+            || b.projection.as_ref().starts_with(a.projection.as_ref()))
+}
+
+fn projections(p: mir::Place<'_>) -> Option<Vec<usize>> {
+    let fields = match p.projection.as_ref() {
+        [mir::PlaceElem::Deref, tail @ ..] => tail,
+        fields => fields,
+    };
+    fields
+        .iter()
+        .map(|e| match e {
+            mir::PlaceElem::Field(i, _) => Some(i.index()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[derive(Debug, Default, Serialize)]
 pub(in crate::steps) struct Evidence {
     /// Compiler locals, uses and dates retained only for publication.
@@ -204,9 +227,7 @@ impl Evidence {
                     wanted = base;
                 }
                 (pointers::Source::Reborrow(source), &[base, _, to]) if to == wanted => {
-                    if through?.field.is_some() {
-                        return None;
-                    }
+                    through?;
                     local = source;
                     wanted = base;
                 }
@@ -359,11 +380,11 @@ impl Evidence {
 
     pub(in crate::steps) fn fields(
         &self,
-    ) -> impl Iterator<Item = (usize, usize, rustc_span::Span)> + '_ {
+    ) -> impl Iterator<Item = ([usize; 2], usize, usize, rustc_span::Span)> + '_ {
         self.reborrows
             .values()
             .flatten()
-            .filter_map(|r| r.field.map(|index| (r.source, index, r.span)))
+            .filter_map(|r| r.field.map(|index| (r.at, r.source, index, r.span)))
     }
 
     pub(in crate::steps) fn temporaries(
@@ -643,7 +664,7 @@ pub(super) fn coverage<'tcx>(
                 loans
                     .formatting
                     .iter()
-                    .filter_map(|call| call.array.as_ref()),
+                    .flat_map(|call| call.array.iter().chain(call.scalars.values())),
             )
         {
             let (loc, _) = map.get_index(w.index).ok_or(bad(0, "unknown issue"))?;
@@ -746,6 +767,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         step: usize,
         local: Local,
         mode: Mode,
+        member: Option<usize>,
     ) -> Check<Option<Id>> {
         let c = self
             .carriers
@@ -756,8 +778,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         let mut ids = self.events(step).filter(|&id| {
             matches!(h.events[id].action,
-                Read{source,receipt,mode:ref m} if source.slot == slot && Some(receipt)==c.receipt
-                && (*m==mode || (mode==Mode::Share && *m==Mode::Copy)))
+                Read{source,ref field,receipt,mode:ref m} if source.slot == slot && Some(receipt)==c.receipt
+                && field.as_ref().map(|f|f.index)==member
+                && (*m==mode || (member.is_none() && mode==Mode::Share && *m==Mode::Copy)))
         });
         let k = ids.next().ok_or(bad(step, "pointer transfer"))?;
         if ids.next().is_some() {
@@ -785,8 +808,6 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok(index)
     }
 
-    // The compiler also reserves a loan of the private array. It
-    // needs the same witnesses as a named borrow, but has no event.
     // An unnamed owner has no entry in the map of bindings. Find it
     // by its MIR local on all three instructions. The ordinary edge
     // of the producing call installs it. The final Drop is one that
@@ -879,8 +900,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok(())
     }
 
+    // The private array and scalar results need the same
+    // witnesses as named borrows. They have no borrow event.
     fn reserve(
         &mut self,
+        tcx: TyCtxt<'tcx>,
         h: &mut History,
         i: usize,
         issues: &BTreeSet<(usize, usize, usize)>,
@@ -897,8 +921,26 @@ impl<'tcx> Walk<'_, 'tcx> {
         let Rvalue::Ref(r, actual, place) = &a.1 else {
             return Err(bad(i, "reserve kind"));
         };
+        // Read the complete borrowed place once more at reserve.
         let access = crate::steps::lowered::access(*actual, *place, b.source_info(loc).span)
             .map_err(|_| bad(i, "borrowed place"))?;
+        let selected = if place.projection.len() > usize::from(access.through) {
+            let slot = self
+                .outline
+                .named(place.local)
+                .ok_or(bad(i, "unnamed field"))?;
+            let members = &self.outline.vars[slot].members;
+            let (path, definition, _) =
+                crate::steps::lowered::member(tcx, b, *place).ok_or(bad(i, "field owner"))?;
+            let index = if members.is_empty() && path.len() == 1 {
+                path[0]
+            } else {
+                members.index_of(&path).ok_or(bad(i, "field position"))?
+            };
+            Some((definition.map(|id| id.index.as_u32()), index))
+        } else {
+            None
+        };
         let point = self
             .facts
             .location_table
@@ -934,9 +976,14 @@ impl<'tcx> Walk<'_, 'tcx> {
             .events(i)
             .filter(|&k| matches!(h.events[k].action, Borrow { .. }));
         let Some(k) = public.next() else {
-            if self.formats.private.contains_key(&place.local) {
+            if selected.is_some() {
+                return Err(bad(i, "private field issue"));
+            }
+            if self.formats.private.contains_key(&place.local)
+                || self.formats.scalars.contains_key(&place.local)
+            {
                 if !access.direct_shared() {
-                    return Err(bad(i, "private array kind"));
+                    return Err(bad(i, "private format borrow"));
                 }
             } else if access.through && self.outline.named(place.local).is_none() {
                 let c = self
@@ -956,7 +1003,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                             None
                         } else {
                             let stop = self.path[self.killed[&index] - 1];
-                            Some(super::site(self.file, b.source_info(stop).span)?)
+                            Some(super::outline::storage_end(
+                                self.file,
+                                self.formats,
+                                &self.facts.body,
+                                stop,
+                            )?)
                         },
                     });
                 self.evidence
@@ -977,11 +1029,15 @@ impl<'tcx> Walk<'_, 'tcx> {
             source,
             receipt,
             access: seen,
+            ref field,
         } = h.events[k].action
         else {
             unreachable!()
         };
-        if public.next().is_some() || seen != access {
+        if public.next().is_some()
+            || seen != access
+            || field.as_ref().map(|f| (f.definition, f.index)) != selected
+        {
             return Err(bad(i, "unexpected loan"));
         }
         match self.outline.named(place.local) {
@@ -1014,6 +1070,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 k,
                 Loan {
                     owner: source.slot,
+                    field: selected.map(|(_, index)| index),
                     receipt,
                     parent,
                 },
@@ -1111,7 +1168,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             self.carriers.add(
                 l,
                 Carrier {
-                    root: Some(Object::Binding(slot)),
+                    root: Some(Object::root(slot)),
                     trail: vec![],
                     receipt: Some(receipt),
                     operand: None,
@@ -1154,7 +1211,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let source = self.carriers.at(local, i).ok_or(bad(i, "slice input"))?;
                     let mut c = carrier(i, region, origin, Some(supplier));
                     c.trail.clone_from(&source.trail);
-                    c.root = source.root;
+                    c.root.clone_from(&source.root);
                     self.install(h, i, dest, c, path, Source::Call)?;
                 } else if let Some(calls::Delivery {
                     dest,
@@ -1189,21 +1246,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             let mut trail = Vec::new();
             let value;
             let (origin, from, root, operand) = match &a.1 {
-                Rvalue::Ref(r, kind, p) if !p.projection.is_empty() => {
-                    let field = match p.projection.as_ref() {
-                        [mir::ProjectionElem::Deref] => None,
-                        [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(index, _)]
-                            if (1..=b.arg_count).contains(&p.local.index())
-                                && *kind == mir::BorrowKind::Shared =>
-                        {
-                            Some(index.index())
-                        }
-                        _ => return Err(bad(i, "reborrow projection")),
-                    };
-                    value = match field {
-                        Some(n) => Source::Field(p.local, n),
-                        None => Source::Through(p.local),
-                    };
+                Rvalue::Ref(r, kind, p) if p.is_indirect() => {
+                    value = Source::Through(p.local);
                     // Every reborrow needs its particular pointer and
                     // edge. BorrowSet ignores only the shared base.
                     let source = self
@@ -1219,33 +1263,47 @@ impl<'tcx> Walk<'_, 'tcx> {
                     {
                         return Err(bad(i, "reborrow constraints"));
                     }
+                    trail.clone_from(&source.trail);
+                    base = Some(source.region);
+                    let parent = source.origin;
+                    let pending = source.operand;
+                    let path = projections(*p).ok_or(bad(i, "unexpected reborrow projection"))?;
+                    let member = if path.is_empty() {
+                        None
+                    } else {
+                        let slot = self
+                            .outline
+                            .named(p.local)
+                            .ok_or(bad(i, "anonymous projected address"))?;
+                        if source.root.is_none() {
+                            return Err(bad(i, "unknown object"));
+                        }
+                        Some(
+                            self.outline.vars[slot]
+                                .members
+                                .index_of(&path)
+                                .ok_or(bad(i, "reborrow position"))?,
+                        )
+                    };
+                    let root = source.root.clone().map(|mut object| {
+                        object.path.extend(path);
+                        object
+                    });
+                    let ty::Ref(_, _, mutability) = *b.local_decls[p.local].ty.kind() else {
+                        return Err(bad(i, "reborrow base"));
+                    };
                     self.evidence
                         .reborrows
                         .entry(dest.index())
                         .or_default()
                         .push(Reborrow {
                             source: p.local.index(),
-                            field,
+                            field: member,
                             span: s.source_info.span,
                             at: position(loc),
                         });
-                    trail.clone_from(&source.trail);
-                    base = Some(source.region);
-                    let parent = source.origin;
-                    let pending = source.operand;
-                    let root = source.root;
-                    let ty::Ref(_, _, mutability) = *b.local_decls[p.local].ty.kind() else {
-                        return Err(bad(i, "reborrow base"));
-                    };
-                    if field.is_some()
-                        && (mutability.is_mut()
-                            || parent != Origin::Parameter(p.local.index() - 1)
-                            || !trail.is_empty())
-                    {
-                        return Err(bad(i, "field parameter"));
-                    }
                     if mutability.is_mut() {
-                        let (index, region, public) = self.reserve(h, i, &issues)?;
+                        let (index, region, public) = self.reserve(tcx, h, i, &issues)?;
                         if region != via
                             || public.is_some() != self.outline.named(p.local).is_some()
                         {
@@ -1266,40 +1324,44 @@ impl<'tcx> Walk<'_, 'tcx> {
                             parent,
                             via,
                             root,
-                            if let Some(index) = field {
-                                let mut reads = self.events(i).filter(|&k| {
-                                    matches!(
-                                        &h.events[k].action,
-                                        Read { source: place, receipt, mode: Mode::Field(field) }
-                                        if Some(*receipt) == source.receipt
-                                            && Some(place.slot) == self.outline.named(p.local)
-                                            && index == field.index
-                                    )
-                                });
-                                let read = reads.next().ok_or(bad(i, "field supplier"))?;
-                                if reads.next().is_some() {
-                                    return Err(bad(i, "two field transfers"));
-                                }
-                                Some(read)
-                            } else {
-                                self.pointer_read(h, i, p.local, Mode::Share)?
-                            },
+                            self.pointer_read(h, i, p.local, Mode::Share, member)?,
                         )
                     }
                 }
                 Rvalue::Ref(_, _, p) => {
                     value = Source::Address(p.local);
-                    let owner = self.outline.named(p.as_local().ok_or(Error::Operand)?);
-                    let (index, region, Some(k)) = self.reserve(h, i, &issues)? else {
+                    let owner = self.outline.named(p.local);
+                    let (index, region, Some(k)) = self.reserve(tcx, h, i, &issues)? else {
                         return Err(bad(i, "missing public issue"));
                     };
                     trail.push(index);
-                    (
-                        Origin::Issue(k),
-                        region,
-                        owner.map(Object::Binding),
-                        Some(k),
-                    )
+                    let path = projections(*p).ok_or(bad(i, "unexpected direct address"))?;
+                    let object = if let Some(owner) = owner {
+                        let target = if path.is_empty() {
+                            Subject::root(owner)
+                        } else {
+                            Subject::member(
+                                owner,
+                                self.outline.vars[owner]
+                                    .members
+                                    .index_of(&path)
+                                    .ok_or(bad(i, "direct field position"))?,
+                            )
+                        };
+                        if h.shared.loans[&k].place() != target {
+                            return Err(bad(i, "wrong referent"));
+                        }
+                        Some(Object {
+                            path,
+                            ..Object::root(owner)
+                        })
+                    } else {
+                        if !path.is_empty() {
+                            return Err(bad(i, "unnamed field address"));
+                        }
+                        None
+                    };
+                    (Origin::Issue(k), region, object, Some(k))
                 }
                 Rvalue::Use(Operand::Constant(c)) => {
                     value = Source::Literal;
@@ -1333,8 +1395,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     (
                         source.origin,
                         source.region,
-                        source.root,
-                        self.pointer_read(h, i, p.local, mode)?,
+                        source.root.clone(),
+                        self.pointer_read(h, i, p.local, mode, None)?,
                     )
                 }
                 _ => return Err(bad(i, "unsupported supplier")),
@@ -1371,7 +1433,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         for (&index, &issue) in &self.issued {
             let (_, data) = map.get_index(index).ok_or(bad(0, "unknown reserve"))?;
             let place = data.borrowed_place();
-            if place.projection.is_empty() {
+            if !place.is_indirect() {
                 continue;
             }
             let step = self.points[issue]
@@ -1410,7 +1472,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(c.first, "no mutable return loan"));
             };
             if b.arg_count != 1
-                || c.root != Some(Object::Binding(0))
+                || c.root != Some(Object::root(0))
                 || c.operand != Some(k)
                 || c.last != Some(self.path.len() - 1)
                 || self.issued.len() != 1
@@ -1455,6 +1517,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         h.shared.caller_bound = relations::origins(self, input, &regions, &h.shared)?;
         for (_, c) in self.carriers.all() {
+            if let (Some(r), Some(p)) = (c.receipt, &c.root) {
+                h.shared.targets.insert(r, p.clone());
+            }
             if let Origin::Issue(k) = c.origin {
                 let public = c
                     .trail
@@ -1529,7 +1594,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             Call { .. } => Origin::Result(supplier),
             Read {
                 receipt,
-                mode: Mode::Copy | Mode::Field(_),
+                mode: Mode::Copy | Mode::Share,
                 ..
             } => h.shared.references[&receipt].origin,
             _ => return Err(bad(i, "unexpected slice source")),
@@ -1574,16 +1639,31 @@ impl<'tcx> Walk<'_, 'tcx> {
             // A call supplies a pointer even when no operand can
             // identify its target. Follow compiler copies and moves
             // from the first name, including through temporaries.
-            if let (Origin::Result(call), None) = (origin, carrier.root) {
-                carrier.root = Some(Object::Result { call, first: slot });
+            if let (Origin::Result(call), None) = (origin, &carrier.root) {
+                carrier.root = Some(Object::result(call, slot));
             }
             h.shared.references.insert(id, Reference::new(slot, origin));
             Some(id)
         } else {
             None
         };
+        let at = self.path[i];
+        let fields = match self.facts.body[at.block]
+            .statements
+            .get(at.statement_index)
+            .map(|s| &s.kind)
+        {
+            Some(S::Assign(a)) => match a.1 {
+                Rvalue::Ref(_, _, p) => {
+                    projections(p).ok_or(bad(i, "unexpected address projection"))?
+                }
+                _ => vec![],
+            },
+            _ => vec![],
+        };
         self.evidence.definitions.push(Definition {
-            at: self.path[i],
+            at,
+            fields,
             target: dest,
             value,
         });
@@ -1673,12 +1753,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     here.extend(indices);
                 }
             }
-            here.extend(
-                self.packed
-                    .iter()
-                    .filter(|p| p.start < i && i <= p.until)
-                    .map(|p| p.index),
-            );
+            here.extend(self.packed.iter().filter(|p| p.live(i)).map(|p| p.index));
             self.evidence.edits.observe(i, loc, &here);
             continuous.retain(|k| here.contains(k));
             need.push(
@@ -1754,7 +1829,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if after != demand {
                 return Err(bad(i, "generation or write"));
             }
-            // Both comparisons include the array loan. Only now can
+            // Both comparisons include private format loans. Only now can
             // we restrict the transitions to student-visible issues.
             let visible = |set: BTreeSet<usize>| {
                 set.into_iter()
@@ -2046,7 +2121,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     Inspect { slot, .. } => (slot, i),
                     _ => return None,
                 };
-                let local = self.outline.vars[slot].local;
+                let local = self.outline.vars.get(slot)?.local;
                 self.origins
                     .get(&local)?
                     .contains(&index)
@@ -2132,9 +2207,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                         State::Empty => {
                             receipt.is_none() && !self.live.requires_value(local, self.path[lo])
                         }
+                        State::Partial(_) => false,
                         State::Moved(k) => {
                             !self.live.requires_value(local, self.path[lo])
-                                && matches!(h.events[k].action, Read {source, receipt: r, mode: Mode::Move}
+                                && matches!(h.events[k].action, Read {source, receipt: r, mode: Mode::Move,field:None}
                                 if source.slot == slot && Some(r) == receipt)
                         }
                     };
@@ -2170,6 +2246,32 @@ impl<'tcx> Walk<'_, 'tcx> {
                     paid.insert(index);
                 }
             }
+            // An earlier format argument may already be waiting
+            // even while ordinary calls evaluate later arguments.
+            // Use the same proven transfers as the loan inventory.
+            for p in &self.packed {
+                let Some(by) = p.by else { continue };
+                if p.start >= hi || p.until < lo {
+                    continue;
+                }
+                if !p.live(lo) || !p.live(hi) {
+                    return Err(bad(lo, "format operand changes within insertion"));
+                }
+                if before.contains(&p.index) {
+                    let issue = self.issued[&p.index];
+                    let Holder::Argument { operand, call } = by else {
+                        return Err(bad(lo, "invalid format holder"));
+                    };
+                    let by = self
+                        .argument_holder(&h.shared, &h.events, operand, call, issue)
+                        .ok_or(bad(lo, "unexplained format argument"))?;
+                    holders
+                        .entry(h.shared.loans[&issue].owner)
+                        .or_default()
+                        .push(Demand { issue, by });
+                    paid.insert(p.index);
+                }
+            }
             if paid != before {
                 return Err(bad(lo, "unaccounted loan at insertion"));
             }
@@ -2184,9 +2286,45 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .location_map()
                             .get_index(index)
                             .ok_or(bad(lo, "loan at gap"))?;
-                        if loan.borrowed_place().projection.is_empty() {
+                        let members = &self.outline.vars[slot].members;
+                        let path = projections(loan.borrowed_place())
+                            .ok_or(bad(lo, "borrowed projection at break"))?;
+                        let component = if path.is_empty() {
+                            None
+                        } else {
+                            let i = members
+                                .index_of(&path)
+                                .ok_or(bad(lo, "field address at break"))?;
+                            if let Some(&(call, role)) =
+                                self.formats.steps.get(&loan.reserve_location())
+                            {
+                                let crate::steps::formatting::instructions::Role::Address(arg) =
+                                    role
+                                else {
+                                    return Err(bad(lo, "no format carrier for a field"));
+                                };
+                                let input = &self.formats.calls[call].addresses[arg];
+                                if !input.before_call
+                                    || input
+                                        .field
+                                        .as_ref()
+                                        .is_none_or(|s| s.index != i || s.path != path)
+                                {
+                                    return Err(bad(lo, "wrong field held across a computation"));
+                                }
+                            }
+                            if i >= a.fields.len() {
+                                return Err(bad(lo, "missing field at break"));
+                            }
+                            Some(i)
+                        };
+                        if !matches!(
+                            loan.borrowed_place().projection.as_ref(),
+                            [mir::PlaceElem::Deref, ..]
+                        ) {
                             a.assign = false;
                         }
+                        let mut exclusive = false;
                         if matches!(loan.kind(), mir::BorrowKind::Mut { .. }) {
                             // Even immediately before the call, a reservation
                             // has not activated yet.
@@ -2201,6 +2339,24 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 }
                             } else {
                                 a.read = false;
+                                exclusive = true;
+                            }
+                        }
+                        for (i, child) in a.fields.iter_mut().enumerate() {
+                            // Use the actual projected prefix of this
+                            // borrow, independently of the proposed index.
+                            let subject = &members[i].path;
+                            if component.is_some()
+                                && !(subject.starts_with(&path) || path.starts_with(subject))
+                            {
+                                continue;
+                            }
+                            child.demands.push(*demand);
+                            child.read &= !exclusive;
+                            child.assign = false;
+                            child.exclusive = false;
+                            if let Some(t) = &mut child.take {
+                                *t = false;
                             }
                         }
                     }
@@ -2244,6 +2400,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                         };
                         if past {
                             a.invalid = Some(lost);
+                            for f in &mut a.fields {
+                                f.invalid = Some(lost);
+                                f.read = false;
+                                f.exclusive = false;
+                                f.assign = false;
+                            }
                             a.read = false;
                             a.exclusive = false;
                             if let Some(t) = &mut a.take {

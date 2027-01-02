@@ -32,7 +32,7 @@ pub(super) fn survivors(
             slot == s
                 && n > 0
                 && bit & ways == bit
-                && owners.len() == 1
+                && owners.as_slice() == std::slice::from_ref(visits[*v].c.after[&s].subject())
                 && visits[*v].c.after[&s].payments.len() == n,
             "wrong payment at storage death"
         );
@@ -95,10 +95,10 @@ pub(super) fn survivors(
                 held.push(text.clone());
             }
         }
-        let mut alternatives = BTreeMap::new();
+        let mut alternatives = BTreeSet::new();
         let mut sites = Vec::new();
         for a in contracts {
-            alternatives.insert(f.bindings[a.root].token.start, a.subject(f));
+            alternatives.insert((f.bindings[a.root].token.start, a.subject().clone()));
             for site in a.sites(f, &users, ordinal == 0) {
                 if !sites.contains(&site) {
                     sites.push(site);
@@ -106,7 +106,7 @@ pub(super) fn survivors(
             }
         }
         let mut owners = Vec::new();
-        for object in alternatives.into_values() {
+        for (_, object) in alternatives {
             if !owners.contains(&object) {
                 owners.push(object);
             }

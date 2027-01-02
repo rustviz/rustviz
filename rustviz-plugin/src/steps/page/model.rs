@@ -32,6 +32,8 @@ pub(super) enum Fact {
     OneEnd(usize, usize, usize),
     Prior(usize),
     Way(usize, usize),
+    Remaining(Id),
+    RemainingAt(usize),
     Element(Id, usize),
     ResultType(Id),
     /// Direct argument and its end at the same mark.
@@ -156,6 +158,8 @@ impl Brush {
 
 pub(super) struct Dot {
     pub slot: Slot,
+    pub label: Option<String>,
+    pub own_track: bool,
     // The receipt can share the supplier's caption. Its own event
     // still dates the installation and prevents a merge backwards.
     pub install: Option<Id>,
@@ -176,16 +180,22 @@ pub(super) struct Dot {
 
 impl Dot {
     pub fn payment(&self) -> Fact {
-        // At a pointer's storage death an additional item can describe
-        // a surviving loan. It belongs to that same scope exit.
-        match self.words.last().unwrap().fact {
-            Fact::Storage(..)
-            | Fact::StorageAt(..)
-            | Fact::StorageOn(..)
-            | Fact::StorageAcross(..)
-            | Fact::StorageFor(..) => self.words[0].fact,
-            payment => payment,
-        }
+        // Balance and survival clauses qualify an existing change.
+        // They never introduce an extra level.
+        self.words
+            .iter()
+            .rev()
+            .find_map(|w| match w.fact {
+                Fact::Storage(..)
+                | Fact::StorageAt(..)
+                | Fact::StorageOn(..)
+                | Fact::StorageAcross(..)
+                | Fact::StorageFor(..)
+                | Fact::Remaining(_)
+                | Fact::RemainingAt(_) => None,
+                payment => Some(payment),
+            })
+            .expect("dot without an action")
     }
 
     // All the dates paid by this dot, before merging visits or tracks.
@@ -217,6 +227,7 @@ pub(super) enum Port {
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Arrow {
+    pub fields: [Option<String>; 2],
     pub from: Port,
     pub to: Port,
     pub moved: bool,
@@ -228,10 +239,7 @@ pub(super) struct Arrow {
 
 impl Arrow {
     pub fn field(&self) -> Option<&str> {
-        match &self.word.claim {
-            Claim::FieldBorrow { place, .. } => Some(place),
-            _ => None,
-        }
+        self.fields.iter().flatten().next().map(String::as_str)
     }
 
     pub fn loan(&self) -> Option<Borrowing> {
@@ -327,16 +335,29 @@ pub(super) struct Divider {
     pub before: usize,
 }
 
+// The projected lines can change at another column's mark.
+// Keep the changes themselves until every mark has a height.
+#[derive(Clone, Copy)]
+pub(super) enum Bend {
+    Occupancy(Brush),
+    Loan { entering: bool, exclusive: bool },
+}
+
 pub(super) struct Body {
     pub dividers: Vec<Divider>,
     pub owner: u32,
     pub top: usize,
     pub bottom: usize,
+    pub groups: crate::steps::groups::Groups,
+    pub bends: BTreeMap<Slot, Vec<(Fact, Bend)>>,
     pub columns: Vec<Column>,
     // The remaining columns retain their original slot numbers.
     pub omitted: std::collections::BTreeSet<Slot>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub tokens: Vec<(Site, Port)>,
+    // A field link has one logical number. Each selector on
+    // the way to the final token has its own source range.
+    pub prefixes: BTreeMap<(usize, usize), Vec<Site>>,
     pub moments: Vec<Moment>,
     pub intervals: Vec<Vec<Interval>>,
     pub branches: Option<branch::Branches>,

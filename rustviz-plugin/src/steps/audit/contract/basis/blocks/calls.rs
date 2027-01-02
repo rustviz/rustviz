@@ -95,6 +95,7 @@ impl Scan<'_> {
                         source,
                         access,
                         forward: None,
+                        field: None,
                     } if access.kind == crate::steps::words::BorrowKind::Shared
                         && self.basis.f.bindings[source.slot].ty
                             == if access.through {
@@ -105,11 +106,14 @@ impl Scan<'_> {
                     {
                         source.slot
                     }
-                    Form::Read(p) | Form::Share(p)
-                        if self.basis.f.bindings[p.slot].ty == receiver.ty =>
-                    {
-                        p.slot
+                    Form::Read {
+                        source: p,
+                        field: None,
                     }
+                    | Form::Share {
+                        source: p,
+                        field: None,
+                    } if self.basis.f.bindings[p.slot].ty == receiver.ty => p.slot,
                     _ => bail!("no binding behind slice"),
                 };
                 source = Some(slot);
@@ -170,28 +174,6 @@ impl Scan<'_> {
         ensure!(
             *requires == obligations && *base == source,
             "wrong required input, occurrence or String receiver"
-        );
-        Ok(k)
-    }
-
-    pub(super) fn projected(
-        &mut self,
-        source: written::Place,
-        field: &history::ProjectedField,
-    ) -> Result<Id> {
-        let k = self.need(At::Read(source))?;
-        let (slot, base, member) = self
-            .program
-            .fields
-            .get(&field.token.start)
-            .context("no such field occurrence")?;
-        ensure!(
-            source.slot == *slot
-                && *slot < self.basis.f.parameters
-                && source.token == *base
-                && member == field
-                && matches!(&self.basis.events[k].action,Action::Read{mode:Mode::Field(used),..} if used==field),
-            "wrong field or parameter"
         );
         Ok(k)
     }

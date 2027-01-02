@@ -15,6 +15,16 @@ use std::collections::BTreeSet;
 
 pub(super) type Ways = u64;
 
+/// Distinguish the places that can be named at one written access.
+/// A call is opaque. Two calls into the same slot give one description,
+/// even though the history of each result keeps its own identity.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Address {
+    pub root: Slot,
+    pub returned: bool,
+    pub path: Vec<usize>,
+}
+
 pub(super) struct Arm {
     pub word: Word,
     pub body: Option<Site>,
@@ -48,7 +58,7 @@ pub(super) enum Stage {
     },
     // The support of the principal mark, and the columns
     // whose strokes are cut by a cost at this very level.
-    Point(Moment, Ways, Vec<Slot>),
+    Point(Moment, Ways, BTreeMap<Slot, Option<Brush>>),
     Return {
         stem: Word,
         tips: Box<[(Ways, Moment); 2]>,

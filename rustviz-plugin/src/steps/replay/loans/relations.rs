@@ -325,11 +325,7 @@ pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<BTreeMap<Local, BTreeSet<usiz
             }
             let source = match &a.1 {
                 R::Use(O::Copy(p) | O::Move(p)) if p.projection.is_empty() => p.local,
-                R::Ref(_, _, p)
-                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
-                {
-                    p.local
-                }
+                R::Ref(_, _, p) if p.is_indirect() => p.local,
                 _ => continue,
             };
             users.entry(source).or_default().insert(dst);

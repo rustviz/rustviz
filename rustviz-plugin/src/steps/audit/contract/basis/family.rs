@@ -224,22 +224,43 @@ pub(super) fn intersect(facts: &mut [Facts<'_>]) -> Result<()> {
             "different columns at one break"
         );
         for k in 0..first.active.len() {
-            let every = |p: fn(&Answer) -> bool| group.iter().all(|g| p(&g.slots[k]));
-            let read = every(|a| a.read);
-            let exclusive = every(|a| a.exclusive);
-            let assign = every(|a| a.assign);
-            let take = every(|a| a.take == Some(true));
-            let through = Through {
-                read: every(|a| a.through.is_some_and(|v| v.read)),
-                write: every(|a| a.through.is_some_and(|v| v.write)),
-            };
-            for g in group.iter_mut() {
-                let a = &mut g.slots[k];
-                a.read = read;
-                a.exclusive = exclusive;
-                a.assign = assign;
-                a.take = a.take.map(|_| take);
-                a.through = a.through.map(|_| through);
+            let count = group[0].slots[k].fields.len();
+            ensure!(
+                group.iter().all(|g| g.slots[k].fields.len() == count),
+                "inconsistent member questions"
+            );
+            for position in 0..=count {
+                let every = |p: fn(&Answer) -> bool| {
+                    group.iter().all(|g| {
+                        let a = &g.slots[k];
+                        p(if position == 0 {
+                            a
+                        } else {
+                            &a.fields[position - 1]
+                        })
+                    })
+                };
+                let read = every(|a| a.read);
+                let exclusive = every(|a| a.exclusive);
+                let assign = every(|a| a.assign);
+                let take = every(|a| a.take == Some(true));
+                let through = Through {
+                    read: every(|a| a.through.is_some_and(|v| v.read)),
+                    write: every(|a| a.through.is_some_and(|v| v.write)),
+                };
+                for g in group.iter_mut() {
+                    let a = &mut g.slots[k];
+                    let a = if position == 0 {
+                        a
+                    } else {
+                        &mut a.fields[position - 1]
+                    };
+                    a.read = read;
+                    a.exclusive = exclusive;
+                    a.assign = assign;
+                    a.take = a.take.map(|_| take);
+                    a.through = a.through.map(|_| through);
+                }
             }
         }
     }

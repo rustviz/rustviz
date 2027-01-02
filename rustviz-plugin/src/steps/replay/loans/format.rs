@@ -17,6 +17,16 @@ pub(super) struct Held {
     pub start: usize,
     pub until: usize,
     pub index: usize,
+    // Public addresses (and their inner paths) can span a
+    // statement break. The array and private scalars cannot
+    // constrain any name at that break.
+    pub by: Option<Holder>,
+}
+
+impl Held {
+    pub fn live(&self, step: usize) -> bool {
+        self.start < step && step <= self.until
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -26,6 +36,9 @@ pub(in crate::steps) struct Proof {
     formal: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) array: Option<Witness>,
+    /// One private address per producing call, even for repeated placeholders.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) scalars: BTreeMap<Id, Witness>,
     transfers: Vec<Transfer>,
 }
 
@@ -355,6 +368,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 sink: position(op.sink),
                 formal,
                 array: None,
+                scalars: BTreeMap::new(),
                 transfers: vec![],
             };
             let life = slots.package(b, &mut proof, op.arguments, op.pack.is_none())?;
@@ -362,21 +376,125 @@ impl<'tcx> Walk<'_, 'tcx> {
                 for (j, (input, k)) in op.addresses.iter().zip(inputs).enumerate() {
                     let at = slots.definitions[&input.local];
                     let start = slots.steps[&at];
-                    if program.steps.get(&at) != Some(&(id, Role::Address(j)))
-                        || start >= until
-                        || !self.events(start).contains(&k)
-                    {
+                    if program.steps.get(&at) != Some(&(id, Role::Address(j))) || start >= until {
                         return Err(bad(start, "format address"));
                     }
-                    let (index, outer, event) = self.reserve(h, start, issues)?;
-                    if event != Some(k) {
-                        return Err(bad(start, "format issue"));
+                    // A field through &T has an edge but no new
+                    // issue. Through &mut T add just one issue, with
+                    // the original trail as its parent. In either
+                    // case the tuple contains a single region for
+                    // this argument, unlike formatting r itself.
+                    let base = b.local_decls[input.source].ty;
+                    if input.field.is_some() && base.is_ref() {
+                        let S::Assign(a) = &b[at.block].statements[at.statement_index].kind else {
+                            return Err(bad(start, "projected format address"));
+                        };
+                        let Rvalue::Ref(r, mir::BorrowKind::Shared, place) = a.1 else {
+                            return Err(bad(start, "projected format Ref"));
+                        };
+                        let outer = vid(r)?;
+                        let ty::Ref(_, _, m) = *base.kind() else {
+                            unreachable!()
+                        };
+                        let c = self
+                            .carriers
+                            .at(input.source, start)
+                            .ok_or(bad(start, "no format base"))?;
+                        if !self.events(start).contains(&k)
+                            || place.local != input.source
+                            || !place.is_indirect()
+                            || c.first > start
+                        {
+                            return Err(bad(start, "format reborrow source"));
+                        }
+                        slots.link(&mut proof, input.local, c.region, outer)?;
+                        slots.copy(&mut proof, input.local, &[outer])?;
+                        let mut available =
+                            self.origins.get(&input.source).cloned().unwrap_or_default();
+                        let grants = if m.is_mut() {
+                            let (index, via, event) = self.reserve(tcx, h, start, issues)?;
+                            if event != Some(k) || via != outer {
+                                return Err(bad(start, "projected format issue"));
+                            }
+                            available.insert(index);
+                            vec![k]
+                        } else {
+                            if self.facts.borrow_set.location_map().contains_key(&at)
+                                || self.pointer_read(
+                                    h,
+                                    start,
+                                    input.source,
+                                    Mode::Share,
+                                    input.field.as_ref().map(|s| s.index),
+                                )? != Some(k)
+                            {
+                                return Err(bad(start, "unexpected issue through shared base"));
+                            }
+                            c.origin.issues(&h.shared.results).to_vec()
+                        };
+                        let by = Some(Holder::Argument { operand: k, call });
+                        self.packed.extend(available.iter().map(|&index| Held {
+                            start,
+                            until,
+                            index,
+                            by,
+                        }));
+                        self.last_operand.record(call, k, &available);
+                        if !grants.is_empty() {
+                            if h.shared
+                                .arguments
+                                .insert(
+                                    k,
+                                    Waiting {
+                                        issues: grants,
+                                        call,
+                                    },
+                                )
+                                .is_some()
+                            {
+                                return Err(bad(start, "duplicate projected operand"));
+                            }
+                            self.evidence.arguments.insert(k, input.local.index());
+                        }
+                        continue;
                     }
+                    let (index, outer, event) = self.reserve(tcx, h, start, issues)?;
+                    let by = event.map(|operand| Holder::Argument { operand, call });
                     self.packed.push(Held {
                         start,
                         until,
                         index,
+                        by,
                     });
+                    let events = self.events(start);
+                    if program.scalars.contains_key(&input.source) {
+                        // The public event supplies the result. The
+                        // following private loan is of that scalar
+                        // only, with no path to a caller's slot.
+                        if event.is_some()
+                            || !events.is_empty()
+                            || events.start != k + 1
+                            || !hidden.insert(index)
+                            || proof
+                                .scalars
+                                .insert(
+                                    k,
+                                    Witness {
+                                        index,
+                                        reserve: position(at),
+                                        owner: None,
+                                    },
+                                )
+                                .is_some()
+                        {
+                            return Err(bad(start, "format scalar issue"));
+                        }
+                        slots.copy(&mut proof, input.local, &[outer])?;
+                        continue;
+                    }
+                    if event != Some(k) || !events.contains(&k) {
+                        return Err(bad(start, "format issue"));
+                    }
                     self.last_operand.record(call, k, &[index]);
                     let mut from = vec![outer];
                     let mut needed = vec![k];
@@ -395,6 +513,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 start,
                                 until,
                                 index,
+                                by,
                             }));
                             self.last_operand.record(call, k, all);
                         }
@@ -417,7 +536,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
                 slots.records(&mut proof, op, p)?;
                 let start = slots.steps[&p.borrow];
-                let (index, array_issue, event) = self.reserve(h, start, issues)?;
+                let (index, array_issue, event) = self.reserve(tcx, h, start, issues)?;
                 if event.is_some()
                     || slots.definitions[&p.references[0]] != p.borrow
                     || start >= until
@@ -429,6 +548,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     start,
                     until,
                     index,
+                    by: None,
                 });
                 proof.array = Some(Witness {
                     index,
@@ -571,5 +691,41 @@ fn two_format_calls_share_a_destination_but_never_a_package() {
             proof.values_mut().nth(i).unwrap().loans.formatting[0].array = array;
         }
         coverage(tcx, &facts, &mut proof).unwrap();
+    });
+}
+
+#[test]
+fn each_formatted_scalar_needs_its_own_issue() {
+    use super::{prove, Error, Machine};
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("everyday/printing_calls", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "label")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let mut h = machine.trace().unwrap();
+        let raw = machine.facts.input_facts.as_deref().unwrap();
+        let good = prove(&machine, raw, &mut h).unwrap();
+        let computed = &good.formatting[0].scalars;
+        assert_eq!(computed.len(), 2);
+        // Leave the earlier borrow for len, the capture and the
+        // array untouched. Remove only one private address.
+        for value in computed.values() {
+            let mut missing = raw.clone();
+            missing
+                .loan_issued_at
+                .retain(|&(_, l, _)| l.as_usize() != value.index);
+            assert_eq!(missing.loan_issued_at.len() + 1, raw.loan_issued_at.len());
+            h.shared = Shared::default();
+            assert!(matches!(
+                prove(&machine, &missing, &mut h),
+                Err(Error::Loan {
+                    reason: "issue facts",
+                    ..
+                })
+            ));
+        }
     });
 }

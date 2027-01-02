@@ -2,7 +2,6 @@
 //! even when the membership walk stopped at a type further out.
 use super::*;
 use crate::steps::{expansion, formatting, vectors, written};
-use rustc_lexer::{LiteralKind, TokenKind as K};
 use rustc_span::{ExpnId, Symbol};
 use Notice::*;
 
@@ -109,15 +108,6 @@ impl Search<'_, '_> {
                     }
                 }
             }
-            E::MethodCall(name, ..)
-                if name.ident.as_str() == "is_empty"
-                    && self
-                        .types
-                        .type_dependent_def_id(e.hir_id)
-                        .is_some_and(|d| !d.is_local()) =>
-            {
-                self.record(name.ident.span, EmptyTest)
-            }
             E::Call(f, _) => {
                 if let E::Path(ref q) = f.kind {
                     if let Res::Def(DefKind::Fn, d) = self.types.qpath_res(q, f.hir_id) {
@@ -146,6 +136,24 @@ impl Search<'_, '_> {
                 self.record(d.call_site, Unreachable)
             }
         }
+        // Inspect the *argument*, not commas or names in the
+        // invocation. A call may have several arguments of its own.
+        if let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, arg) = e.kind {
+            if !arg.span.from_expansion()
+                && !matches!(
+                    arg.kind,
+                    E::Path(..) | E::Field(..) | E::Call(..) | E::MethodCall(..)
+                )
+            {
+                let literal = at.ctxt().outer_expn_data().call_site;
+                let emitter = literal.ctxt().outer_expn_data().call_site;
+                if let Ok(inv) = formatting::Invocation::read(self.tcx, emitter) {
+                    if inv.arguments(self.tcx, at).is_ok() {
+                        self.record(inv.span, FormatArgument);
+                    }
+                }
+            }
+        }
         if !self.expanded.insert(at.ctxt().outer_expn()) {
             return;
         }
@@ -162,25 +170,7 @@ impl Search<'_, '_> {
                 Some(vectors::Contents::Repeat) => self.record(span, VectorRepeat),
                 None => {}
             },
-            expansion::Invocation::Format(_) => {
-                let [(
-                    K::Literal {
-                        kind: LiteralKind::Str { .. } | LiteralKind::RawStr { .. },
-                        ..
-                    },
-                    _,
-                ), rest @ ..] = tokens.body.as_slice()
-                else {
-                    return;
-                };
-                if formatting::Tokens::names(self.file, rest).is_none_or(|names| {
-                    names
-                        .iter()
-                        .any(|&s| matches!(self.file.snippet(s), "true" | "false"))
-                }) {
-                    self.record(span, FormatArgument);
-                }
-            }
+            expansion::Invocation::Format(_) => {}
         }
     }
 }

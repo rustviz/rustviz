@@ -195,14 +195,32 @@ impl Table<'_> {
             let mut next = BTreeMap::new();
             for (id, event) in h.events.iter().enumerate().skip(a.first).rev() {
                 let (place, slot) = match event.action {
-                    Action::Write { target, .. } => {
-                        next.insert(target.slot, Local::Event(id));
+                    Action::Write { target, .. } | Action::WriteField { target, .. } => {
+                        next.insert(
+                            target.subject(event.action.destination_field()),
+                            Local::Event(id),
+                        );
                         continue;
                     }
                     Action::Drop {
                         cause: Cause::Replace(s),
                         ..
-                    } => (*next.get(&s).context("missing installation")?, s),
+                    } => (
+                        *next
+                            .get(&history::Subject::root(s))
+                            .context("missing installation")?,
+                        s,
+                    ),
+                    Action::Drop {
+                        cause: Cause::Field { slot, index },
+                        ..
+                    } => {
+                        let selected = history::Subject::member(slot, index);
+                        (
+                            *next.get(&selected).context("missing field installation")?,
+                            self.groups.column(selected),
+                        )
+                    }
                     Action::Drop {
                         cause: Cause::Exit(s),
                         ..
@@ -244,19 +262,38 @@ impl Table<'_> {
                 let date = sheet.class(group[0]).date;
                 let ordered = group
                     .iter()
-                    .map(|&id| ((sheet.class(id), reason(h, &h.shared.ends[id])), id))
+                    .map(|&id| {
+                        let end = &h.shared.ends[id];
+                        // Two addresses of siblings can be returned by the same
+                        // call. Even a collapsed column owes each its own name.
+                        (
+                            (
+                                sheet.class(id),
+                                reason(h, end),
+                                h.shared.loans[&end.issue].place(),
+                            ),
+                            id,
+                        )
+                    })
                     .collect();
                 batches.entry(date).or_default().push((row, ordered));
             }
         }
         for (date, words) in batches {
-            for ((_, reason), debts) in align(words)? {
+            for ((_, reason, subject), debts) in align(words)? {
                 let owner = debts
                     .unanimous(|r, &k| {
                         let h = self.history(r);
-                        Some(h.shared.loans[&h.shared.ends[k].issue].owner)
+                        Some(
+                            self.groups
+                                .column(h.shared.loans[&h.shared.ends[k].issue].place()),
+                        )
                     })
                     .context("different owners at one payment")?;
+                ensure!(
+                    owner == self.groups.column(subject),
+                    "payment to a different subject"
+                );
                 let mut arrows = 0;
                 let mut from = None;
                 for (r, &id) in debts.iter() {

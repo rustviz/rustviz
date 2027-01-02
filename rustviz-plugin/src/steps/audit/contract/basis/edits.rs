@@ -73,6 +73,7 @@ impl Extra {
                 source,
                 access,
                 receipt,
+                ..
             } = h.events[issue].action
             else {
                 bail!("extra use without a borrow")
@@ -260,7 +261,12 @@ pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> 
             .iter()
             .zip(&g.slots)
             .filter_map(|(&s, a)| match a.state {
-                State::Full(id) if a.read && first.shared.references.contains_key(&id) => Some(s),
+                State::Full(id)
+                    if (a.read || a.fields.iter().any(|p| p.read))
+                        && first.shared.references.contains_key(&id) =>
+                {
+                    Some(s)
+                }
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
@@ -287,9 +293,25 @@ pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> 
             for (&s, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(&x) = refused.get(&((g.first, g.inline), s)) {
                     ensure!(
-                        a.read && a.invalid.is_none() && a.hidden_by.is_none(),
+                        (a.read || a.fields.iter().any(|p| p.read))
+                            && a.invalid.is_none()
+                            && a.hidden_by.is_none(),
                         "wrong permission before trying to extend"
                     );
+                    // A field use also requires a live pointer.
+                    // Only a shallow assignment to the root can avoid it.
+                    for field in &mut a.fields {
+                        field.assign = false;
+                        if field.read {
+                            field.read = false;
+                            field.exclusive = false;
+                            field.take = field.take.map(|_| false);
+                            field.interference = Some(Box::new(x));
+                        }
+                    }
+                    if !a.read {
+                        continue;
+                    }
                     a.interference = Some(Box::new(x));
                     a.read = false;
                     a.exclusive = false;

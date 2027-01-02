@@ -142,10 +142,21 @@ impl Book<'_> {
                     until,
                 }
             });
-        let Borrow { access, .. } = self.h.events[issue].action else {
-            unreachable!()
+        let field = self.h.events[issue]
+            .action
+            .selection()
+            .map(|_| self.operand_name(issue, source.slot));
+        let access = match self.h.events[issue].action {
+            Borrow { access, .. } => access.named(field.is_some()),
+            Read {
+                mode: Mode::Share,
+                field: Some(_),
+                ..
+            } => history::Access::SHARED,
+            _ => unreachable!(),
         };
         let claim = Claim::CallBorrow {
+            field,
             argument: self.view.number(issue),
             access,
             joined: false,
@@ -159,7 +170,8 @@ impl Book<'_> {
             owner: self.body.columns[source.slot].label.clone(),
         };
         links.into_iter().fold(
-            Word::new(Fact::Event(issue), claim, source.token).also(*path),
+            self.link_field(issue, Word::new(Fact::Event(issue), claim, source.token))
+                .also(*path),
             Word::also,
         )
     }

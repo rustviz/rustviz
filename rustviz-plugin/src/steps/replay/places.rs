@@ -3,7 +3,7 @@
 //! On a successful incoming edge it sees just that edge's prefixes.
 //! Keep all initialization indices until StorageDead, even across moves.
 use super::{control::Cut, lowered, Body, Check, Error, History, Local, Machine, TyCtxt};
-use crate::steps::history::{Action::*, Cause, Id, Mode};
+use crate::steps::history::{Action::*, Cause, Family, Id, Mode};
 use rustc_middle::mir::StatementKind;
 use rustc_mir_dataflow::{
     impls::{
@@ -14,17 +14,36 @@ use rustc_mir_dataflow::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+// A tracked projection gets its own bit. An untracked descendant
+// follows its nearest tracked ancestor. Keep distinct receipts even
+// for names or fields with identical bits.
+struct Child {
+    path: MovePathIndex,
+    exact: bool,
+}
+struct Revision {
+    installation: Option<Id>,
+    children: Vec<Option<Id>>,
+}
+impl Revision {
+    fn full(&self) -> bool {
+        self.children.iter().all(Option::is_some)
+    }
+}
+
 struct Point {
     // Number of completed operations on the first visit, for diagnostics.
     step: usize,
     ways: u64,
     missing: Vec<bool>,
+    children: Vec<bool>,
     prior: Prior,
 }
 
 pub(super) struct Census<'tcx> {
     data: MoveData<'tcx>,
     roots: Vec<MovePathIndex>,
+    fields: Vec<Vec<Child>>,
     points: BTreeMap<Cut, Point>,
     next: u32,
 }
@@ -32,10 +51,19 @@ pub(super) struct Census<'tcx> {
 struct Arrivals {
     ways: u64,
     bits: Vec<(bool, bool)>,
+    children: Vec<bool>,
 }
-pub(super) struct Verified(BTreeMap<Cut, Arrivals>);
+pub(super) struct Verified(BTreeMap<Cut, Arrivals>, Vec<std::ops::Range<usize>>);
 
 impl Verified {
+    pub(super) fn children(&self, cut: Cut, slot: usize) -> Check<&[bool]> {
+        let range = self.1.get(slot).ok_or(Error::Order)?;
+        self.0
+            .get(&cut)
+            .and_then(|a| a.children.get(range.clone()))
+            .ok_or(Error::Order)
+    }
+
     // Even when two prefixes have identical initialization bits,
     // neither can stand in for the other at a shared instruction.
     pub(super) fn ways(&self, cut: Cut) -> Check<u64> {
@@ -59,19 +87,59 @@ impl<'tcx> Census<'tcx> {
     ) -> Check<Self> {
         let data = MoveData::gather_moves(body, tcx, |_| true);
         let mut roots = Vec::new();
+        let mut fields = Vec::new();
         for var in &program.roots {
             let path = data
                 .rev_lookup
                 .find_local(Local::from_usize(var.local))
                 .ok_or(Error::Binding)?;
-            if data.move_paths[path].first_child.is_some() {
-                return Err(Error::Binding);
+            let members = if var.ty.is_reference() {
+                &[][..]
+            } else {
+                var.members.as_slice()
+            };
+            let local = Local::from_usize(var.local);
+            let mut paths = vec![None; members.len()];
+            let mut todo = vec![(path, None)];
+            while let Some((parent, prefix)) = todo.pop() {
+                let mut child = data.move_paths[parent].first_child;
+                while let Some(k) = child {
+                    let node = &data.move_paths[k];
+                    let (route, _, _) =
+                        lowered::member(tcx, body, node.place).ok_or(Error::Binding)?;
+                    let index = members.index_of(&route).ok_or(Error::Binding)?;
+                    if node.place.local != local
+                        || node.parent != Some(parent)
+                        || members.parent_of(index) != prefix
+                        || paths[index].replace(k).is_some()
+                    {
+                        return Err(Error::Binding);
+                    }
+                    todo.push((k, Some(index)));
+                    child = node.next_sibling;
+                }
             }
+            let mut children = Vec::<Child>::new();
+            for (i, actual) in paths.into_iter().enumerate() {
+                let nearest = match actual {
+                    Some(k) => k,
+                    None => match members.parent_of(i) {
+                        Some(j) => children.get(j).ok_or(Error::Binding)?.path,
+                        None => path,
+                    },
+                };
+                children.push(Child {
+                    path: nearest,
+                    exact: actual.is_some(),
+                });
+            }
+            fields.push(children);
             roots.push(path);
         }
         Ok(Self {
             data,
             roots,
+            fields,
             points: BTreeMap::new(),
             next: 0,
         })
@@ -81,13 +149,21 @@ impl<'tcx> Census<'tcx> {
         let Self {
             data,
             roots,
+            fields,
             points,
             next,
         } = self;
         let way = 1u64.checked_shl(*next).ok_or(Error::Choices)?;
         *next += 1;
         let b = m.body;
-        let mut full: Vec<Option<Id>> = vec![None; roots.len()];
+        let mut values = fields
+            .iter()
+            .map(|c| Revision {
+                installation: None,
+                children: vec![None; c.len()],
+            })
+            .collect::<Vec<_>>();
+        let width = fields.iter().map(Vec::len).sum();
         let mut prior = Prior::new_empty(data.inits.len());
 
         // Index by the successor cut. A destination of a call gets
@@ -109,25 +185,36 @@ impl<'tcx> Census<'tcx> {
             if data.rev_lookup.find_local(var.local) != Some(path) {
                 return Err(Error::Binding);
             }
-            for &index in &data.init_path_map[path] {
-                let point = match data.inits[index].location {
-                    InitLocation::Argument(l) if l == var.local => 0,
-                    InitLocation::Argument(_) => return Err(Error::Binding),
-                    InitLocation::Statement(loc) => {
-                        let Some(&point) = after.get(&loc) else {
-                            continue;
-                        };
-                        point
-                    }
-                };
-                if installs.insert((point, slot), index).is_some() {
-                    return Err(Error::Order);
-                }
+            if var.owned().len() != fields[slot].len() {
+                return Err(Error::Binding);
             }
-            for &index in &data.path_map[path] {
-                if let Some(&point) = after.get(&data.moves[index].source) {
-                    if !takes.insert((point, slot)) {
+            for (member, path) in std::iter::once((None, path)).chain(
+                fields[slot]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.exact)
+                    .map(|(i, c)| (Some(i), c.path)),
+            ) {
+                for &index in &data.init_path_map[path] {
+                    let point = match data.inits[index].location {
+                        InitLocation::Argument(l) if member.is_none() && l == var.local => 0,
+                        InitLocation::Argument(_) => return Err(Error::Binding),
+                        InitLocation::Statement(loc) => {
+                            let Some(&point) = after.get(&loc) else {
+                                continue;
+                            };
+                            point
+                        }
+                    };
+                    if installs.insert((point, slot, member), index).is_some() {
                         return Err(Error::Order);
+                    }
+                }
+                for &index in &data.path_map[path] {
+                    if let Some(&point) = after.get(&data.moves[index].source) {
+                        if !takes.insert((point, slot, member)) {
+                            return Err(Error::Order);
+                        }
                     }
                 }
             }
@@ -142,10 +229,12 @@ impl<'tcx> Census<'tcx> {
                 if let Some(s) = b[prev.block].statements.get(prev.statement_index) {
                     if let StatementKind::StorageDead(local) = s.kind {
                         if let Some(slot) = m.outline.named(local) {
-                            if !takes.remove(&(step, slot)) {
+                            if !takes.remove(&(step, slot, None)) {
                                 return Err(bad(slot));
                             }
-                            full[slot] = None;
+                            values[slot].installation = None;
+                            // EverInitialized kills exactly this local's
+                            // own indices. Child indices stay recorded.
                             for &k in &data.init_path_map[roots[slot]] {
                                 prior.remove(k);
                             }
@@ -160,15 +249,38 @@ impl<'tcx> Census<'tcx> {
                         target: super::Place { slot, .. },
                         ..
                     } => {
-                        full[slot] = Some(id);
-                        if !prior.insert(installs.remove(&(step, slot)).ok_or_else(|| bad(slot))?) {
+                        values[slot].installation = Some(id);
+                        values[slot].children.fill(Some(id));
+                        if !prior.insert(
+                            installs
+                                .remove(&(step, slot, None))
+                                .ok_or_else(|| bad(slot))?,
+                        ) {
                             return Err(bad(slot));
                         }
+                    }
+                    WriteField {
+                        target, ref field, ..
+                    } => {
+                        let slot = target.slot;
+                        if values[slot].installation.is_none()
+                            || !prior.insert(
+                                installs
+                                    .remove(&(step, slot, Some(field.index)))
+                                    .ok_or_else(|| bad(slot))?,
+                            )
+                        {
+                            return Err(bad(slot));
+                        }
+                        values[slot].children
+                            [m.outline.vars[slot].members.subtree(Some(field.index))]
+                        .fill(Some(id));
                     }
                     Borrow {
                         source,
                         receipt,
                         access,
+                        field: None,
                     } if source.slot >= roots.len() => {
                         // This root has no binding. The call must be
                         // its one installation. Even an otherwise
@@ -204,29 +316,84 @@ impl<'tcx> Census<'tcx> {
                     Read {
                         source,
                         receipt,
+                        ref field,
                         mode: Mode::Move,
                     } => {
-                        if full[source.slot].take() != Some(receipt)
-                            || !takes.remove(&(step, source.slot))
+                        let root = &mut values[source.slot];
+                        let index = field.as_ref().map(|s| s.index);
+                        if root.installation.is_none() || !takes.remove(&(step, source.slot, index))
                         {
                             return Err(bad(source.slot));
+                        }
+                        if let Some(i) = index {
+                            if root.children[i] != Some(receipt) {
+                                return Err(bad(source.slot));
+                            }
+                            for j in m.outline.vars[source.slot].members.subtree(Some(i)) {
+                                root.children[j].take().ok_or_else(|| bad(source.slot))?;
+                            }
+                        } else {
+                            if !root.full() || root.installation != Some(receipt) {
+                                return Err(bad(source.slot));
+                            }
+                            root.installation = None;
+                        }
+                    }
+                    Drop {
+                        value,
+                        cause: Cause::Field { slot, index },
+                    } => {
+                        if values[slot].installation.is_none()
+                            || values[slot].children[index] != Some(value)
+                        {
+                            return Err(bad(slot));
+                        }
+                        for j in m.outline.vars[slot].members.subtree(Some(index)) {
+                            values[slot].children[j] = None;
                         }
                     }
                     Drop {
                         value,
                         cause: Cause::Exit(slot) | Cause::Replace(slot),
                     } => {
-                        if full[slot].take() != Some(value) {
+                        if values[slot].installation.take() != Some(value) {
                             return Err(bad(slot));
                         }
                     }
                     Read {
-                        source, receipt, ..
+                        source,
+                        receipt,
+                        ref field,
+                        ..
                     }
                     | Borrow {
-                        source, receipt, ..
+                        source,
+                        receipt,
+                        ref field,
+                        ..
+                    } => {
+                        let root = &values[source.slot];
+                        let selected = match field {
+                            Some(member) if !root.children.is_empty() => root
+                                .children
+                                .get(member.index)
+                                .copied()
+                                .flatten()
+                                .filter(|_| {
+                                    root.children[m.outline.vars[source.slot]
+                                        .members
+                                        .subtree(Some(member.index))]
+                                    .iter()
+                                    .all(Option::is_some)
+                                }),
+                            _ if root.full() => root.installation,
+                            _ => None,
+                        };
+                        if root.installation.is_none() || selected != Some(receipt) {
+                            return Err(bad(source.slot));
+                        }
                     }
-                    | Load {
+                    Load {
                         source, receipt, ..
                     }
                     | Store {
@@ -237,15 +404,18 @@ impl<'tcx> Census<'tcx> {
                     | DropThrough {
                         target: source,
                         receipt,
+                        ..
                     } => {
-                        if full[source.slot] != Some(receipt) {
+                        if values[source.slot].installation != Some(receipt) {
                             return Err(bad(source.slot));
                         }
                     }
                     Mention {
                         source, receipt, ..
-                    } if full[source.slot] != receipt => return Err(bad(source.slot)),
-                    Inspect { slot, receipt } if full[slot] != Some(receipt) => {
+                    } if values[source.slot].installation != receipt => {
+                        return Err(bad(source.slot))
+                    }
+                    Inspect { slot, receipt } if values[slot].installation != Some(receipt) => {
                         return Err(bad(slot))
                     }
                     Empty { slot }
@@ -258,6 +428,50 @@ impl<'tcx> Census<'tcx> {
                     _ => {}
                 }
             }
+            // A scheduled Drop also clears the checking graph when the
+            // last child needing glue has moved and no runtime Drop remains.
+            if let Some(loc) = step.checked_sub(1).map(|i| m.path[i]) {
+                if loc == b.terminator_loc(loc.block) {
+                    if let rustc_middle::mir::TerminatorKind::Drop { place, .. } =
+                        b[loc.block].terminator().kind
+                    {
+                        if let Some(slot) = m
+                            .outline
+                            .named(place.local)
+                            .filter(|_| !place.is_indirect())
+                        {
+                            let root = &mut values[slot];
+                            let members = m.outline.vars[slot].owned();
+                            let projected = if place.projection.is_empty() {
+                                None
+                            } else {
+                                let (route, _, _) = super::lowered::member(m.tcx, b, place)
+                                    .ok_or_else(|| bad(slot))?;
+                                Some(members.index_of(&route).ok_or_else(|| bad(slot))?)
+                            };
+                            let still_here = match projected {
+                                None => root.installation.take().is_some(),
+                                Some(i) => {
+                                    root.installation.is_some() && root.children[i].is_some()
+                                }
+                            };
+                            if still_here {
+                                for j in members.subtree(projected) {
+                                    if root.children[j].take().is_some()
+                                        && members.leaf(j)
+                                        && members[j].drops()
+                                    {
+                                        return Err(bad(slot));
+                                    }
+                                }
+                                if members.is_empty() {
+                                    return Err(bad(slot));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // The same successor state contributes to an incoming edge
             // and to the possibly shared instruction just beyond it.
             let mut add = |cut| {
@@ -265,11 +479,17 @@ impl<'tcx> Census<'tcx> {
                     step,
                     ways: 0,
                     missing: vec![false; roots.len()],
+                    children: vec![false; width],
                     prior: Prior::new_empty(data.inits.len()),
                 });
                 p.ways |= way;
-                for (missing, value) in p.missing.iter_mut().zip(&full) {
-                    *missing |= value.is_none();
+                let mut start = 0;
+                for (missing, value) in p.missing.iter_mut().zip(&values) {
+                    *missing |= value.installation.is_none();
+                    for child in &value.children {
+                        p.children[start] |= value.installation.is_none() || child.is_none();
+                        start += 1;
+                    }
                 }
                 p.prior.union(&prior);
             };
@@ -304,6 +524,7 @@ impl<'tcx> Census<'tcx> {
         let Self {
             data,
             roots,
+            fields,
             points,
             ..
         } = self;
@@ -313,6 +534,15 @@ impl<'tcx> Census<'tcx> {
         let mut ever = EverInitializedPlaces::new(body, &data)
             .iterate_to_fixpoint(tcx, body, None)
             .into_results_cursor(body);
+        let mut start = 0;
+        let ranges: Vec<_> = fields
+            .iter()
+            .map(|xs| {
+                let from = start;
+                start += xs.len();
+                from..start
+            })
+            .collect();
         let mut verified = BTreeMap::new();
         for (cut, p) in points {
             cut.seek(body, &mut uninit)?;
@@ -327,14 +557,31 @@ impl<'tcx> Census<'tcx> {
                 {
                     return Err(Error::Initialization { step: p.step, slot });
                 }
+                for (child, &absent) in fields[slot].iter().zip(&p.children[ranges[slot].clone()]) {
+                    if uninit.get().contains(child.path) != absent
+                        || (child.exact
+                            && data.init_path_map[child.path]
+                                .iter()
+                                .any(|&i| p.prior.contains(i) != ever.get().contains(i)))
+                    {
+                        return Err(Error::Initialization { step: p.step, slot });
+                    }
+                }
                 let seen = data.init_path_map[root]
                     .iter()
                     .any(|&k| ever.get().contains(k));
                 bits.push((missing, seen));
             }
-            verified.insert(cut, Arrivals { bits, ways: p.ways });
+            verified.insert(
+                cut,
+                Arrivals {
+                    bits,
+                    children: p.children,
+                    ways: p.ways,
+                },
+            );
         }
-        Ok(Verified(verified))
+        Ok(Verified(verified, ranges))
     }
 }
 

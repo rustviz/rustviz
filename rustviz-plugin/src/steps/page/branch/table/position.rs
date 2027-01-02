@@ -94,7 +94,7 @@ fn event(h: &History, k: Id) -> Result<Option<Operation>> {
         Call { path, .. } => O::Call((*path).into()),
         Build { shape, .. } => O::Build(shape.head.into()),
         Save { choice, .. } => O::Save((*choice).into()),
-        Write { target, .. } => O::Write(target.token.into()),
+        WriteField { target, .. } | Write { target, .. } => O::Write(target.token.into()),
         Unused { value }
         | Drop {
             value,
@@ -105,7 +105,7 @@ fn event(h: &History, k: Id) -> Result<Option<Operation>> {
             ..
         } => O::Tested(h.turns[*turn].fork.extent.into()),
         Drop {
-            cause: Cause::Replace(_) | Cause::Exit(_),
+            cause: Cause::Replace(_) | Cause::Field { .. } | Cause::Exit(_),
             ..
         } => return Ok(None),
         Return { .. } => O::Return,

@@ -35,8 +35,8 @@ fn two_installations_in_one_place_have_separate_contents() {
     assert_eq!(s["references"]["16"]["origin"], json!({"Result":15}));
     assert_eq!(h["events"][17]["receipt"], 10);
     assert_eq!(h["events"][19]["receipt"], 16);
-    assert_eq!(s["contents"]["17"], json!({"root":3,"since":7}));
-    assert_eq!(s["contents"]["19"], json!({"root":3,"since":16}));
+    assert_eq!(s["contents"]["17"], json!({"root":3,"call":6,"since":7}));
+    assert_eq!(s["contents"]["19"], json!({"root":3,"call":15,"since":16}));
     let [early, late] = scores["proof"]["Ok"]["loans"]["flows"]["4"]
         .as_array()
         .unwrap()

@@ -434,10 +434,10 @@ fn the_two_objects_have_different_last_writes() {
         |h| {
             // The write through next updates what the result points
             // to. The later read of total still sees an unknown value.
-            let c = h.shared.contents[&12];
-            assert_eq!((c.root, c.since), (1, 11));
+            let c = h.shared.contents[&12].clone();
+            assert_eq!((c.object.root, c.since), (1, 11));
             let total = h.shared.contents.get_mut(&14).unwrap();
-            assert_eq!((total.root, total.since), (0, 3));
+            assert_eq!((total.object.root, total.since), (0, 3));
             total.since = c.since;
         },
         "wrong current contents",

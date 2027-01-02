@@ -11,6 +11,7 @@ impl Basis<'_> {
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
+        children: &[Vec<members::Child>],
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
         for &blocks::Break {
@@ -88,15 +89,26 @@ impl Basis<'_> {
                 let mut direct = false;
                 for d in &demands {
                     let Action::Borrow {
-                        access, receipt, ..
+                        access,
+                        receipt,
+                        ref field,
+                        ..
                     } = self.events[d.issue].action
                     else {
                         bail!("missing issue at break");
                     };
-                    ensure!(
-                        Some(receipt) == full && invalid.is_none(),
-                        "loan on an unavailable value"
-                    );
+                    let held = match field {
+                        None => Some(receipt) == full,
+                        Some(_) if access.through => Some(receipt) == full,
+                        Some(selection) => {
+                            children[slot]
+                                .get(selection.index)
+                                .context("keeper on a missing member")?
+                                .before(cut)?
+                                == State::Full(receipt)
+                        }
+                    };
+                    ensure!(held && invalid.is_none(), "loan on an unavailable value");
                     blocked |= access.kind == BorrowKind::Mutable;
                     direct |= !access.through;
                 }
@@ -109,7 +121,88 @@ impl Basis<'_> {
                 // A fixed binding may get its first value only if it
                 // never gets one elsewhere. A move leaves a moved slot.
                 let assign = visible && !direct && (b.mutable || s.exit[slot] == State::Empty);
+                // The demand above belongs to the root, even when
+                // the root is partial. For a child re-read the
+                // issuance itself. An address of a sibling cannot
+                // block this child. A root address always reaches it.
+                let mut fields = Vec::new();
+                let writable = match b.ty {
+                    Kind::Shared(_) => false,
+                    Kind::Mutable(_) => true,
+                    Kind::Value(_) => b.mutable,
+                };
+                for (index, member) in b.members.iter().enumerate() {
+                    let child = children[slot].get(index);
+                    ensure!(
+                        child.is_some() == matches!(b.ty, Kind::Value(_)),
+                        "move path behind a reference"
+                    );
+                    let here = match child {
+                        Some(c) => c.before(cut)?,
+                        None => state,
+                    };
+                    let mut relevant = Vec::new();
+                    let mut readable = visible
+                        && invalid.is_none()
+                        && member.visible
+                        && matches!(here, State::Full(_));
+                    for d in &demands {
+                        let Action::Borrow {
+                            ref field, access, ..
+                        } = self.events[d.issue].action
+                        else {
+                            bail!("missing field issue")
+                        };
+                        if field
+                            .as_ref()
+                            .is_some_and(|s| s.path.iter().zip(&member.path).any(|(x, y)| x != y))
+                        {
+                            continue;
+                        }
+                        relevant.push(*d);
+                        if access.kind == BorrowKind::Mutable {
+                            readable = false;
+                        }
+                    }
+                    let free = relevant.is_empty();
+                    let take = member.moves().then(|| {
+                        readable && free && matches!(here,State::Full(k) if child.is_some_and(|c| !c.needed(k,cut)))
+                    });
+                    let installed = if child.is_none() || member.path.len() == 1 {
+                        matches!(state, State::Full(_) | State::Partial(_))
+                    } else {
+                        let path = &member.path[..member.path.len() - 1];
+                        let parent = b
+                            .members
+                            .iter()
+                            .position(|m| m.path == path)
+                            .context("missing parent")?;
+                        matches!(
+                            children[slot][parent].before(cut)?,
+                            State::Full(_) | State::Partial(_)
+                        )
+                    };
+                    fields.push(Answer {
+                        fields: vec![],
+                        state: here,
+                        demands: relevant,
+                        hidden_by: (!visible).then_some(current),
+                        invalid,
+                        interference: None,
+                        read: readable,
+                        exclusive: readable && writable && free,
+                        through: None,
+                        take,
+                        assign: visible
+                            && member.visible
+                            && free
+                            && writable
+                            && invalid.is_none()
+                            && installed,
+                    });
+                }
                 slots.push(Answer {
+                    fields,
                     state,
                     demands,
                     hidden_by: (!visible).then_some(current),
@@ -207,6 +300,7 @@ impl Basis<'_> {
         ends: &[LoanEnd],
         arguments: &BTreeMap<Id, Waiting>,
         keepers: &[Need],
+        children: &[Vec<members::Child>],
     ) -> Result<BTreeMap<Id, Vec<Demand>>> {
         let f = self.f;
         let mut expected = BTreeMap::new();
@@ -229,12 +323,28 @@ impl Basis<'_> {
                     continue;
                 }
                 let prior = &s.loans[&end.issue];
-                if prior.owner != loan.owner {
+                if !prior
+                    .place()
+                    .overlaps(loan.place(), &f.bindings[loan.owner].members)
+                {
                     continue;
                 }
+                let held = match prior.field {
+                    Some(i) if matches!(f.bindings[prior.owner].ty, Kind::Value(_)) => {
+                        children[prior.owner]
+                            .get(i)
+                            .context("missing prior address")?
+                            .before(id)?
+                            == State::Full(prior.receipt)
+                    }
+                    _ => {
+                        let states = &s.changes[prior.owner];
+                        let n = states.partition_point(|&(at, _)| at < id);
+                        n > 0 && states[n - 1].1 == State::Full(prior.receipt)
+                    }
+                };
                 ensure!(
-                    prior.receipt == loan.receipt
-                        && matches!(self.events[end.issue].action,
+                    held && matches!(self.events[end.issue].action,
                     Action::Borrow{access:a,..} if a.through == access.through && a.kind==BorrowKind::Shared),
                     "wrong loan at reservation"
                 );
@@ -253,7 +363,9 @@ impl Basis<'_> {
                 let Demand { issue, by } = n.demand;
                 if n.from >= id
                     || n.until < family::operation(id)
-                    || s.loans[&issue].owner != loan.owner
+                    || !s.loans[&issue]
+                        .place()
+                        .overlaps(loan.place(), &f.bindings[loan.owner].members)
                 {
                     continue;
                 }

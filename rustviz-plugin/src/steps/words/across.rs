@@ -8,7 +8,9 @@ impl Act {
     }
 
     fn place(&self) -> String {
-        if self.through {
+        if let Some(field) = self.change.field() {
+            format!("{}.{field}", self.owner)
+        } else if self.through {
             format!("what {} points to", self.owner)
         } else {
             self.owner.clone()
@@ -19,7 +21,7 @@ impl Act {
         let may = self.possible(on);
         let past = self.order == Relative::Before;
         let line = self.line;
-        if self.change == Change::Reservation {
+        if matches!(self.change, Change::Reservation(_)) {
             let verb = match (past, may) {
                 (true, true) => "may have reserved",
                 (true, false) => "reserved",
@@ -31,13 +33,13 @@ impl Act {
                 self.place()
             );
         }
-        let who = if self.order == Relative::Apart {
+        let who = if self.order == Relative::Apart || self.change.field().is_some() {
             self.place()
         } else {
             subject(&self.owner, self.through)
         };
         if past {
-            let verb = if self.change == Change::Activation(None) {
+            let verb = if matches!(self.change, Change::Activation { call: None, .. }) {
                 let be = if may { "been" } else { "was" };
                 format!("{be} borrowed mutably by the call on L{line}")
             } else {
@@ -48,24 +50,26 @@ impl Act {
         }
         let be = if may { "may be" } else { "is" };
         let action = match &self.change {
-            Change::Move => if may { "may move" } else { "moves" }.to_owned(),
+            Change::Move(_) => if may { "may move" } else { "moves" }.to_owned(),
             Change::End => if may {
                 "may go out of scope"
             } else {
                 "goes out of scope"
             }
             .to_owned(),
-            Change::Assignment => format!("{be} reassigned"),
-            Change::Read => format!("{be} read"),
-            Change::Update => format!("{be} updated"),
-            Change::SharedBorrow => format!("{be} borrowed immutably"),
-            Change::Borrow => format!("{be} borrowed mutably"),
-            Change::Formatting => format!("{be} borrowed immutably by the call that ends"),
-            Change::Activation(None) => format!("{be} borrowed mutably by the call"),
-            Change::Activation(Some(call)) => {
+            Change::Assignment(_) => format!("{be} reassigned"),
+            Change::Read(_) => format!("{be} read"),
+            Change::Update(_) => format!("{be} updated"),
+            Change::SharedBorrow(_) => format!("{be} borrowed immutably"),
+            Change::Borrow(_) => format!("{be} borrowed mutably"),
+            Change::Formatting(_) => format!("{be} borrowed immutably by the call that ends"),
+            Change::Activation { call: None, .. } => format!("{be} borrowed mutably by the call"),
+            Change::Activation {
+                call: Some(call), ..
+            } => {
                 format!("{be} borrowed mutably once {call}’s arguments are ready,")
             }
-            Change::Reservation => unreachable!(),
+            Change::Reservation(_) => unreachable!(),
         };
         format!("{who} {action} on L{line}")
     }
@@ -106,7 +110,7 @@ impl Extension {
         let issue = if first {
             "that borrow".to_owned()
         } else {
-            let kind = if self.issue.change == Change::SharedBorrow {
+            let kind = if matches!(self.issue.change, Change::SharedBorrow(_)) {
                 "immutable"
             } else {
                 "mutable"
@@ -121,20 +125,20 @@ impl Extension {
             return format!("{text}Using {name} would conflict with {issue}");
         };
         let event = match second.change {
-            Change::Move => "move",
-            Change::Assignment => "assignment",
+            Change::Move(_) => "move",
+            Change::Assignment(_) => "assignment",
             Change::End => "end of the scope",
-            Change::Read => "read",
-            Change::Update => "update",
-            Change::SharedBorrow => "immutable borrow",
-            Change::Formatting | Change::Activation(_) => "call",
-            Change::Reservation => "reservation",
-            Change::Borrow => "mutable borrow",
+            Change::Read(_) => "read",
+            Change::Update(_) => "update",
+            Change::SharedBorrow(_) => "immutable borrow",
+            Change::Formatting(_) | Change::Activation { .. } => "call",
+            Change::Reservation(_) => "reservation",
+            Change::Borrow(_) => "mutable borrow",
         };
         let object = if second.possible(self.arrivals) {
             text.push_str(&second.describe(self.arrivals));
             text.push_str(". ");
-            if first && matches!(second.change, Change::Borrow | Change::SharedBorrow) {
+            if first && matches!(second.change, Change::Borrow(_) | Change::SharedBorrow(_)) {
                 return format!("{text}Using {name} would make those two borrows conflict");
             }
             if first {
@@ -143,7 +147,7 @@ impl Extension {
                 "that".to_owned()
             }
         } else {
-            let which = if second.change == Change::Formatting {
+            let which = if matches!(second.change, Change::Formatting(_)) {
                 ", which ends"
             } else {
                 ""
@@ -169,16 +173,23 @@ impl Conflicts {
         for act in &self.acts {
             let fixed = !act.possible(self.arrivals);
             let cause = act.change.phrase_key();
+            let owner = if let Some(field) = cause.field() {
+                format!("{}.{field}", act.owner)
+            } else {
+                act.owner.clone()
+            };
+            let through = act.through && cause.field().is_none();
             let pos = list.iter().position(|(o, _, certain, declaration)| {
                 *declaration == act.declaration
-                    && o.through == act.through
+                    && o.through == through
+                    && o.owner == owner
                     && *certain == fixed
-                    && (!fixed || (o.causes[0].0 == *cause && o.causes[0].1[0] == act.line))
+                    && (!fixed || (o.causes[0].0 == cause && o.causes[0].1[0] == act.line))
             });
             if let Some(pos) = pos {
                 let (g, support, _, _) = &mut list[pos];
                 *support |= act.visits;
-                if let Some((_, rows)) = g.causes.iter_mut().find(|(c, _)| c == cause) {
+                if let Some((_, rows)) = g.causes.iter_mut().find(|(c, _)| *c == cause) {
                     rows.push(act.line);
                 } else {
                     g.causes.push((cause.clone(), vec![act.line]));
@@ -186,8 +197,8 @@ impl Conflicts {
             } else {
                 list.push((
                     Obstruction {
-                        owner: act.owner.clone(),
-                        through: act.through,
+                        owner,
+                        through,
                         possible: false,
                         causes: vec![(cause.clone(), vec![act.line])],
                     },
@@ -240,7 +251,7 @@ impl Obstruction {
         !self.possible
             && !next.possible
             && self.causes == next.causes
-            && matches!(&self.causes[..],[(cause,lines)] if lines.len()==1 && !matches!(cause, Change::Activation(Some(_))))
+            && matches!(&self.causes[..],[(cause,lines)] if lines.len()==1 && !matches!(cause, Change::Activation{call:Some(_),..}))
     }
 
     fn explain(group: &[Self], prior: Option<&Self>, initial: bool) -> String {
@@ -263,7 +274,7 @@ impl Obstruction {
         // govern this subject too. A named call stays with its date.
         if let Some(p) = prior.filter(|_| !reason.possible) {
             if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &reason.causes[..]) {
-                if a == b && !matches!(b, Change::Activation(Some(_))) {
+                if a == b && !matches!(b, Change::Activation { call: Some(_), .. }) {
                     return format!("{text} {}", dates(lines));
                 }
             }
@@ -271,7 +282,10 @@ impl Obstruction {
         text.push_str(if reason.possible { " may have " } else { " " });
         for (i, (cause, lines)) in reason.causes.iter().enumerate() {
             if i != 0 {
-                if matches!(reason.causes[i - 1].0, Change::Activation(Some(_))) {
+                if matches!(
+                    reason.causes[i - 1].0,
+                    Change::Activation { call: Some(_), .. }
+                ) {
                     text.push(',');
                 }
                 text.push_str(" or ");
@@ -279,6 +293,86 @@ impl Obstruction {
             text.push_str(&cause.phrase(reason.possible, group.len(), lines));
         }
         text
+    }
+}
+
+impl FieldLoan {
+    fn restriction(&self) -> String {
+        let may = self.coverage.possible();
+        let who = &self.holder;
+        let clause = if self.access.kind == BorrowKind::Reserved {
+            let verb = if may { "may have" } else { "has" };
+            format!(
+                "{who} {verb} reserved a mutable borrow of {}",
+                self.access.target(&self.place)
+            )
+        } else {
+            let place = subject(&self.place, self.access.through);
+            let be = if may { "may be" } else { "is" };
+            let how = if self.access.kind == BorrowKind::Shared {
+                "immutably"
+            } else {
+                "mutably"
+            };
+            if self.indirect {
+                let be = if may { "may still be" } else { "is still" };
+                format!("{place} {be} borrowed {how} through {who}")
+            } else {
+                format!("{place} {be} borrowed {how} by {who}")
+            }
+        };
+        let which = if may {
+            "Any such borrow"
+        } else {
+            "This borrow"
+        };
+        format!("{clause}. {which} ends {}", dates(&self.until))
+    }
+}
+
+impl FieldReasons {
+    fn explain(&self, facts: &mut Vec<String>) {
+        for (place, movement) in &self.missing {
+            facts.push(movement.explain(place, false));
+        }
+        facts.extend(self.loans.iter().map(FieldLoan::restriction));
+    }
+
+    fn rights(&self, name: &str, allowed: Permissions, refusal: bool, out: &mut String) {
+        if refusal {
+            if !allowed.read() {
+                let deref = if allowed.through().is_some() { "*" } else { "" };
+                let whole = if !self.readable.is_empty()
+                    || !self.missing.is_empty()
+                    || !self.refill.is_empty()
+                {
+                    " as a whole"
+                } else {
+                    " here"
+                };
+                out.push_str(&format!(" You can’t use {deref}{name}{whole}."));
+            } else if allowed.through().is_some() {
+                out.push_str(&format!(
+                    " You can read through {name}, but you can’t assign to *{name} here."
+                ));
+            } else {
+                out.push_str(&format!(
+                    " You can read {name}, but you can’t borrow it mutably here."
+                ));
+            }
+        }
+        for (verb, places) in [
+            ("still read", &self.readable),
+            ("also move", &self.movable),
+            ("assign to", &self.refill),
+        ] {
+            if !places.is_empty() {
+                out.push_str(&format!(" You can {verb} {}.", conjunction(places)));
+            }
+        }
+        if refusal && allowed.offers_assignment() {
+            out.push_str(&format!(" You can give {name} a new value."));
+        }
     }
 }
 
@@ -355,6 +449,9 @@ impl Across {
             }
             facts.push(explanation);
         }
+        if let Some(parts) = &self.fields {
+            parts.explain(&mut facts);
+        }
         if self.opposite {
             let who = self.restrictions[0].who();
             let mut text = format!("Otherwise, {name} is borrowed immutably by {who}");
@@ -382,7 +479,13 @@ impl Across {
             if allowed.offers_assignment() {
                 answer.push_str(&format!(". You can reassign {name}"));
             }
-        } else if !hidden && !missing && self.obstacles.is_empty() && !pointer && !allowed.read() {
+        } else if self.fields.is_none()
+            && !hidden
+            && !missing
+            && self.obstacles.is_empty()
+            && !pointer
+            && !allowed.read()
+        {
             answer.push_str(&format!(", so you can’t use {name} here"));
         }
         if !self.until.is_empty() {
@@ -399,7 +502,14 @@ impl Across {
         if let Some(why) = &self.via {
             answer.push_str(&why.sentence(name, allowed.offers_assignment()));
         }
-        if pointer {
+        if let Some(parts) = &self.fields {
+            parts.rights(
+                name,
+                allowed,
+                !hidden && !missing && self.obstacles.is_empty() && self.extension.is_none(),
+                &mut answer,
+            );
+        } else if pointer {
             answer.push(' ');
             answer.push_str(&through_permission(name, allowed));
         } else if allowed.read() && !self.restrictions.is_empty() {

@@ -150,11 +150,11 @@ impl Walk<'_, '_> {
                 }
                 let from = match &a.1 {
                     Rvalue::Ref(_, _, p)
-                        if p.projection.is_empty()
+                        if !p.is_indirect()
                             || self.outline.named(p.local).is_some()
                                 && self.facts.borrow_set.location_map().contains_key(&loc) =>
                     {
-                        Source::Borrow((!p.projection.is_empty()).then_some(p.local.index()))
+                        Source::Borrow(p.is_indirect().then_some(p.local.index()))
                     }
                     Rvalue::Ref(_, _, p) => Source::Reborrow(p.local.index()),
                     Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {

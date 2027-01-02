@@ -35,7 +35,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if d.is_enum()
                     && (d.did().is_local()
                         || Some(d.did()) == self.cx.lang_items().option_type())
-                    && (matches!(test.form, Form::Read(_))
+                    && (matches!(test.form, Form::Read { field: None, .. })
                         || (input.span.at_least_rust_2024()
                             && matches!(test.form, Form::Call { .. }))) =>
             {
@@ -351,9 +351,11 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // checked on the straight piece that creates it. A block
         // passes its position to its tail.
         Form::Block(block) => scope(block, position),
-        Form::Read(_) | Form::Literal(_) | Form::Borrow { .. } | Form::Load(_) | Form::Share(_) => {
-            Ok(Cost::ONE)
-        }
+        Form::Read { .. }
+        | Form::Literal(_)
+        | Form::Borrow { .. }
+        | Form::Load { .. }
+        | Form::Share { .. } => Ok(Cost::ONE),
         // The direct expansion has no editable break or control
         // transfer inside it. A String it returns is an ordinary
         // closed operand, including at the end of an arm.
@@ -402,9 +404,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             Ok(Cost::ONE)
         }
         Form::Slice(inner) => expression(inner, position.operand()),
-        Form::FieldAddress { .. } | Form::Element(_) | Form::BorrowTemporary(_) => {
-            Err((Branch, e.site))
-        }
+        Form::Element(_) | Form::BorrowTemporary(_) => Err((Branch, e.site)),
         // The whole right side runs before selecting the place.
         // A built-in update also reads the current contents after
         // this choice. Neither operation carries an address over it.

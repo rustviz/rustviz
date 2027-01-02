@@ -5,9 +5,9 @@ use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, CallInputs, Change,
-    Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Movement,
-    Need, NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining, Restriction,
-    ResultForm, Supply, Survival, To, WriteFrom,
+    Continuation, Coverage, Delivery, EndCause, Exit, FieldLimit, Ground, Hidden, Join, KeptBy,
+    Line, Movement, Need, NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining,
+    Restriction, ResultForm, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -255,13 +255,52 @@ impl Reader<'_> {
         }
     }
 
+    fn remaining(&mut self, owner: &str, rest: &Remaining) -> Result<()> {
+        let Some((_, head)) = rest.0.first() else {
+            bail!("no continuing borrow")
+        };
+        let mut distinct = BTreeSet::new();
+        let mut group = Vec::new();
+        let mut terms = rest.0.iter().peekable();
+        while let Some((place, support)) = terms.next() {
+            let name = match place {
+                BorrowedPlace::Named(name) => name.clone(),
+                BorrowedPlace::Binding => owner.to_owned(),
+                BorrowedPlace::Referent => format!("what {owner} points to"),
+            };
+            ensure!(
+                head.arrivals == support.arrivals
+                    && !name.is_empty()
+                    && distinct.insert(name.clone()),
+                "repeated or unnamed restriction"
+            );
+            group.push(name);
+            if terms.peek().is_some_and(|(_, c)| c == support) {
+                continue;
+            }
+            self.list(&group)?;
+            self.take(if partial(*support)? {
+                " may still be borrowed"
+            } else if group.len() > 1 {
+                " are still borrowed"
+            } else {
+                " is still borrowed"
+            })?;
+            if terms.peek().is_some() {
+                self.take(", and ")?;
+            }
+            group.clear();
+        }
+        Ok(())
+    }
+
     fn release(
         &mut self,
         owner: &str,
         access: Borrowing,
         why: &EndCause,
         issued: &[usize],
-        still: Option<Remaining>,
+        still: &Option<Remaining>,
         arguments: &Option<CallInputs>,
     ) -> Result<()> {
         if arguments.is_some() {
@@ -273,7 +312,11 @@ impl Reader<'_> {
         }
         if access.kind == BorrowKind::Reserved {
             ensure!(
-                still.is_none() && issued.is_empty(),
+                issued.is_empty()
+                    && still.as_ref().is_none_or(|r| r
+                        .0
+                        .iter()
+                        .all(|(p, _)| matches!(p, BorrowedPlace::Named(_)))),
                 "outstanding activation"
             );
             let EndCause::Call(name) = why else {
@@ -282,6 +325,10 @@ impl Reader<'_> {
             self.take(name)?;
             self.take(" borrows ")?;
             self.target(owner, access.through)?;
+            if let Some(rest) = still {
+                self.take(" mutably until it returns. After that, ")?;
+                return self.remaining(owner, rest);
+            }
             self.take(" mutably for the call. That borrow ends when ")?;
             self.take(name)?;
             return self.take(" returns");
@@ -339,7 +386,7 @@ impl Reader<'_> {
         &mut self,
         owner: &str,
         access: Borrowing,
-        still: Option<Remaining>,
+        still: &Option<Remaining>,
         issued: &[usize],
         arguments: &Option<CallInputs>,
         first: bool,
@@ -379,12 +426,7 @@ impl Reader<'_> {
         self.take(" ends here")?;
         if let Some(place) = still {
             self.take(", but ")?;
-            self.target(owner, place.place == BorrowedPlace::Referent)?;
-            self.take(if partial(place.coverage)? {
-                " may still be borrowed"
-            } else {
-                " is still borrowed"
-            })?;
+            self.remaining(owner, place)?;
         }
         Ok(())
     }
@@ -569,7 +611,13 @@ impl Reader<'_> {
             "different places"
         );
         let exclusive = limits.iter().any(|r| r.access.kind == BorrowKind::Mutable);
-        if through {
+        if through || allowed.through().is_some() {
+            ensure!(
+                allowed
+                    .through()
+                    .is_some_and(|p| p.read == !exclusive && !p.write),
+                "wrong permission through pointer"
+            );
             self.through_permission(x, exclusive, allowed)?;
         } else if let Some(r) = limits
             .iter()
@@ -625,23 +673,6 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn alternatives(&mut self, names: &[String]) -> Result<()> {
-        ensure!(!names.is_empty(), "missing alternatives");
-        for (index, s) in names.iter().enumerate() {
-            if index != 0 {
-                if names.len() > 2 {
-                    self.take(",")?;
-                }
-                if index + 1 == names.len() {
-                    self.take(" or")?;
-                }
-                self.take(" ")?;
-            }
-            self.take(s)?;
-        }
-        Ok(())
-    }
-
     fn objects(&mut self, alternatives: &[Referent]) -> Result<()> {
         ensure!(alternatives.len() >= 2, "single alternative");
         for (i, r) in alternatives.iter().enumerate() {
@@ -666,11 +697,21 @@ impl Reader<'_> {
                 self.take(parameter)?;
                 self.take(" pointed to on entry")?;
             }
+            Referent::Projected { base, field, input } => {
+                self.take(field)?;
+                self.take(" of what ")?;
+                self.take(base)?;
+                self.take(if *input {
+                    " pointed to on entry"
+                } else {
+                    " received a reference to"
+                })?;
+            }
             Referent::Literal => self.take("a string literal")?,
             Referent::Received(name) => {
                 self.take("what ")?;
                 self.take(name)?;
-                self.take(" first pointed to")?;
+                self.take(" received a reference to")?;
             }
             Referent::Result(name) if name.ends_with(']') => self.take(name)?,
             Referent::Result(name) | Referent::Reborrow(name) | Referent::ResultSlice(name) => {
@@ -705,8 +746,17 @@ impl Reader<'_> {
 
     // The address and its owner are two different obligations.
     // Only an incoming referent has no name on this page.
+    fn projected(&mut self, p: &Pointee, field: &str) -> Result<()> {
+        self.take(field)?;
+        if let Some(owner) = &p.owner {
+            self.take(format!(" ({owner})"))?;
+        }
+        Ok(())
+    }
     fn copied(&mut self, p: &Pointee, transfer: Option<&To>) -> Result<()> {
-        if let Some(x) = &p.owner {
+        if let Some(field) = &p.field {
+            self.projected(p, field)?;
+        } else if let Some(x) = &p.owner {
             self.take(x)?;
         } else {
             self.take("What ")?;
@@ -718,7 +768,7 @@ impl Reader<'_> {
         if let Some(to) = transfer {
             self.destination(to)?;
         }
-        if p.owner.is_some() {
+        if p.field.is_none() && p.owner.is_some() {
             self.take(" through ")?;
             self.take(&p.pointer)?;
         }
@@ -736,7 +786,9 @@ impl Reader<'_> {
 
     fn stored(&mut self, p: &Pointee) -> Result<()> {
         self.take(" into ")?;
-        if let Some(x) = &p.owner {
+        if let Some(field) = &p.field {
+            self.projected(p, field)?;
+        } else if let Some(x) = &p.owner {
             self.take(x)?;
             self.take(" through ")?;
             self.take(&p.pointer)?;
@@ -778,9 +830,73 @@ impl Reader<'_> {
         self.take(")")
     }
 
+    fn fields(&mut self, fields: &crate::steps::words::Fields, drop: bool) -> Result<()> {
+        let mut rest = fields.names.as_slice();
+        let all = fields.arrivals;
+        ensure!(!rest.is_empty() && all != 0, "empty account of fields");
+        for (_, support) in rest {
+            ensure!(*support != 0 && *support & !all == 0, "unearned field");
+        }
+        if let [(a, x), (b, y)] = rest {
+            if drop && *x == (all ^ y) {
+                self.take("Either ")?;
+                self.take(a)?;
+                self.take(" or ")?;
+                self.take(b)?;
+                return self.take(" is dropped here");
+            }
+        }
+        while !rest.is_empty() {
+            let on = rest[0].1;
+            let count = rest.iter().take_while(|(_, bits)| *bits == on).count();
+            let names = rest[..count]
+                .iter()
+                .map(|p| p.0.clone())
+                .collect::<Vec<_>>();
+            if drop && on == all {
+                self.drop_fields(&names, "here")?;
+            } else {
+                self.list(&names)?;
+                if drop {
+                    self.take(" may be dropped here")?;
+                } else {
+                    self.take(if on != all {
+                        " may have"
+                    } else if count == 1 {
+                        " has"
+                    } else {
+                        " have"
+                    })?;
+                    self.take(if count == 1 { " a value" } else { " values" })?;
+                }
+            }
+            rest = &rest[count..];
+            if !rest.is_empty() {
+                self.take(". ")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_fields(&mut self, fields: &[String], when: &str) -> Result<()> {
+        self.list(fields)?;
+        self.take(if fields.len() == 1 {
+            " is dropped "
+        } else {
+            " are dropped "
+        })?;
+        self.take(when)?;
+        if fields.len() > 1 {
+            self.take(", in that order")?;
+        }
+        Ok(())
+    }
+
     fn delivered(&mut self, n: usize, t: &Kind, to: &Delivery) -> Result<()> {
         match to {
-            Delivery::Through(p) if drops(t) => self.replacement(p.owner.as_deref())?,
+            Delivery::Through(p) if drops(t) => {
+                self.replacement(p.field.as_deref().or(p.owner.as_deref()))?
+            }
             Delivery::Replace(x) => {
                 ensure!(drops(t) && takes(t), "replacement without glue");
                 self.replacement(Some(x))?;
@@ -793,6 +909,11 @@ impl Reader<'_> {
                 self.take(" ")?;
                 self.take(verb(t))?;
                 return self.stored(p);
+            }
+            Delivery::ReplaceParts(x, names) => {
+                ensure!(drops(t), "partial replacement without glue");
+                self.take(format!(" moves into {x}. "))?;
+                return self.drop_fields(names, "first");
             }
             Delivery::Replace(x) => return self.take(format!(" moves into {x}")),
             Delivery::Unused => {
@@ -835,8 +956,8 @@ impl Reader<'_> {
     ) -> Result<()> {
         ensure!(!plural || !possible, "uncertain plural subject");
         match cause {
-            Change::Move => self.take(" moved")?,
-            Change::Assignment => self.take(if possible {
+            Change::Move(_) => self.take(" moved")?,
+            Change::Assignment(_) => self.take(if possible {
                 " been reassigned"
             } else if plural {
                 " were reassigned"
@@ -848,7 +969,7 @@ impl Reader<'_> {
             } else {
                 " went out of scope"
             })?,
-            Change::Borrow | Change::Activation(_) | Change::Reservation => {
+            Change::Borrow(_) | Change::Activation { .. } | Change::Reservation(_) => {
                 self.take(if possible {
                     " been borrowed mutably"
                 } else if plural {
@@ -856,13 +977,19 @@ impl Reader<'_> {
                 } else {
                     " was borrowed mutably"
                 })?;
-                if let Change::Activation(Some(name)) = cause {
+                if let Change::Activation {
+                    call: Some(name), ..
+                } = cause
+                {
                     self.take(" once ")?;
                     self.take(name)?;
                     self.take("’s arguments were ready,")?;
                 }
             }
-            Change::SharedBorrow | Change::Formatting | Change::Read | Change::Update => {
+            Change::SharedBorrow(_)
+            | Change::Formatting(_)
+            | Change::Read(_)
+            | Change::Update(_) => {
                 self.take(if possible {
                     " been"
                 } else if plural {
@@ -871,9 +998,9 @@ impl Reader<'_> {
                     " was"
                 })?;
                 self.take(match cause {
-                    Change::SharedBorrow => " borrowed immutably",
-                    Change::Formatting => " borrowed immutably by the call that ended",
-                    Change::Read => " read",
+                    Change::SharedBorrow(_) => " borrowed immutably",
+                    Change::Formatting(_) => " borrowed immutably by the call that ended",
+                    Change::Read(_) => " read",
                     _ => " updated",
                 })?;
             }
@@ -966,6 +1093,37 @@ impl Reader<'_> {
                     })?;
                 }
                 self.movement(m, false)
+            }
+            Exit::Fields { list, drop } => {
+                ensure!(takes(t) && (!drop || drops(t)), "unearned field drop");
+                if *drop || !list.names.is_empty() {
+                    self.take(". ")?;
+                    self.fields(list, *drop)?;
+                }
+                if !drop {
+                    self.take(". No remaining field needs a drop")?;
+                }
+                Ok(())
+            }
+            Exit::Parts { left, drops: due } => {
+                ensure!(takes(t), "incomplete Copy value");
+                self.take(". ")?;
+                if !due.is_empty() {
+                    ensure!(
+                        drops(t) && due.iter().all(|k| left.contains(k)),
+                        "wrong field destruction"
+                    );
+                    return self.drop_fields(due, "here");
+                }
+                if left.is_empty() {
+                    return self.take("All its fields have moved");
+                }
+                self.list(left)?;
+                self.take(if left.len() == 1 {
+                    " needs no drop"
+                } else {
+                    " need no drop"
+                })
             }
             Exit::Dropped => {
                 ensure!(drops(t), "drop on a plain type");
@@ -1257,7 +1415,7 @@ impl Reader<'_> {
         slice: bool,
         argument: Option<usize>,
         joined: bool,
-        still: Option<Remaining>,
+        still: &Option<Remaining>,
     ) -> Result<()> {
         if matches!(c.to, Receipt::Caller) || c.until == BorrowDate::Return {
             ensure!(
@@ -1390,6 +1548,107 @@ impl Reader<'_> {
         }
     }
 
+    fn record(&mut self, r: &crate::steps::words::RecordLine, allowed: Permissions) -> Result<()> {
+        let mut start = true;
+        let mut sentence = |input: &mut Self, prefix: &str| {
+            if !start {
+                input.take(". ")?;
+            }
+            start = false;
+            input.take(prefix)
+        };
+        if let Some((a, b)) = &r.hidden {
+            sentence(self, "Here ")?;
+            self.take(format!("{a} means {b}"))?;
+        }
+        for (place, when) in &r.missing {
+            sentence(self, place)?;
+            self.take(format!(" moved on L{when}"))?;
+        }
+        if !r.missing.is_empty() || !r.readable.is_empty() {
+            sentence(self, "You can’t use ")?;
+            if allowed.through().is_some() {
+                self.take("*")?;
+            }
+            self.take(&r.name)?;
+            self.take(" as a whole")?;
+        }
+        if !r.readable.is_empty() {
+            sentence(self, "You can still read ")?;
+            self.list(&r.readable)?;
+        }
+        for l in &r.loans {
+            sentence(self, "")?;
+            if l.access.kind == BorrowKind::Reserved {
+                self.list(&l.holders)?;
+                self.take(" has reserved a mutable borrow of ")?;
+                self.target(&l.place, l.access.through)?;
+            } else {
+                if l.access.through {
+                    self.take("What ")?;
+                    self.take(&l.place)?;
+                    self.take(" points to")?;
+                } else {
+                    self.take(&l.place)?;
+                }
+                self.take(if l.access.kind == BorrowKind::Shared && l.indirect {
+                    " is still borrowed immutably through "
+                } else if l.access.kind == BorrowKind::Shared {
+                    " is borrowed immutably by "
+                } else if l.indirect || l.holders.len() > 1 {
+                    " is still borrowed mutably through "
+                } else {
+                    " is borrowed mutably by "
+                })?;
+                self.list(&l.holders)?;
+            }
+            self.take(format!(". This borrow ends on L{}", l.until))?;
+        }
+        if r.hidden.is_none() && r.missing.is_empty() && r.readable.is_empty() {
+            let caller = r.loans.iter().find(|l| {
+                l.place == r.name && !l.access.through && l.access.kind == BorrowKind::Reserved
+            });
+            if let Some(loan) = caller.filter(|_| allowed.read()) {
+                ensure!(loan.holders.len() == 1, "reservation without one caller");
+                sentence(self, "Until ")?;
+                self.take(&loan.holders[0])?;
+                self.take(" begins, you can only read ")?;
+                self.take(&r.name)?;
+                self.take(" or borrow it immutably")?;
+            } else if let Some(through) = allowed.through().filter(|t| t.read) {
+                ensure!(!through.write, "false exclusive restriction");
+                sentence(self, "You can read through ")?;
+                self.take(&r.name)?;
+                self.take(", but you can’t assign to *")?;
+                self.take(&r.name)?;
+                self.take(" here")?;
+            } else if allowed.read() {
+                sentence(self, "You can read ")?;
+                self.take(&r.name)?;
+                self.take(", but you can’t borrow it mutably here")?;
+            } else {
+                sentence(self, "You can’t use ")?;
+                self.take(&r.name)?;
+                self.take(" here")?;
+            }
+        }
+        if !r.movable.is_empty() {
+            sentence(self, "You can also move ")?;
+            self.list(&r.movable)?;
+        }
+        if !r.refill.is_empty() {
+            sentence(self, "You can assign to ")?;
+            self.list(&r.refill)?;
+        }
+        if allowed.offers_assignment() {
+            sentence(self, "You can give ")?;
+            self.take(&r.name)?;
+            self.take(" a new value")?;
+        }
+        ensure!(!start, "empty place explanation");
+        Ok(())
+    }
+
     fn line(&mut self, claim: &Line, allowed: Permissions) -> Result<()> {
         use Line::*;
         match claim {
@@ -1401,6 +1660,25 @@ impl Reader<'_> {
                 self.joined(join, allowed, hidden.is_some())?;
                 if let Some((spelling, selected)) = hidden {
                     self.take(format!(". Here {spelling} means {selected}"))?;
+                }
+            }
+            Record(r) => self.record(r, allowed)?,
+            MissingRoot {
+                field,
+                owner,
+                moved,
+                hidden,
+            } => {
+                self.take(owner)?;
+                if let Some(row) = moved {
+                    self.take(format!(" moved on L{row}"))?;
+                } else {
+                    self.take(" has no value yet")?;
+                }
+                self.take(", so you can’t use ")?;
+                self.take(field)?;
+                if let Some((old, here)) = hidden {
+                    self.take(format!(". Here {old} means {here}"))?;
                 }
             }
             Empty(x) => self.take(format!("{x} has no value yet"))?,
@@ -1542,14 +1820,27 @@ impl Reader<'_> {
                 line,
                 hidden,
             } => {
-                if let (false, Change::Activation(Some(method))) = (*through, cause) {
+                if let (
+                    false,
+                    Change::Activation {
+                        call: Some(method),
+                        field: None,
+                    },
+                ) = (*through, cause)
+                {
                     self.take(method)?;
                     self.take(" borrowed ")?;
                     self.take(owner)?;
                     self.take(" mutably once its arguments were ready, on L")?;
                     self.take(line.to_string())?;
                 } else {
-                    self.subject(owner, *through)?;
+                    if let Some(field) = cause.field() {
+                        self.take(owner)?;
+                        self.take(".")?;
+                        self.take(field)?;
+                    } else {
+                        self.subject(owner, *through)?;
+                    }
                     self.change(cause, false, false, &[*line])?;
                 }
                 self.take(format!(", so you can’t use {name}"))?;
@@ -1597,6 +1888,7 @@ impl Reader<'_> {
                 self.take(format!("The {keyword} still holds the result of {call}"))
             }
             Building => self.take(format!("The value for {x} is still being built")),
+            Partial => self.take(format!("{x} is partially moved")),
             Empty => self.take(format!("{x} has no value yet")),
             Moved { moves, call } => {
                 ensure!(
@@ -1635,22 +1927,25 @@ impl Reader<'_> {
                     return self.dates(&dates.into_iter().collect::<Vec<_>>());
                 }
                 let (cause, line) = *causes.first().unwrap();
-                if let Change::Activation(Some(call)) = cause {
+                if let Change::Activation {
+                    call: Some(call), ..
+                } = cause
+                {
                     self.take(format!("Once {call}’s arguments are ready on L{line}, "))?;
                     return self.take(format!("the borrow behind {x} can’t continue"));
                 }
                 self.take(format!("The borrow behind {x} can’t extend past this "))?;
                 self.take(match cause {
                     Change::End => "closing brace",
-                    Change::Activation(_) => "call",
-                    Change::Reservation => "reservation",
-                    Change::Borrow => "mutable borrow",
-                    Change::SharedBorrow => "immutable borrow",
-                    Change::Formatting => "call, which ends",
-                    Change::Move => "move",
-                    Change::Update => "update",
-                    Change::Read => "read",
-                    Change::Assignment => "assignment",
+                    Change::Activation { .. } => "call",
+                    Change::Reservation(_) => "reservation",
+                    Change::Borrow(_) => "mutable borrow",
+                    Change::SharedBorrow(_) => "immutable borrow",
+                    Change::Formatting(_) => "call, which ends",
+                    Change::Move(_) => "move",
+                    Change::Update(_) => "update",
+                    Change::Read(_) => "read",
+                    Change::Assignment(_) => "assignment",
                 })?;
                 self.take(format!(" on L{line}"))
             }
@@ -1675,6 +1970,7 @@ impl Reader<'_> {
                         self.take(name)?;
                         self.movement(moves, false)?;
                     }
+                    Stretch::Partial => self.take(format!("{name} may be partially moved"))?,
                     Stretch::Empty => self.take(format!("{name} may have no value yet"))?,
                     Stretch::Borrow { access, until } => {
                         self.take("On some paths ")?;
@@ -1719,7 +2015,7 @@ impl Reader<'_> {
                 let drop = drops(t);
                 if drop {
                     ensure!(takes(t), "copy with a destructor");
-                    self.replacement(p.owner.as_deref())?;
+                    self.replacement(p.field.as_deref().or(p.owner.as_deref()))?;
                 }
                 match from {
                     WriteFrom::Binding(x) | WriteFrom::Value(x) if drop => {
@@ -1766,6 +2062,12 @@ impl Reader<'_> {
             SavedCopy { pointer, owner } => {
                 self.take(format!("The copy read through {pointer} goes into {owner}"))?;
             }
+            ReferencedField(x, t, owner) => {
+                ensure!(takes(t), "reference field actually copies");
+                self.take(format!("{x}: {}", spelled(t)))?;
+                self.take(". You can’t move it out through ")?;
+                self.take(owner)?;
+            }
             Heading(x, t) => {
                 self.take(format!("{x}: {}, which can be ", spelled(t)))?;
                 self.take(if takes(t) { "moved" } else { "copied" })?;
@@ -1788,6 +2090,18 @@ impl Reader<'_> {
                 self.take(x)?;
                 self.take(" comes into scope after the ; on L")?;
                 self.take(line.to_string())?;
+            }
+            SharedField(owner, place) => {
+                self.take(owner)?;
+                self.take(" is an immutable reference, so you can’t assign to ")?;
+                self.take(place)?;
+                self.take(" or borrow it mutably")?;
+            }
+            FixedField(owner, place) => {
+                self.take(owner)?;
+                self.take(" isn’t mut, so you can’t assign to ")?;
+                self.take(place)?;
+                self.take(" or borrow it mutably")?;
             }
             Fixed(x) => {
                 self.take(x)?;
@@ -1866,6 +2180,16 @@ impl Reader<'_> {
             TestEnd(call) => self.take(format!(
                 "The temporary holding the result of {call} is dropped here"
             ))?,
+            FieldColumn { name, keyword } => {
+                ensure!(
+                    matches!(*keyword, "if" | "match"),
+                    "wrong choice for a field"
+                );
+                self.take(format!(
+                    "The {keyword} expression finishes before Rust assigns to {name}"
+                ))?;
+                self.take(". Its result has a column of its own")?;
+            }
             StoreColumn { pointer, keyword } => {
                 ensure!(matches!(*keyword, "if" | "match"), "wrong choice for store");
                 self.take(format!(
@@ -2005,6 +2329,35 @@ impl Reader<'_> {
                 self.noun(t, true, false)?;
                 self.take(" is returned to the caller")?;
             }
+            Remainder(owner, items) => {
+                if items.is_empty() {
+                    self.take("No fields remain in ")?;
+                } else {
+                    self.list(items)?;
+                    self.take(if items.len() == 1 {
+                        " stays in "
+                    } else {
+                        " stay in "
+                    })?;
+                }
+                self.take(owner)?;
+            }
+            AfterAssignment(items) => {
+                ensure!(!items.is_empty(), "field assignment left no destination");
+                self.take("After the assignment, only ")?;
+                self.list(items)?;
+                self.take(if items.len() == 1 {
+                    " has a value"
+                } else {
+                    " have values"
+                })?;
+            }
+            Restored(owner) => self.take(format!(
+                "After the assignment, {owner} has all its fields again"
+            ))?,
+            ReplacedParts(items) => self.drop_fields(items, "here")?,
+            Balance(list) => self.fields(list, false)?,
+            OldParts(list) => self.fields(list, true)?,
             Replaced(x, t) => {
                 ensure!(drops(t), "replacement without drop");
                 if string(t) {
@@ -2058,6 +2411,7 @@ impl Reader<'_> {
                 result,
                 as_slice,
                 argument,
+                field,
                 readers,
                 closes,
                 call,
@@ -2067,6 +2421,19 @@ impl Reader<'_> {
                 still,
                 weakened,
             } => {
+                if field.is_some() {
+                    ensure!(
+                        !access.through
+                            && (*joined || still.is_none())
+                            && (!closes || (!joined && access.kind != BorrowKind::Reserved))
+                            && (!weakened || access.kind == BorrowKind::Mutable)
+                            && still.as_ref().is_none_or(|r| r
+                                .0
+                                .iter()
+                                .all(|(p, _)| matches!(p, BorrowedPlace::Named(_)))),
+                        "unproved field duration or subject"
+                    );
+                }
                 use crate::steps::words::Readers;
                 ensure!(*joined || still.is_none(), "missing possible restriction");
                 if let Some(n) = argument {
@@ -2089,7 +2456,14 @@ impl Reader<'_> {
                         "unexpected result loan"
                     );
                     self.continuing(
-                        c, owner, *access, call, *as_slice, *argument, *joined, *still,
+                        c,
+                        field.as_deref().unwrap_or(owner),
+                        *access,
+                        call,
+                        *as_slice,
+                        *argument,
+                        *joined,
+                        still,
                     )?;
                     return self.take(".");
                 }
@@ -2103,22 +2477,41 @@ impl Reader<'_> {
                         "coexistence requires a distinct reservation"
                     );
                 }
+                let target = field.as_deref().unwrap_or(owner);
                 self.take(call)?;
                 if *weakened {
                     self.take(" receives an immutable reference. ")?;
-                    self.subject(owner, access.through)?;
+                    self.subject(target, access.through)?;
                     self.take(" is borrowed mutably")?;
                     if !closes {
                         self.take(format!(" until {call} returns"))?;
                     }
                 } else if *closes {
                     self.take(" ")?;
-                    self.borrowing(owner, *access)?;
+                    self.borrowing(target, *access)?;
                 } else if matches!(access.kind, BorrowKind::Reserved) && !joined {
                     self.take(" reserves a mutable borrow of ")?;
-                    self.target(owner, access.through)?;
+                    self.target(target, access.through)?;
                     ensure!(still.is_none(), "reservation after return");
-                    if let Some(Readers::Across { groups }) = readers {
+                    if let Some(Readers::Varying { terms }) = readers {
+                        let mut names = BTreeSet::new();
+                        ensure!(!terms.is_empty(), "empty reservation terms");
+                        for (cover, what, who) in terms {
+                            ensure!(
+                                names.insert((what, who)) && terms[0].0.arrivals == cover.arrivals,
+                                "inconsistent reservation claims"
+                            );
+                            self.take(if partial(*cover)? {
+                                ". Rust may still need"
+                            } else {
+                                ". Rust still needs"
+                            })?;
+                            self.take(format!(" an immutable borrow of {what} for {who}"))?;
+                        }
+                        self.take(format!(
+                            ". Each such borrow ends before {call} uses its mutable borrow"
+                        ))?;
+                    } else if let Some(Readers::Across { groups }) = readers {
                         let mut certain = None;
                         let mut possible = Vec::new();
                         let mut masks = BTreeSet::new();
@@ -2138,7 +2531,7 @@ impl Reader<'_> {
                         ensure!(!masks.is_empty(), "no reader");
                         if let Some(names) = certain {
                             self.take(". Rust still needs ")?;
-                            self.target(owner, access.through)?;
+                            self.target(target, access.through)?;
                             self.take(" for ")?;
                             self.list(names)?;
                         }
@@ -2147,7 +2540,7 @@ impl Reader<'_> {
                                 self.take(", and may also need it for ")?;
                             } else {
                                 self.take(". Rust may still need ")?;
-                                self.target(owner, access.through)?;
+                                self.target(target, access.through)?;
                                 self.take(" for ")?;
                             }
                             self.list(group)?;
@@ -2159,15 +2552,42 @@ impl Reader<'_> {
                         })?;
                         self.take(call)?;
                         self.take(" uses its mutable borrow")?;
-                    } else if let Some(Readers::Present {
-                        holders,
-                        lifetime,
-                        loans,
-                    }) = readers
+                    } else if let Some(
+                        Readers::Present {
+                            holders,
+                            lifetime,
+                            loans,
+                        }
+                        | Readers::Places {
+                            holders,
+                            loans,
+                            lifetime,
+                            ..
+                        },
+                    ) = readers
                     {
-                        if *lifetime {
+                        if let Some(Readers::Places { targets, .. }) = readers {
+                            ensure!(
+                                targets.len() == holders.len() && !targets.is_empty(),
+                                "wrong targets"
+                            );
+                            for (holder, object) in holders.iter().zip(targets) {
+                                self.take(". ")?;
+                                self.take(holder)?;
+                                if object.indirect {
+                                    self.take(" keeps the immutable borrow of ")?;
+                                    self.take(&object.place)?;
+                                    self.take(" alive")?;
+                                } else {
+                                    self.take(" borrows ")?;
+                                    self.take(&object.place)?;
+                                    self.take(" immutably")?;
+                                }
+                            }
+                            self.take(". That’s allowed because ")?;
+                        } else if *lifetime {
                             self.take(". Rust still needs ")?;
-                            self.target(owner, access.through)?;
+                            self.target(target, access.through)?;
                             self.take(" for ")?;
                             self.list(holders)?;
                             self.take(", but ")?;
@@ -2179,7 +2599,7 @@ impl Reader<'_> {
                             } else {
                                 " borrow "
                             })?;
-                            self.target(owner, access.through)?;
+                            self.target(target, access.through)?;
                             self.take(", because ")?;
                         }
                         ensure!(
@@ -2201,7 +2621,7 @@ impl Reader<'_> {
                     }
                 } else {
                     self.take(" ")?;
-                    self.borrowing(owner, *access)?;
+                    self.borrowing(target, *access)?;
                     if *as_slice {
                         self.take(" as a string slice")?;
                     }
@@ -2209,12 +2629,7 @@ impl Reader<'_> {
                     self.take(" until it returns")?;
                     if let Some(place) = still {
                         self.take(". After that, ")?;
-                        self.target(owner, place.place == BorrowedPlace::Referent)?;
-                        self.take(if partial(place.coverage)? {
-                            " may still be borrowed"
-                        } else {
-                            " is still borrowed"
-                        })?;
+                        self.remaining(owner, place)?;
                     }
                 }
             }
@@ -2225,7 +2640,7 @@ impl Reader<'_> {
                 issued,
                 still,
                 arguments,
-            } => self.release(owner, *access, why, issued, *still, arguments)?,
+            } => self.release(owner, *access, why, issued, still, arguments)?,
             OneReturn(call) => self.take(format!(
                 "{call} has returned. One immutable borrow ends here"
             ))?,
@@ -2237,20 +2652,43 @@ impl Reader<'_> {
                 ensure!(object || !waiting.is_empty(), "empty survival");
                 match how {
                     Survival::Certain { owners, .. } => {
+                        use crate::steps::words::Lent;
                         ensure!(!owners.is_empty(), "no subject");
-                        if matches!(owners.as_slice(), [None]) {
-                            self.take("What it pointed to")?;
-                        } else {
-                            let mut alternatives = Vec::new();
-                            for name in owners {
-                                alternatives.push(match name {
-                                    Some(n) => n.clone(),
-                                    None => "a value borrowed from the caller".to_owned(),
-                                });
+                        let compound = owners
+                            .iter()
+                            .any(|a| matches!(a,Lent::Places(v) if v.len()>1));
+                        for (i, terms) in owners.iter().enumerate() {
+                            if i != 0 {
+                                if owners.len() > 2 {
+                                    self.take(",")?;
+                                }
+                                if i + 1 == owners.len() {
+                                    self.take(" or")?;
+                                }
+                                self.take(" ")?;
                             }
-                            self.alternatives(&alternatives)?;
+                            let count = match terms {
+                                Lent::Pointee => {
+                                    self.take(if owners.len() == 1 {
+                                        "What it pointed to"
+                                    } else {
+                                        "a value borrowed from the caller"
+                                    })?;
+                                    1
+                                }
+                                Lent::Places(v) => {
+                                    self.list(v)?;
+                                    v.len()
+                                }
+                            };
+                            if compound || i + 1 == owners.len() {
+                                self.take(if count == 1 {
+                                    " stays borrowed"
+                                } else {
+                                    " stay borrowed"
+                                })?;
+                            }
                         }
-                        self.take(" stays borrowed")?;
                     }
                     Survival::Possible(pointer) => {
                         self.take(pointer)?;
@@ -2327,9 +2765,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Outside => "RustViz doesn't cover everything used here yet",
         Notice::Impl if several => "each belongs to a trait implementation",
         Notice::Impl => "it belongs to a trait implementation",
-        Notice::MutableReceiver if several => "each takes `self` by mutable reference",
-        Notice::MutableReceiver => "it takes `self` by mutable reference",
-        Notice::Receiver => "this version needs a shared receiver like `&self`",
         Notice::MutableSupplier => {
             "a call returns a reference tied to a borrow through a mutable reference"
         }
@@ -2363,10 +2798,11 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::IndexedChoice => "the expression before the brackets contains an `if` or `match`",
         Notice::FieldChoice => "a field value contains an `if` or `match`",
         Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
-        Notice::FormatArgument => "this version needs a variable name for each formatting argument",
+        Notice::FormatArgument => {
+            "this version shows only variables, fields and some calls as formatting arguments"
+        }
         Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
         Notice::Unreachable => "this version doesn’t show `unreachable!`",
-        Notice::EmptyTest => "the `is_empty` method comes from another crate",
         Notice::StringComparison => "this version doesn’t show comparisons of strings",
         Notice::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
         Notice::TestChoice => "an `if` or `match` occurs inside another test",
@@ -2388,6 +2824,17 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::BlockAssignment => "an assignment has a block on the right",
         Notice::ReassignedReference => {
             "an argument reassigns a reference used earlier in the same call"
+        }
+        Notice::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
+        Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
+        Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
+        Notice::Field(FieldLimit::Through) => {
+            "a field needs a dereference other than through one reference variable"
+        }
+        Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
+        Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
+        Notice::Field(FieldLimit::Base) => {
+            "a field access doesn’t start from a local variable by name"
         }
         Notice::Repeated => "this file is used more than once",
         Notice::Substitution => "some characters in this file can’t be shown exactly",
@@ -2414,7 +2861,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::steps::words::examples::{readable, replaceable};
+    use crate::steps::words::examples::{readable, replaceable, restricted_pointer};
     use crate::steps::words::{Transfer as Behaviour, Whole};
     use std::rc::Rc;
 
@@ -2499,21 +2946,43 @@ mod tests {
                 "You can still change what it points to",
             ),
             (
-                replaceable(Line::Borrowed {
-                    restrictions: vec![Restriction::by(
-                        Borrowing {
-                            through: true,
-                            kind: BorrowKind::Mutable,
-                        },
-                        vec!["q".into()],
-                    )],
-                    owner: "pen".into(),
-                    several: false,
-                    until: vec![8],
-                    hidden: None,
-                }),
+                restricted_pointer(
+                    Line::Borrowed {
+                        restrictions: vec![Restriction::by(
+                            Borrowing {
+                                through: true,
+                                kind: BorrowKind::Mutable,
+                            },
+                            vec!["q".into()],
+                        )],
+                        owner: "pen".into(),
+                        several: false,
+                        until: vec![8],
+                        hidden: None,
+                    },
+                    false,
+                    true,
+                ),
                 "you can’t move it",
                 "you can move it",
+            ),
+            (
+                restricted_pointer(
+                    Line::Borrowed {
+                        restrictions: vec![Restriction::by(
+                            Borrowing::SHARED,
+                            vec!["println!".into()],
+                        )],
+                        owner: "pen".into(),
+                        several: false,
+                        until: vec![8],
+                        hidden: None,
+                    },
+                    true,
+                    false,
+                ),
+                "can’t write through it",
+                "can write through it",
             ),
             (
                 readable(Line::Borrowed {

@@ -143,6 +143,7 @@ pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Ret
             bail!("no initial issue")
         };
         if !(t.start..t.end).contains(&end.issue)
+            || v.c.places.families.contains_key(&owner.slot)
             || owner.slot >= source.slot
             || !access.direct_shared()
             || t.end > operand

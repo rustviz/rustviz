@@ -318,8 +318,7 @@ In [`pair(p, p)`](rustviz-plugin/steps/40-witnesses.md), the hover
 points to both occurrences of p even when they borrow one owner.
 In a [getter](rustviz-plugin/steps/41-fields.md) that returns
 `&self.n`, a dashed arrow connects self to the caller. Hover over it
-to see the field name. A [mutable receiver](rustviz-plugin/steps/43-headings.md)
-gets a notice. For a parameter like `p: &mut u8`, read the line at
+to see the field name. For a parameter like `p: &mut u8`, read the line at
 the point where you want to write through p.
 
 The signature tells us which borrows must last. It can leave open
@@ -342,9 +341,10 @@ Compare a named index with [a choice inside brackets](rustviz-plugin/steps/65-br
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
-a literal template and whole variables. For example, `println!("{x}")`
-borrows x until the call returns. A calculation such as
-`println!("{}", x + 1)` is outside this lesson.
+a literal template. In `println!("{x}")` the print call borrows x.
+In [`println!("{}", v.len())`](rustviz-plugin/steps/printing-calls.md)
+only `len` borrows v. The print call borrows the number it returns.
+A calculation such as `println!("{}", x + 1)` is outside this lesson.
 
 [Whole values](rustviz-plugin/steps/13-wholes.md) include tuples, the
 program's own structs and enums, `Option`, `Box` and `Vec`. You can move
@@ -583,7 +583,28 @@ Why can `items[0]` work as an initializer and as the object of `&`,
 yet still need another rule on the left of `=`? See the
 [positions of expressions](rustviz-plugin/steps/75-roles.md).
 
-Functions using field access, loops, guards, closures or unsupported
+[Methods that borrow their receiver](rustviz-plugin/steps/methods.md)
+include `s.clear()`, `s.insert(0, 'x')` and `s.is_empty()`. Follow the
+[two borrows at `clear`](rustviz-plugin/steps/methods/clear.rs).
+When `v` holds strings, [`v.pop()`](rustviz-plugin/steps/methods/pop.rs)
+gives back a whole `Option<String>`. A [method taking the value
+itself](rustviz-plugin/steps/everyday.md) can copy it or move it.
+Compare [`unwrap_or` on numbers](rustviz-plugin/tests/book/c6_09_option_unwrap_or.rs)
+with [`expect` on a String](rustviz-plugin/tests/book/c9_03_expect_string.rs).
+
+In a [print of several fields](rustviz-plugin/tests/book/c5_01_struct_field_read.rs),
+each dashed arrow names the field being borrowed. The username
+is still in the struct when printing finishes. Compare
+[printing twice](rustviz-plugin/steps/60/field_prints.rs).
+
+Follow the bracket around a [pair of Strings](rustviz-plugin/steps/100/parts_by_arm.rs).
+In `choose` each arm takes one of the two. At the end of the
+scope, why is the triangle solid if either field could have
+moved? Compare the [closing dot in `replace`](rustviz-plugin/steps/100-fields.md).
+A field can also have a [number](rustviz-plugin/steps/74-numbers.md) or
+[fields of its own](rustviz-plugin/steps/74-paths.md).
+
+Functions using loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a function leaves out its
 drawing. On a `let` it requests omission of that variable. All

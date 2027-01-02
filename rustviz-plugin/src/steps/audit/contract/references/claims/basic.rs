@@ -11,18 +11,27 @@ impl Application<'_> {
             ensure!(readers.is_none(), "unexpected reader at reservation");
             return Ok(());
         };
-        let Some(Readers::Present {
-            loans,
-            holders,
-            lifetime,
-        }) = readers
-        else {
-            bail!("missing readers at reservation")
+        let (loans, holders, lifetime, targets) = match readers {
+            Some(Readers::Present {
+                loans,
+                holders,
+                lifetime,
+            }) => (loans, holders, lifetime, None),
+            Some(Readers::Places {
+                loans,
+                holders,
+                lifetime,
+                targets,
+            }) => (loans, holders, lifetime, Some(targets)),
+            _ => bail!("missing readers at reservation"),
         };
+        if let Some(named) = targets {
+            ensure!(named.len() == receipts.len(), "missing readers' places");
+        }
         let mut named = BTreeSet::new();
         let mut names = vec![];
         let mut linked = false;
-        for d in receipts {
+        for (index, d) in receipts.iter().enumerate() {
             let slot = match d.by {
                 Holder::Named { slot, .. } => slot,
                 Holder::Lifetime {
@@ -35,17 +44,28 @@ impl Application<'_> {
                 }
                 _ => bail!("unexpected reader at reservation"),
             };
-            if named.insert(slot) {
+            if let Some(places) = targets {
+                ensure!(
+                    places[index].place == h.borrowed_label(self.f, d.issue)?,
+                    "wrong reader's place"
+                );
+            }
+            if named.insert(slot) || targets.is_some() {
                 names.push(&self.f.bindings[slot].label);
             }
         }
         // Count earlier intervals covering the reservation, once per
         // distinct issue, even when the pointer has been copied.
-        let owner = h.shared.loans[&issue].owner;
+        let wanted = h.shared.loans[&issue].place();
         let count = self
             .finish
             .range(..issue)
-            .filter(|(k, t)| h.shared.loans[k].owner == owner && **t > (issue, usize::MAX))
+            .filter(|(k, t)| {
+                h.shared.loans[k]
+                    .place()
+                    .overlaps(wanted, &self.f.bindings[wanted.slot].members)
+                    && **t > (issue, usize::MAX)
+            })
             .count();
         ensure!(
             count > 0 && *loans == count && *lifetime == linked && holders.iter().eq(names),
@@ -67,38 +87,50 @@ impl Application<'_> {
                     owner,
                 },
             ) => {
-                let Action::Borrow {
-                    source,
-                    access: kind,
-                    ..
-                } = h.events[k].action
-                else {
-                    bail!("no named borrow")
+                let (source, kind, field) = match &h.events[k].action {
+                    Action::Borrow {
+                        source,
+                        access,
+                        field,
+                        ..
+                    } => (source, *access, field),
+                    Action::Read {
+                        source,
+                        mode: Mode::Share,
+                        field: f @ Some(_),
+                        ..
+                    } => (source, history::Access::SHARED, f),
+                    _ => bail!("no named borrow"),
                 };
                 let arrow = self.transfers.get(&k).context("missing borrow arrow")?;
                 let Subject::Slot(slot) = arrow.to else {
                     bail!("no named recipient")
                 };
                 ensure!(
-                    *access == kind
+                    *access == kind.named(field.is_some())
                         && *slice == h.shared.slices.contains(&k)
                         && *weakened == h.shared.weakens(k)
                         && *name == self.columns[slot].label
-                        && *owner == self.columns[source.slot].label,
+                        && *owner
+                            == crate::steps::audit::selected_name(
+                                &self.columns[source.slot].label,
+                                field.as_ref()
+                            ),
                     "wrong named borrow"
                 );
             }
             (Fact::Event(k), Claim::FieldBorrow { place, as_slice }) => {
                 let Action::Read {
                     source,
-                    mode: Mode::Field(field),
+                    mode: Mode::Share,
+                    field: Some(field),
                     ..
                 } = &h.events[k].action
                 else {
                     bail!("no field return")
                 };
                 ensure!(
-                    *place == format!("{}.{}", self.f.bindings[source.slot].label, field.name)
+                    *place == format!("{}.{}", self.f.bindings[source.slot].label, field.spelling)
                         && *as_slice == h.shared.slices.contains(&k),
                     "wrong field return"
                 );
@@ -107,30 +139,56 @@ impl Application<'_> {
                 Fact::Event(k),
                 Claim::Copy(x, _) | Claim::Move(x, _) | Claim::UnusedCopy(x) | Claim::UnusedMove(x),
             ) => {
-                let Action::Read { source, mode, .. } = &h.events[k].action else {
+                let Action::Read {
+                    source,
+                    mode,
+                    field,
+                    ..
+                } = &h.events[k].action
+                else {
                     bail!("missing source of copy or move")
                 };
                 let moves = matches!(word.claim, Claim::Move(..) | Claim::UnusedMove(_));
                 ensure!(
                     matches!(mode, Mode::Copy | Mode::Share | Mode::Move)
                         && moves == (*mode == Mode::Move)
-                        && *x == self.columns[source.slot].label,
+                        && *x
+                            == crate::steps::audit::selected_name(
+                                &self.columns[source.slot].label,
+                                field.as_ref()
+                            ),
                     "wrong copy or move"
                 );
             }
-            (Fact::Event(k), Claim::Replaced(x, ty)) => {
-                let Action::Drop {
+            (Fact::Event(k), Claim::Replaced(x, ty)) => match h.events[k].action {
+                Action::Drop {
                     cause: Cause::Replace(s),
                     ..
-                } = h.events[k].action
-                else {
-                    bail!("missing drop on replacement")
-                };
-                ensure!(
+                } => ensure!(
                     *x == self.f.bindings[s].label && *ty == self.f.bindings[s].ty,
                     "wrong replaced binding"
-                );
-            }
+                ),
+                Action::Drop {
+                    cause: Cause::Field { slot, index },
+                    ..
+                } => {
+                    let Action::WriteField { target, field, .. } = &h.events[k + 1].action else {
+                        bail!("missing replacement of field")
+                    };
+                    ensure!(
+                        target.slot == slot
+                            && field.index == index
+                            && *ty == field.ty
+                            && *x
+                                == crate::steps::audit::selected_name(
+                                    &self.f.bindings[slot].label,
+                                    Some(field)
+                                ),
+                        "wrong replaced field"
+                    );
+                }
+                _ => bail!("missing drop on replacement"),
+            },
             (Fact::Scope(s), Claim::Scope(x, line)) => {
                 let b = &self.f.bindings[s];
                 ensure!(
@@ -143,6 +201,21 @@ impl Application<'_> {
                 let valid = match (why, h.exit[s], h.destruction[s]) {
                     (Exit::Moved(row), State::Moved(k), None) => *row == h.events[k].row,
                     (Exit::Plain, State::Empty | State::Full(_), None) => true,
+                    (Exit::Parts { .. }, State::Partial(r), due) => {
+                        let mut paid = None;
+                        if let Some(k) = due {
+                            let Action::Drop {
+                                value,
+                                cause: Cause::Exit(slot),
+                            } = h.events[k].action
+                            else {
+                                bail!("wrong partial drop")
+                            };
+                            ensure!(s == slot, "wrong partial owner");
+                            paid = Some((k, value));
+                        }
+                        *why == Contract::partial_exit(self.f, h, s, r, paid)?.0
+                    }
                     (Exit::Dropped, State::Full(_), Some(k)) => {
                         matches!(h.events[k].action,Action::Drop {cause:Cause::Exit(slot), ..} if slot==s)
                     }

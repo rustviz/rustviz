@@ -8,6 +8,7 @@ mod answers;
 mod calls;
 mod claims;
 mod fields;
+mod parts;
 mod positions;
 mod strokes;
 
@@ -71,7 +72,8 @@ fn the_return_arrow_identifies_the_field_and_the_conversion() {
                     matches!(
                         e.action,
                         history::Action::Read {
-                            mode: history::Mode::Field(_),
+                            mode: history::Mode::Share,
+                            field: Some(_),
                             ..
                         }
                     )
@@ -1107,43 +1109,45 @@ fn a_returned_field_needs_the_right_projection_and_the_right_token() {
     alter_both(
         "41/named_fields",
         "Pair::left",
-        "wrong projected field",
+        "wrong field identity, spelling or type",
         |h| {
             let field = h
                 .events
                 .iter_mut()
                 .find_map(|e| match &mut e.action {
                     Action::Read {
-                        mode: Mode::Field(f),
+                        mode: Mode::Share,
+                        field: Some(f),
                         ..
                     } => Some(f),
                     _ => None,
                 })
                 .unwrap();
             assert_eq!(field.index, 0);
-            assert_eq!(field.name, "left");
+            assert_eq!(field.spelling, "left");
             field.index = 1;
         },
     );
     alter_both(
         "41/spelled_field",
         "Flag::kind",
-        "wrong field tokens",
+        "missing field selection",
         |h| {
             let field = h
                 .events
                 .iter_mut()
                 .find_map(|e| match &mut e.action {
                     Action::Read {
-                        mode: Mode::Field(f),
+                        mode: Mode::Share,
+                        field: Some(f),
                         ..
                     } => Some(f),
                     _ => None,
                 })
                 .unwrap();
-            assert_eq!(field.name, "r#type");
+            assert_eq!(field.spelling, "r#type");
             field.token.start += 2;
-            field.name = "type".into();
+            field.spelling = "type".into();
         },
     );
 }
@@ -1508,8 +1512,8 @@ fn copying_through_a_result_tracks_the_pointer_without_guessing_an_owner() {
         // the place that the copy reads.
         alter_both("65/a_score", "play", "wrong current contents", move |h| {
             let (_, c) = h.shared.contents.iter_mut().next().unwrap();
-            assert_eq!(c.root, 3);
-            c.root = slot;
+            assert_eq!(c.object.root, 3);
+            c.object.root = slot;
             c.since = slot;
         });
     }
@@ -1523,7 +1527,7 @@ fn copying_through_a_result_tracks_the_pointer_without_guessing_an_owner() {
             .find(|(_, r)| r.slot == 2)
             .unwrap();
         let (_, c) = h.shared.contents.iter_mut().next().unwrap();
-        assert_eq!(c.root, 1);
+        assert_eq!(c.object.root, 1);
         assert!(later > c.since);
         c.since = later;
     });
@@ -1906,6 +1910,19 @@ fn a_mutable_result_does_not_identify_the_object_stored_into() {
 #[test]
 fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
     use crate::steps::{history::Action, words::Ground};
+    fn change_to(h: &mut History, ty: Kind) {
+        let result = h
+            .events
+            .iter_mut()
+            .find_map(|e| match &mut e.action {
+                Action::Call {
+                    definition, result, ..
+                } if definition == "change" => Some(result),
+                _ => None,
+            })
+            .expect("change after completing its argument");
+        *result = ty;
+    }
     with_compiler("16/change", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
@@ -1916,29 +1933,15 @@ fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
         let mut original = read(tcx, &mut file);
         evidence(tcx, &file, &mut original, Trace::Page);
         for ty in [Kind::Mutable(Ground::String), Kind::Shared(Ground::String)] {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
             let r = records.iter_mut().find(|r| r.name == "greeting").unwrap();
+            let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
             let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
-            let observed = &mut r
-                .proof
-                .as_mut()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .single_mut()
-                .observed;
-            for h in [proposed, observed] {
-                let result = h
-                    .events
-                    .iter_mut()
-                    .find_map(|e| match &mut e.action {
-                        Action::Call {
-                            definition, result, ..
-                        } if definition == "change" => Some(result),
-                        _ => None,
-                    })
-                    .expect("change after completing its argument");
-                *result = ty.clone();
-            }
+            change_to(proposed, ty.clone());
+            change_to(&mut proof.observed, ty.clone());
+            assert_eq!(proposed, &proof.observed);
             let p = page::render(&file, &original);
             assert!(p.inventory.iter().any(|r| r.name == "greeting" && r.drawn));
             let error = publish(tcx, &file, &records, p).unwrap_err();
@@ -2413,6 +2416,7 @@ fn the_copy_to_the_caller_belongs_to_the_selected_arm() {
                         source,
                         receipt,
                         mode: history::Mode::Copy,
+                        field: None,
                     } => Some((source, receipt)),
                     _ => None,
                 })
@@ -2424,6 +2428,7 @@ fn the_copy_to_the_caller_belongs_to_the_selected_arm() {
                     source: s,
                     receipt,
                     mode: history::Mode::Copy,
+                    field: None,
                 } = &mut e.action
                 {
                     assert_eq!((s.slot, source.0.slot), (0, 1));
@@ -4462,9 +4467,27 @@ fn the_reservation_needs_the_other_readers_even_on_matching_histories() {
 }
 
 #[test]
-fn an_omission_needs_the_actual_function_or_the_list_arm() {
-    use crate::steps::{Exclusion, Reason::*};
+fn the_omitted_field_or_call_needs_the_actual_operation_at_its_site() {
+    use crate::steps::{words::FieldLimit, Exclusion, Reason::*};
     for (lesson, name, token, reason) in [
+        (
+            "60/field_limits",
+            "before",
+            "p.x",
+            FieldUse(FieldLimit::Packed),
+        ),
+        (
+            "60/field_limits",
+            "before",
+            "p.x",
+            FieldUse(FieldLimit::Base),
+        ),
+        (
+            "60/field_limits",
+            "before",
+            "p.x",
+            FieldUse(FieldLimit::Through),
+        ),
         ("19/which_calls", "return_ticket", "library::drop", DropCall),
         (
             "19/which_calls",
@@ -5693,7 +5716,7 @@ fn a_resolved_printing_invocation_alone_cannot_prove_the_argument_notice() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let p = page::render(&file, &records);
         publish(tcx, &file, &records, p).unwrap();
-        let r = &mut records[2];
+        let r = &mut records[3];
         let good = r.obstacle.unwrap();
         let text = r#"println!("{}", n)"#;
         let start = r.heading.end + file.text[r.heading.end..].find(text).unwrap();
@@ -5710,7 +5733,7 @@ fn a_resolved_printing_invocation_alone_cannot_prove_the_argument_notice() {
                 ..good
             }),
         ] {
-            records[2].obstacle = bad;
+            records[3].obstacle = bad;
             let p = page::render(&file, &records);
             let err = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
@@ -5919,6 +5942,72 @@ fn which_assignment_interrupts_the_argument() {
             let err = publish(tcx, &file, &records, draft).unwrap_err();
             assert!(format!("{err:#}").contains("no source witness for ReassignedReference"));
             records[2].written.as_mut().err().unwrap().site = Some(during);
+        }
+    });
+}
+
+#[test]
+fn the_short_reborrow_the_parent_and_the_older_reader_have_distinct_ends() {
+    with_compiler("methods/clear", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (true_text, false_text) in [
+            (
+                "clear mutably reborrows what s points to until it returns.",
+                "clear borrows text mutably until it returns.",
+            ),
+            (
+                "clear has returned, so this mutable borrow of text ends here.",
+                "clear has returned, so this mutable borrow of s ends here.",
+            ),
+            (
+                "What s points to was borrowed mutably on L5, so you can’t use old.",
+                "What s points to was borrowed mutably on L4, so you can’t use old.",
+            ),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(true_text));
+            p.timeline_panel = p.timeline_panel.replace(true_text, false_text);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{false_text}");
+        }
+    });
+}
+
+#[test]
+fn a_field_label_its_words_and_links_must_say_the_same_thing() {
+    with_compiler("60/field_prints", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (from, to) in [
+            (">p.x</text>", ">p.y</text>"),
+            (">p.x</text>", "></text>"),
+            (
+                "println! borrows p.x immutably",
+                "println! borrows p.y immutably",
+            ),
+            (
+                "After that, user is still borrowed.",
+                "After that, user.name is still borrowed.",
+            ),
+            (
+                "user.name was borrowed immutably",
+                "user.age was borrowed immutably",
+            ),
+            ("[[9,30,34]]", "[[9,41,44]]"),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(from), "{from}");
+            p.timeline_panel = p.timeline_panel.replace(from, to);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "published {from} as {to}"
+            );
         }
     });
 }

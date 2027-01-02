@@ -101,30 +101,33 @@ pub(super) fn row(t: &Table<'_>, r: Row, file: &File) {
         for e in ends {
             assert_eq!(e.arrows & !e.debts.ways, 0);
             assert_eq!(e.debts.ways & !t.crossing(date), 0);
-            for through in [false, true] {
-                let covers = |x: &&history::LoanEnd| {
-                    let Action::Borrow { source, access, .. } = h.events[x.issue].action else {
-                        panic!()
-                    };
-                    (x.issue, usize::MAX) <= when
-                        && x.at(&h.turns) > when
-                        && source.slot == e.owner
-                        && access.through == through
+            let root = t.groups.place(e.owner).slot;
+            let mut remaining = BTreeMap::new();
+            for x in &h.shared.ends {
+                let Action::Borrow {
+                    source,
+                    ref field,
+                    access,
+                    ..
+                } = h.events[x.issue].action
+                else {
+                    panic!()
                 };
-                let remaining = h
-                    .shared
-                    .ends
-                    .iter()
-                    .filter(covers)
-                    .map(|x| x.issue)
-                    .collect::<BTreeSet<_>>();
-                let ids = t
-                    .consequences
-                    .remaining
-                    .get(&(date, e.owner, through))
-                    .and_then(|o| o.get(r));
-                assert!(remaining.iter().eq(ids.into_iter().flatten()));
+                if (x.issue, usize::MAX) <= when && x.at(&h.turns) > when && source.slot == root {
+                    let p = source.subject(field.as_ref());
+                    let ids: &mut Vec<Id> = remaining.entry((p, access.through)).or_default();
+                    ids.push(x.issue);
+                }
             }
+            for ids in remaining.values_mut() {
+                ids.sort_unstable();
+            }
+            let got = t
+                .consequences
+                .remaining
+                .get(&(date, root))
+                .and_then(|o| o.get(r));
+            assert_eq!(got, (!remaining.is_empty()).then_some(&remaining));
         }
     }
     let losses = h
@@ -296,7 +299,20 @@ pub(super) fn retirement(t: &Table<'_>, r: Row, s: Slot, ends: &storage::Retirem
             let Action::Borrow { source, .. } = h.events[k].action else {
                 panic!()
             };
-            assert_eq!(obj.sources[&k], source.token);
+            let mut tokens = vec![source.token];
+            for id in [k, i] {
+                if let Some((p, s)) = h.events[id].action.selection() {
+                    if id != k {
+                        tokens.push(p.token);
+                    }
+                    tokens.extend(s.prefix.iter().copied());
+                    tokens.push(s.token);
+                }
+                if k == i {
+                    break;
+                }
+            }
+            assert_eq!(obj.sources[&k], tokens);
             let names = ds
                 .iter()
                 .map(|d| match *d {

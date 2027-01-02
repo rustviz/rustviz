@@ -59,13 +59,16 @@ impl<'a> Readings<'a> {
             let mut dates = std::collections::BTreeSet::new();
             let mut acts = Vec::new();
             let mut losses = family::Losses::default();
-            let Claim::Between(_, mut summary) = w.claim.clone() else {
+            let Claim::Between(subject, mut summary) = w.claim.clone() else {
                 bail!("missing line fact")
             };
             for (bit, other) in &expected {
-                let Claim::Between(_, part) = &other.claim else {
+                let Claim::Between(operand, part) = &other.claim else {
                     bail!("missing line fact")
                 };
+                if operand != &subject {
+                    continue;
+                }
                 match (&mut summary, part) {
                     (Stretch::Moved { call, .. }, Stretch::Moved { call: into, .. }) => {
                         let Fact::Between(s, id) = other.fact else {
@@ -73,7 +76,12 @@ impl<'a> Readings<'a> {
                         };
                         ensure!(s == slot, "movement on a different track");
                         let visit = &self.visits[bit.trailing_zeros() as usize];
-                        losses.observe(*bit, &visit.history, slot, history::State::Moved(id))?;
+                        losses.observe(
+                            *bit,
+                            &visit.history,
+                            visit.c.places.place(slot).slot,
+                            history::State::Moved(id),
+                        )?;
                         if call != into {
                             *call = None;
                         }

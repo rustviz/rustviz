@@ -130,6 +130,7 @@ impl Contract {
                         source,
                         receipt,
                         mode: Mode::Copy | Mode::Share,
+                        ..
                     } => (
                         shared
                             .references
@@ -141,7 +142,12 @@ impl Contract {
                     Action::Call {
                         path, ref result, ..
                     } if reference(result) => (Origin::Result(k), path),
-                    Action::Borrow { source, access, .. } => {
+                    Action::Borrow {
+                        source,
+                        access,
+                        ref field,
+                        ..
+                    } => {
                         ensure!(
                             mutable
                                 || (access.kind == BorrowKind::Shared
@@ -202,7 +208,13 @@ impl Contract {
                         let claim = Claim::CallBorrow {
                             argument: Self::argument_number(h, i, k)?,
                             joined: false,
-                            access,
+                            field: field.as_ref().map(|s| {
+                                crate::steps::audit::selected_name(
+                                    &f.bindings[source.slot].label,
+                                    Some(s),
+                                )
+                            }),
+                            access: access.named(field.is_some()),
                             as_slice: shared.slices.contains(&k),
                             call: call.clone(),
                             owner: f.bindings[source.slot].label.clone(),
@@ -213,6 +225,7 @@ impl Contract {
                             result: Some(continuation),
                         };
                         let word = Sentence::event(k, claim, source.token)
+                            .to(field.as_ref().map(|s| s.token))
                             .to(Some(*path))
                             .to(target)
                             .to(mark)
@@ -296,6 +309,7 @@ impl Contract {
                     Action::Read {
                         source,
                         mode: Mode::Copy,
+                        field: None,
                         receipt,
                     } => {
                         let origin = shared
@@ -483,6 +497,7 @@ impl Contract {
                 source,
                 mode: Mode::Copy | Mode::Share,
                 receipt,
+                ..
             } if h
                 .issues(&h.shared.references[&receipt].origin)?
                 .contains(&issue) =>
@@ -504,8 +519,19 @@ impl Contract {
     // Opposite direction from the renderer. Start at the saved
     // direct issues for this call, then locate the written input.
     pub(super) fn argument_number(h: &Facts<'_>, call: Id, id: Id) -> Result<Option<usize>> {
-        let Action::Borrow { source, access, .. } = h.events[id].action else {
-            bail!("missing borrowed argument")
+        let (source, access, member) = match h.events[id].action {
+            Action::Borrow {
+                source,
+                access,
+                ref field,
+                ..
+            } => (source, access, field.as_ref().map(|f| f.index)),
+            Action::Read {
+                mode: Mode::Share,
+                field: Some(_),
+                ..
+            } => return Ok(None),
+            _ => bail!("missing borrowed argument"),
         };
         let Action::Call {
             ref args,
@@ -522,8 +548,8 @@ impl Contract {
             k != id
                 && saved.call == call
                 && saved.issues.first() == Some(&k)
-                && matches!(h.events[k].action, Action::Borrow { source: p, access: b, .. }
-                if p.slot == source.slot && b == access)
+                && matches!(h.events[k].action, Action::Borrow { source: p, access: b, ref field,.. }
+                if p.slot == source.slot && b == access && field.as_ref().map(|s|s.index)==member)
         });
         if !another {
             return Ok(None);

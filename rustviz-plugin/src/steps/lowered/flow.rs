@@ -10,7 +10,10 @@ use mir::{BasicBlock, SwitchTargets, UnwindAction};
 // Successors include the unwind edges. A topological rank for every
 // edge certifies acyclicity even across a join. Check all cleanup
 // assignments against the successful installation of the same value.
-pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
+pub(super) fn blocks<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+) -> Check<(Vec<usize>, BTreeSet<usize>)> {
     let order = b.basic_blocks.reverse_postorder();
     if order.len() != b.basic_blocks.len() {
         return Err((Detached, b.span));
@@ -54,7 +57,7 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 // switch reader must also find its identical mention.
                 match discr {
                     Operand::Copy(_) => {
-                        place_type(b, *p, false).ok_or((Projection, at))?;
+                        place_type(tcx, b, *p, false).ok_or((Projection, at))?;
                     }
                     _ => place(*p, at)?,
                 }
@@ -91,7 +94,7 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 replace,
                 ..
             } => {
-                place_type(b, *p, true).ok_or((Projection, at))?;
+                place_type(tcx, b, *p, true).ok_or((Projection, at))?;
                 if !p.projection.is_empty() && !*replace {
                     return Err((Projection, at));
                 }

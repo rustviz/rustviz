@@ -59,12 +59,13 @@ fn the_two_books_have_the_same_type_and_lifetime_but_different_addresses() {
     alter_both(
         "57/other_title",
         "Book::other_title",
-        "wrong projected field",
+        "wrong field base",
         |h| {
             let history::Action::Read {
                 source,
                 receipt,
-                mode: history::Mode::Field(_),
+                mode: history::Mode::Share,
+                field: Some(_),
             } = &mut h.events[2].action
             else {
                 unreachable!()

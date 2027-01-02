@@ -52,6 +52,8 @@ pub(super) struct Arrival<'h> {
     pub first: Id,
 }
 
+use super::describe::{loan_name, narrower};
+
 type Date = usize;
 
 struct Cell {
@@ -75,6 +77,7 @@ pub(in crate::steps::page) struct Table<'h> {
     stops: Stops,
     schedule: Schedule,
     labels: Labels,
+    groups: crate::steps::groups::Groups,
 }
 
 impl<'h> Table<'h> {
@@ -129,7 +132,15 @@ impl<'h> Table<'h> {
             }
             columns.push(Cell { position, visits });
         }
+        let groups = crate::steps::groups::Groups::across(
+            f,
+            arrivals.iter().map(|a| {
+                let h = a.history;
+                (h.events.as_slice(), h.gaps.as_slice(), &h.parts)
+            }),
+        );
         let mut table = Self {
+            groups,
             arrivals,
             columns,
             dates,
@@ -151,7 +162,7 @@ impl<'h> Table<'h> {
         table.marks = Marks::collect(f, &table)?;
         table.consequences = Consequences::collect(f, &table)?;
         table.packing = Packing::select(&table, f)?;
-        table.stops = Stops::collect(&table)?;
+        table.stops = Stops::collect(f, &table)?;
         table.schedule = Schedule::collect(&table)?;
         table.labels = Labels::collect(&table, file, f)?;
         Ok(table)
@@ -197,6 +208,7 @@ impl<'h> Table<'h> {
 // An earlier move followed by a refill has no place in this set.
 #[derive(Default)]
 struct States {
+    partial: Ways,
     full: bool,
     empty: bool,
     losses: BTreeMap<usize, Site>,
@@ -208,6 +220,7 @@ impl States {
     fn add(&mut self, t: &Table<'_>, r: Row, state: State) -> Result<()> {
         match state {
             State::Full(_) => self.full = true,
+            State::Partial(_) => self.partial |= r.bit(),
             State::Empty => self.empty = true,
             State::Moved(k) => {
                 let Action::Read {

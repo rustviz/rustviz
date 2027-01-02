@@ -41,6 +41,7 @@ impl Delivery {
                     source,
                     access,
                     receipt: k,
+                    ..
                 } if k < id => {
                     if !access.through {
                         break Base::Place(source.slot);
@@ -93,7 +94,27 @@ impl Wording<'_> {
             reborrow,
         } = Delivery::of(h, receipt)?;
         let ty = &f.bindings[r.slot].ty;
-        let object = h.targets.get(&receipt).copied();
+        let address = h.shared.targets.get(&receipt);
+        let object = address.map(|p| p.root);
+        if let Some((expected, _)) = h.referents.get(&receipt) {
+            let place = address.context("missing projected referent")?;
+            let base = match source {
+                Base::Place(s) => s == place.root && place.call.is_none(),
+                Base::Result(k) => Some(k) == place.call,
+                Base::Literal => false,
+            };
+            let valid = if adjusted {
+                *ty == Kind::STR
+                    && match (expected, target) {
+                        (Referent::Local(a), Referent::LocalSlice(b)) => a == b,
+                        (Referent::External(Ground::Str, _), _) => expected == target,
+                        _ => false,
+                    }
+            } else {
+                expected == target
+            };
+            return Ok(base && !place.path.is_empty() && valid);
+        }
         if adjusted && *ty != Kind::STR {
             return Ok(false);
         }
@@ -132,6 +153,10 @@ impl Wording<'_> {
                 // Check that the object used for accesses starts
                 // with an installation of this same result.
                 let root = object.context("missing result place")?;
+                ensure!(
+                    address.and_then(|p| p.call) == Some(call),
+                    "different first delivery"
+                );
                 ensure!(
                     h.shared
                         .references
@@ -215,32 +240,45 @@ impl Wording<'_> {
 impl Wording<'_> {
     pub(super) fn loss(&self, loss: Loss, owner: Slot) -> Result<(Why, bool, usize)> {
         let events = self.h.events;
+        let part = |k: Id| {
+            events[k]
+                .action
+                .selection()
+                .map(|(_, s)| s.spelling.clone())
+        };
         Ok(match loss {
-            Loss::Move(i) => (Why::Move, false, events[i].row),
+            Loss::Move(i) => (Why::Move(part(i)), false, events[i].row),
             Loss::Close(s) => (Why::End, false, self.f.bindings[s].scope.last),
             Loss::Read(i) => (
-                Why::Read,
+                Why::Read(part(i)),
                 matches!(events[i].action, Action::Load { .. }),
                 events[i].row,
             ),
             Loss::Update(i) | Loss::Replace(i) => {
-                let (through, at) = events[i..]
+                let (through, at, field) = events[i..]
                     .iter()
                     .find_map(|e| match e.action {
+                        Action::WriteField {
+                            target, ref field, ..
+                        } if target.slot == owner => {
+                            Some((false, e.row, Some(field.spelling.clone())))
+                        }
                         Action::Write { target, rhs, .. } if target.slot == owner => {
-                            Some((false, rhs.last))
+                            Some((false, rhs.last, None))
                         }
-                        Action::Store { target, rhs, .. } if target.slot == owner => {
-                            Some((true, rhs.last))
-                        }
+                        Action::Store { target, rhs, .. } if target.slot == owner => Some((
+                            true,
+                            rhs.last,
+                            e.action.destination_field().map(|s| s.spelling.clone()),
+                        )),
                         _ => None,
                     })
                     .context("no write to this owner")?;
                 (
                     if matches!(loss, Loss::Update(_)) {
-                        Why::Update
+                        Why::Update(field)
                     } else {
-                        Why::Assignment
+                        Why::Assignment(field)
                     },
                     through,
                     at,
@@ -251,7 +289,7 @@ impl Wording<'_> {
                     bail!("missing conflicting loan")
                 };
                 let verb = match access.kind {
-                    BorrowKind::Mutable => Why::Borrow,
+                    BorrowKind::Mutable => Why::Borrow(part(i)),
                     BorrowKind::Shared if source.token.first != events[i].row => {
                         let call = self
                             .h
@@ -270,10 +308,10 @@ impl Wording<'_> {
                             ) && events[call - 1].row == events[i].row,
                             "wrong formatting date"
                         );
-                        Why::Formatting
+                        Why::Formatting(part(i))
                     }
-                    BorrowKind::Shared => Why::SharedBorrow,
-                    BorrowKind::Reserved => Why::Reservation,
+                    BorrowKind::Shared => Why::SharedBorrow(part(i)),
+                    BorrowKind::Reserved => Why::Reservation(part(i)),
                 };
                 (verb, access.through, events[i].row)
             }
@@ -281,22 +319,25 @@ impl Wording<'_> {
                 let Action::Call { path, ref args, .. } = events[i].action else {
                     bail!("missing activation")
                 };
-                let (through, row) = args
-                    .iter()
-                    .find_map(|arg| {
-                        let Input::From(k) = *arg else { return None };
-                        let Action::Borrow { source, access, .. } = events[k].action else {
-                            return None;
-                        };
-                        (source.slot == owner && access.kind == BorrowKind::Reserved)
-                            .then_some((access.through, source.token.first))
-                    })
-                    .context("missing earlier reservation")?;
+                let (through, row, field) =
+                    args.iter()
+                        .find_map(|arg| {
+                            let Input::From(k) = *arg else { return None };
+                            let Action::Borrow { source, access, .. } = events[k].action else {
+                                return None;
+                            };
+                            (source.slot == owner && access.kind == BorrowKind::Reserved)
+                                .then_some((access.through, source.token.first, part(k)))
+                        })
+                        .context("missing earlier reservation")?;
                 let end = events[i - 1].row;
                 let mention =
                     path.first < end || row < end && (through || !self.h.turns.is_empty());
                 (
-                    Why::Activation(mention.then(|| self.name(i)).transpose()?),
+                    Why::Activation {
+                        call: mention.then(|| self.name(i)).transpose()?,
+                        field,
+                    },
                     through,
                     end,
                 )

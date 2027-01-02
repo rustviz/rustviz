@@ -17,7 +17,6 @@ use std::collections::HashSet;
 
 struct Index<'a, 'tcx> {
     file: &'a File,
-    expanded: HashSet<rustc_span::ExpnId>,
     at: &'a dyn Fn(Span) -> Option<Site>,
     types: &'tcx TypeckResults<'tcx>,
     tcx: TyCtxt<'tcx>,
@@ -42,7 +41,6 @@ pub(super) fn find(
     };
     let mut index = Index {
         file,
-        expanded: HashSet::new(),
         at: locate,
         types: tcx.typeck(def),
         tcx,

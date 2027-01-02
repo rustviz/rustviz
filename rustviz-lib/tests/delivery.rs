@@ -397,9 +397,8 @@ fn accounting(
             let timeline = rv.timeline_panel_string();
             assert!(!gap(r, "s", 10));
             assert!(timeline.contains("s moved on L7 and may not have a new value, so you can’t use s until you assign it a new value."));
-            assert!(timeline.contains(
-                "s moved on L7. If it has a new value, that value is dropped here."
-            ));
+            assert!(timeline
+                .contains("s moved on L7. If it has a new value, that value is dropped here."));
             assert!(!timeline.contains("may have moved on L7"));
         }
         "a_ticket" => {
@@ -808,9 +807,18 @@ fn accounting(
             assert!(gap(r, "r", 17));
         }
         "add_a_word" => {
-            let edits = [(3, true), (4, false), (5, false), (6, false), (8, false), (10, true)];
+            let edits = [
+                (3, true),
+                (4, false),
+                (5, false),
+                (6, false),
+                (8, false),
+                (10, true),
+            ];
             for (row, can_change) in edits {
-                let note = r.gaps.iter()
+                let note = r
+                    .gaps
+                    .iter()
                     .find(|g| g.name == "note" && g.inline.is_none() && g.row == row)
                     .unwrap();
                 assert!(note.full);
@@ -2325,12 +2333,12 @@ fn moves_and_omissions_reach_the_library() {
         (
             "conditions",
             include_str!("../../rustviz-plugin/steps/50/conditions.rs"),
-            (2, 0, 5),
+            (3, 0, 4),
         ),
         (
             "print_length",
             include_str!("../../rustviz-plugin/steps/50/print_length.rs"),
-            (1, 0, 3),
+            (3, 0, 1),
         ),
         (
             "one_call",
@@ -3050,7 +3058,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "methods",
             include_str!("../../rustviz-plugin/steps/11/methods.rs"),
-            (6, 0, 1),
+            (7, 0, 0),
         ),
         (
             "returns",
@@ -3095,7 +3103,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "whole_limits",
             include_str!("../../rustviz-plugin/steps/13/whole_limits.rs"),
-            (3, 0, 12),
+            (4, 0, 11),
         ),
         (
             "constants",
@@ -3498,6 +3506,256 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "clear",
+            include_str!("../../rustviz-plugin/steps/methods/clear.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "editing",
+            include_str!("../../rustviz-plugin/steps/methods/editing.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "waiting_methods",
+            include_str!("../../rustviz-plugin/steps/methods/waiting_methods.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "pop",
+            include_str!("../../rustviz-plugin/steps/methods/pop.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "resolution",
+            include_str!("../../rustviz-plugin/steps/methods/resolution.rs"),
+            (4, 0, 3),
+        ),
+        (
+            "interfaces",
+            include_str!("../../rustviz-plugin/steps/methods/interfaces.rs"),
+            (7, 0, 1),
+        ),
+        (
+            "method_limits",
+            include_str!("../../rustviz-plugin/steps/methods/method_limits.rs"),
+            (10, 0, 7),
+        ),
+        (
+            "taking",
+            include_str!("../../rustviz-plugin/steps/everyday/taking.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "by_value",
+            include_str!("../../rustviz-plugin/steps/everyday/by_value.rs"),
+            (2, 0, 7),
+        ),
+        (
+            "measure",
+            include_str!("../../rustviz-plugin/steps/everyday/measure.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "printing_calls",
+            include_str!("../../rustviz-plugin/steps/everyday/printing_calls.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "print_limits",
+            include_str!("../../rustviz-plugin/steps/everyday/print_limits.rs"),
+            (3, 0, 7),
+        ),
+        (
+            "field_prints",
+            include_str!("../../rustviz-plugin/steps/60/field_prints.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "field_inputs",
+            include_str!("../../rustviz-plugin/steps/60/field_inputs.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "field_limits",
+            include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
+            (13, 0, 5),
+        ),
+        (
+            "through_account",
+            include_str!("../../rustviz-plugin/steps/73/account.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "through_routes",
+            include_str!("../../rustviz-plugin/steps/73/routes.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "through_inspecting",
+            include_str!("../../rustviz-plugin/steps/73/inspecting.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "through_queues",
+            include_str!("../../rustviz-plugin/steps/73/queues.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "through_scores",
+            include_str!("../../rustviz-plugin/steps/73/scores.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "through_remaining",
+            include_str!("../../rustviz-plugin/steps/73/remaining.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "through_handing_on",
+            include_str!("../../rustviz-plugin/steps/73/handing_on.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "through_subjects",
+            include_str!("../../rustviz-plugin/steps/73/subjects.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "through_receiving",
+            include_str!("../../rustviz-plugin/steps/73/receiving.rs"),
+            (7, 0, 3),
+        ),
+        (
+            "through_field_routes",
+            include_str!("../../rustviz-plugin/steps/73/field_routes.rs"),
+            (5, 0, 7),
+        ),
+        (
+            "positions_parcel",
+            include_str!("../../rustviz-plugin/steps/positions/parcel.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "positions_corners",
+            include_str!("../../rustviz-plugin/steps/positions/corners.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "positions_labels_by_number",
+            include_str!("../../rustviz-plugin/steps/positions/labels_by_number.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "positions_numbers_owed",
+            include_str!("../../rustviz-plugin/steps/positions/numbers_owed.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "positions_number_limits",
+            include_str!("../../rustviz-plugin/steps/positions/number_limits.rs"),
+            (2, 0, 3),
+        ),
+        (
+            "paths_atlas",
+            include_str!("../../rustviz-plugin/steps/74/atlas.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "paths_labels",
+            include_str!("../../rustviz-plugin/steps/74/labels.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "paths_outside",
+            include_str!("../../rustviz-plugin/steps/74/outside_path.rs"),
+            (3, 0, 4),
+        ),
+        (
+            "paths_post",
+            include_str!("../../rustviz-plugin/steps/74/post.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "paths_district",
+            include_str!("../../rustviz-plugin/steps/74/district.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "paths_prefix",
+            include_str!("../../rustviz-plugin/steps/74/prefix.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "paths_refill",
+            include_str!("../../rustviz-plugin/steps/74/refill.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "contacts",
+            include_str!("../../rustviz-plugin/steps/72/contacts.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "field_calls",
+            include_str!("../../rustviz-plugin/steps/72/field_calls.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "side_by_side",
+            include_str!("../../rustviz-plugin/steps/72/side_by_side.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "stores_mail",
+            include_str!("../../rustviz-plugin/steps/71/mail.rs"),
+            (16, 0, 0),
+        ),
+        (
+            "stores_destinations",
+            include_str!("../../rustviz-plugin/steps/71/destinations.rs"),
+            (17, 0, 0),
+        ),
+        (
+            "stores_birthday",
+            include_str!("../../rustviz-plugin/steps/71/birthday.rs"),
+            (10, 0, 0),
+        ),
+        (
+            "stores_versions",
+            include_str!("../../rustviz-plugin/steps/71/versions.rs"),
+            (12, 0, 1),
+        ),
+        (
+            "stores_limits",
+            include_str!("../../rustviz-plugin/steps/71/limits.rs"),
+            (2, 0, 2),
+        ),
+        (
+            "parts_letters",
+            include_str!("../../rustviz-plugin/steps/61/letters.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "parts_people",
+            include_str!("../../rustviz-plugin/steps/61/people.rs"),
+            (10, 0, 0),
+        ),
+        (
+            "parts_records",
+            include_str!("../../rustviz-plugin/steps/61/records.rs"),
+            (10, 0, 0),
+        ),
+        (
+            "parts_evaluating",
+            include_str!("../../rustviz-plugin/steps/61/evaluating.rs"),
+            (16, 0, 2),
+        ),
+        (
+            "parts_operands",
+            include_str!("../../rustviz-plugin/steps/61/operands.rs"),
+            (22, 0, 0),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),
@@ -3770,12 +4028,12 @@ fn moves_and_omissions_reach_the_library() {
         (
             "book_methods",
             include_str!("../../rustviz-plugin/steps/43/book_methods.rs"),
-            (1, 0, 3),
+            (2, 0, 2),
         ),
         (
             "typed_methods",
             include_str!("../../rustviz-plugin/steps/43/typed_methods.rs"),
-            (1, 0, 3),
+            (3, 0, 1),
         ),
         (
             "two_holders",

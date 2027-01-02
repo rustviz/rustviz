@@ -1,7 +1,7 @@
 //! One proposed edit and the reasons supporting or refusing it.
 //! Local explanations supply the token links. Each varying part
 //! is quantified over its own arrivals at the written position.
-use super::super::{describe, Body, Fact, Interval, Word};
+use super::super::{describe, Body, Fact, Interval};
 use super::*;
 use crate::steps::{
     answer::Permissions,
@@ -11,6 +11,8 @@ use crate::steps::{
     },
 };
 use questions::{Clause, Question, Target, When};
+
+mod fields;
 
 impl<'a> View<'a> {
     fn question(self, gap: usize, slot: Slot) -> &'a Question<'a> {
@@ -83,13 +85,15 @@ impl Table<'_> {
         };
         let owner = &f.bindings[source.slot];
         let date = self.date(row, Local::Event(x.issue))?;
+        let selected = h.events[x.issue].action.selection().map(|(_, s)| s);
+        let field = selected.map(|s| s.spelling.clone());
         let issue = Act {
             owner: owner.label.clone(),
             declaration: owner.token.start,
             through: access.through,
             change: match access.kind {
-                BorrowKind::Mutable => Change::Borrow,
-                BorrowKind::Shared => Change::SharedBorrow,
+                BorrowKind::Mutable => Change::Borrow(field),
+                BorrowKind::Shared => Change::SharedBorrow(field),
                 BorrowKind::Reserved => bail!("cannot extend a reservation"),
             },
             site: source.token.start,
@@ -98,19 +102,21 @@ impl Table<'_> {
             order: order(date),
         };
         ensure!(issue.order == Relative::Before, "no issue before extension");
-        links.extend([owner.token, source.token]);
+
         let mut other = None;
         let conflict = if let Some((lost, _)) = x.conflict {
             let d = self
                 .conflict_date(row, lost, x.issue)?
                 .context("missing conflict")?;
             let why = describe::loss::Obstruction::new(file, f, h, x.issue, lost);
-            links.push(why.site);
+            links.extend(why.links(f));
             if order(d) == Relative::Apart {
                 other = Some(self.sibling(d, arrivals)?);
             }
             Some(why.act(f, self.crossing(d), order(d)))
         } else {
+            links.extend([owner.token, source.token]);
+            links.extend(selected.map(|s| s.token));
             None
         };
         Ok(Extension {
@@ -238,7 +244,12 @@ impl Table<'_> {
         q: &Question<'_>,
         entries: &On<Interval>,
     ) -> Result<Interval> {
-        let b = &f.bindings[s];
+        let subject = self.groups.place(s);
+        let b = &f.bindings[subject.slot];
+        let name = &subject.field.map_or_else(
+            || b.label.clone(),
+            |i| format!("{}.{}", b.label, b.members[i].name),
+        );
         let ways = q.answers.ways;
         ensure!(
             entries.ways == ways && ways == self.crossing(at),
@@ -249,6 +260,7 @@ impl Table<'_> {
             .context("different breaks")?;
         let rights = q.rights;
         let hidden = q.hidden;
+        let header = 1 + 2 * usize::from(subject.field.is_some()) + usize::from(hidden.is_some());
         let extension = q.extension.as_ref();
         let mut states = States {
             empty: q.empty != 0,
@@ -260,11 +272,16 @@ impl Table<'_> {
         };
         for ids in q.moves.values() {
             for (r, &k) in ids.iter() {
-                states.add(self, r, State::Moved(k))?;
+                if !matches!(
+                    entries.get(r).map(|item| &item.word.claim),
+                    Some(Claim::AtBreak(Line::MissingRoot { .. }, _))
+                ) {
+                    states.add(self, r, State::Moved(k))?;
+                }
             }
         }
         let mut joint = Across {
-            name: b.label.clone(),
+            name: name.clone(),
             ..Across::default()
         };
         let (_, first) = entries.iter().next().context("empty question")?;
@@ -290,8 +307,17 @@ impl Table<'_> {
                     Some(history::Loss::Update(_))
                 )
             });
-            for (r, _) in ids.iter() {
-                causes.put(r, (visits, update))?;
+            for (r, &receipt) in ids.iter() {
+                let h = self.history(r);
+                let reference = &h.shared.references[&receipt];
+                let loss = describe::loss::Obstruction::new(
+                    file,
+                    f,
+                    h,
+                    reference.obstacle().context("missing cause")?,
+                    reference.lost.context("missing loss")?,
+                );
+                causes.put(r, (visits, update, loss))?;
             }
         }
         let mut losses = vec![];
@@ -323,27 +349,26 @@ impl Table<'_> {
                     via,
                     ..
                 } => {
-                    let &(visits, update) = causes.get(r).context("unpaid cost")?;
-                    let (prefix, triple) = i.word.pieces.split_at(i.word.pieces.len() - 3);
+                    let (visits, update, loss) = causes.get(r).context("unpaid cost")?;
+                    let links = loss.links(f);
+                    ensure!(
+                        i.word.pieces.ends_with(&links),
+                        "different conflict evidence"
+                    );
                     if let Some(why) = via {
-                        supplier.get_or_insert((why, prefix[1 + usize::from(hidden.is_some())]));
+                        supplier.get_or_insert((why, i.word.pieces[header]));
                     }
-                    let links: [Site; 3] =
-                        triple.try_into().context("missing links for a conflict")?;
-                    let act = Act {
-                        owner: owner.clone(),
-                        declaration: links[0].start,
-                        through: *through,
-                        change: if update && *cause == Change::Assignment {
-                            Change::Update
-                        } else {
-                            cause.clone()
-                        },
-                        line: *line,
-                        visits,
-                        site: links[2].start,
-                        order: Relative::Before,
-                    };
+                    let mut act = loss.act(f, *visits, Relative::Before);
+                    ensure!(
+                        act.through == *through
+                            && act.owner == *owner
+                            && act.line == *line
+                            && act.change == *cause,
+                        "different local explanations"
+                    );
+                    if *update && matches!(cause, Change::Assignment(_)) {
+                        act.change = Change::Update(cause.field().map(str::to_owned));
+                    }
                     losses.push((act, links));
                 }
                 Line::Borrowed { until: dates, .. } => {
@@ -362,7 +387,6 @@ impl Table<'_> {
             }
         }
         ensure!(losses.len() == causes.iter().len(), "missing cost");
-        let name = &b.label;
         let joined = |form| {
             Claim::AtBreak(
                 Line::Joined(
@@ -425,7 +449,14 @@ impl Table<'_> {
         }
         let moves = states.moves(ways);
         let available = moves.is_none() && !states.empty;
-        let general = !losses.is_empty()
+        let product = entries.iter().any(|(_, i)| {
+            matches!(
+                i.word.claim,
+                Claim::AtBreak(Line::Record(_) | Line::MissingRoot { .. }, _)
+            )
+        });
+        let general = product && !same
+            || !losses.is_empty()
             || !joint.targets.is_empty()
             || extension.is_some()
             || (open != 0 && !same);
@@ -435,7 +466,7 @@ impl Table<'_> {
             if !losses.is_empty() {
                 // Give each distinct first obstruction all three of its
                 // links, even when neighbouring triples share a token.
-                word.pieces = word.pieces[..1 + usize::from(hidden.is_some())].to_vec();
+                word.pieces.truncate(header);
                 // The same written call can require different owners on
                 // different arrivals. Account for all of its inputs,
                 // including those on a way where the value was usable.
@@ -470,13 +501,19 @@ impl Table<'_> {
                     }
                 }
                 let mut seen = BTreeSet::new();
-                for (_, links) in &losses {
-                    if seen.insert((links[1].start, links[2].start)) {
+                for (act, links) in &losses {
+                    if seen.insert((links[1].start, act.site)) {
                         word.pieces.extend(links);
                     }
                 }
                 for (_, i) in entries.iter() {
-                    if matches!(i.word.claim, Claim::AtBreak(Line::Borrowed { .. }, _)) {
+                    if matches!(
+                        i.word.claim,
+                        Claim::AtBreak(
+                            Line::Borrowed { .. } | Line::Record(_) | Line::MissingRoot { .. },
+                            _
+                        )
+                    ) {
                         for &site in &i.word.pieces {
                             word = word.also(site);
                         }
@@ -487,9 +524,13 @@ impl Table<'_> {
                     acts: losses.into_iter().map(|(a, _)| a).collect(),
                 };
             }
-            joint.restrictions = self.restrictions(f, q, q.clauses(), Some(ways));
-            joint.until = until.into_iter().collect();
-            joint.several = q.several != 0;
+            if product {
+                joint.fields = Some(self.field_reasons(f, at, s, entries)?);
+            } else {
+                joint.restrictions = self.restrictions(f, q, q.clauses(), Some(ways));
+                joint.until = until.into_iter().collect();
+                joint.several = q.several != 0;
+            }
             let mut sites = BTreeMap::new();
             for reason in q.holders.values() {
                 for (r, support) in reason.iter() {
@@ -525,7 +566,7 @@ impl Table<'_> {
             word.claim = joined(Join::Across(Box::new(joint)));
         } else if let Claim::AtBreak(Line::Borrowed { until: dates, .. }, _) = &mut word.claim {
             *dates = until.into_iter().collect();
-        } else if !available {
+        } else if !product && !available {
             let claim = if let Some(moves) = moves {
                 joined(Join::Unavailable {
                     name: name.clone(),
@@ -537,9 +578,13 @@ impl Table<'_> {
             } else {
                 word.claim
             };
-            word = Word::new(word.fact, claim, b.token);
-            if let Some(v) = hidden {
-                word = word.also(f.bindings[v].token);
+            word.claim = claim;
+            // A bare name can lose its earlier supplier when all
+            // we promise here is absence. A field has no such
+            // supplier. Keep its heading and the selector of each
+            // move, even if that was the only use on its way.
+            if subject.field.is_none() {
+                word.pieces.truncate(header);
             }
         }
         for &s in states.losses.values() {

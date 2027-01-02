@@ -6,10 +6,13 @@ use super::*;
 use crate::steps::words::{Coverage, Readers};
 use history::{Demand, End, Holder, State};
 
+// Keep each issue even though the words name each place once.
+type StillBorrowed = BTreeMap<(history::Subject, bool), Vec<Id>>;
+
 #[derive(Default)]
 pub(super) struct Consequences {
     // Index a remaining borrow by the place it actually concerns.
-    pub remaining: BTreeMap<(Date, Slot, bool), On<Vec<Id>>>,
+    pub remaining: BTreeMap<(Date, Slot), On<StillBorrowed>>,
     pub next: BTreeMap<(Date, Slot), On<Option<Id>>>,
     // Holder at a two-phase reservation, with all its demands.
     pub readers: BTreeMap<(Date, Slot), On<Vec<Demand>>>,
@@ -21,7 +24,69 @@ pub(super) struct Consequences {
 impl Consequences {
     // A name and a number of loans are independent predicates. A
     // copy can add a certain reader without adding a certain loan.
-    fn before(&self, f: &Function, date: Date, all: Ways) -> Readers {
+    fn before(&self, f: &Function, t: &Table<'_>, date: Date) -> Readers {
+        use crate::steps::words::ReaderTarget;
+        let rows = &t.columns[date].visits;
+        let all = rows.ways;
+        // A reader can hold a field of the reserved place. Or
+        // the loan which it keeps may cover a larger place.
+        // Keep both names until we know which prose applies.
+        let mut projected = false;
+        let mut facts = BTreeMap::<(String, String), Ways>::new();
+        let each = rows.map(|row, local| {
+            let h = t.history(row);
+            let Local::Event(id) = *local else {
+                unreachable!("no reservation")
+            };
+            let ds = h.shared.at_reservation.get(&id)?;
+            projected |= h.shared.loans[&id].field.is_some();
+            let mut targets = Vec::new();
+            let mut holders = Vec::new();
+            let mut loans = BTreeSet::new();
+            let mut lifetime = false;
+            for d in ds {
+                let receipt = match d.by {
+                    Holder::Named { receipt, .. } => receipt,
+                    Holder::Lifetime {
+                        receipt: Some(r), ..
+                    } => {
+                        lifetime = true;
+                        r
+                    }
+                    _ => unreachable!("unnamed reader"),
+                };
+                let r = &h.shared.references[&receipt];
+                let part = narrower(h, d.issue, d.by);
+                let indirect = part
+                    || r.origin != history::Origin::Issue(d.issue)
+                    || matches!(d.by, Holder::Lifetime { .. });
+                projected |= part || h.shared.loans[&d.issue].field.is_some();
+                let who = &f.bindings[r.slot].label;
+                let place = loan_name(f, h, d.issue);
+                *facts.entry((place.clone(), who.clone())).or_default() |= row.bit();
+                targets.push(ReaderTarget { place, indirect });
+                holders.push(who.clone());
+                loans.insert(d.issue);
+            }
+            Some(Readers::Places {
+                holders,
+                targets,
+                loans: loans.len(),
+                lifetime,
+            })
+        });
+        if projected {
+            if let Some(same) = each.unanimous(|_, d| d.clone()) {
+                return same;
+            }
+            return Readers::Varying {
+                terms: facts
+                    .into_iter()
+                    .map(|((place, name), on)| (Coverage { arrivals: all, on }, place, name))
+                    .collect(),
+            };
+        }
+
         let mut lifetime = false;
         let mut charges = BTreeMap::<_, BTreeSet<Id>>::new();
         let readers = self.readers.range((date, 0)..=(date, Slot::MAX));
@@ -64,7 +129,10 @@ impl Consequences {
         // Include rows which pay *nothing* at this date.
         let mut ask = vec![BTreeMap::new(); t.arrivals.len()];
         for (&date, ends) in &t.payments.ends {
-            let owners = ends.iter().map(|end| end.owner).collect::<BTreeSet<_>>();
+            let owners = ends
+                .iter()
+                .map(|end| t.groups.place(end.owner).slot)
+                .collect::<BTreeSet<_>>();
             for (row, &local) in t.columns[date].visits.iter() {
                 let h = t.history(row);
                 let at = match local {
@@ -83,12 +151,7 @@ impl Consequences {
             let mut active = BTreeMap::<_, BTreeSet<_>>::new();
             let mut begin = h.shared.loans.keys().copied().peekable();
             let mut finish = h.shared.ends.iter().peekable();
-            let key = |k: Id| {
-                let Action::Borrow { source, access, .. } = h.events[k].action else {
-                    unreachable!()
-                };
-                (source.slot, access.through)
-            };
+            let key = |k: Id| h.shared.loans[&k].owner;
             for (&at, (date, slots)) in &ask[r.0] {
                 while let Some(i) = begin.next_if(|&i| (i, usize::MAX) <= at) {
                     active.entry(key(i)).or_default().insert(i);
@@ -100,15 +163,21 @@ impl Consequences {
                     );
                 }
                 for &slot in slots {
-                    for through in [false, true] {
-                        if let Some(issues) =
-                            active.get(&(slot, through)).filter(|ids| !ids.is_empty())
-                        {
-                            q.remaining
-                                .entry((*date, slot, through))
+                    if let Some(issues) = active.get(&slot).filter(|ids| !ids.is_empty()) {
+                        let mut subjects = StillBorrowed::new();
+                        for &k in issues {
+                            let Action::Borrow { access, .. } = h.events[k].action else {
+                                bail!("missing surviving issue")
+                            };
+                            subjects
+                                .entry((h.shared.loans[&k].place(), access.through))
                                 .or_default()
-                                .put(r, issues.iter().copied().collect())?;
+                                .push(k);
                         }
+                        q.remaining
+                            .entry((*date, slot))
+                            .or_default()
+                            .put(r, subjects)?;
                     }
                 }
             }
@@ -202,7 +271,7 @@ impl Consequences {
         // called for, it must account for all other arrivals too.
         q.storage.retain(|_, r| r.runs.ways != 0);
         for at in q.readers.keys().map(|&(d, _)| d).collect::<BTreeSet<_>>() {
-            let before = q.before(f, at, t.crossing(at));
+            let before = q.before(f, t, at);
             q.reservations.insert(at, before);
         }
         Ok(q)

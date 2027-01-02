@@ -44,6 +44,7 @@ pub(super) fn chain(h: &History, heads: &[Id]) -> Result<Vec<Id>> {
                 access,
                 receipt,
                 source,
+                ..
             } = h.events[k].action
             else {
                 bail!("missing issue")
@@ -142,6 +143,7 @@ fn last_use(proof: &Proof, date: usize, slot: Slot, receipt: Id) -> Result<Id> {
             | DropThrough {
                 target: source,
                 receipt: k,
+                ..
             } => source.slot == slot && k == receipt,
             Inspect {
                 slot: s,
@@ -529,7 +531,7 @@ fn operands(
     Ok(())
 }
 
-fn location(dates: &Instructions, k: Id) -> Result<[usize; 2]> {
+pub(super) fn location(dates: &Instructions, k: Id) -> Result<[usize; 2]> {
     let i = dates
         .points
         .get(k)
@@ -721,15 +723,20 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
             ensure!(target.slot == slot, "inspection of another binding");
             Ok(rhs.last)
         }
-        DropThrough { target, receipt } => events[id + 1..]
+        DropThrough {
+            target,
+            receipt,
+            ref field,
+        } => events[id + 1..]
             .iter()
             .find_map(|e| match e.action {
                 Store {
                     target: p,
                     receipt: r,
                     rhs,
+                    field: ref f,
                     ..
-                } if target == p && r == receipt => Some(rhs.last),
+                } if target == p && r == receipt && field == f => Some(rhs.last),
                 _ => None,
             })
             .context("missing installation through a pointer"),
@@ -961,13 +968,17 @@ pub(super) fn verify(
     );
     for (&k, loan) in &h.shared.loans {
         let Borrow {
-            source, receipt, ..
+            source,
+            receipt,
+            ref field,
+            ..
         } = h.events.get(k).context("missing borrow")?.action
         else {
             bail!("missing loan operation")
         };
         ensure!(
             source.slot == loan.owner
+                && field.as_ref().map(|f| f.index) == loan.field
                 && raw.issues[&k].owner.is_none_or(|s| s == source.slot)
                 && receipt == loan.receipt
                 && location(dates, k)? == raw.issues[&k].reserve,
@@ -1045,6 +1056,7 @@ pub(super) fn verify(
             source,
             receipt,
             access,
+            field: None,
         } = h.events[k].action
         else {
             bail!("mutable return without a reborrow");
@@ -1078,6 +1090,7 @@ pub(super) fn verify(
             source,
             receipt,
             access,
+            field: None,
         } = h.events[k].action
         else {
             bail!("missing loan of the receiver")
@@ -1158,22 +1171,35 @@ pub(super) fn verify(
             }
         }
     }
-    // The private addresses may include a conversion. Follow them
-    // through to _0 even though no loan of the parameter slot is issued.
-    for (id, e) in h.events.iter().enumerate() {
+    // Only a projected address actually delivered to the caller
+    // must reach _0. The same address expression can instead install
+    // a local pointer. Its base may itself have a local name.
+    if let Some(Return {
+        input: Input::From(id),
+    }) = h.events.last().map(|e| &e.action)
+    {
         if let Read {
             source,
-            mode: Mode::Field(_),
+            mode: Mode::Share,
+            field: Some(_),
             ..
-        } = &e.action
+        } = &h.events[*id].action
         {
             let result = locals.get(&0).context("missing field reference")?;
             ensure!(
                 result.origin == Origin::Parameter(source.slot)
-                    && result.operand == Some(id)
+                    && result.operand == Some(*id)
                     && result.name.is_none()
-                    && result.slice == h.shared.slices.contains(&id),
+                    && result.slice == h.shared.slices.contains(id),
                 "wrong field reference in the return place"
+            );
+            let (from, to) = raw
+                .copied_regions(source.slot)
+                .context("wrong region of returned address")?;
+            ensure!(
+                sources(&raw.assumptions, to).contains(&from)
+                    || sources(&raw.assumptions, 0).contains(&from),
+                "input lifetime too short for field return"
             );
         }
     }

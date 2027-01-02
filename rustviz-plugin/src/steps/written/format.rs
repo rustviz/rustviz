@@ -21,6 +21,30 @@ fn generated<'tcx>(stmt: &hir::Stmt<'tcx>) -> Check<(hir::HirId, H<'tcx>)> {
     Ok((id, init))
 }
 
+impl FormatInput {
+    // Captures run last even if spelled first. Leave consecutive
+    // final addresses at completion. An earlier name is already
+    // borrowed during a subsequent call, even in an argument block.
+    // A private address costs one unit where its call finishes.
+    pub(in crate::steps) fn scheduled(
+        args: &[Self],
+        finish: usize,
+    ) -> impl Iterator<Item = (&Self, usize)> {
+        let last = args
+            .iter()
+            .rposition(|a| matches!(a, Self::Scalar(_)))
+            .unwrap_or(0);
+        args.iter().enumerate().map(move |(i, arg)| {
+            let row = match arg {
+                Self::Address { source, .. } if i < last => source.token.first,
+                Self::Address { .. } => finish,
+                Self::Scalar(x) => x.site.last,
+            };
+            (arg, row)
+        })
+    }
+}
+
 impl<'tcx> Reader<'_, 'tcx> {
     fn sink(&self, e: &hir::Expr<'tcx>, inv: Invocation) -> Check<H<'tcx>> {
         let call = if inv.sink == Sink::String {
@@ -66,11 +90,11 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn package(
-        &self,
+        &mut self,
         pack: H<'tcx>,
         inv: Invocation,
         tokens: &Tokens,
-    ) -> Check<(Vec<Place>, Format)> {
+    ) -> Check<(Vec<FormatInput>, Format)> {
         let mut form = Format {
             template: tokens.template,
             records: vec![],
@@ -109,7 +133,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         if elements.is_empty() || t.span.ctxt() != ctx || a.span.ctxt() != ctx {
             return Err((Expansion, b.span));
         }
-        let mut places = vec![];
+        let mut inputs = vec![];
+        let mut packed = None;
         for elem in *elements {
             let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, arg) = elem.kind else {
                 return Err((Projection, elem.span));
@@ -117,11 +142,47 @@ impl<'tcx> Reader<'_, 'tcx> {
             if elem.span.ctxt() != ctx || !self.types.expr_adjustments(arg).is_empty() {
                 return Err((Adjustment, arg.span));
             }
-            // A formatter takes a shared address, even for a whole
-            // with its own implementation. Counts are checked below.
-            // For a pointer the slot itself is borrowed. The
-            // resulting &&mut T is private to the invocation.
-            places.push(self.place(arg)?);
+            inputs.push(match arg.kind {
+                E::Path(..) => FormatInput::Address {
+                    source: self.place(arg)?,
+                    field: None,
+                },
+                E::Field(..) if !arg.span.from_expansion() => {
+                    let (source, field) = self.selection(arg, FieldRole::Format)?;
+                    if self.bindings[source.slot].members.is_empty() {
+                        packed = Some(arg.span);
+                    }
+                    FormatInput::Address {
+                        source,
+                        field: Some(field),
+                    }
+                }
+                E::Call(..) | E::MethodCall(..) if !arg.span.from_expansion() => {
+                    if let Some(at) = packed {
+                        return Err((FieldUse(FieldLimit::Packed), at));
+                    }
+                    // Recover only original expressions inside this
+                    // expansion. A second bang needs a separate proof.
+                    if self
+                        .bangs
+                        .range(arg.span.lo()..arg.span.hi())
+                        .next()
+                        .is_some()
+                    {
+                        return Err((Expansion, arg.span));
+                    }
+                    self.positions.require(arg, Entry::Address)?;
+                    let value = self.expr(arg)?;
+                    if value.ty.is_reference()
+                        || value.ty.marked_result()
+                        || !matches!(value.form, Form::Call { .. })
+                    {
+                        return Err((Type, arg.span));
+                    }
+                    FormatInput::Scalar(Box::new(value))
+                }
+                _ => return Err((Expansion, inv.span)),
+            });
         }
         let mut used = BTreeSet::new();
         for maker in *makers {
@@ -138,14 +199,18 @@ impl<'tcx> Reader<'_, 'tcx> {
                 .as_str()
                 .parse::<usize>()
                 .map_err(|_| (Projection, i.span))?;
-            if f.span.ctxt() != ctx || !paths_to(root, addresses) || ix >= places.len() {
+            if f.span.ctxt() != ctx || !paths_to(root, addresses) || ix >= inputs.len() {
                 return Err((Projection, field.span));
             }
             // A count through &usize would need an extra dereference.
             // Its outer address need not live until the consumer.
-            if op == rustc_span::sym::from_usize
-                && self.bindings[places[ix].slot].ty != Kind::Value(Ground::Usize)
-            {
+            let ty = match &inputs[ix] {
+                FormatInput::Address { source, field } => field
+                    .as_ref()
+                    .map_or(&self.bindings[source.slot].ty, |f| &f.ty),
+                FormatInput::Scalar(e) => &e.ty,
+            };
+            if op == rustc_span::sym::from_usize && *ty != Kind::Value(Ground::Usize) {
                 return Err((Adjustment, field.span));
             }
             if !used.insert((ix, op.to_string())) {
@@ -154,7 +219,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             form.records
                 .push(tokens.record(self.file, ix, op, maker.span)?);
         }
-        if used.iter().map(|(i, _)| *i).collect::<BTreeSet<_>>().len() != places.len() {
+        if used.iter().map(|(i, _)| *i).collect::<BTreeSet<_>>().len() != inputs.len() {
             return Err((Call, a.span));
         }
         let Some(hir::Expr {
@@ -193,7 +258,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Call, f.span));
         }
         form.bytes = data.as_byte_str().len();
-        Ok((places, form))
+        Ok((inputs, form))
     }
 
     pub(super) fn format(&mut self, e: &hir::Expr<'tcx>, inv: Invocation) -> Check<Expr> {
@@ -220,13 +285,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let pack = self.sink(e, inv)?;
         let (args, format) = self.package(pack, inv, &tokens)?;
-        if !tokens.accepts(args.iter().map(|p| p.token)) {
+        if !tokens.accepts(&args) {
             return Err((Expansion, inv.span));
         }
         self.charge(tokens.path);
-        // Captures can occur earlier in the template than explicit
-        // arguments evaluated first. Give the group one completion row.
-        *self.transfers.entry(site.last).or_default() += args.len();
+        for (_, row) in FormatInput::scheduled(&args, site.last) {
+            *self.transfers.entry(row).or_default() += 1;
+        }
         let definition = self.cx.def_path_str(inv.definition);
         Ok(Expr {
             site,

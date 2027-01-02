@@ -153,8 +153,7 @@ pub(super) fn signature(
             }
             kind(tcx, file, d, ty, imp.self_ty.span)?;
             if receiver || sig.decl.implicit_self().has_implicit_self() {
-                let token = first.map_or(sig.span, |p| p.pat.span);
-                receiver_type = Some((ty, root.is_some(), token));
+                receiver_type = Some(ty);
             }
             (sig, item.generics, item.span, item.hir_id())
         }
@@ -185,20 +184,26 @@ pub(super) fn signature(
     }
     // Check the self type separately. Elision has already selected
     // a declaration at each outer reference, including the output.
-    if let Some((owner, own_heading, token)) = receiver_type {
-        match signature.inputs().first().map(|t| *t.kind()) {
-            Some(ty::Ref(_, base, hir::Mutability::Not)) if base == owner => {}
-            // A caller cannot inherit a notice about its callee's receiver.
-            _ if !own_heading => return Err((FunctionItem, sig.span)),
-            Some(ty::Ref(_, base, hir::Mutability::Mut)) if base == owner => {
-                return Err((MutableReceiver, token))
+    if let Some(owner) = receiver_type {
+        match signature.inputs().first() {
+            Some(&t) if t == owner || matches!(t.kind(), ty::Ref(_, base, _) if *base == owner) => {
             }
-            _ => return Err((Receiver, token)),
+            _ => return Err((Type, sig.span)),
         }
     }
     let mut inputs = vec![];
-    for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        inputs.push(lifetimes.outer(tcx, syntax, &kind(tcx, file, d, t, syntax.span)?)?);
+    for (index, (&t, syntax)) in signature.inputs().iter().zip(sig.decl.inputs).enumerate() {
+        let input = if definition {
+            let param = tcx
+                .hir_body_owned_by(d)
+                .params
+                .get(index)
+                .ok_or((Header, sig.span))?;
+            binding_kind(tcx, file, d, t, param.pat.span)?
+        } else {
+            kind(tcx, file, d, t, syntax.span)?
+        };
+        inputs.push(lifetimes.outer(tcx, syntax, &input)?);
     }
     let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
     let output = match sig.decl.output {

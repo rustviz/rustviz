@@ -23,6 +23,7 @@ mod declarations;
 pub(in crate::steps::audit) use declarations::Program;
 mod edits;
 mod family;
+mod members;
 mod permissions;
 
 struct Basis<'a> {
@@ -38,6 +39,7 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // Only operations themselves are borrowed. The view has no way to
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
+    pub f: &'a Function,
     pub events: &'a [Event],
     pub positions: &'a [usize],
     pub literal: Option<Site>,
@@ -48,6 +50,10 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub discards: Vec<(Site, Kind)>,
     pub exit: Vec<State>,
     pub destruction: Vec<Option<Id>>,
+    pub parts: history::Parts,
+    pub restored: BTreeSet<Id>,
+    /// Which old receipt at each overlapping address does a replacement invalidate?
+    pub displaced: BTreeMap<(Id, history::Subject), Id>,
     // Root first. The last issue is the one that supplied the operand.
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
@@ -58,7 +64,8 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub indirect: BTreeMap<Id, (Pointee, Vec<Site>)>,
     pub barriers: BTreeSet<Id>,
     pub saved: BTreeSet<Id>,
-    pub targets: BTreeMap<Id, Slot>,
+    /// Names for projected addresses, reconstructed from all their selections.
+    pub referents: BTreeMap<Id, (Referent, Vec<Site>)>,
     /// Which returned reference supplies this reborrow?
     pub returned_by: BTreeMap<Id, Id>,
     /// Consumer of each reference result in the written expression.
@@ -81,20 +88,32 @@ impl<'a> Facts<'a> {
         })
     }
 
+    pub fn borrowed_label(&self, f: &Function, issue: Id) -> Result<String> {
+        let Action::Borrow {
+            source,
+            access,
+            ref field,
+            ..
+        } = self.events[issue].action
+        else {
+            bail!("missing borrowed place")
+        };
+        let root = &f.bindings[source.slot].label;
+        Ok(match field {
+            Some(s) => crate::steps::audit::selected_name(root, Some(s)),
+            None => crate::steps::audit::borrowed_name(root, access.through),
+        })
+    }
+
     // Use the immediate input loans in event order. An earlier
     // loan may also be necessary, but belongs to the reborrow.
     pub fn result_owners(&self, f: &Function, call: Id) -> Result<Vec<String>> {
         let mut names = vec![];
         let mut seen = BTreeSet::new();
         for &issue in self.issues(&Origin::Result(call))? {
-            let Action::Borrow { source, access, .. } = self.events[issue].action else {
-                bail!("missing result input")
-            };
-            if seen.insert((source.slot, access.through)) {
-                names.push(crate::steps::audit::borrowed_name(
-                    &f.bindings[source.slot].label,
-                    access.through,
-                ));
+            let name = self.borrowed_label(f, issue)?;
+            if seen.insert(name.clone()) {
+                names.push(name);
             }
         }
         Ok(names)
@@ -130,8 +149,9 @@ impl<'a> Facts<'a> {
                 gaps,
                 closes,
                 exit,
+                parts,
             } = &path.value.observed;
-            claims.push((turns, shared, gaps, closes, exit));
+            claims.push((turns, shared, gaps, closes, exit, parts));
             walks.push(Basis {
                 f,
                 via: &path.via,
@@ -149,7 +169,7 @@ impl<'a> Facts<'a> {
         family::intersect(&mut visits)?;
         edits::verify(file, &mut visits, &extra)?;
         let mut discarded = BTreeMap::new();
-        for (facts, (turns, shared, gaps, closes, exit)) in visits.iter().zip(claims) {
+        for (facts, (turns, shared, gaps, closes, exit, parts)) in visits.iter().zip(claims) {
             if facts.turns != *turns {
                 for (t, claimed) in facts.turns.iter().zip(turns) {
                     ensure!(
@@ -167,6 +187,10 @@ impl<'a> Facts<'a> {
             }
             ensure!(facts.closes == *closes, "wrong block close");
             ensure!(facts.exit == *exit, "wrong exit state");
+            ensure!(
+                facts.parts == *parts,
+                "wrong remainder, field drop or field exit"
+            );
             if facts.shared != *shared {
                 let got = &facts.shared;
                 let reason = if got.results != shared.results {
@@ -182,7 +206,23 @@ impl<'a> Facts<'a> {
                         "wrong mutable return"
                     }
                 } else if got.references != shared.references {
-                    "wrong reference or first obstacle"
+                    if got.references.iter().any(|(id, a)| {
+                        shared
+                            .references
+                            .get(id)
+                            .is_some_and(|b| a.conflicts != b.conflicts)
+                    }) {
+                        "wrong reference or first obstacle (wrong conflicts)"
+                    } else if got.references.iter().any(|(id, a)| {
+                        shared
+                            .references
+                            .get(id)
+                            .is_some_and(|b| a.lost != b.lost || a.ancestor != b.ancestor)
+                    }) {
+                        "wrong reference or first obstacle (wrong first loss)"
+                    } else {
+                        "wrong reference or first obstacle"
+                    }
                 } else if got.loans != shared.loans {
                     "wrong loan ancestry"
                 } else if got.forwarded != shared.forwarded {
@@ -199,6 +239,8 @@ impl<'a> Facts<'a> {
                     "wrong demands at storage death"
                 } else if got.caller_bound != shared.caller_bound {
                     "wrong lifetime bound on a replacement"
+                } else if got.targets != shared.targets {
+                    "wrong address reached by a pointer"
                 } else if got.contents != shared.contents {
                     "wrong current contents"
                 } else {
@@ -218,7 +260,7 @@ impl<'a> Facts<'a> {
                         .zip(&alleged.slots)
                         .any(|(a, b)| a.invalid != b.invalid)
                     {
-                        " (wrong cause or date of expiry)"
+                        " (wrong loss at gap, wrong cause or date of expiry)"
                     } else {
                         ""
                     };
@@ -336,17 +378,39 @@ impl<'a> Basis<'a> {
             recipients,
             slices,
         } = self.syntax(file, program)?;
-        let mut sources = self.sources()?;
+        let (children, parts) = self.members()?;
+        let mut restored = BTreeSet::new();
+        for (i, e) in self.events.iter().enumerate() {
+            if let Action::WriteField { target, field, .. } = &e.action {
+                let family = &children[target.slot];
+                let old = family
+                    .get(field.index)
+                    .context("missing restored member")?
+                    .before(i)?;
+                if matches!(old, State::Moved(_) | State::Partial(_))
+                    && parts
+                        .remaining
+                        .get(&i)
+                        .context("no balance after field store")?
+                        .len()
+                        == family.len()
+                {
+                    restored.insert(i);
+                }
+            }
+        }
+        let mut sources = self.sources(&children)?;
         ensure!(
             recipients.keys().eq(sources.results.keys()),
             "reference result without a written destination"
         );
-        let destruction = self.departures(&closes, &sources.exit)?;
+        let destruction = self.departures(&closes, &sources.exit, &parts)?;
         let contents::Objects {
             contents,
             writable,
+            referents,
             targets,
-        } = self.objects(&sources, &forwarded)?;
+        } = self.objects(&sources, &forwarded, &children, &slices)?;
         let barriers = self.conflicts(&mut sources, &closes)?;
         let later = self.later(&turns, peers, &sources)?;
         let (all, caller_bound) = family::ancestors(self.f, peers, &sources)?;
@@ -358,8 +422,9 @@ impl<'a> Basis<'a> {
             through: through_use,
             spans,
         } = self.coverage(&sources, &turns, &later, &all)?;
-        let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
-        let at_reservation = self.reservations(&sources, &turns, &ends, &arguments, &keepers)?;
+        let gaps = self.gaps(file, &breaks, &sources, &keepers, &children)?;
+        let at_reservation =
+            self.reservations(&sources, &turns, &ends, &arguments, &keepers, &children)?;
         let at_retirement = self.retirements(&sources, &turns, &ends, &keepers)?;
         let carried = later
             .iter()
@@ -379,10 +444,12 @@ impl<'a> Basis<'a> {
             last,
             value_last,
             exit,
+            displaced,
             ..
         } = sources;
         Ok((
             Facts {
+                f: self.f,
                 events: self.events,
                 positions: self.positions,
                 turns,
@@ -400,10 +467,14 @@ impl<'a> Basis<'a> {
                 indirect: BTreeMap::new(),
                 barriers: BTreeSet::new(),
                 saved: BTreeSet::new(),
-                targets,
+                displaced,
+                parts,
+                restored,
+                referents,
                 returned_by,
                 recipients,
                 shared: Shared {
+                    targets,
                     caller_bound,
                     slices,
                     returned,

@@ -38,17 +38,22 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
             act.order == Relative::Before && act.visits & arrivals != 0,
             "no past action"
         );
-        let cause = match act.change {
-            Change::Reservation | Change::Activation(None) => Change::Borrow,
+        let cause = match &act.change {
+            Change::Reservation(field) | Change::Activation { call: None, field } => {
+                Change::Borrow(field.clone())
+            }
             _ => act.change.clone(),
         };
         let certain = !conditional(arrivals, act.visits)?;
-        declarations.insert(act.owner.as_str(), act.declaration);
-        let key = (
-            &act.owner,
-            act.through,
-            certain.then_some((cause.clone(), act.line)),
-        );
+        let mut name = act.owner.clone();
+        let mut through = act.through;
+        if let Some(field) = act.change.field() {
+            name.push('.');
+            name.push_str(field);
+            through = false;
+        }
+        declarations.insert(name.clone(), act.declaration);
+        let key = (name, through, certain.then_some((cause.clone(), act.line)));
         let (support, alternatives) = categories.entry(key.clone()).or_insert_with(|| {
             order.push(key);
             (0, Vec::<(Change, BTreeSet<usize>)>::new())
@@ -180,7 +185,7 @@ impl Reader<'_> {
         }
         if let Some(prev) = before.filter(|_| !o.possible) {
             if let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) {
-                if !matches!(verb, Change::Activation(Some(_))) && verb == current {
+                if !matches!(verb, Change::Activation { call: Some(_), .. }) && verb == current {
                     return self.dates(rows);
                 }
             }
@@ -194,7 +199,7 @@ impl Reader<'_> {
                 self.take(if comma { ", or" } else { " or" })?;
             }
             self.change(cause, o.possible, group.len() > 1, lines)?;
-            comma = matches!(cause, Change::Activation(Some(_)));
+            comma = matches!(cause, Change::Activation { call: Some(_), .. });
         }
         Ok(())
     }
@@ -207,7 +212,7 @@ impl Reader<'_> {
         while i < items.len() {
             let o = &items[i];
             let mut end = i + 1;
-            if o.single() && !matches!(o.causes[0].0, Change::Activation(Some(_))) {
+            if o.single() && !matches!(o.causes[0].0, Change::Activation { call: Some(_), .. }) {
                 while items
                     .get(end)
                     .is_some_and(|x| !x.possible && x.causes == o.causes)
@@ -237,11 +242,22 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn action_subject(&mut self, action: &Act, initial: bool) -> Result<()> {
+        if let Some(field) = action.change.field() {
+            self.take(&action.owner)?;
+            self.take(".")?;
+            self.take(field)
+        } else if initial {
+            self.subject(&action.owner, action.through)
+        } else {
+            self.target(&action.owner, action.through)
+        }
+    }
     fn action(&mut self, action: &Act, domain: u64) -> Result<()> {
         ensure!(domain & action.visits != 0, "unrelated action");
         let uncertain = conditional(domain, action.visits)?;
         let past = action.order == Relative::Before;
-        if action.change == Change::Reservation {
+        if matches!(action.change, Change::Reservation(_)) {
             self.take("Rust ")?;
             self.take(match (uncertain, past) {
                 (true, true) => "may have reserved",
@@ -250,19 +266,19 @@ impl Reader<'_> {
                 (false, true) => "reserved",
             })?;
             self.take(" a mutable borrow of ")?;
-            self.target(&action.owner, action.through)?;
+            self.action_subject(action, false)?;
         } else {
             if action.order == Relative::Apart {
-                self.target(&action.owner, action.through)?;
+                self.action_subject(action, false)?;
             } else {
-                self.subject(&action.owner, action.through)?;
+                self.action_subject(action, true)?;
             }
             self.take(" ")?;
             if uncertain {
                 self.take(if past { "may have " } else { "may " })?;
             }
             match &action.change {
-                Change::Move => self.take(if past {
+                Change::Move(_) => self.take(if past {
                     "moved"
                 } else if uncertain {
                     "move"
@@ -285,12 +301,14 @@ impl Reader<'_> {
                         "is "
                     })?;
                     let verb = match cause {
-                        Change::Read => "read",
-                        Change::Update => "updated",
-                        Change::Assignment => "reassigned",
-                        Change::Borrow => "borrowed mutably",
-                        Change::Activation(None) => "borrowed mutably by the call",
-                        Change::Activation(Some(call)) => {
+                        Change::Read(_) => "read",
+                        Change::Update(_) => "updated",
+                        Change::Assignment(_) => "reassigned",
+                        Change::Borrow(_) => "borrowed mutably",
+                        Change::Activation { call: None, .. } => "borrowed mutably by the call",
+                        Change::Activation {
+                            call: Some(call), ..
+                        } => {
                             self.take("borrowed mutably once ")?;
                             self.take(call)?;
                             if past {
@@ -299,8 +317,8 @@ impl Reader<'_> {
                                 "’s arguments are ready,"
                             }
                         }
-                        Change::SharedBorrow => "borrowed immutably",
-                        Change::Formatting => {
+                        Change::SharedBorrow(_) => "borrowed immutably",
+                        Change::Formatting(_) => {
                             if past {
                                 "borrowed immutably by the call that ended"
                             } else {
@@ -332,8 +350,8 @@ impl Reader<'_> {
     fn extension(&mut self, name: &str, e: &Extension) -> Result<()> {
         let issue = &e.issue;
         let kind = match issue.change {
-            Change::SharedBorrow => "immutable",
-            Change::Borrow => "mutable",
+            Change::SharedBorrow(_) => "immutable",
+            Change::Borrow(_) => "mutable",
             _ => bail!("cannot extend this action"),
         };
         let first = self.qualify(issue, e.arrivals)?;
@@ -362,7 +380,7 @@ impl Reader<'_> {
             if first {
                 self.take("that borrow alive")?;
             } else {
-                self.target(&issue.owner, issue.through)?;
+                self.action_subject(issue, false)?;
                 self.take(" borrowed")?;
             }
             self.take(" in ")?;
@@ -377,7 +395,7 @@ impl Reader<'_> {
             self.qualify(c, e.arrivals)?
         } else {
             ensure!(
-                issue.change == Change::Borrow && issue.through && issue.owner == name,
+                matches!(issue.change, Change::Borrow(_)) && issue.through && issue.owner == name,
                 "no returning exclusive loan"
             );
             false
@@ -389,7 +407,7 @@ impl Reader<'_> {
             && second
             && e.conflict
                 .as_ref()
-                .is_some_and(|c| matches!(c.change, Change::SharedBorrow | Change::Borrow))
+                .is_some_and(|c| matches!(c.change, Change::SharedBorrow(_) | Change::Borrow(_)))
         {
             return self.take("make those two borrows conflict");
         }
@@ -402,7 +420,7 @@ impl Reader<'_> {
             self.take("that borrow")?;
         } else {
             self.take(format!("the {kind} borrow of "))?;
-            self.target(&issue.owner, issue.through)?;
+            self.action_subject(issue, false)?;
             self.dates(&[issue.line])?;
         }
         if let Some(conflict) = &e.conflict {
@@ -412,16 +430,16 @@ impl Reader<'_> {
             }
             self.take(if second { "that " } else { "the " })?;
             self.take(match conflict.change {
-                Change::Borrow => "mutable borrow",
-                Change::SharedBorrow => "immutable borrow",
-                Change::Formatting if !second => "call, which ends",
-                Change::Read => "read",
-                Change::Update => "update",
-                Change::Reservation => "reservation",
-                Change::Activation(_) | Change::Formatting => "call",
+                Change::Borrow(_) => "mutable borrow",
+                Change::SharedBorrow(_) => "immutable borrow",
+                Change::Formatting(_) if !second => "call, which ends",
+                Change::Read(_) => "read",
+                Change::Update(_) => "update",
+                Change::Reservation(_) => "reservation",
+                Change::Activation { .. } | Change::Formatting(_) => "call",
                 Change::End => "end of the scope",
-                Change::Assignment => "assignment",
-                Change::Move => "move",
+                Change::Assignment(_) => "assignment",
+                Change::Move(_) => "move",
             })?;
             if !second {
                 self.dates(&[conflict.line])?;
@@ -470,6 +488,49 @@ impl Reader<'_> {
                 self.offer(" until you assign it a new value", allowed)?;
             }
         }
+        if let Some(parts) = &a.fields {
+            ensure!(
+                !a.opposite && a.restrictions.is_empty(),
+                "two accounts of the same loan"
+            );
+            for (place, m) in &parts.missing {
+                next(self)?;
+                self.take(place)?;
+                self.movement(m, false)?;
+            }
+            for loan in &parts.loans {
+                next(self)?;
+                let may = partial(loan.coverage)?;
+                if loan.access.kind == BorrowKind::Reserved {
+                    self.take(&loan.holder)?;
+                    self.take(if may { " may have" } else { " has" })?;
+                    self.take(" reserved a mutable borrow of ")?;
+                    self.target(&loan.place, loan.access.through)?;
+                } else {
+                    self.subject(&loan.place, loan.access.through)?;
+                    match (may, loan.indirect) {
+                        (true, true) => self.take(" may still be")?,
+                        (true, false) => self.take(" may be")?,
+                        (false, true) => self.take(" is still")?,
+                        (false, false) => self.take(" is")?,
+                    }
+                    self.take(" borrowed ")?;
+                    self.take(if loan.access.kind == BorrowKind::Shared {
+                        "immutably"
+                    } else {
+                        "mutably"
+                    })?;
+                    self.take(if loan.indirect { " through " } else { " by " })?;
+                    self.take(&loan.holder)?;
+                }
+                self.take(if may {
+                    ". Any such borrow ends"
+                } else {
+                    ". This borrow ends"
+                })?;
+                self.dates(&loan.until)?;
+            }
+        }
         if a.opposite {
             ensure!(
                 !a.empty
@@ -512,7 +573,12 @@ impl Reader<'_> {
             if self.offer(". You can reassign ", allowed)? {
                 self.take(x)?;
             }
-        } else if !lost && !hidden && !allowed.read() && allowed.through().is_none() {
+        } else if a.fields.is_none()
+            && !lost
+            && !hidden
+            && !allowed.read()
+            && allowed.through().is_none()
+        {
             let last = a.restrictions.last().context("no restriction")?;
             ensure!(
                 last.access.kind == BorrowKind::Mutable && !allowed.offers_assignment(),
@@ -534,7 +600,54 @@ impl Reader<'_> {
         if let Some(why) = &a.via {
             self.would_keep(why, x, allowed.offers_assignment())?;
         }
-        if let Some(t) = allowed.through() {
+        if let Some(parts) = &a.fields {
+            let answer = !hidden && !lost && a.extension.is_none();
+            if answer {
+                if allowed.read() {
+                    if let Some(through) = allowed.through() {
+                        ensure!(through.read && !through.write, "wrong access to the record");
+                        self.take(format!(
+                            ". You can read through {x}, but you can’t assign to *{x} here"
+                        ))?;
+                    } else {
+                        self.take(format!(
+                            ". You can read {x}, but you can’t borrow it mutably here"
+                        ))?;
+                    }
+                } else {
+                    self.take(". You can’t use ")?;
+                    if allowed.through().is_some() {
+                        self.take("*")?;
+                    }
+                    self.take(x)?;
+                    self.take(
+                        if parts.readable.is_empty()
+                            && parts.missing.is_empty()
+                            && parts.refill.is_empty()
+                        {
+                            " here"
+                        } else {
+                            " as a whole"
+                        },
+                    )?;
+                }
+            }
+            if !parts.readable.is_empty() {
+                self.take(". You can still read ")?;
+                self.list(&parts.readable)?;
+            }
+            if !parts.movable.is_empty() {
+                self.take(". You can also move ")?;
+                self.list(&parts.movable)?;
+            }
+            if !parts.refill.is_empty() {
+                self.take(". You can assign to ")?;
+                self.list(&parts.refill)?;
+            }
+            if answer && allowed.offers_assignment() {
+                self.take(format!(". You can give {x} a new value"))?;
+            }
+        } else if let Some(t) = allowed.through() {
             if !lost && !hidden && a.extension.is_none() {
                 ensure!(t.read == allowed.read(), "wrong access through pointer");
                 if t.write {

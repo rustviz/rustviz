@@ -35,7 +35,10 @@ impl Contract {
         let mut numbers = BTreeMap::new();
         let mut out = Vec::new();
         for h in &member.visits {
-            let mut c = Self::default();
+            let mut c = Self {
+                places: member.places.clone(),
+                ..Self::default()
+            };
             c.constructions(file, member.f, h, &mut numbers)?;
             out.push(c);
         }
@@ -239,31 +242,32 @@ impl Contract {
                             (
                                 source.token,
                                 Supply::Through(p.clone()),
-                                Some(Subject::Slot(source.slot)),
+                                Some(Subject::Slot(self.places.column(
+                                    source.subject(e.action.selection().map(|(_, s)| s)),
+                                ))),
                                 false,
                             )
                         }
-                        Action::Read { source, mode, .. } => {
-                            let b = &self.columns[source.slot];
-                            let by_move = takes(&b.kind);
+                        Action::Read {
+                            source,
+                            mode,
+                            field,
+                            ..
+                        } => {
+                            let (col, name, ty) = self.operand(*source, field.as_ref());
+                            let by_move = takes(&ty);
                             ensure!(
-                                !reference(&b.kind)
+                                !reference(&ty)
                                     && matches!(mode, Mode::Copy | Mode::Move)
                                     && (*mode == Mode::Move) == by_move,
                                 "wrong field access"
                             );
-                            let name = b.label.clone();
                             let supply = if by_move {
                                 Supply::Move(name)
                             } else {
                                 Supply::Copy(name)
                             };
-                            (
-                                source.token,
-                                supply,
-                                Some(Subject::Slot(source.slot)),
-                                by_move,
-                            )
+                            (source.token, supply, Some(Subject::Slot(col)), by_move)
                         }
                         Action::Call { path, result, .. } => {
                             let port = Subject::Call(*k);
@@ -306,6 +310,10 @@ impl Contract {
                 },
             };
             let word = Sentence::at(fact, claim, origin)
+                .to(match fact {
+                    Fact::Event(k) => h.events[k].action.selection().map(|(_, s)| s.token),
+                    _ => None,
+                })
                 .to(field.label)
                 .to(Some(shape.head))
                 .to(binding)
@@ -456,17 +464,23 @@ impl Contract {
                 Delivery::Named(format!("the result of the {} expression", r.keyword)),
             ),
             Destination::Binding(write, p, _) if h.indirect.contains_key(&write) => (
-                Subject::Slot(p.slot),
+                Subject::Slot(
+                    self.places
+                        .column(p.subject(h.events[write].action.destination_field())),
+                ),
                 Some(p.token),
                 Delivery::Through(h.indirect[&write].0.clone()),
             ),
-            Destination::Binding(_, p, old) => {
-                let name = self.columns[p.slot].label.clone();
+            Destination::Binding(write, p, old) => {
+                let (slot, name, _) = self.operand(p, h.events[write].action.destination_field());
                 let d = match old {
-                    Some(_) if h.turns.is_empty() => Delivery::Replace(name),
+                    Some(d) if h.turns.is_empty() => match self.replacing.get(&d) {
+                        Some(fields) => Delivery::ReplaceParts(name, fields.clone()),
+                        None => Delivery::Replace(name),
+                    },
                     _ => Delivery::Named(name),
                 };
-                (Subject::Slot(p.slot), Some(p.token), d)
+                (Subject::Slot(slot), Some(p.token), d)
             }
         };
         let claim = Claim::Finish {
@@ -474,15 +488,17 @@ impl Contract {
             ty: result.clone(),
             to: delivery,
         };
-        let link = match dest {
-            Destination::Binding(write, ..) => {
-                h.indirect.get(&write).map_or(&[][..], |p| p.1.as_slice())
-            }
-            _ => &[],
+        let (field, owner) = match dest {
+            Destination::Binding(write, ..) => (
+                h.events[write].action.destination_field().map(|s| s.token),
+                h.indirect.get(&write).map_or(&[][..], |p| p.1.as_slice()),
+            ),
+            _ => (None, &[][..]),
         };
         let word = Sentence::event(id, claim, shape.head)
             .to(target)
-            .with_sites(link);
+            .to(field)
+            .with_sites(owner);
         match dest {
             Destination::Saving(i, r) => {
                 // The diamond delivers the finished product to the
@@ -494,12 +510,15 @@ impl Contract {
             Destination::Binding(write, p, drop)
                 if !h.turns.is_empty() && !h.indirect.contains_key(&write) =>
             {
-                self.columns[p.slot].install(write, row, word.clone(), drop.map(|k| (k, p.token)));
+                self.accept(h, write, p, drop, word.clone());
             }
-            Destination::Binding(write, p, drop) => {
+            Destination::Binding(write, _, drop) => {
                 // The one public transfer says whether anything had
                 // to drop first. Require that exact drop on this dot.
-                let col = &mut self.columns[p.slot];
+                let Subject::Slot(s) = to else {
+                    bail!("no construction receiver")
+                };
+                let col = &mut self.columns[s];
                 col.changes.push(Change {
                     order: write,
                     row,

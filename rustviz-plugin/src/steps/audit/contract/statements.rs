@@ -19,23 +19,33 @@ impl Contract {
     ) -> Result<()> {
         let mut columns: Vec<_> = self.columns.iter().map(|c| c.intervals.iter()).collect();
         for (i, gap) in h.gaps.iter().enumerate() {
-            for (&s, a) in gap.active.iter().zip(&gap.slots) {
-                let interval = columns[s].next().context("missing statement answer")?;
-                ensure!(
-                    interval.word.fact == Fact::Gap(i, s)
-                        && interval.inline == gap.inline
-                        && (interval.first, interval.last) == (gap.first, gap.last),
-                    "wrong statement or column"
-                );
-                let b = &f.bindings[s];
-                interval
-                    .assertions(&Wording { file, f, h }, s, gap.cut, a, &self.calls)
-                    .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
-                // Additional demands, even on a single visit, owe
-                // the joint conclusion in marks::branch::family::gaps.
-                if f.ways == 1 && a.interference.is_none() {
-                    let claim = &interval.word.claim;
-                    conclusion(b, claim, &[claim])?;
+            for (&root, parent) in gap.active.iter().zip(&gap.slots) {
+                let family = self
+                    .places
+                    .families
+                    .get(&root)
+                    .map_or(std::slice::from_ref(&root), Vec::as_slice);
+                for &s in family {
+                    let p = self.places.place(s);
+                    let a = match p.field {
+                        Some(k) => &parent.fields[k],
+                        None => parent,
+                    };
+                    let col = &self.columns[s];
+                    let interval = columns[s].next().context("missing statement answer")?;
+                    ensure!(
+                        interval.word.fact == Fact::Gap(i, s)
+                            && interval.inline == gap.inline
+                            && (interval.first, interval.last) == (gap.first, gap.last),
+                        "wrong statement or column"
+                    );
+                    interval
+                        .assertions(&Wording { file, f, h }, gap.cut, p, self, parent, a)
+                        .with_context(|| format!("words for {} on L{}", col.label, gap.first))?;
+                    if f.ways == 1 && a.interference.is_none() {
+                        let claim = &interval.word.claim;
+                        conclusion((col, &f.bindings[root]), claim, &[claim])?;
+                    }
                 }
             }
         }
@@ -51,19 +61,22 @@ impl Interval {
     fn assertions(
         &self,
         words: &Wording<'_>,
-        s: Slot,
         cut: usize,
+        p: history::Subject,
+        contract: &Contract,
+        parent: &Answer,
         a: &Answer,
-        calls: &BTreeMap<Id, (String, Site)>,
     ) -> Result<()> {
-        let (f, h) = (words.f, words.h);
+        let col = &contract.columns[contract.places.column(p)];
+        let s = p.slot;
+        let (f, h, calls) = (words.f, words.h, &contract.calls);
         let Claim::AtBreak(line, rights) = &self.word.claim else {
             bail!("missing line explanation");
         };
         let b = &f.bindings[s];
         // Do not use Answer::permissions here. Even a genuine grant
         // could have been borrowed from a different slot or break.
-        let offer = a.assign && !h.shared.caller_bound.contains(&s);
+        let offer = a.assign && (p.field.is_some() || !h.shared.caller_bound.contains(&s));
         ensure!(
             rights.offers_assignment() == offer && rights.refuses_assignment() == !a.assign,
             "wrong offer of reassignment"
@@ -98,13 +111,133 @@ impl Interval {
             && !a.exclusive
             && a.take != Some(true)
             && a.through.is_none_or(|t| !t.read && !t.write);
-        let label = &b.label;
+        let label = &col.label;
         let valid = match line {
             Line::Joined(..) => bail!("joined conclusion used as a premise"),
+            Line::MissingRoot {
+                field,
+                owner,
+                moved,
+                hidden,
+            } => {
+                let absent_state = if owner == &b.label {
+                    Some(parent.state)
+                } else {
+                    p.field.and_then(|j| b.members.iter().enumerate().find_map(|(i,m)|{
+                        (i!=j && b.members[j].path.starts_with(&m.path)
+                        && *owner==format!("{}.{}",b.label,m.name)
+                        && matches!(parent.fields[i].state,State::Moved(k) if h.events[k].action.selection().is_some_and(|(_,s)|s.index==i)))
+                            .then_some(parent.fields[i].state)
+                    }))
+                };
+                let absent = match (absent_state, moved) {
+                    (Some(State::Empty), None) => true,
+                    (Some(State::Moved(k)), Some(line)) => *line == h.events[k].row,
+                    _ => false,
+                };
+                p.field.is_some()
+                    && field == label
+                    && absent
+                    && Some(a.state) == absent_state
+                    && free
+                    && no_use
+                    && !a.assign
+                    && selected(hidden)
+            }
+            Line::Record(r) => {
+                let partial = matches!(a.state, State::Partial(_));
+                let mut missing = r.missing.iter();
+                let mut readable = r.readable.iter();
+                let mut movable = r.movable.iter();
+                let mut refill = r.refill.iter();
+                if partial || (!a.read && a.hidden_by.is_none()) {
+                    ensure!(
+                        no_use && parent.fields.len() == b.members.len(),
+                        "wrong partial value"
+                    );
+                    for (i, (m, child)) in b.members.iter().zip(&parent.fields).enumerate() {
+                        if let Some(j) = p.field {
+                            if i == j || !m.path.starts_with(&b.members[j].path) {
+                                continue;
+                            }
+                        }
+                        let enclosing = &m.path[..m.path.len() - 1];
+                        let above = b
+                            .members
+                            .binary_search_by(|q| q.path.as_slice().cmp(enclosing))
+                            .ok()
+                            .map_or(parent, |j| &parent.fields[j]);
+                        if matches!(above.state, State::Moved(_)) {
+                            continue;
+                        }
+                        let place = format!("{}.{}", b.label, m.name);
+                        if let State::Moved(k) = child.state {
+                            ensure!(
+                                missing.next() == Some(&(place.clone(), h.events[k].row)),
+                                "wrong hole"
+                            );
+                            if child.assign {
+                                ensure!(refill.next() == Some(&place), "wrong refill");
+                            }
+                        }
+                        if child.read && !above.read {
+                            ensure!(readable.next() == Some(&place), "wrong readable field");
+                        }
+                        if child.take == Some(true) && above.take != Some(true) {
+                            ensure!(movable.next() == Some(&place), "wrong take");
+                        }
+                    }
+                }
+                let due: BTreeSet<_> = a.demands.iter().map(|d| d.issue).collect();
+                let mut all_through = true;
+                for (&issue, loan) in due.iter().zip(&r.loans) {
+                    let p = h.shared.loans[&issue].place();
+                    let history::Action::Borrow { access, .. } = h.events[issue].action else {
+                        bail!("missing loan")
+                    };
+                    all_through &= access.through;
+                    let subject = match p.field {
+                        None => b.label.clone(),
+                        Some(i) => format!("{}.{}", b.label, b.members[i].name),
+                    };
+                    let date = a
+                        .demands
+                        .iter()
+                        .filter(|d| d.issue == issue)
+                        .map(|d| h.through_use[&(issue, d.by)])
+                        .max()
+                        .context("no keeper")?;
+                    ensure!(
+                        p.slot == s
+                            && loan.place == subject
+                            && loan.access.kind == access.kind
+                            && loan.access.through == (p.field.is_none() && access.through)
+                            && !loan.holders.is_empty()
+                            && h.date(date)?.0 == loan.until,
+                        "loan on another place"
+                    );
+                }
+                // Writes to the binding are shallow. A loan on *r
+                // or r.x can coexist with that write. A loan on r
+                // itself, e.g. a pending format argument, cannot.
+                let shallow = p.field.is_none() && a.through.is_some() && all_through;
+                r.name == *label
+                    && selected(&r.hidden)
+                    && a.invalid.is_none()
+                    && !a.exclusive
+                    && a.take != Some(true)
+                    && partial == !r.missing.is_empty()
+                    && (partial || full && !due.is_empty() && (!a.assign || shallow))
+                    && due.len() == r.loans.len()
+                    && missing.next().is_none()
+                    && readable.next().is_none()
+                    && movable.next().is_none()
+                    && refill.next().is_none()
+            }
             Line::Empty(x) => {
                 x == label && free && hidden.is_none() && a.state == State::Empty && no_use
             }
-            Line::Full(x, t) => x == label && free && present && t == &b.ty && !reference(t),
+            Line::Full(x, t) => x == label && free && present && t == &col.kind && !reference(t),
             Line::Reference(x, target) => {
                 x == label
                     && free
@@ -300,7 +433,7 @@ impl Interval {
                 ensure!(needs.is_empty(), "missing keeper");
                 let permission = if hidden.is_some() {
                     no_use
-                } else if through == Some(true) {
+                } else if through == Some(true) || a.through.is_some() {
                     // This is one premise of the meet. Another
                     // arrival may rule out the read as well.
                     a.through
@@ -309,6 +442,7 @@ impl Interval {
                             write: false,
                         })
                         && (!active || !a.read)
+                        && (through == Some(true) || !a.assign)
                         && a.take == Some(false)
                 } else {
                     !a.assign && if active { no_use } else { present }

@@ -3,6 +3,7 @@
 //! A single payment may have several users, and a demand may
 //! account for a loan on the object without a payment on *p.
 use super::*;
+use crate::steps::words::Lent;
 
 pub(in crate::steps::audit) struct User {
     pub name: String,
@@ -16,7 +17,8 @@ pub(in crate::steps::audit) struct After {
     place: Slot,
     pub users: BTreeMap<KeptBy, User>,
     pub payments: BTreeSet<Id>,
-    sources: BTreeMap<Id, Site>,
+    sources: BTreeMap<Id, Vec<Site>>,
+    borrowed: Lent,
 }
 
 impl After {
@@ -26,27 +28,26 @@ impl After {
         if self.place != self.root {
             sites.push(f.bindings[self.place].token);
         }
-        for (&id, &token) in &self.sources {
+        for (&id, tokens) in &self.sources {
             let own = self.payments.contains(&id);
             let needed = readers.clone().any(|u| {
                 u.evidence.contains(&id) && (own || u.evidence.is_disjoint(&self.payments))
             });
             if needed || payment && (own || self.payments.is_empty()) {
-                sites.push(token);
+                for &part in tokens {
+                    if !sites.contains(&part) {
+                        sites.push(part);
+                    }
+                }
             }
         }
         sites.extend(readers.map(|u| u.at));
         sites
     }
 
-    pub fn subject(&self, f: &Function) -> Option<String> {
-        let b = &f.bindings[self.root];
-        match b.ty {
-            Kind::Mutable(_) => None,
-            _ => Some(b.label.clone()),
-        }
+    pub fn subject(&self) -> &Lent {
+        &self.borrowed
     }
-
     fn account(&self, f: &Function, fact: Fact) -> Sentence {
         let mut held = vec![];
         let mut waiting = vec![];
@@ -64,7 +65,7 @@ impl After {
         let keys = self.users.keys().copied().collect::<Vec<_>>();
         let claim = Claim::Survives {
             how: Survival::Certain {
-                owners: vec![self.subject(f)],
+                owners: vec![self.borrowed.clone()],
                 used,
             },
             held,
@@ -154,11 +155,17 @@ impl Loans<'_> {
                 bail!("wrong storage boundary")
             };
             let mut roots = BTreeSet::new();
+            let mut places = BTreeMap::new();
             let mut users = BTreeMap::<KeptBy, User>::new();
             let mut sources = BTreeMap::new();
             for (&i, holders) in across {
-                let base = &h.shared.loans[&h.paths[&i][0]];
-                let root = h.targets.get(&base.receipt).copied().unwrap_or(base.owner);
+                let outer = h.paths[&i][0];
+                let base = &h.shared.loans[&outer];
+                let root = h
+                    .shared
+                    .targets
+                    .get(&base.receipt)
+                    .map_or(base.owner, |o| o.root);
                 ensure!(
                     matches!(self.f.bindings[root].ty, Kind::Value(_)) || root < self.f.parameters,
                     "unidentified referent"
@@ -167,7 +174,33 @@ impl Loans<'_> {
                 let Action::Borrow { source, .. } = h.events[i].action else {
                     bail!("no issue")
                 };
-                sources.insert(i, source.token);
+                let mut tokens = vec![source.token];
+                if let Some((_, selected)) = h.events[i].action.selection() {
+                    tokens.extend(selected.tokens());
+                }
+                let b = &self.f.bindings[base.owner];
+                let name = if let Some((p, selected)) = h.events[outer].action.selection() {
+                    ensure!(base.field == Some(selected.index), "wrong continuing field");
+                    if i != outer {
+                        tokens.push(p.token);
+                        tokens.extend(selected.tokens());
+                    }
+                    format!("{}.{}", b.label, b.members[selected.index].name)
+                } else {
+                    ensure!(base.field.is_none(), "missing continuing field");
+                    if matches!(b.ty, Kind::Mutable(_)) {
+                        format!("*{}", b.label)
+                    } else {
+                        b.label.clone()
+                    }
+                };
+                ensure!(
+                    places
+                        .insert(base.field, name.clone())
+                        .is_none_or(|old| old == name),
+                    "different owner of grant"
+                );
+                sources.insert(i, tokens);
                 for &holder in holders {
                     ensure!(
                         h.through_use
@@ -184,7 +217,12 @@ impl Loans<'_> {
             }
             ensure!(roots.len() == 1, "different roots behind one pointer");
             let (root, place) = roots.pop_first().unwrap();
+            let borrowed = match places.keys().copied().collect::<Vec<_>>().as_slice() {
+                [None] if matches!(self.f.bindings[root].ty, Kind::Mutable(_)) => Lent::Pointee,
+                _ => Lent::Places(places.into_values().collect()),
+            };
             let mut record = After {
+                borrowed,
                 root,
                 place,
                 users,

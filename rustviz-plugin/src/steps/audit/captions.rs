@@ -24,6 +24,8 @@ pub(super) enum Fact {
     OneEnd(usize, usize, usize),
     Prior(usize),
     Way(usize, usize),
+    Remaining(Id),
+    RemainingAt(usize),
     Element(Id, usize),
     ResultType(Id),
     /// Issue and loan end, both checked against the observed call.
@@ -85,7 +87,9 @@ impl Sentence {
         };
         let mut w = self.clone();
         w.fact = match self.fact {
-            Fact::Event(_) if matches!(self.claim, Claim::Replaced(..)) => {
+            Fact::Event(_)
+                if matches!(self.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)) =>
+            {
                 Fact::Prior(self.sites[0].start)
             }
             Fact::Event(k) if calculation(k) => {
@@ -106,6 +110,15 @@ impl Sentence {
                 }
                 _ => Fact::At(self.sites[0].start),
             },
+            Fact::Remaining(k) => Fact::RemainingAt(
+                h.events[k]
+                    .action
+                    .field_change()
+                    .expect("balance without a field")
+                    .1
+                    .token
+                    .start,
+            ),
             Fact::Direct(..) => Fact::DirectAt(self.sites[0].start),
             // The first link is the return. The next one identifies
             // which issue it ends, including repeated call inputs.

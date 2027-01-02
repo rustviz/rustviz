@@ -24,6 +24,7 @@ fn arrow(mark: Node<'_, '_>) -> &'static str {
     let event = mark.attribute("data-rv-event").unwrap();
     match (event, width, dash) {
         ("borrow", "4", Some("5 3")) => "borrow_mut",
+        ("borrow", "2", Some("5 3")) if mark.children().any(|n| n.has_tag_name("text")) => "field",
         ("borrow", "2", Some("5 3")) => "borrow",
         ("end_borrow", "4", Some("5 3")) => "end_borrow_mut",
         ("end_borrow", "2", Some("5 3")) => "end_borrow",
@@ -52,7 +53,16 @@ fn dot(mark: Node<'_, '_>) -> &'static str {
         .filter(Node::is_element)
         .map(|n| n.tag_name().name())
         .collect();
-    match (mark.attribute("data-rv-drop"), parts.as_slice()) {
+    // A label identifies the selected field independently of
+    // the dot, the triangle and the star. Check all four signs.
+    let shape = if let [shapes @ .., "text"] = parts.as_slice() {
+        let label = mark.last_element_child().unwrap().text().unwrap();
+        assert!(label.contains('.'), "missing field name in {label}");
+        shapes
+    } else {
+        parts.as_slice()
+    };
+    match (mark.attribute("data-rv-drop"), shape) {
         (None, ["circle"]) => "dot",
         (Some("true"), ["circle", "polygon"]) => "drop",
         (Some("may"), ["circle", "polygon"]) => {
@@ -74,6 +84,10 @@ fn dot(mark: Node<'_, '_>) -> &'static str {
 // Use both shape and intensity. A sample of an insertion answer
 // must itself carry a checked answer on the page.
 fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
+    if mark.has_attribute("data-rv-family") {
+        assert!(mark.has_tag_name("rect"));
+        return "family";
+    }
     match mark.attribute("data-rv-kind").unwrap() {
         "line" => {
             assert!(!mark.has_attribute("opacity"));
@@ -247,7 +261,53 @@ fn borrowed_dot<'a>(mark: Node<'a, 'a>, slot: &str, y: usize) -> Node<'a, 'a> {
     endpoint
 }
 
+// Shorten the span of the bracket for the key. Keep the actual
+// two headings at their full size and on the same baseline.
+fn group(svg: &str, sample: Node<'_, '_>, frame: Node<'_, '_>) -> String {
+    assert_eq!(view_box(sample), [0, 0, 64, 36]);
+    let bar = frame.next_sibling_element().unwrap();
+    assert!(bar.has_tag_name("path"));
+    let x = coord(frame, "x");
+    let y = coord(frame, "y");
+    let right = x + coord(frame, "width");
+    let crop = bar.attribute("d").unwrap();
+    assert_eq!(
+        crop,
+        format!("M {} {} v -5 H {} v 5", x + 12, y + 11, right - 12)
+    );
+    assert_eq!(bar.attribute("stroke"), frame.attribute("fill"));
+    let shade = frame.attribute("opacity").unwrap();
+    let radius = coord(frame, "rx");
+    let width = bar.attribute("stroke-width").unwrap();
+    let mut out = format!(
+        r#"<rect width="64" height="36" rx="{radius}" fill="var(--ink)" opacity="{shade}"/><path d="M 7 11 v -5 H 57 v 5" fill="none" stroke="var(--ink)" stroke-width="{width}"/>"#
+    );
+    let a = bar.next_sibling_element().unwrap();
+    let b = a.next_sibling_element().unwrap();
+    assert_eq!(
+        a.attribute("data-rv-var"),
+        frame.attribute("data-rv-family")
+    );
+    for (mark, label, center) in [(a, "p", 15), (b, "p.x", 44)] {
+        assert_eq!(kind(mark), "header");
+        let text = mark.first_element_child().unwrap();
+        assert_eq!(text.text(), Some(label));
+        let at = coord(text, "x");
+        assert!(x < at && at < right);
+        assert_eq!(coord(text, "y"), y + 27);
+        let dx = center - at as isize;
+        out.push_str(&format!(
+            r#"<g transform="translate({dx} -{y})">{}</g>"#,
+            &svg[text.range()]
+        ));
+    }
+    out
+}
+
 fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
+    if mark.has_attribute("data-rv-family") {
+        return group(svg, sample, mark);
+    }
     match sample.attribute("data-sample").unwrap() {
         "split" | "ring" | "control" => return forks::column(svg, sample, mark),
         "result" => return forks::result(svg, sample, mark),
@@ -276,7 +336,19 @@ fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
     let r = coord(circle, "r");
     let [left, top, width, height] = view_box(sample);
     assert!(from > to);
-    assert_eq!(y * 2, top * 2 + height);
+    let field = sample.attribute("data-sample") == Some("field");
+    if field {
+        let label = mark.last_element_child().unwrap();
+        assert!(outgoing && label.has_tag_name("text"));
+        assert_eq!(label.text(), Some("p.x"));
+        assert_eq!(coord(label, "y") + 7, y);
+        assert_eq!(label.attribute("text-anchor"), Some("end"));
+        assert_eq!(coord(label, "x") + 11, x);
+        assert!(left + 42 <= coord(label, "x") && coord(label, "x") <= left + width);
+        assert!(top + 20 <= y && y + 6 <= top + height);
+    } else {
+        assert_eq!(y * 2, top * 2 + height);
+    }
     let limits = if outgoing {
         assert_eq!(from + r, x);
         (to, x + r)
@@ -287,7 +359,9 @@ fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
     assert_eq!(limits, (left + 1, left + width - 1));
     let arrow = ink(svg, mark);
     let dot = ink(svg, endpoint);
-    if outgoing {
+    // A reflected field name would read backwards. Keep this sample
+    // as drawn, with its dot on the right.
+    if outgoing && !field {
         let offset = left * 2 + width;
         format!(r#"<g transform="translate({offset} 0) scale(-1 1)">{arrow}{dot}</g>"#)
     } else {
@@ -309,9 +383,18 @@ pub(super) fn check_coverage(timeline: &Document<'_>) {
     let key = Document::parse(&html).unwrap();
     for mark in timeline
         .descendants()
-        .filter(|m| m.has_attribute("data-rv-kind"))
+        .filter(|m| m.has_attribute("data-rv-kind") || m.has_attribute("data-rv-family"))
     {
         let name = kind(mark);
+        if matches!(mark.attribute("data-rv-kind"), Some("dot" | "arrow"))
+            && mark.children().any(|n| n.has_tag_name("text"))
+        {
+            assert!(
+                key.descendants()
+                    .any(|n| n.attribute("data-sample") == Some("field")),
+                "no key for the field label"
+            );
+        }
         assert!(
             key.descendants()
                 .any(|n| n.has_tag_name("svg") && n.attribute("data-sample") == Some(name)),
@@ -351,7 +434,7 @@ fn key_samples_match_rendered_marks() {
         let mark = timeline
             .descendants()
             .find(|m| {
-                m.has_attribute("data-rv-kind")
+                (m.has_attribute("data-rv-kind") || m.has_attribute("data-rv-family"))
                     && kind(*m) == name
                     && match name {
                         "split" | "control" => {
@@ -362,9 +445,18 @@ fn key_samples_match_rendered_marks() {
                         "faded" => true,
                         _ => !matches!(m.attribute("data-rv-kind"), Some("connector" | "rail")),
                     }
-                    && sample
-                        .attribute("data-label")
-                        .is_none_or(|s| m.attribute("data-rv-label") == Some(s))
+                    && sample.attribute("data-label").is_none_or(|s| {
+                        if name == "family" {
+                            let binding = m.attribute("data-rv-family");
+                            m.parent_element().unwrap().children().any(|h| {
+                                h.attribute("data-rv-kind") == Some("header")
+                                    && h.attribute("data-rv-var") == binding
+                                    && h.attribute("data-rv-label") == Some(s)
+                            })
+                        } else {
+                            m.attribute("data-rv-label") == Some(s)
+                        }
+                    })
             })
             .unwrap_or_else(|| panic!("{example}.rs has no example of {name}"));
 
@@ -473,7 +565,7 @@ fn each_kind_has_its_own_visible_explanation() {
     }
     assert_eq!(
         text(section("p")),
-        "Each variable that's drawn has a column. Where you can add a statement, an unfaded line tells you what that one statement can do with the variable. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
+        "Read each line for the variable or field named above it. Where you can add a statement, an unfaded line tells you what that one statement can do. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
     );
     assert!(section("p")
         .children()
@@ -523,6 +615,8 @@ fn each_kind_has_its_own_visible_explanation() {
             "Thin dashed arrow from a dot",
             "Thick dashed arrow back to a dot",
             "Thin dashed arrow back to a dot",
+            "A bracket over p and p.x",
+            "The field p.x above an arrow",
             "Dot with a triangle",
             "Dot with a hollow triangle",
             "Star at a dot",
@@ -537,18 +631,18 @@ fn each_kind_has_its_own_visible_explanation() {
     );
     let mut rows = section("dl").children().filter(Node::is_element);
     for (samples, words) in [
-        ("full_privilege", "You can read the variable, change it or borrow it mutably."),
+        ("full_privilege", "You can read it, change it or borrow it mutably."),
         ("partial_privilege", concat!(
-            "You can read the variable, but not borrow the variable itself mutably. ",
+            "You can read it, but not borrow it mutably. ",
             "You can't move it while it's borrowed or still needed later. ",
             "Where you can add a statement, the hover says whether you can write through a &mut reference."
         )),
-        ("hidden", "The variable has a value, but here its name means another variable."),
+        ("hidden", "The name here means another variable."),
         ("full_privilege_uninit", concat!(
-            "You can't use the variable here. Where you can add a statement, the hover says why. ",
+            "You can't use this variable or field as a whole here. Where you can add a statement, the hover says why. ",
             "You may still be able to give it a new value."
         )),
-        ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
+        ("faded faded faded faded", "This just joins the marks. It says nothing about what you can do here."),
         ("split", "One line for each way through an if or match, left to right in code order. In an if without else, the right leg skips the block."),
         ("ring", "The ways part or meet here."),
         ("control", "A grey fork with no name shows the ways through the code. It carries no value."),
@@ -557,11 +651,13 @@ fn each_kind_has_its_own_visible_explanation() {
         ("move", "A value moves, for example a String."),
         ("copy", "A value that can be copied, such as a number, is passed on."),
         ("borrow_mut", "A mutable borrow starts here, or is reserved for a call. The arrow leads away from what was borrowed."),
-        ("borrow", "A variable, or what it points to, is borrowed immutably. The arrow leads away from it."),
+        ("borrow", "A variable, a field or what a reference points to is borrowed immutably. The arrow leads away from it."),
         ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns."),
+        ("family", "A group shows the whole variable first, then the fields you use."),
+        ("field", "A field name by a mark identifies the field in use."),
         ("drop", "A value is dropped, for example a String."),
         ("possible", "Dropped here on some of the ways, not on all."),
-        ("star star-drop", "The value is read or changed through the reference: *r."),
+        ("star star-drop", "With a reference r, a star means reading or writing through it, as in *r or r.name."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
         ("fn", "A function call. One call can have several signs. A ƒ without an arrow means the result isn't kept."),
         ("build", "A value that's being put together, for example a struct or a tuple."),

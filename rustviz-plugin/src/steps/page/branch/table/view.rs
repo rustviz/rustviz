@@ -50,6 +50,10 @@ impl<'a> View<'a> {
             .crossing(self.table.payments.obstacles[&(self.row, receipt)])
     }
 
+    pub fn groups(self) -> &'a crate::steps::groups::Groups {
+        &self.table.groups
+    }
+
     pub fn names(self) -> &'a Labels {
         &self.table.labels
     }
@@ -161,8 +165,8 @@ impl<'a> View<'a> {
         self.table.packing.products.contains_key(&self.date(id))
     }
 
-    pub fn objects(self, id: Id) -> impl Iterator<Item = Slot> + 'a {
-        self.table.delivery.objects[&self.date(id)].keys().copied()
+    pub fn objects(self, id: Id) -> impl Iterator<Item = &'a super::super::Address> + 'a {
+        self.table.delivery.objects[&self.date(id)].keys()
     }
 
     pub fn destinations(self) -> Vec<Destination> {
@@ -214,7 +218,12 @@ impl<'a> View<'a> {
 
     pub fn replacement(self, write: Id) -> Option<Id> {
         let place = match self.history().events[write].action {
-            Action::Store { target, .. } => Place::Through(target.slot),
+            Action::Store {
+                target, ref field, ..
+            } => Place::Through(self.table.groups.column(target.subject(field.as_ref()))),
+            Action::WriteField {
+                target, ref field, ..
+            } => Place::Binding(self.table.groups.column(target.subject(Some(field)))),
             Action::Write { target, .. } => Place::Binding(target.slot),
             _ => unreachable!(),
         };
@@ -330,37 +339,33 @@ impl<'a> View<'a> {
     // A local return contributes a qualification only about
     // a restriction which is actually still present on this row.
     // Its certainty is always measured on the whole crossing.
-    pub fn remaining(self, id: Id) -> Option<Remaining> {
+    pub fn remaining(self, f: &Function, id: Id) -> Option<Remaining> {
         let t = self.table;
-        let (at, n) = t.payments.placement[self.row.0][&id];
-        let slot = t.payments.ends[&at][n].owner;
-        let places = &t.consequences.remaining;
-        let mut candidates = Vec::new();
-        for (through, place) in [
-            (false, BorrowedPlace::Binding),
-            (true, BorrowedPlace::Referent),
-        ] {
-            let Some(issues) = places.get(&(at, slot, through)) else {
-                continue;
-            };
-            let Some(ids) = issues.get(self.row) else {
-                continue;
-            };
-            let earliest = ids.iter().map(|k| self.until()[k]).min().unwrap();
-            candidates.push((
-                earliest,
-                Remaining {
-                    place,
-                    coverage: Coverage {
+        let (at, _) = t.payments.placement[self.row.0][&id];
+        let h = self.history();
+        let released = h.shared.loans[&h.shared.ends[id].issue].place();
+        let rest = t.consequences.remaining.get(&(at, released.slot))?;
+        let subjects = rest.get(self.row)?;
+        // Group the loans by subject. Even a row which owes
+        // no return can keep the same subject borrowed.
+        Some(Remaining(
+            subjects
+                .iter()
+                .map(|(key @ (p, through), ks)| {
+                    let place = if released.field.is_some() || p.field.is_some() {
+                        BorrowedPlace::Named(super::loan_name(f, h, ks[0]))
+                    } else if *through {
+                        BorrowedPlace::Referent
+                    } else {
+                        BorrowedPlace::Binding
+                    };
+                    let support = Coverage {
                         arrivals: t.crossing(at),
-                        on: issues.ways,
-                    },
-                },
-            ));
-        }
-        candidates
-            .into_iter()
-            .min_by_key(|(n, _)| *n)
-            .map(|(_, r)| r)
+                        on: rest.supporting(|_, map| map.contains_key(key)),
+                    };
+                    (place, support)
+                })
+                .collect(),
+        ))
     }
 }
