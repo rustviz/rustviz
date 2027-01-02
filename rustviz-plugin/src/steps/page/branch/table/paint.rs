@@ -26,7 +26,7 @@ struct Page<'t, 'h> {
     table: &'t Table<'h>,
     drafts: Drafts,
     code: BTreeSet<(usize, Ways)>,
-    drops: BTreeMap<(Slot, Fact), Ways>,
+    drops: BTreeMap<(Slot, Fact, Ways), Ways>,
     legs: BTreeMap<Ways, Arm>,
     // Before the next level, one current stroke per arrival.
     strokes: Vec<Vec<Option<Brush>>>,
@@ -112,7 +112,7 @@ impl Table<'_> {
         b.prefixes = prefixes;
         b.tokens = tokens
             .into_values()
-            .filter(|(_, p)| !matches!(p,Port::Column(s) if self.pointers.contains(s)))
+            .filter(|(_, p)| !matches!(p,Port::Column(s) if f.bindings.get(*s).is_some_and(|b|b.subject.is_some())))
             .collect();
         b.calls = calls;
         b.intervals.resize_with(b.columns.len(), Vec::new);
@@ -240,10 +240,10 @@ impl Page<'_, '_> {
                         spent: t.labels.spent.get(&fork.test.start).map(|&s| {
                             (
                                 s,
-                                if s < f.bindings.len() {
-                                    Brush::Double
-                                } else {
-                                    Brush::Waiting
+                                match f.bindings.get(s) {
+                                    Some(b) if b.mutable => Brush::Full,
+                                    Some(_) => Brush::Double,
+                                    None => Brush::Waiting,
                                 },
                             )
                         }),

@@ -1183,7 +1183,7 @@ impl Loans<'_> {
             }
             let released = h.shared.loans[&k].place();
             let owner = c.places.column(released);
-            if f.test_address(released.slot) {
+            if c.omitted.contains(&released.slot) {
                 ensure!(
                     !matches!(h.events[k].action,Action::Borrow{access,..} if access.kind==BorrowKind::Reserved),
                     "deferred operation on a test address"

@@ -314,7 +314,8 @@ impl Links {
         type Colors = BTreeMap<usize, usize>;
         let gather = |m: &Member<'_>, mut links: Self, mut colors: Colors| {
             let mut add = |at: usize, subject: Subject| {
-                if matches!(subject,Subject::Slot(s) if m.contracts[0].omitted.contains(&s)) {
+                if matches!(subject,Subject::Slot(s) if m.contracts[0].omitted.contains(&s)||m.f.bindings.get(s).is_some_and(|b|b.subject.is_some()))
+                {
                     return;
                 }
                 let color = match subject {

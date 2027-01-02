@@ -128,7 +128,7 @@ impl Scope {
 pub(super) struct Binding {
     pub name: String,
     /// This slot holds the unnamed subject of a decision. Its token
-    /// is the address operator, never an identifier available at a gap.
+    /// is the operator or the last token of the owned expression.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject: Option<Site>,
     #[serde(skip)]
@@ -149,6 +149,9 @@ pub(super) struct Binding {
 }
 
 impl Binding {
+    pub fn result_subject(&self) -> bool {
+        self.subject.is_some() && !self.ty.is_reference()
+    }
     pub fn test_address(&self) -> bool {
         self.subject.is_some() && self.ty.is_reference()
     }
@@ -2335,13 +2338,17 @@ pub(super) fn at_positions(
         .transfers
         .into_iter()
         .max_by_key(|&(line, n)| (n, std::cmp::Reverse(line)));
-    let mut by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut by_name: BTreeMap<(bool, String), Vec<usize>> = BTreeMap::new();
     for (i, var) in r.bindings.iter().enumerate() {
-        by_name.entry(var.name.clone()).or_default().push(i);
+        let owned = var.result_subject();
+        let label = if owned { &var.spelling } else { &var.name };
+        by_name.entry((owned, label.clone())).or_default().push(i);
     }
-    // Keep a distinct label for each private receipt in the record.
-    for slots in by_name.into_values() {
-        if slots.len() == 1 && r.bindings[slots[0]].subject.is_none() {
+    // A result heading already identifies its expression unless
+    // several shorten to the same spelling.
+    for mut slots in by_name.into_values() {
+        slots.sort_by_key(|&i| r.bindings[i].token.start);
+        if slots.len() == 1 && !r.bindings[slots[0]].test_address() {
             continue;
         }
         for (rank, i) in slots.into_iter().enumerate() {

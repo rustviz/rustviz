@@ -11,7 +11,7 @@ pub(super) fn heights(shape: Node<'_, '_>) -> Vec<usize> {
         .collect()
 }
 
-fn center(mark: Node<'_, '_>, kind: &str) -> usize {
+pub(super) fn center(mark: Node<'_, '_>, kind: &str) -> usize {
     let first = mark.first_element_child().unwrap();
     match kind {
         "dot" => {

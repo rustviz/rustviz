@@ -163,7 +163,12 @@ impl Scan<'_> {
         let positions = self.basis.positions;
         let mut i = positions.partition_point(|&p| p < block.end);
         while positions.get(i) == Some(&block.end) {
-            if let Action::Retire { slot } = self.basis.events[i].action {
+            if let Action::Retire { slot }
+            | Action::Drop {
+                cause: Cause::Exit(slot),
+                ..
+            } = self.basis.events[i].action
+            {
                 let outer = self.basis.f.bindings[slot].scope;
                 if outer.start < block.start && outer.end == block.end {
                     break;
@@ -394,12 +399,18 @@ impl Scan<'_> {
                                             .start,
                                     _ => e.site.start,
                                 }
-                            && !b.mutable
-                            && matches!(test.form,Form::Load{source,field:None} if source==token)
-                            && matches!(
-                                s.input.form,
-                                Form::Borrow { forward: None, .. } | Form::Share { .. }
-                            ),
+                            && match &s.input.form {
+                                Form::Borrow { forward: None, .. } | Form::Share { .. } =>
+                                    !b.mutable
+                                        && b.ty.is_reference()
+                                        && matches!(test.form,Form::Load{source,field:None} if source==token),
+                                Form::Call { .. } | Form::Build { .. } =>
+                                    b.mutable
+                                        && !b.ty.is_reference()
+                                        && test.ty == b.ty
+                                        && matches!(test.form,Form::Read{source,field:None} if source==token),
+                                _ => false,
+                            },
                         "wrong subject slot"
                     );
                     let supplied = self.expression(&s.input)?;

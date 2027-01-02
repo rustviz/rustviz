@@ -198,6 +198,10 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                             && fragment(file, b.token) == Some("self"),
                         "wrong receiver"
                     );
+                } else if b.result_subject() {
+                    // The expression and its abbreviation are checked
+                    // together against the typed listing in fields.
+                    ensure!(b.name == "()", "wrong private name");
                 } else if reserved {
                     ensure!(
                         fragment(file, b.token).is_some_and(|s| s.starts_with("r#"))

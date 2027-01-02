@@ -1070,7 +1070,14 @@ impl Contract {
                         let Action::Call { result, .. } = &e.action else {
                             bail!("missing result")
                         };
-                        if !scalar(result) {
+                        if matches!(to,Destination::Binding(_,p,_) if h.f.bindings[p.slot].result_subject())
+                        {
+                            Claim::SubjectCall(
+                                who,
+                                result.clone(),
+                                matches!(dest,Slot(s) if self.omitted.contains(&s)),
+                            )
+                        } else if !scalar(result) {
                             Claim::Result(who, result.clone(), target)
                         } else {
                             match dest {
@@ -1095,6 +1102,25 @@ impl Contract {
                 .with_sites(indirect.map_or(&[], |p| p.1.as_slice()))
         };
         if let Slot(s) = dest {
+            if self.omitted.contains(&s) && h.f.bindings[s].result_subject() {
+                ensure!(
+                    matches!(to,Destination::Binding(w,p,None) if w==id+1 && p.token==h.f.bindings[s].token)
+                        && matches!(e.action, Action::Call { .. })
+                        && self
+                            .free
+                            .insert(
+                                id,
+                                FreeSign {
+                                    call: id,
+                                    row,
+                                    word
+                                }
+                            )
+                            .is_none(),
+                    "invalid tested call result"
+                );
+                return Ok(());
+            }
             if h.f.test_address(s) {
                 // A private receipt is due once, together with its
                 // inspection. The ordinary operand checks above still apply.
@@ -1119,6 +1145,19 @@ impl Contract {
         } else {
             (from, word, moves)
         };
+        if let Slot(s) = from {
+            if self.omitted.contains(&s) && h.f.bindings[s].result_subject() {
+                let Destination::Binding(write, p, None) = to else {
+                    bail!("missing pattern receiver")
+                };
+                ensure!(
+                    h.result_receipt(id, s)? == (write, p),
+                    "wrong recipient of a result"
+                );
+                self.accept(h, write, p, None, word);
+                return Ok(());
+            }
+        }
         if let (Slot(_), &Destination::Binding(write, p, drop)) = (from, &to) {
             if let Some(receipt) = self.saved(h, id, write, p)? {
                 self.accept(h, write, p, drop, receipt);
@@ -1190,18 +1229,26 @@ impl Contract {
             // Count earlier declaration tokens of this symbol. Using
             // the proposed label throughout would also accept a page
             // consistently numbered in order of initialization.
-            let same = f.bindings.iter().filter(|v| v.name == b.name);
+            let same = f
+                .bindings
+                .iter()
+                .filter(|v| v.name == b.name && (!b.result_subject() || v.spelling == b.spelling));
             // The listing reader has checked this spelling against
             // the compiler symbol, edition and declaration token.
             let mut label = b.spelling.clone();
-            if b.subject.is_some() || same.clone().count() > 1 {
+            if b.test_address() || same.clone().count() > 1 {
                 let rank = same.filter(|v| v.token.start <= b.token.start).count();
                 label.push_str(&speech::number(rank));
             }
             ensure!(label == b.label, "wrong declaration number");
-            let mut title = if b.test_address() {
-                self.omitted.insert(slot);
+            let mut title = if self.omitted.contains(&slot) {
                 vec![]
+            } else if b.result_subject() {
+                vec![Sentence::at(
+                    Fact::Heading(slot),
+                    Claim::SubjectHeading(label.clone(), b.ty.clone()),
+                    b.token,
+                )]
             } else {
                 vec![Sentence::at(
                     Fact::Heading(slot),
@@ -2207,6 +2254,17 @@ impl Contract {
                                 },
                                 "wrong kind of test read"
                             );
+                            if c.omitted.contains(&column) {
+                                let b = &f.bindings[column];
+                                ensure!(
+                                    b.result_subject()
+                                        && b.subject == Some(turn.fork.test)
+                                        && b.token == source.token
+                                        && field.is_none(),
+                                    "wrong collapsed inspection"
+                                );
+                                continue;
+                            }
                             let col = &mut c.columns[column];
                             let claim = Claim::Test(name);
                             col.add(
@@ -2335,10 +2393,12 @@ impl Contract {
                 let b = &f.bindings[s];
                 ensure!(b.scope == end.block && brace == b.last, "wrong scope end");
                 let destruction = h.destruction[s];
-                if b.test_address() {
+                if c.omitted.contains(&s) {
                     ensure!(
-                        destruction.is_none() && !drops(&b.ty),
-                        "destructor for test reference"
+                        b.subject.is_some()
+                            && destruction.is_none()
+                            && (!b.test_address() || !drops(&b.ty)),
+                        "missing destruction of tested value"
                     );
                     survivors.remove(&s);
                     continue;

@@ -265,12 +265,14 @@ struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
+    variables: BTreeSet<[usize; 3]>,
     tracks: BTreeMap<usize, std::ops::RangeInclusive<usize>>,
     ends: std::cell::OnceCell<(usize, dates::Ends)>,
 }
 
 impl<'a> Source<'a> {
     fn read(text: &'a str, code: &Document<'_>, inventory: &[Function]) -> Self {
+        let mut variables = BTreeSet::new();
         let mut physical = vec![0];
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
@@ -340,13 +342,22 @@ impl<'a> Source<'a> {
             let gutter = row.first_element_child().unwrap();
             assert_eq!(gutter.attribute("class"), Some("line-number"));
             assert_eq!(gutter.text().unwrap().trim(), i.to_string());
-            let line: String = gutter
+            let mut line = String::new();
+            let mut column = 0;
+            for run in gutter
                 .next_siblings()
                 .skip(1)
                 .flat_map(|n| n.descendants())
                 .filter(Node::is_text)
-                .filter_map(|n| n.text())
-                .collect();
+            {
+                let text = run.text().unwrap();
+                let start = column;
+                column += text.encode_utf16().count();
+                if run.parent().unwrap().attribute("class") == Some("var") {
+                    variables.insert([i, start, column]);
+                }
+                line.push_str(text);
+            }
             let prefix = comments.directives.get(&i).map_or(raw, |&end| &raw[..end]);
             assert_eq!(line, displayed(prefix), "source row {i}");
             visible.push(line);
@@ -356,6 +367,7 @@ impl<'a> Source<'a> {
             text,
             physical,
             visible,
+            variables,
             tracks,
             ends: Default::default(),
         }
@@ -864,6 +876,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let id = occurrence(&d).expect("star without its own operation");
         assert!(stars.insert((slot, id)));
     }
+    dates::results::suppliers(group, source, &mut suppliers, &mut exclusive_issues);
     let mut tests = BTreeMap::new();
     for dot in group
         .children()
@@ -1369,6 +1382,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     let mut bounds = BTreeMap::new();
     let mut joins = Vec::new();
     let mut tested = BTreeMap::<&str, Tested>::new();
+    let mut subjects = BTreeMap::<&str, dates::results::Column>::new();
     let mut dots = BTreeMap::<&str, Vec<(u64, usize)>>::new();
     for mark in group.children().filter(|c| c.has_tag_name("g")) {
         let kind = mark.attribute("data-rv-kind").unwrap();
@@ -1401,6 +1415,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             if let Some(t) = tested.get_mut(slot) {
                 assert!(t.split && circles.len() == 1);
                 assert!(t.ring.replace((site, ways, y)).is_none());
+            } else if subjects
+                .get_mut(slot)
+                .is_some_and(|s| s.upper(site, ways, y, circles.len()))
+            {
+                // This ring has two separate closes in Rust 2024.
             } else {
                 joins.push((site, slot, ways, y, circles.len()));
             }
@@ -1636,6 +1655,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let [token] = details.pieces[0][..] else {
                     panic!("declaration on several rows")
                 };
+                if let Some((ty, column)) = dates::results::header(source, token, name, &details) {
+                    assert!(!places.fields.contains_key(slot));
+                    assert!(subjects.insert(slot, column).is_none());
+                    assert!(loans.types.insert(slot, ty.to_owned()).is_none());
+                    assert!(headers
+                        .insert(slot, (a, name, token, false, false, false))
+                        .is_none());
+                    continue;
+                }
                 assert_ne!(
                     source.token(token),
                     "&",
@@ -1743,6 +1771,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .children()
                     .any(|n| n.attribute("class") == Some("possible"));
                 assert_eq!(hollow, mark.attribute("data-rv-drop") == Some("may"));
+                if let Some(s) = subjects.get_mut(slot) {
+                    s.dot(&details, mask(mark, "data-rv-ways"), y, triangle || hollow)
+                }
                 if let Some(t) = tested.get_mut(slot) {
                     assert!(!hollow && details.items.len() == 1);
                     t.dot(
@@ -1766,12 +1797,17 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         assert_eq!(drops & support, drops);
                         assert_eq!(mixed & drops, mixed);
                         assert_eq!(drops == support && mixed == 0, triangle);
+                        let departure = if subjects.contains_key(slot) {
+                            "The temporary"
+                        } else {
+                            name
+                        };
                         if triangle {
                             for item in &details.items {
                                 if item.fact["End"].is_number() || item.fact["Prior"].is_number() {
                                     let clause = item
                                         .text
-                                        .strip_prefix(&format!("{name} goes out of scope. "))
+                                        .strip_prefix(&format!("{departure} goes out of scope. "))
                                         .unwrap_or(&item.text);
                                     if clause.starts_with("Rust drops ")
                                         || clause.starts_with("Rust either drops ")
@@ -1795,7 +1831,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                 let root = name.split('.').next().unwrap();
                                 let tail = if item.fact["End"].is_number() {
                                     item.text
-                                        .strip_prefix(&format!("{root} goes out of scope. "))
+                                        .strip_prefix(&format!(
+                                            "{} goes out of scope. ",
+                                            if subjects.contains_key(slot) {
+                                                departure
+                                            } else {
+                                                root
+                                            }
+                                        ))
                                         .unwrap()
                                 } else {
                                     &item.text
@@ -1878,7 +1921,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     headers.get(slot).expect("stroke with no binding");
                 let field = places.fields.get(slot);
                 let mut spelling = source.token(token);
-                assert_ne!(spelling, "&", "no edit names an anonymous subject");
+                assert!(
+                    !subjects.contains_key(slot) && spelling != "&",
+                    "no edit names an anonymous subject"
+                );
                 if let Some(part) = field {
                     assert_eq!(details.pieces[1], [part.base]);
                     assert_eq!(details.pieces[2], part.member);
@@ -2037,6 +2083,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     assert!(forks.is_empty());
     assert!(paths.values().all(|v| v.len() >= 2));
     dates::borrowed(group, source, &headers, &paths, &bounds);
+    dates::results::check(group, source, &headers, subjects, &paths, &bounds, &joins);
     for test in tested.into_values() {
         test.verify(&bounds, &paths);
     }

@@ -1168,13 +1168,32 @@ impl Outline {
                 E::Match(input, _, hir::MatchSource::Normal) => (input, None),
                 _ => return Err(Error::Choices),
             };
-            let E::AddrOf(hir::BorrowKind::Ref, m, _) = rhs.kind else {
+            let at = site(file, rhs.span)?;
+            let Some((local, s)) = private.remove(&at.start) else {
+                if matches!(rhs.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+                    return Err(Error::Binding);
+                }
                 continue;
             };
-            let at = site(file, rhs.span)?;
-            let (local, s) = private.remove(&at.start).ok_or(Error::Binding)?;
             let d = &b.local_decls[local];
-            let operator = file.ungrouped(rhs).map_err(|_| Error::Binding)?;
+            let name = match rhs.kind {
+                E::AddrOf(hir::BorrowKind::Ref, m, _)
+                    if matches!(*d.ty.kind(),rustc_middle::ty::Ref(_,_,k) if k==m)
+                        && s.operator.start
+                            == file.ungrouped(rhs).map_err(|_| Error::Binding)?.start
+                        && file.original_text(s.operator) == Some("&") =>
+                {
+                    "&"
+                }
+                E::Call(..) | E::MethodCall(..) | E::Struct(..) | E::Path(..)
+                    if !d.ty.is_ref()
+                        && d.mutability.is_mut()
+                        && s.operator == file.final_token(at) =>
+                {
+                    "()"
+                }
+                _ => return Err(Error::Binding),
+            };
             // The temporary of a let expression ends inside its
             // condition. The match expression contains its join.
             let begin = match e.kind {
@@ -1184,15 +1203,12 @@ impl Outline {
             let scope = file.range(begin, s.end.end).ok_or(Error::Scope)?;
             if at != s.at
                 || !types.expr_adjustments(rhs).is_empty()
-                || s.operator.start != operator.start
-                || file.original_text(s.operator) != Some("&")
-                || !matches!(*d.ty.kind(),rustc_middle::ty::Ref(_,_,k) if k==m)
                 || yes.is_some_and(|y| site(file, y.span).ok().is_none_or(|t| t.end != scope.end))
                 || prepared.insert(s.operator.start, (scope, rhs)).is_some()
             {
                 return Err(Error::Binding);
             }
-            let name = rustc_span::Symbol::intern("&");
+            let name = rustc_span::Symbol::intern(name);
             roots.push((s.operator, name, local));
             if route.entered(e.span) {
                 frames.push(scope)
@@ -1242,7 +1258,7 @@ impl Outline {
                     name: name.to_string(),
                     token,
                     kind,
-                    mutable: false,
+                    mutable: root.mutable,
                     entered,
                     members: root.members.clone(),
                     declared: at,
@@ -1278,6 +1294,9 @@ impl Outline {
                         _ => rhs,
                     };
                     let (id, at) = match subject.kind {
+                        _ if decision.is_some_and(|d| !d.1) && ids.contains_key(&rhs.hir_id) => {
+                            (rhs.hir_id, None)
+                        }
                         E::Path(hir::QPath::Resolved(_, p)) => {
                             let Res::Local(id) = p.res else {
                                 return Err(Error::Binding);
@@ -1290,7 +1309,6 @@ impl Outline {
                                 )?),
                             )
                         }
-                        E::AddrOf(..) if decision.is_some_and(|d| !d.1) => (rhs.hir_id, None),
                         _ => return Err(Error::Binding),
                     };
                     let slot = *ids.get(&id).ok_or(Error::Binding)?;

@@ -120,7 +120,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Operand);
         } else if let Some(slot) = self.outline.named(local) {
             let receipt = self.named[slot].ok_or(Error::Ownership)?;
-            let token = token(self.file, span, false)?;
+            let token = self.operand_token(slot, span)?;
             let source = Place::named(slot, token);
             self.record(
                 token.end,

@@ -5,7 +5,7 @@ mod order;
 mod strokes;
 mod table;
 pub(super) use strokes::Walk;
-pub(super) use table::{Addressed, Item, Table, View};
+pub(super) use table::{Item, SubjectMark, Table, View};
 
 use super::{model::*, *};
 use crate::steps::{paths::Paths, words::Claim};
@@ -39,7 +39,7 @@ pub(super) struct Branches {
     // First rows of names or literals in a particular alternative.
     pub code: BTreeSet<(usize, Ways)>,
     pub gaps: BTreeMap<history::Position, Ways>,
-    pub drops: BTreeMap<(Slot, Fact), Ways>,
+    pub drops: BTreeMap<(Slot, Fact, Ways), Ways>,
     pub legs: BTreeMap<Ways, Arm>,
 }
 

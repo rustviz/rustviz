@@ -805,7 +805,7 @@ pub(super) fn body(
         groups: view.groups().clone(),
         columns: vec![],
         bends: BTreeMap::new(),
-        omitted: view.pointers().clone(),
+        omitted: view.omitted().clone(),
         tokens: vec![],
         prefixes: h
             .events
@@ -851,12 +851,16 @@ pub(super) fn body(
     }
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();
-        let mut heading = if var.test_address() {
+        let mut heading = if view.omitted().contains(&slot) {
             vec![]
         } else {
             vec![Word::new(
                 Fact::Heading(slot),
-                Claim::Heading(label.clone(), var.ty.clone()),
+                if var.result_subject() {
+                    Claim::SubjectHeading(label.clone(), var.ty.clone())
+                } else {
+                    Claim::Heading(label.clone(), var.ty.clone())
+                },
                 var.token,
             )]
         };
@@ -1758,6 +1762,9 @@ impl Book<'_> {
                         Claim::Copy(name, to)
                     }
                 }
+                (None, Port::Function(i)) if matches!(receiver,Destination::Store(_,p) if self.f.bindings[p.slot].result_subject()) => {
+                    Claim::SubjectCall(self.body.calls[&i].0.clone(), ty.clone(), false)
+                }
                 (None, Port::Function(i)) if ty.marked_result() => {
                     Claim::Result(self.body.calls[&i].0.clone(), ty.clone(), to)
                 }
@@ -1879,10 +1886,72 @@ impl Book<'_> {
     // Use the occurrence of the borrowed place and that of the
     // pattern name, just as for a match directly on the place.
     // The operator is a further source link, never a heading.
-    fn addressed(&mut self, id: Id, row: usize, stage: branch::Addressed) {
-        use branch::Addressed::*;
+    fn subject_mark(&mut self, id: Id, row: usize, stage: branch::SubjectMark) {
+        use branch::SubjectMark::*;
         let a = match stage {
             Test(a) | Bind(a, ..) => a,
+            Produced(p) => {
+                let sign = match &self.h.events[id].action {
+                    Call { path, result, .. } => {
+                        let word = Word::new(
+                            Fact::Event(id),
+                            Claim::SubjectCall(
+                                self.body.calls[&id].0.clone(),
+                                result.clone(),
+                                true,
+                            ),
+                            *path,
+                        )
+                        .also(p.token);
+                        Sign {
+                            port: Port::Function(id),
+                            words: vec![word],
+                        }
+                    }
+                    Build { shape, result, .. } => {
+                        let construction::Mount::Number(number) = self.builds[&id] else {
+                            unreachable!()
+                        };
+                        let claim = Claim::Finish {
+                            number,
+                            ty: result.clone(),
+                            to: crate::steps::words::Delivery::Inspected,
+                        };
+                        let word = Word::new(Fact::Event(id), claim, shape.head).also(p.token);
+                        self.build_sign(Port::Build(id, number), word)
+                    }
+                    _ => unreachable!(),
+                };
+                let mut moment = Moment::dots(row, vec![]);
+                moment.signs.push(sign);
+                self.body.moments.push(moment);
+                return;
+            }
+            Receive(s, write, p) => {
+                let name = self.f.bindings[p.slot].label.clone();
+                let owner = self.operand_name(id, s);
+                let claim = match self.h.events[id].action {
+                    Read {
+                        mode: Mode::Move, ..
+                    } => Claim::Move(owner, To::Named(name)),
+                    Read {
+                        mode: Mode::Copy, ..
+                    } => Claim::Copy(owner, To::Named(name)),
+                    Borrow { access, .. } => Claim::Borrow {
+                        slice: false,
+                        access,
+                        name,
+                        owner,
+                        weakened: false,
+                    },
+                    _ => unreachable!(),
+                };
+                let word =
+                    Word::new(Fact::Event(id), claim, self.f.bindings[s].token).also(p.token);
+                let dot = self.receipt(write, p, word);
+                self.body.moments.push(Moment::dots(row, vec![dot]));
+                return;
+            }
             Inspection => unreachable!(),
         };
         let place = self.operand_name(a.issue, a.column);
@@ -1923,7 +1992,7 @@ impl Book<'_> {
                     Claim::Copy(owner, To::Named(name))
                 }
             }
-            Inspection => unreachable!(),
+            Produced(_) | Receive(..) | Inspection => unreachable!(),
         };
         let mut word = Word::new(Fact::Event(id), claim, a.place.token);
         if let Bind(_, _, p) = stage {
@@ -1964,7 +2033,7 @@ impl Book<'_> {
                     let end = &h.closes[k];
                     let mut dots = vec![];
                     for &slot in &end.slots {
-                        if f.test_address(slot) {
+                        if self.body.omitted.contains(&slot) {
                             continue;
                         }
                         let reason = match h.exit[slot] {
@@ -2025,8 +2094,8 @@ impl Book<'_> {
                 continue;
             }
             let row = self.view.mark_row(self.file, id);
-            if let Some(stage) = self.view.addressed(id) {
-                self.addressed(id, row, stage);
+            if let Some(stage) = self.view.subject_mark(id) {
+                self.subject_mark(id, row, stage);
                 continue;
             }
             if let Some(dot) = self.block_transfer(id) {

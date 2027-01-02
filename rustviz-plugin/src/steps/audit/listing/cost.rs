@@ -345,8 +345,8 @@ fn machine(
         })
         .collect::<Vec<_>>();
     public.sort_by_key(|p| p.0);
-    // A tested anonymous reference is a base too. Count its
-    // declaration by the PlaceMention which has this span. There
+    // Count the private declaration from the PlaceMention at
+    // this extent. A mutable reference is also a base. There
     // need be no debug entry for it, even if several arms use it.
     let charges = source
         .bindings
@@ -362,9 +362,6 @@ fn machine(
         if !temporary(l) {
             continue;
         }
-        let ty::Ref(_, _, m) = *body.local_decls[l].ty.kind() else {
-            continue;
-        };
         let Some(at) = locate(step.source_info.span) else {
             continue;
         };
@@ -373,7 +370,7 @@ fn machine(
                 subjects.insert(at.start, (at, l)).is_none(),
                 "repeated subject"
             );
-            if m.is_mut() {
+            if matches!(body.local_decls[l].ty.kind(),ty::Ref(_,_,m) if m.is_mut()) {
                 bases = bases.saturating_add(1);
             }
         }

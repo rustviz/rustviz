@@ -2485,7 +2485,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             // These restrictions apply to *the subject* during
             // pattern execution. There is no spelling for an edit.
-            // Still require a live dereference of that very root.
+            // Still require a live projection of that very root.
             for (&slot, group) in &mut holders {
                 let v = self
                     .outline
@@ -2504,7 +2504,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let p = loan.borrowed_place();
                     let path = projections(p).ok_or(bad(lo, "subject projection"))?;
                     if v.local != p.local
-                        || !p.is_indirect()
+                        || p.is_indirect() != v.kind.is_reference()
                         || !path.is_empty() && v.members.index_of(&path).is_none()
                         || self.evidence.activations.contains_key(&index)
                     {

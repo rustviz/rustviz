@@ -619,11 +619,16 @@ pub(super) fn finish(
         c.slots.sort_by_key(|&s| revisions[s][0].at);
     }
     // Several arm frames can finish on the same byte. An
-    // enclosing frame's retirements follow the inner one's last
-    // operation, including its own retirements.
+    // enclosing frame drops its values and retires its pointers
+    // after the inner frame has done both.
     for c in by_end.values_mut().filter(|c| c.arm) {
         while let Some(i) = c.cut.checked_sub(1).filter(|&i| parts[i] == c.block.end) {
-            let Action::Retire { slot } = events[i].action else {
+            let (Action::Retire { slot }
+            | Action::Drop {
+                cause: Cause::Exit(slot),
+                ..
+            }) = events[i].action
+            else {
                 break;
             };
             let enclosing = outline.vars[slot].scope;

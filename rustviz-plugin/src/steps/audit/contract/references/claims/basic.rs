@@ -176,9 +176,23 @@ impl Application<'_> {
                     } => (source, history::Access::SHARED, f),
                     _ => bail!("no named borrow"),
                 };
-                let arrow = self.transfers.get(&k).context("missing borrow arrow")?;
-                let Subject::Slot(slot) = arrow.to else {
-                    bail!("no named recipient")
+                let slot = if self.omitted.contains(&source.slot) {
+                    let (write, p) = h.result_receipt(k, source.slot)?;
+                    ensure!(
+                        !self.transfers.contains_key(&k)
+                            && self.columns[p.slot]
+                                .changes
+                                .iter()
+                                .any(|c| c.order == write && c.words.contains(word)),
+                        "missing borrow receipt"
+                    );
+                    p.slot
+                } else {
+                    let arrow = self.transfers.get(&k).context("missing borrow arrow")?;
+                    let Subject::Slot(slot) = arrow.to else {
+                        bail!("no named recipient")
+                    };
+                    slot
                 };
                 ensure!(
                     *access == kind.named(field.is_some())

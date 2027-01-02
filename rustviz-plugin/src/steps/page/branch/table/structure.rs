@@ -46,12 +46,12 @@ impl Structure {
                             ends.put(r, date)?;
                         }
                     }
-                    // Storage has a date even for a reference without a column.
+                    // Storage has a date even for a value without a column.
                     s.closes.insert(
                         date,
                         slots
                             .into_iter()
-                            .filter(|s| !t.pointers.contains(s))
+                            .filter(|s| !t.omitted.contains(s))
                             .collect(),
                     );
                 }

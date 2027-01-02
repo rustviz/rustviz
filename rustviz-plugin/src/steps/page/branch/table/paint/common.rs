@@ -68,7 +68,7 @@ impl Page<'_, '_> {
         let destroyed = ds.supporting(|_, d| d.drop.is_some());
         if destroyed != 0 {
             ensure!(
-                self.drops.insert((slot, key), destroyed).is_none(),
+                self.drops.insert((slot, key, ways), destroyed).is_none(),
                 "duplicate destruction"
             );
         }
@@ -214,10 +214,12 @@ impl Page<'_, '_> {
             destroyed == ds.supporting(|_, d| d.drop.is_some()),
             "missing destruction at close"
         );
+        // The two ends of an if-let subject can have the same
+        // anchor and declaration. Each charge is local to its dot.
         if destroyed != 0 {
             ensure!(
                 self.drops
-                    .insert((slot, Fact::End(slot)), destroyed)
+                    .insert((slot, Fact::End(slot), ways), destroyed)
                     .is_none(),
                 "two departures"
             );

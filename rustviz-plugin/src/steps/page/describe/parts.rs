@@ -93,7 +93,7 @@ impl Book<'_> {
                 // A first name on the pattern is the immediate
                 // holder of the field indicated on its arrow.
                 let directly = matches!(who,Holder::Named{receipt,..} if matches!(self.h.events[receipt].action,
-                    Write{input:Input::From(k),..} if matches!(self.view.addressed(k),Some(branch::Addressed::Bind(a,..)) if a.issue==issue)));
+                    Write{input:Input::From(k),..} if matches!(self.view.subject_mark(k),Some(branch::SubjectMark::Bind(a,..)) if a.issue==issue)));
                 indirect |=
                     access.kind == BorrowKind::Shared && !directly && narrower(self.h, issue, who);
                 let (label, direct) = match who {
@@ -462,7 +462,10 @@ impl Book<'_> {
                 continue;
             };
             let kept = &self.h.parts.remaining[&id];
-            let col = self.body.groups.column(p.subject(Some(s)));
+            let col = match self.view.subject_mark(id) {
+                Some(branch::SubjectMark::Receive(_, _, dest)) => dest.slot,
+                _ => self.body.groups.column(p.subject(Some(s))),
+            };
             let owner = &self.f.bindings[p.slot];
             let fact = Fact::Remaining(id);
             let word = |claim| Word::new(fact, claim, p.token).also(s.token);
@@ -532,7 +535,7 @@ impl Book<'_> {
                 Fact::Release(i) => self.h.shared.ends[i].issue,
                 _ => return None,
             };
-            if let Some(branch::Addressed::Bind(a, ..)) = self.view.addressed(k) {
+            if let Some(branch::SubjectMark::Bind(a, ..)) = self.view.subject_mark(k) {
                 let base = match self.h.events[a.issue].action.selection() {
                     Some((p, s)) => {
                         crate::steps::words::part(&self.f.bindings[p.slot].label, &s.spelling)

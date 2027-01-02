@@ -57,7 +57,7 @@ retain the same closes, loans, losses and insertion answers.
 
 ## E · Visible operations
 
-Order operations first. In the [table](../src/steps/page/branch/table/addressed.rs)
+Order operations first. In the [table](../src/steps/page/branch/table/subjects.rs)
 give the address and the inspection one dot at the receipt of
 the address on the written place. It says that Rust reads the
 place. The words for a bare pointer distinguish its referent

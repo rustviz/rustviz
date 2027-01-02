@@ -343,6 +343,7 @@ pub(super) fn read<'tcx>(
     body: &Body<'tcx>,
     normal: &[usize],
     counts: &[usize],
+    subjects: &lowered::Subjects,
 ) -> Check<Program> {
     let mut plan = Program::default();
     let path: Vec<_> = normal
@@ -395,9 +396,7 @@ pub(super) fn read<'tcx>(
                     d.path = &d.path[g.len..];
                     continue;
                 }
-                R::Use(O::Move(p))
-                    if !p.projection.is_empty() && lowered::member(tcx, body, *p).is_none() =>
-                {
+                R::Use(O::Move(p)) if lowered::arithmetic_move(tcx, body, *p, subjects) => {
                     return Err(invalid)
                 }
                 _ => {}

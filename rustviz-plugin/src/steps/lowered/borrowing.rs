@@ -103,16 +103,22 @@ pub(super) fn check<'tcx>(
     if mutable.is_mut() != (mode.kind != BorrowKind::Shared) {
         return Err((Type, at));
     }
-    if mode.through {
+    if subjects.contains_key(&p.local) {
+        let adjustable = match *decl.ty.kind() {
+            ty::Ref(_, _, m) => m.is_mut() && mode.through,
+            _ => decl.mutability.is_mut() && !mode.through,
+        };
+        if !b.local_decls[dst].is_user_variable()
+            || subject_field(tcx, b, p, subjects) != Some(target)
+            || mutable.is_mut() && !adjustable
+        {
+            return Err((Projection, at));
+        }
+    } else if mode.through {
         let ty::Ref(_, inner, pointer) = *decl.ty.kind() else {
             return Err((Projection, at));
         };
-        let selected = if subjects.contains_key(&p.local) {
-            if !b.local_decls[dst].is_user_variable() {
-                return Err((Projection, at));
-            }
-            subject_field(tcx, b, p, subjects).ok_or((Projection, at))?
-        } else if p.projection.len() == 1 {
+        let selected = if p.projection.len() == 1 {
             inner
         } else {
             member(tcx, b, p).ok_or((Projection, at))?.2

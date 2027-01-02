@@ -73,7 +73,7 @@ pub(in crate::steps::audit) fn expressions<'tcx>(
 struct Selections<'tcx> {
     patterns: Vec<patterns::Subject<'tcx>>,
     uses: Vec<&'tcx hir::Expr<'tcx>>,
-    references: Vec<&'tcx hir::Expr<'tcx>>,
+    private: Vec<&'tcx hir::Expr<'tcx>>,
     declarations: Vec<(&'tcx hir::Pat<'tcx>, Span)>,
     operands: std::collections::HashMap<hir::HirId, (Span, usize)>,
 }
@@ -104,6 +104,27 @@ impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if !e.span.from_expansion() {
+            fn opens<'tcx>(
+                subject: &'tcx hir::Expr<'tcx>,
+                pats: impl Iterator<Item = &'tcx hir::Pat<'tcx>>,
+            ) -> bool {
+                match subject.kind {
+                    E::AddrOf(hir::BorrowKind::Ref, ..) => true,
+                    E::Path(hir::QPath::Resolved(_, p))
+                        if matches!(p.res, hir::def::Res::Local(_)) =>
+                    {
+                        false
+                    }
+                    E::Call(..) | E::MethodCall(..) | E::Struct(..) | E::Path(..) => {
+                        let mut any = false;
+                        for p in pats {
+                            p.each_binding(|_, _, _, _| any = true)
+                        }
+                        any
+                    }
+                    _ => false,
+                }
+            }
             let mut names = |pat: &'tcx hir::Pat<'tcx>,
                              init: &'tcx hir::Expr<'tcx>,
                              body: &'tcx hir::Expr<'tcx>,
@@ -121,15 +142,15 @@ impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
             match e.kind {
                 E::If(test, yes, _) => {
                     if let E::Let(l) = test.kind {
-                        if matches!(l.init.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
-                            self.references.push(l.init);
+                        if opens(l.init, std::iter::once(l.pat)) {
+                            self.private.push(l.init);
                         }
                         names(l.pat, l.init, yes, true)
                     }
                 }
                 E::Match(input, arms, hir::MatchSource::Normal) => {
-                    if matches!(input.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
-                        self.references.push(input);
+                    if opens(input, arms.iter().map(|a| a.pat)) {
+                        self.private.push(input);
                     }
                     for a in arms {
                         names(a.pat, input, a.body, false)
@@ -260,8 +281,8 @@ fn families<'tcx>(
         );
     }
     let mut refs = BTreeMap::new();
-    for &init in &observed.references {
-        let at = locate(init.span).context("missing borrow")?;
+    for &init in &observed.private {
+        let at = locate(init.span).context("missing subject")?;
         ensure!(
             refs.insert(at.start, (at, init)).is_none(),
             "ambiguous subject"
@@ -271,13 +292,12 @@ fn families<'tcx>(
     for subject in &observed.patterns {
         let Some(init) = subject.base() else { continue };
         let id = match init.kind {
-            E::Path(hir::QPath::Resolved(_, p)) => {
-                let hir::def::Res::Local(id) = p.res else {
-                    continue;
-                };
-                id
-            }
-            E::AddrOf(..) if subject.entry.is_some() => init.hir_id,
+            E::Path(hir::QPath::Resolved(_, p)) => match p.res {
+                hir::def::Res::Local(id) => id,
+                _ if subject.entry.is_some() => init.hir_id,
+                _ => continue,
+            },
+            _ if subject.entry.is_some() => init.hir_id,
             _ => continue,
         };
         subject.pat.walk_always(|pat| {
@@ -294,26 +314,69 @@ fn families<'tcx>(
     }
     for b in &f.bindings {
         let (id, ty) = if let Some(at) = b.subject {
-            let (operand, e) = refs
-                .remove(&at.start)
-                .context("missing subject reference")?;
-            let E::AddrOf(_, m, _) = e.kind else {
-                bail!("missing borrow")
-            };
-            let op = file
-                .ungrouped(e)
-                .map_err(|_| anyhow::anyhow!("subject token"))?;
+            let (operand, e) = refs.remove(&at.start).context("missing private subject")?;
             ensure!(
-                operand == at
-                    && b.token.start == op.start
-                    && fragment(file, b.token) == Some("&")
-                    && b.name == "&"
-                    && b.ty.is_mutable_reference() == m.is_mut()
-                    && !b.mutable
-                    && b.declared == at
-                    && types.expr_adjustments(e).is_empty(),
-                "wrong subject reference"
+                operand == at && b.declared == at && types.expr_adjustments(e).is_empty(),
+                "wrong subject extent"
             );
+            match e.kind {
+                E::AddrOf(hir::BorrowKind::Ref, m, _) => {
+                    let op = file
+                        .ungrouped(e)
+                        .map_err(|_| anyhow::anyhow!("subject token"))?;
+                    ensure!(
+                        b.token.start == op.start
+                            && fragment(file, b.token) == Some("&")
+                            && b.name == "&"
+                            && b.ty.is_reference()
+                            && b.ty.is_mutable_reference() == m.is_mut()
+                            && !b.mutable,
+                        "wrong subject reference"
+                    );
+                }
+                E::Call(..) | E::MethodCall(..) | E::Struct(..) | E::Path(..) => {
+                    let name = |q: &hir::QPath<'_>| match q {
+                        hir::QPath::TypeRelative(_, s) => s.ident,
+                        hir::QPath::Resolved(_, p) => p.segments.last().unwrap().ident,
+                    };
+                    let (id, kind) = match &e.kind {
+                        E::Call(c, args) => {
+                            let E::Path(q) = &c.kind else {
+                                bail!("missing callee")
+                            };
+                            (name(q), if args.is_empty() { "()" } else { "(…)" })
+                        }
+                        E::MethodCall(s, _, args, _) => {
+                            (s.ident, if args.is_empty() { "()" } else { "(…)" })
+                        }
+                        E::Struct(q, fields, _) => {
+                            (name(q), if fields.is_empty() { "{}" } else { "{…}" })
+                        }
+                        E::Path(q) => {
+                            ensure!(
+                                matches!(
+                                    types.qpath_res(q, e.hir_id),
+                                    hir::def::Res::Def(hir::def::DefKind::Ctor(..), _)
+                                ),
+                                "missing constructor"
+                            );
+                            (name(q), "")
+                        }
+                        _ => unreachable!(),
+                    };
+                    let word = fragment(file, locate(id.span).context("missing subject name")?)
+                        .context("subject name")?;
+                    ensure!(
+                        b.token == file.final_token(at)
+                            && b.name == "()"
+                            && b.spelling == format!("{word}{kind}")
+                            && !b.ty.is_reference()
+                            && b.mutable,
+                        "wrong expression for the temporary"
+                    );
+                }
+                _ => bail!("unknown private subject"),
+            }
             (e.hir_id, types.expr_ty(e))
         } else {
             let (at, pat) = declarations.remove(&b.token.start).context("no binding")?;

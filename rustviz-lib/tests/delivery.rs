@@ -877,17 +877,27 @@ fn accounting(
             assert!(timeline.contains("number returns an Option"));
             assert!(!timeline.contains("is a temporary."));
         }
+        "from_calls" => {
+            let page = rv.timeline_panel_string();
+            assert!(page.contains("get() is a temporary of type Option&lt;String&gt;."));
+            assert!(page.contains("get returns an Option&lt;String&gt;. The result is read here."));
+            assert!(page.contains("mail() (Letter/1) stays in mail()."));
+            assert!(page.contains("mail() (Letter/1) may be dropped here."));
+            assert!(!page.contains("temp₁") && !page.contains("answer() is a temporary"));
+        }
+        "from_constructors" => {
+            let page = rv.timeline_panel_string();
+            assert!(page.contains("s borrows Some(…) (Some) immutably."));
+            assert!(page.contains("x borrows Some(…) (Some) mutably."));
+            assert!(page.contains("Rust drops Letter(…) (Letter/1) here."));
+            assert!(!page.contains("temp₁") && !page.contains("None is a temporary"));
+        }
         "binding_in_the_arm" => {
-            assert_eq!(
-                rv.inventory()
-                    .iter()
-                    .filter_map(|f| f.notice.as_ref())
-                    .collect::<Vec<_>>(),
-                [
-                    &rustviz_lib::Notice::PatternBinding,
-                    &rustviz_lib::Notice::PatternBinding
-                ]
-            );
+            assert!(rv.inventory().iter().all(|f| f.notice.is_none()));
+            let page = rv.timeline_panel_string();
+            assert!(page.contains("get(…) (Some) moves into x."));
+            assert!(!r.gaps.iter().any(|g| g.name.starts_with("temp")));
+            assert!(gap(r, "x", 6) && !gap(r, "s", 6));
             assert!(!gap(r, "s", 12) && !gap(r, "s", 26));
         }
         "branch_temporaries" => {
@@ -1641,9 +1651,19 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "from_calls",
+            include_str!("../../rustviz-plugin/steps/139/from_calls.rs"),
+            (18, 0, 0),
+        ),
+        (
+            "from_constructors",
+            include_str!("../../rustviz-plugin/steps/139/from_constructors.rs"),
+            (16, 0, 1),
+        ),
+        (
             "other_issue",
             include_str!("../../rustviz-plugin/steps/139/other_issue.rs"),
-            (3, 0, 0),
+            (7, 0, 0),
         ),
         (
             "by_address",
@@ -2703,7 +2723,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "binding_in_the_arm",
             include_str!("../../rustviz-plugin/steps/32/binding_in_the_arm.rs"),
-            (4, 0, 2),
+            (6, 0, 0),
         ),
         (
             "branch_temporaries",
@@ -5221,6 +5241,27 @@ fn the_receiver_is_outside_the_parentheses() {
         ("used for the argument", "used for argument 2"),
         ("used for argument 2", "used for argument 3"),
         ("for argument 3 until", "for argument 2 until"),
+    ] {
+        let changed = timeline.replace(from, to);
+        assert_ne!(changed, timeline);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn the_result_and_the_binding_need_the_same_input() {
+    let source = include_str!("../../rustviz-plugin/steps/139/from_calls.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 18);
+    let timeline = page.timeline_panel_string();
+    // Each of these links still reaches the final ) of get().
+    for (from, to) in [
+        ("[[24,25,26]],[[24,16,17]]", "[[18,29,30]],[[24,16,17]]"),
+        ("[[24,21,24]],[[24,25,26]]", "[[24,21,24]],[[18,29,30]]"),
+        ("[[18,29,30]],[[18,20,21]]", "[[24,25,26]],[[18,20,21]]"),
     ] {
         let changed = timeline.replace(from, to);
         assert_ne!(changed, timeline);

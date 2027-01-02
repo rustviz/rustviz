@@ -90,6 +90,10 @@ impl Patterns {
         self.walk(pat, &id.span().byte_range(), &mut vec![]);
     }
 
+    pub(super) fn open(&mut self, p: &Pat, token: &Bytes) {
+        self.walk(p, token, &mut vec![])
+    }
+
     pub(super) fn arm(&mut self, p: &Pat, mut subject: &syn::Expr) {
         let mut starred = false;
         loop {
@@ -103,8 +107,11 @@ impl Patterns {
             }
         }
         if let syn::Expr::Reference(r) = subject {
-            assert!(!starred);
-            self.walk(p, &r.and_token.span.byte_range(), &mut vec![]);
+            // Visit the whole file, including unpictured bodies.
+            // The implicit address case starts with &, never *&.
+            if !starred {
+                self.open(p, &r.and_token.span.byte_range());
+            }
         } else if let syn::Expr::Path(v) = subject {
             if let Some(id) = v.path.get_ident() {
                 self.walk(p, &id.span().byte_range(), &mut vec![])

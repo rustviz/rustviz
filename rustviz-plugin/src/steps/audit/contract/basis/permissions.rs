@@ -218,8 +218,8 @@ impl Basis<'_> {
                     assign,
                 });
             }
-            // A restriction on a private pointer must reach its
-            // unique receipt. No editable place has that spelling.
+            // A restriction on a temporary must reach its unique
+            // receipt. A move from a sibling can intervene.
             for (&slot, demands) in &waiting {
                 let b = self.f.bindings.get(slot).context("no live owner")?;
                 let point = inline.unwrap_or(file.lines[first - 1]);
@@ -227,16 +227,23 @@ impl Basis<'_> {
                     b.subject.is_some() && b.declared.end <= point && point < b.scope.end,
                     "loan without a live owner"
                 );
-                let [(k, State::Full(id))] = s.changes[slot].as_slice() else {
+                let changes = &s.changes[slot];
+                let [(k, State::Full(id)), ..] = changes.as_slice() else {
                     bail!("missing subject installation")
                 };
+                let n = changes.partition_point(|&(i, _)| i < cut);
+                ensure!(
+                    matches!(changes[..n].last(), Some((_, State::Full(v)|State::Partial(v))) if v==id),
+                    "subject no longer present"
+                );
                 for d in demands {
                     ensure!(
-                        *k < cut
+                        *k < d.issue
+                            && d.issue < cut
                             && matches!(self.events[d.issue].action,
-                        Action::Borrow{source,receipt,access,..}
-                            if access.through && source.slot==slot && receipt==*id),
-                        "wrong active reborrow"
+                            Action::Borrow{source,receipt,access,..}
+                            if access.through==b.ty.is_reference() && source.slot==slot && receipt==*id),
+                        "wrong active borrow"
                     );
                 }
             }

@@ -132,6 +132,84 @@ impl Original<'_> {
         (diagnostics(&control).unwrap(), shift, control)
     }
 
+    /// A shared input to a declaration can conceal the shared
+    /// receipt which actually arrives. The intervening shared
+    /// borrows are compatible. Recover them on the same place
+    /// before this obstacle using the declaration graph.
+    pub(super) fn earlier_shared(
+        &self,
+        source: &Source<'_>,
+        q: &Question<'_>,
+        first: &Bytes,
+        reported: &BTreeSet<usize>,
+    ) -> Option<(usize, usize, Action)> {
+        use super::super::super::dates::shared_input;
+        if q.extension || reported.len() != 1 || !q.demanded.contains(first) {
+            return None;
+        }
+        let report = &self.errors[*reported.first().unwrap()];
+        let mut printed = q
+            .invalid
+            .iter()
+            .enumerate()
+            .flat_map(|(owner, c)| c.pairs.iter().enumerate().map(move |(k, p)| (owner, k, p)))
+            .filter(|(_, _, p)| {
+                p.site.end <= self.offset && Action::target(report, self.edited, &p.site)
+            });
+        let (owner, k, p) = printed.next()?;
+        if p.exclusive || printed.next().is_some() || p.issue.start < first.end {
+            return None;
+        }
+        let primary = shared_input(source, first)?;
+        assert!(at(report, &primary, false));
+        let sites = q
+            .loans
+            .issues
+            .values()
+            .find(|sites| sites.iter().any(|t| source.issue_span(*t) == *first))?;
+        let mut contenders = BTreeMap::new();
+        for t in sites {
+            let issue = source.issue_span(*t);
+            if issue.end <= p.site.start
+                && (q.demanded.contains(&issue) || issue == p.issue)
+                && q.loans.arms.intersect(issue.start, q.ways) != 0
+            {
+                if q.loans.exclusive.contains(t) {
+                    return None;
+                }
+                let full = shared_input(source, &issue)?;
+                contenders.insert(issue.start, (issue, full));
+            }
+        }
+        let list: Vec<_> = contenders.into_values().collect();
+        let inputs: Vec<_> = list.iter().map(|(site, _)| site).collect();
+        if inputs.first() != Some(&first) || !inputs.contains(&&p.issue) {
+            return None;
+        }
+        // Require both the prefix order and each input on its
+        // own. No change of obstacle, use or label is allowed.
+        // In particular the actually printed pair must produce
+        // a full diagnostic when it is the sole survivor.
+        for (i, (_, range)) in list.iter().enumerate() {
+            let mut alone = inputs.clone();
+            alone.remove(i);
+            if i == 0 {
+                self.after_exclusion(&alone, &BTreeSet::new(), None);
+            } else {
+                self.after_exclusion(&inputs[..i], reported, Some(range.clone()));
+                if alone.len() != i {
+                    self.after_exclusion(&alone, reported, Some(range.clone()))
+                }
+            }
+        }
+        self.after_exclusion(&inputs, reported, None);
+        Some((
+            owner,
+            k,
+            q.check_pair(source, self.edited, report, owner, k),
+        ))
+    }
+
     // Removing the first issue can change which loan rustc
     // reports first. Determine all successors before changing the
     // program. Each must itself be the obstacle of an existing

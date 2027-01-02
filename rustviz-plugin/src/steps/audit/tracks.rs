@@ -157,6 +157,13 @@ impl Geometry {
                 source, receipt, ..
             } = e.action
             {
+                if c.omitted.contains(&source.slot) && h.f.bindings[source.slot].result_subject() {
+                    ensure!(
+                        !c.transfers.contains_key(&k),
+                        "shaft from an unnamed result"
+                    );
+                    continue;
+                }
                 if source.receiver.is_some() && h.f.test_address(source.slot) {
                     let (_, root, field, _) = c.borrowed_place(h, receipt)?;
                     let (s, name, _) = c.operand(root, field);

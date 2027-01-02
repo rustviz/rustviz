@@ -27,11 +27,14 @@ fn later(s: &Value) -> bool {
             .is_some_and(|s| s.contains("later used"))
 }
 
-// Find the innermost statement containing this demand. A
-// capture in a format string can be a use too.
+// For a single later use take its innermost statement. To
+// separate a cycle across arms take the outermost statement
+// containing the use after the cited conflicts. Shadowing a
+// name on just one arm can leave the tie on the other.
 struct Statement {
     prefix: usize,
     demand: Bytes,
+    enclosing: Option<usize>,
     start: Option<usize>,
 }
 
@@ -41,7 +44,14 @@ impl<'a> Visit<'a> for Statement {
         if self.prefix + span.start <= self.demand.start
             && self.demand.end <= self.prefix + span.end
         {
-            self.start = Some(self.prefix + span.start);
+            let start = self.prefix + span.start;
+            if self.enclosing.is_some_and(|after| start >= after) {
+                self.start = Some(start);
+                return;
+            }
+            if self.enclosing.is_none() {
+                self.start = Some(start);
+            }
             syn::visit::visit_stmt(self, stmt);
         }
     }
@@ -51,6 +61,7 @@ impl<'a> Visit<'a> for Statement {
 pub(super) enum Goal {
     Insertion,
     Absent,
+    Cycle,
 }
 
 type Changes = BTreeMap<(usize, String), String>;
@@ -67,7 +78,7 @@ fn shadow(
     file: &syn::File,
     q: &Question<'_>,
     original: &Original<'_>,
-    issue: &Bytes,
+    (issue, goal): (&Bytes, Goal),
     named: Bytes,
 ) -> ((usize, String), String) {
     // This use follows the conflict. It can be on either
@@ -78,7 +89,12 @@ fn shadow(
         assert!(named.start >= original.offset + original.stmt.len());
         named.start - original.stmt.len()..named.end - original.stmt.len()
     };
-    let name = source.text[demand.clone()].trim_start_matches(['*', '&', ' ']);
+    // The label of a reborrow can cover the entire expression,
+    // including the mut keyword. Require a place with a unique
+    // base name before looking up its declaration.
+    let text = &source.text[demand.clone()];
+    let expression = syn::parse_str::<syn::Expr>(text).unwrap();
+    let name = crate::common::page::dates::address_name(&expression, text);
     let mut candidates = q.headers.iter().filter_map(|(&slot, (_, _, decl, ..))| {
         let ty = q.loans.types.get(slot)?;
         if source.token(*decl) != name {
@@ -88,11 +104,20 @@ fn shadow(
         q.loans.possible(source, slot, q.headers, &mut path);
         path.contains(issue).then_some(ty)
     });
-    let ty = candidates
-        .next()
-        .expect("later use of a connected reference");
+    let ty = candidates.next().unwrap_or_else(|| {
+        panic!(
+            "no connected reference for {text} at {} with issue {issue:?}",
+            demand.start
+        )
+    });
     assert!(candidates.next().is_none(), "ambiguous later use");
+    let after = q
+        .invalid
+        .iter()
+        .flat_map(|c| &c.pairs)
+        .fold(issue.end, |a, p| a.max(p.issue.end).max(p.site.end));
     let mut statement = Statement {
+        enclosing: (goal == Goal::Cycle).then_some(after),
         prefix: file.shebang.as_deref().map_or(0, str::len),
         demand,
         start: None,
@@ -103,13 +128,8 @@ fn shadow(
         q.spelling.trim_start_matches("r#"),
         name.trim_start_matches("r#")
     );
-    // Further controls isolating alternative issues keep
-    // the very same byte locations for both ends.
-    assert!(q
-        .invalid
-        .iter()
-        .flat_map(|c| &c.pairs)
-        .all(|p| p.issue.end <= start && p.site.end <= start));
+    // Further controls keep these earlier byte ranges fixed.
+    assert!(after <= start);
     // A fresh binding of the same type, independent of the
     // lifetime of the old one. Compile only.
     let shadow = format!("let mut {name}: {ty} = {{ fn supply<T>()->T {{loop{{}}}} supply() }}; ");
@@ -199,7 +219,7 @@ pub(super) fn separate(
         // on every iteration, each with its own path to the issue.
         let before = changes.len();
         for (index, named) in std::mem::take(&mut pending) {
-            let (position, decl) = shadow(source, &file, q, original, connected[&index].0, named);
+            let (position, decl) = shadow(source, &file, q, original, connected[&index], named);
             changes.insert(position, decl);
         }
         assert!(changes.len() > before, "no new connected use");
@@ -208,6 +228,12 @@ pub(super) fn separate(
         let translate = |s: &Value, back| relocate(bytes(s), original, &changes, back);
         for (i, a) in original.errors.iter().enumerate() {
             let goal = connected.get(&i).map(|p| p.1);
+            // This experiment predicts disappearance on the
+            // very first trial. Leave every other entry to its
+            // own comparison below.
+            if goal == Some(Goal::Cycle) {
+                continue;
+            }
             let matches = |b: &Value| same_report(a, b, goal.is_some(), |s| translate(s, false));
             // Only a designated forward effect may be absent. Every
             // surviving report keeps its code, order, primary and all

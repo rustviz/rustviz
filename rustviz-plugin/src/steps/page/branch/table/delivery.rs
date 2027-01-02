@@ -368,7 +368,7 @@ impl Deliveries {
                         let Use::Write(write, target) = self.consumers[r.0][k] else {
                             continue;
                         };
-                        if t.addressed(r, k).is_some() {
+                        if t.subject_mark(r, k).is_some() {
                             continue;
                         }
                         let dest = &f.bindings[target.slot];
@@ -425,7 +425,10 @@ impl Deliveries {
                         else {
                             return None;
                         };
-                        if i != k || target.token != f.bindings[target.slot].token {
+                        if i != k
+                            || target.token != f.bindings[target.slot].token
+                            || t.omitted.contains(&target.slot)
+                        {
                             return None;
                         }
                         let mut next = i;

@@ -106,7 +106,7 @@ impl<'tcx> Census<'tcx> {
                 while let Some(k) = child {
                     let node = &data.move_paths[k];
                     let (route, _, _) =
-                        lowered::member(tcx, body, node.place).ok_or(Error::Binding)?;
+                        lowered::component(tcx, body, node.place).ok_or(Error::Binding)?;
                     let index = members.index_of(&route).ok_or(Error::Binding)?;
                     if node.place.local != local
                         || node.parent != Some(parent)
@@ -445,7 +445,7 @@ impl<'tcx> Census<'tcx> {
                             let projected = if place.projection.is_empty() {
                                 None
                             } else {
-                                let (route, _, _) = super::lowered::member(m.tcx, b, place)
+                                let (route, _, _) = super::lowered::component(m.tcx, b, place)
                                     .ok_or_else(|| bad(slot))?;
                                 Some(members.index_of(&route).ok_or_else(|| bad(slot))?)
                             };

@@ -280,7 +280,12 @@ impl Contract {
                 .field_change()
                 .context("balance without a change")?;
             let slot = source.slot;
-            let col = self.places.column(source.subject(Some(member)));
+            let (col, order) = if self.omitted.contains(&slot) {
+                let (write, p) = h.result_receipt(k, slot)?;
+                (p.slot, write)
+            } else {
+                (self.places.column(source.subject(Some(member))), k)
+            };
             let b = &f.bindings[slot];
             let changes = &mut self.columns[col].changes;
             let names = || {
@@ -351,8 +356,8 @@ impl Contract {
             .to(Some(member.token));
             let dot = changes
                 .iter_mut()
-                .find(|c| c.order == k && c.words.iter().any(|w| w.fact == Fact::Event(k)))
-                .context("field transfer without a source dot")?;
+                .find(|c| c.order == order && c.words.iter().any(|w| w.fact == Fact::Event(k)))
+                .context("field transfer without its balance dot")?;
             dot.words.push(word);
         }
         ensure!(covered.is_empty(), "missing move out of a field");

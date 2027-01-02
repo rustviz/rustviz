@@ -647,7 +647,9 @@ pub(super) fn resolve(
             }
             for (&slot, demands) in &held {
                 if f.bindings.get(slot).is_none_or(|b| b.subject.is_none())
-                    || demands.iter().any(|d| !access(d).through)
+                    || demands
+                        .iter()
+                        .any(|d| access(d).through != f.bindings[slot].ty.is_reference())
                 {
                     return Err(Error::Carrier);
                 }

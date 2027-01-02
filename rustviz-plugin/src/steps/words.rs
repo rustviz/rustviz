@@ -604,6 +604,7 @@ pub enum Delivery {
     Call(String),
     Caller,
     Unused,
+    Inspected,
 }
 
 /// Where a successful reference result goes. This is independent
@@ -1400,6 +1401,8 @@ pub enum Claim {
     OldParts(Fields),
     OldCases(Disposals),
     Heading(String, Kind),
+    SubjectHeading(String, Kind),
+    SubjectCall(String, Kind, bool),
     ReferencedField(String, Kind, String),
     Fixed(String),
     FixedField(String, String),
@@ -2480,9 +2483,15 @@ impl Claim {
                     Delivery::Call(f) => format!("{complete} It {verb} to {f}."),
                     Delivery::Caller => format!("{complete} It {verb} to the caller."),
                     Delivery::Unused => format!("◇{number} is complete and isn’t kept."),
+                    Delivery::Inspected => format!("◇{number} is complete. Its value is read here."),
                 }
             }
             ReferencedField(x,ty,owner)=> format!("{x}: {}. You can’t move it out through {owner}.",ty.spelling()),
+            SubjectHeading(x,ty)=>format!("{x} is a temporary of type {}.",ty.spelling()),
+            SubjectCall(f,ty,read)=>{
+                let more=if *read{" The result is read here."}else{""};
+                format!("{f} returns {}.{more}",ty.noun())
+            },
             Heading(x, ty) => {
                 let action = if ty.moves() { "moved" } else { "copied" };
                 let mut title = format!("{x}: {}, which can be {action}.", ty.spelling());

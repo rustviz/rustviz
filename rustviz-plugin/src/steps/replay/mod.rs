@@ -297,6 +297,21 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok((base, self.field_at(p, base, token, span)?))
     }
 
+    fn operand_token(&self, slot: Slot, span: Span) -> Check<Site> {
+        let var = &self.outline.vars[slot];
+        if let Some(at) = var.subject {
+            if var.kind.is_reference()
+                || site(self.file, span)? != at
+                || self.file.final_token(at) != var.token
+            {
+                return Err(Error::Binding);
+            }
+            Ok(var.token)
+        } else {
+            token(self.file, span, false)
+        }
+    }
+
     fn pattern_place(
         &self,
         p: mir::Place<'tcx>,
@@ -445,7 +460,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let (source, field) = if let Some(b) = binding {
             self.pattern_place(p, b, span)?
         } else if p.projection.is_empty() {
-            (Place::named(slot, token(self.file, span, false)?), None)
+            (Place::named(slot, self.operand_token(slot, span)?), None)
         } else {
             let (base, f) = self.projection(p, span, None)?;
             (Place::named(slot, base), Some(f))
@@ -1333,7 +1348,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     None
                 } else {
                     let (path, _, _) =
-                        lowered::member(self.tcx, self.body, p).ok_or(Error::RuntimeDrop)?;
+                        lowered::component(self.tcx, self.body, p).ok_or(Error::RuntimeDrop)?;
                     let i = members.index_of(&path).ok_or(Error::RuntimeDrop)?;
                     if !members[i].drops() || self.named[slot].is_none() {
                         return Err(Error::RuntimeDrop);

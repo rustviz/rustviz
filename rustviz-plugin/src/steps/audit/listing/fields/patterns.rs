@@ -92,16 +92,16 @@ pub(super) fn verify<'tcx>(
             );
         }
         let mut rhs_site = locate(init.span).context("unlocated subject")?;
-        let mut base = if matches!(ptr.kind, E::AddrOf(hir::BorrowKind::Ref, ..))
-            && l.entry.is_some()
+        let mut base = if l.entry.is_some()
             && !indirect
+            && f.bindings.iter().any(|b| b.subject == Some(rhs_site))
         {
             let (slot, b) = f
                 .bindings
                 .iter()
                 .enumerate()
                 .find(|(_, b)| b.subject == Some(rhs_site))
-                .context("unresolved reference")?;
+                .context("unresolved temporary")?;
             Place::named(slot, b.token)
         } else {
             let E::Path(hir::QPath::Resolved(None, path)) = ptr.kind else {
@@ -391,6 +391,9 @@ pub(in crate::steps::audit::listing) fn pattern_limit(
                 (base.end - base.start, segment.ident.name.as_str().len())
             }
             E::AddrOf(hir::BorrowKind::Ref, _, _) if entry.entry.is_some() => (1, 1),
+            E::Call(..) | E::MethodCall(..) | E::Struct(..) if entry.entry.is_some() => {
+                (1, "temp".len())
+            }
             _ => continue,
         };
         let mut todo = vec![(entry.pat, types.expr_ty(init).peel_refs(), width)];

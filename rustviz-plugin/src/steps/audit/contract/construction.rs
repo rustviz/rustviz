@@ -34,9 +34,18 @@ impl Contract {
     pub(in crate::steps::audit) fn products(file: &File, member: &Member<'_>) -> Result<Vec<Self>> {
         let mut numbers = BTreeMap::new();
         let mut out = Vec::new();
+        // Determine which private values actually have a payable
+        // destruction, including one on a different visit.
+        let mut omitted = BTreeSet::new();
+        for (slot, b) in member.f.bindings.iter().enumerate() {
+            if b.subject.is_some() && member.visits.iter().all(|h| h.destruction[slot].is_none()) {
+                omitted.insert(slot);
+            }
+        }
         for h in &member.visits {
             let mut c = Self {
                 places: member.places.clone(),
+                omitted: omitted.clone(),
                 ..Self::default()
             };
             c.constructions(file, member.f, h, &mut numbers)?;
@@ -167,7 +176,11 @@ impl Contract {
                 }) = h.events.get(id + 1).map(|e| &e.action)
                 {
                     let b = &f.bindings[target.slot];
-                    if *k == id && target.token == b.token && target.slot >= f.parameters {
+                    if *k == id
+                        && target.token == b.token
+                        && target.slot >= f.parameters
+                        && !self.omitted.contains(&target.slot)
+                    {
                         ensure!(
                             b.ty == *result && b.declared.end >= site.end,
                             "wrong fresh receipt"
@@ -406,7 +419,6 @@ impl Contract {
                 write > id && row >= e.row && self.receives(h, write, p.slot)? == *result,
                 "wrong result installation"
             );
-            self.groups.insert(Fact::Event(write), Fact::Event(id));
             if let Some(old) = drop {
                 ensure!(
                     if shape.constructor == Constructor::Tuple {
@@ -418,6 +430,30 @@ impl Contract {
                 );
                 self.groups.insert(Fact::Event(old), Fact::Event(id));
             }
+            if self.omitted.contains(&p.slot) {
+                ensure!(
+                    h.f.bindings[p.slot].result_subject()
+                        && p.token == h.f.bindings[p.slot].token
+                        && drop.is_none()
+                        && write == id + 1,
+                    "unexpected private assembly"
+                );
+                let port = self.subject(id)?;
+                let claim = Claim::Finish {
+                    number: self.builds[&id].number,
+                    ty: result.clone(),
+                    to: Delivery::Inspected,
+                };
+                let word = Sentence::event(id, claim, shape.head).to(Some(p.token));
+                ensure!(
+                    self.loose.insert(word.fact, (port, row, word)).is_none(),
+                    "reused anonymous assembly"
+                );
+                return Ok(());
+            }
+            // A private installation was checked above. It has no
+            // separate date beside the inspected diamond.
+            self.groups.insert(Fact::Event(write), Fact::Event(id));
             if let Some(expected) = self.fresh.get(&id) {
                 ensure!(
                     *expected == (write, p) && drop.is_none(),

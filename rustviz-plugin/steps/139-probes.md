@@ -45,3 +45,65 @@ that last comparison. An unexpected report still fails the
 experiment. This prediction is useful on the examples.
 There is no completeness assumption on rustc's choice of
 diagnostics in the general proof.
+
+## A demand at the edit and a later label
+
+In `across`, read `p` after the second assignment to `q`.
+The first loan of `a` conflicts with its replacement. It
+already suffices to invalidate `p`. There is a second
+diagnostic at the edit itself. The initial reborrow through
+`p` supplies `q`, and on the other branch a reborrow through
+`q` supplies `p`. These are predecessors in the declaration
+graph, although the initial address no longer arrives at
+`q` on either way. rustc cites the later use of `q` on that
+branch. A control with the second reborrow omitted has only
+the first diagnostic.
+
+Require the cited reborrow in the cycle and the complete
+three labels of the second report. Predict its disappearance
+in **two** separate experiments. Replace the issuing operand
+by an independent place as above. Starting again, separate the
+demand by shadowing its keeper as in [136](136-probes.md).
+Here the cycle can span branches. Start at the outermost
+statement enclosing that demand after the cited issues and
+conflicts. For example, at the top of the first arm the
+label cites the read there. Separating just that read leaves
+the reborrow on the other branch. The report can then
+cite the insertion itself as both use and obstacle.
+Separating before the `if` must remove the tie straight
+away. Both experiments must keep the first report with
+all its labels. An objection to the new use alone never
+counts as evidence of the earlier loss.
+
+## Compatible issues
+
+In `shared` the new demand on `p` needs a later loan than
+the one rustc first reports against the assignment to `a`.
+Two immutable loans of `a` can coexist. Neither supplies
+an obstacle to the other. The E0499 construction above
+would miss the second one.
+
+Take a single report on an earlier demanded issue and
+a unique printed pair with this obstacle. Independently
+locate the explicit shared inputs on this place up to the
+obstacle, on incoming ways, including the demanded issues
+and the printed issue. The report must start with the
+first. Predict the same report on **each** input alone and
+on each remaining suffix, with the borrow label on the
+first remaining input. After all have been separated, the
+report must go away. As before preserve every other label
+and report. The obstacle, rule of refusal, date and
+membership of the printed issue on the path still need the
+usual checks. No prediction from a cycle or an extending
+call is discharged by this rule.
+
+In `copies`, asking for `p` after `edit` cites the first
+borrow of `a`. On excluding it the compiler cites the one
+in `r`'s initializer. Only on excluding both does the report
+name the input in the first arm. The initial copy to `q`,
+the assignment back to `p` and the assignment from `r` in
+the other arm explain why a demand can reach all three.
+The same experiments work for `q`. Asking for `r` there
+needs only its own input. These tests concern distinct
+claims. A loan that rustc has reason to consider need
+never have supplied this particular variable.

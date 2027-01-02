@@ -166,11 +166,17 @@ impl Marks {
         let usage = d.consumers[row.0][i];
         let silent = Ok(None);
         let dot = |s| Ok(Some(At(Binding(s))));
-        if let Some(stage) = t.addressed(row, i) {
+        if let Some(stage) = t.subject_mark(row, i) {
             return match stage {
-                Addressed::Test(a) => dot(a.column),
-                Addressed::Inspection => silent,
-                Addressed::Bind(a, _, target) => {
+                SubjectMark::Test(a) => dot(a.column),
+                SubjectMark::Inspection => silent,
+                SubjectMark::Produced(_) => Ok(Some(At(match e.action {
+                    Call { .. } => Function(at),
+                    Build { .. } => Port::Build(at),
+                    _ => bail!("wrong test value"),
+                }))),
+                SubjectMark::Receive(_, _, target) => dot(target.slot),
+                SubjectMark::Bind(a, _, target) => {
                     Ok(Some(flow(Binding(a.column), Binding(target.slot), false)))
                 }
             };

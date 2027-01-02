@@ -1,4 +1,4 @@
-//! The tag is read. The same whole anonymous place still owes a drop.
+//! A tag test can leave an entire result or just some of its fields.
 use super::*;
 
 #[test]
@@ -120,7 +120,26 @@ fn named_test_and_binding_pattern_remain_different() {
         .all(|e| e["cause"]["Test"].is_null()));
     let rows = checked("32/binding_in_the_arm");
     for i in [2, 4] {
-        assert_eq!(rows[i]["written"]["Err"]["reason"], "PatternBinding");
+        // Opening the result needs its own receipt. Testing
+        // the tag leaves the field for the successful pattern.
+        assert_eq!(rows[i]["decision"], "Inside");
+        let paths = rows[i]["values"]["Ok"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        for (arm, path) in paths.iter().enumerate() {
+            let h = &path["value"];
+            let e = h["events"].as_array().unwrap();
+            let k = h["turns"][0]["input"]["From"].as_u64().unwrap() as usize;
+            assert_eq!(e[k - 2]["op"], "Call");
+            assert_eq!(e[k - 1]["op"], "Write");
+            assert_eq!(e[k]["mode"], "Discriminant");
+            assert_eq!(e[k]["receipt"], k - 1);
+            if arm == 0 {
+                assert_eq!(e[k + 1]["mode"], "Move");
+                assert_eq!(e[k + 1]["receipt"], k - 1);
+                assert_eq!(e[k + 2]["op"], "Write");
+            }
+            assert!(!e.iter().any(|ev| ev["op"] == "Drop"));
+        }
         assert_eq!(rows[i + 1]["decision"], "Inside");
     }
 }
@@ -139,4 +158,75 @@ fn a_tag_test_without_drop_glue_only_uses_the_result() {
             assert_eq!(h["events"].as_array().unwrap().len(), 1);
         }
     }
+}
+
+#[test]
+fn each_arm_accounts_for_exactly_the_fields_left_at_the_close() {
+    let rows = checked("139/from_calls");
+    let paths = |name: &str| {
+        let r = rows.iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(r["decision"], "Inside");
+        r["values"]["Ok"].as_array().unwrap()
+    };
+    let ends = |name: &str| {
+        paths(name)
+            .iter()
+            .map(|v| {
+                v["value"]["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|e| e["op"] == "Drop")
+                    .map(|e| {
+                        (
+                            e["row"].as_u64().unwrap(),
+                            e["cause"]["Exit"].as_u64().unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ends("by_reference"), [vec![(20, 0)], vec![(20, 0)]]);
+    assert_eq!(ends("by_value"), [vec![], vec![]]);
+    assert_eq!(ends("address"), [vec![(42, 1)], vec![]]);
+    // The two results belong to one enclosing statement.
+    // Their stack is unwound after the call, second before first.
+    assert_eq!(
+        ends("together"),
+        [vec![(80, 2), (80, 0)], vec![(80, 0)], vec![(80, 2)], vec![]]
+    );
+    let p = &paths("address")[0]["value"];
+    let e = &p["events"];
+    assert_eq!(e[2]["mode"], "Discriminant");
+    assert_eq!(e[2]["receipt"], 1);
+    assert_eq!(e[3]["field"]["path"], json!([0, 0]));
+    assert_eq!(e[3]["receipt"], 1);
+    assert_eq!(e[6]["target"]["slot"], 0);
+    assert_eq!(p["turns"][0]["end"], 7);
+    assert_eq!(e[7]["value"], 1);
+    assert_eq!(e[8]["receipt"], 6);
+}
+
+#[test]
+fn reserve_the_if_let_name_before_reading_the_arguments() {
+    let rows = checked("139/from_constructors");
+    let row = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap();
+    let decls = row("inside")["written"]["Ok"]["bindings"]
+        .as_array()
+        .unwrap();
+    let order = decls
+        .iter()
+        .map(|b| {
+            (
+                b["name"].as_str().unwrap(),
+                b["token"]["first"].as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(order, [("text", 62), ("()", 66), ("s", 63), ("x", 64)]);
+    let err = &row("promoted")["written"]["Err"];
+    assert_eq!(err["reason"], "PatternBinding");
+    assert_eq!(err["site"]["first"], 83);
+    assert_eq!(row("literal")["decision"], "Inside");
 }

@@ -19,6 +19,15 @@ pub(in crate::steps) struct Installation {
     pub input: Expr,
 }
 
+// Reserve the columns where the names are written. Install
+// the values only when the pattern has succeeded. In an if let
+// the expression between the two can declare its own locals.
+pub(super) struct Reserved {
+    pub scope: Site,
+    pub declared: Site,
+    slots: std::ops::Range<Slot>,
+}
+
 struct SubjectPlace<'tcx> {
     base: Place,
     site: Site,
@@ -131,7 +140,32 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.positions
             .require(init, Entry::Value(super::super::roles::Input::Finish))?;
         let subject = self.place(init)?;
-        self.receipts(l.pat, init, subject, self.file.written(declared)?, scope)
+        let names = self.reserve(l.pat, self.file.written(declared)?, scope)?;
+        self.receipts(l.pat, init, subject, names)
+    }
+
+    pub(super) fn reserve(
+        &mut self,
+        pat: &hir::Pat<'tcx>,
+        declared: Site,
+        scope: Site,
+    ) -> Check<Reserved> {
+        let first = self.bindings.len();
+        let mut result = Ok(());
+        pat.walk_short(|p| {
+            match p.kind {
+                P::Or(_) => result = Err((Pattern, p.span)),
+                P::Binding(..) => result = self.declare(p, declared, scope).map(drop),
+                _ => (),
+            }
+            result.is_ok()
+        });
+        result?;
+        Ok(Reserved {
+            scope,
+            declared,
+            slots: first..self.bindings.len(),
+        })
     }
 
     pub(super) fn receipts(
@@ -139,8 +173,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         pat: &hir::Pat<'tcx>,
         init: &hir::Expr<'tcx>,
         subject: Place,
-        declared: Site,
-        scope: Site,
+        mut names: Reserved,
     ) -> Check<Unpack> {
         let place = SubjectPlace {
             base: subject,
@@ -150,7 +183,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             path: vec![],
         };
         let mut bindings = vec![];
-        self.walk_pattern(pat, place, declared, scope, &mut bindings)?;
+        self.walk_pattern(pat, place, &mut names.slots, &mut bindings)?;
+        if names.slots.next().is_some() {
+            return Err((Pattern, pat.span));
+        }
         let mention = if bindings.is_empty() {
             self.charge(subject.token);
             Some(self.file.written(pat.span)?)
@@ -172,8 +208,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         &mut self,
         p: &hir::Pat<'tcx>,
         mut place: SubjectPlace<'tcx>,
-        declared: Site,
-        scope: Site,
+        slots: &mut std::ops::Range<Slot>,
         bindings: &mut Vec<Installation>,
     ) -> Check<()> {
         source(self.cx, p.hir_id, p.span)?;
@@ -186,8 +221,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
         }
         match p.kind {
-            P::Binding(_, _, _, inner) => {
-                let slot = self.declare(p, declared, scope)?;
+            P::Binding(_, id, _, inner) => {
+                let slot = slots.next().ok_or((Pattern, p.span))?;
+                if self.locals.get(&id) != Some(&slot) {
+                    return Err((Pattern, p.span));
+                }
                 if let Some(child) = inner {
                     self.walk_pattern(
                         child,
@@ -195,8 +233,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                             path: place.path.clone(),
                             ..place
                         },
-                        declared,
-                        scope,
+                        slots,
                         bindings,
                     )?;
                 }
@@ -209,7 +246,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     source(self.cx, f.hir_id, f.span)?;
                     let index = self.types.field_index(f.hir_id).index();
                     let child = place.child(self.cx, case, index, f.span)?;
-                    self.walk_pattern(f.pat, child, declared, scope, bindings)?;
+                    self.walk_pattern(f.pat, child, slots, bindings)?;
                 }
             }
             P::Tuple(parts, gap) | P::TupleStruct(_, parts, gap) => {
@@ -227,14 +264,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 for (i, item) in parts.iter().enumerate_and_adjust(width, gap) {
                     let child = place.child(self.cx, case, i, item.span)?;
-                    self.walk_pattern(item, child, declared, scope, bindings)?;
+                    self.walk_pattern(item, child, slots, bindings)?;
                 }
             }
             P::Ref(child, hir::Pinnedness::Not, _)
                 if !self.types.skipped_ref_pats().contains(p.hir_id) =>
             {
                 place.dereference(p.span)?;
-                self.walk_pattern(child, place, declared, scope, bindings)?;
+                self.walk_pattern(child, place, slots, bindings)?;
             }
             P::Wild => {}
             P::Expr(_) if place.base.arrival.is_some() && place.path.is_empty() => {}

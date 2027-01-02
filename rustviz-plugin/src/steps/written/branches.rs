@@ -6,7 +6,7 @@ use crate::steps::{
     paths::MAX_WAYS,
 };
 
-use super::patterns::Installation;
+use super::patterns::{Installation, Reserved};
 
 struct Decision {
     test: Box<Expr>,
@@ -16,7 +16,7 @@ struct Decision {
 enum Entrance {
     Single(Span),
     Case,
-    Conditional,
+    Conditional(Reserved),
 }
 
 fn binds(p: &hir::Pat<'_>) -> bool {
@@ -24,40 +24,72 @@ fn binds(p: &hir::Pat<'_>) -> bool {
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
-    // Name a piece of storage by its operation. It is installed
-    // before dispatch but it never enters the lexical name table.
-    fn prepare(&mut self, input: &hir::Expr<'tcx>, begin: usize, value: &Expr) -> Check<Place> {
+    // Reserve this slot before reading the input. An argument can
+    // contain a block with declarations of its own. No name lookup
+    // ever finds the slot while computing the value it is to hold.
+    fn prepare(
+        &mut self,
+        input: &hir::Expr<'tcx>,
+        begin: usize,
+        ty: Kind,
+        bad: (crate::steps::Reason, Span),
+    ) -> Check<Place> {
         let at = input.span;
-        let bad = (PatternBinding, at);
-        let token = self
-            .file
-            .range(value.ungrouped.start, value.ungrouped.start + 1)
-            .ok_or(bad)?;
-        if self.file.snippet(token) != "&" || !at.at_least_rust_2024() {
+
+        if !at.at_least_rust_2024() || !self.types.expr_adjustments(input).is_empty() {
             return Err(bad);
         }
+        let site = self.file.written(at)?;
+        let (token, name, spelling) = if ty.is_reference() {
+            let i = self.file.ungrouped(input)?.start;
+            let op = self.file.range(i, i + 1).ok_or(bad)?;
+            if self.file.snippet(op) != "&" {
+                return Err(bad);
+            }
+            (op, "&", String::from("&"))
+        } else {
+            let last = |q: hir::QPath<'_>| match q {
+                hir::QPath::Resolved(_, p) => p.segments.last().map(|s| s.ident.span),
+                hir::QPath::TypeRelative(_, s) => Some(s.ident.span),
+            };
+            let call = |n| if n == 0 { "()" } else { "(…)" };
+            let (span, suffix) = match input.kind {
+                E::Call(
+                    hir::Expr {
+                        kind: E::Path(q), ..
+                    },
+                    args,
+                ) => (last(*q), call(args.len())),
+                E::MethodCall(m, _, args, _) => (Some(m.ident.span), call(args.len())),
+                E::Struct(q, fields, _) => (last(*q), if fields.is_empty() { "{}" } else { "{…}" }),
+                E::Path(q) => (last(q), ""),
+                _ => return Err(bad),
+            };
+            let id = self.file.written(span.ok_or(bad)?)?;
+            let label = format!("{}{suffix}", self.file.snippet(id));
+            (self.file.final_token(site), "()", label)
+        };
         let last = self.storage_end(input)?;
         let scope = self.file.range(begin, last.end).ok_or(bad)?;
-        if token.start < begin || value.site.end > scope.end {
+        if token.start < begin || site.end > scope.end {
             return Err(bad);
         }
         let slot = self.bindings.len();
-        let name = "&";
-        self.suppliers.push(self.supplier(value));
+        self.suppliers.push(Supplier::Direct);
         self.bindings.push(Binding {
-            subject: Some(value.site),
+            subject: Some(site),
             name: name.into(),
-            spelling: name.into(),
-            label: name.into(),
-            declared: value.site,
+            label: spelling.clone(),
+            spelling,
+            declared: site,
             scope,
             last,
             token,
-            ty: value.ty.clone(),
             // A tested type is a scalar or a sum. Its selected
             // components, if any, are opened by the pattern.
             members: vec![],
-            mutable: false,
+            mutable: !ty.is_reference(),
+            ty,
         });
         self.changes.push(Changes {
             last: 0,
@@ -67,54 +99,129 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Place::named(slot, token))
     }
 
-    // The test reads the referent. The pattern starts at
-    // the reference itself, including a freshly made reference.
-    fn subject(
+    // A shared binding can refer to a promoted constant. Require
+    // a dependency which prevents promotion all the way out to
+    // the constructor. Arguments to a constructor are operands,
+    // whereas an ordinary call has its own promotion rule.
+    fn stays_local(&self, e: &hir::Expr<'tcx>) -> bool {
+        match e.kind {
+            E::Path(q) => matches!(self.types.qpath_res(&q, e.hir_id), Res::Local(_)),
+            E::Call(f, args) => {
+                let ty::FnDef(id, _) = *self.types.expr_ty(f).kind() else {
+                    return false;
+                };
+                (!matches!(self.cx.def_kind(id), DefKind::Ctor(..))
+                    && !self.cx.is_promotable_const_fn(id))
+                    || args.iter().any(|a| self.stays_local(a))
+            }
+            E::MethodCall(..) => self
+                .types
+                .type_dependent_def_id(e.hir_id)
+                .is_some_and(|id| !self.cx.is_promotable_const_fn(id)),
+            E::Struct(_, fields, _) => fields.iter().any(|f| self.stays_local(f.expr)),
+            E::Tup(args) => args.iter().any(|a| self.stays_local(a)),
+            E::Field(base, _) => self.stays_local(base),
+            E::Block(b, None) => b.expr.is_some_and(|x| self.stays_local(x)),
+            _ => false,
+        }
+    }
+
+    fn storage(
         &mut self,
         input: &hir::Expr<'tcx>,
         begin: usize,
+        opens: bool,
+        bad: (crate::steps::Reason, Span),
+    ) -> Check<Option<Place>> {
+        let subject = self.types.expr_ty(input);
+        let fresh = if subject.is_ref() {
+            matches!(input.kind, E::AddrOf(hir::BorrowKind::Ref, ..))
+        } else {
+            opens
+                && match input.kind {
+                    E::Call(..) | E::MethodCall(..) | E::Struct(..) => true,
+                    E::Path(q) => matches!(
+                        self.types.qpath_res(&q, input.hir_id),
+                        Res::Def(DefKind::Ctor(..), _)
+                    ),
+                    _ => false,
+                }
+        };
+        if fresh && !input.span.from_expansion() {
+            let ty = kind(
+                self.cx,
+                self.file,
+                self.types.hir_owner.def_id,
+                subject,
+                input.span,
+            )?;
+            self.prepare(input, begin, ty, bad).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    // A test of a reference reads its referent. Its pattern
+    // starts at the reference itself. A constructed value or
+    // the result of a call can also supply a pattern, by value.
+    fn subject(
+        &mut self,
+        input: &hir::Expr<'tcx>,
+        private: Option<Place>,
         bad: (crate::steps::Reason, Span),
     ) -> Check<(Decision, Option<usize>)> {
+        let subject = self.types.expr_ty(input);
         let mut test = Box::new(self.expr(input)?);
         let mut setup = None;
-        let subject = self.types.expr_ty(input);
-        if subject.is_ref() {
+        if subject.is_ref() || private.is_some() {
             if !self.types.expr_adjustments(input).is_empty() {
                 return Err(bad);
             }
-            let (Kind::Shared(inner) | Kind::Mutable(inner)) = &test.ty else {
-                return Err(bad);
+            let ty = match &test.ty {
+                Kind::Shared(inner) | Kind::Mutable(inner) => Kind::Value(inner.clone()),
+                t => t.clone(),
             };
-            let ty = Kind::Value(inner.clone());
-            let source = match &test.form {
+            let source = match (&test.form, private) {
+                (
+                    Form::Read {
+                        source,
+                        field: None,
+                    },
+                    None,
+                ) if subject.is_ref() => *source,
+                (Form::Borrow { forward: None, .. } | Form::Share { .. }, Some(p))
+                    if subject.is_ref() =>
+                {
+                    p
+                }
+                (Form::Call { .. } | Form::Build { .. }, Some(p)) if !subject.is_ref() => p,
+                _ => return Err(bad),
+            };
+            let form = if subject.is_ref() {
+                Form::Load {
+                    source,
+                    field: None,
+                }
+            } else {
                 Form::Read {
                     source,
                     field: None,
-                } => *source,
-                Form::Borrow { forward: None, .. } | Form::Share { .. }
-                    if matches!(input.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) =>
-                {
-                    self.prepare(input, begin, &test)?
                 }
-                _ => return Err(bad),
-            };
-            let ungrouped = if self.bindings[source.slot].subject.is_some() {
-                test.site
-            } else {
-                test.ungrouped
             };
             let inspection = Box::new(Expr {
                 site: test.site,
-                ungrouped,
-                ty,
-                form: Form::Load {
-                    source,
-                    field: None,
+                ungrouped: if private.is_some() {
+                    test.site
+                } else {
+                    test.ungrouped
                 },
+                ty,
+                form,
             });
-            if self.bindings[source.slot].subject.is_some() {
+            if let Some(p) = private {
+                self.suppliers[p.slot] = self.supplier(&test);
                 setup = Some(Box::new(Installation {
-                    slot: source.slot,
+                    slot: p.slot,
                     input: *test,
                 }));
             }
@@ -210,6 +317,33 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((pattern, selector))
     }
 
+    fn arm_names(
+        &mut self,
+        pat: &hir::Pat<'tcx>,
+        body: &hir::Expr<'tcx>,
+        conditional: bool,
+    ) -> Check<Reserved> {
+        let head = self.file.written(pat.span)?;
+        let at = self.file.written(body.span.source_callsite())?;
+        let scope = self
+            .file
+            .range(head.start, at.end)
+            .ok_or((Pattern, pat.span))?;
+        let declared = if conditional {
+            let token = self
+                .file
+                .range(at.start, at.start + 1)
+                .ok_or((Pattern, pat.span))?;
+            if self.file.snippet(token) != "{" {
+                return Err((Pattern, pat.span));
+            }
+            token
+        } else {
+            self.file.final_token(head)
+        };
+        self.reserve(pat, declared, scope)
+    }
+
     /// The scope of the names encloses the expression. In particular
     /// dropping a local declared inside a braced arm precedes dropping
     /// the names, even though both ends use the very same brace.
@@ -243,29 +377,26 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
             }
         };
-        let head = self.file.written(pat.span)?;
-        let at = self.file.written(body.span.source_callsite())?;
-        let scope = self
-            .file
-            .range(head.start, at.end)
-            .ok_or((Pattern, pat.span))?;
-        let declared = if matches!(entrance, Entrance::Conditional) {
-            let token = self
-                .file
-                .range(at.start, at.start + 1)
-                .ok_or((Pattern, pat.span))?;
-            if self.file.snippet(token) != "{" {
-                return Err((Pattern, pat.span));
-            }
-            token
-        } else {
-            self.file.final_token(head)
+        let reserved = match entrance {
+            Entrance::Conditional(r) => r,
+            _ => self.arm_names(pat, body, false)?,
         };
+        let scope = reserved.scope;
+        let declared = reserved.declared;
         let subject = Place {
             arrival: names.then_some(declared),
             ..subject
         };
-        let plan = self.receipts(pat, input, subject, declared, scope)?;
+        let plan = self.receipts(pat, input, subject, reserved)?;
+        if prepared.is_some_and(|x| !x.input.ty.is_reference())
+            && plan
+                .bindings
+                .iter()
+                .any(|b| matches!(b.input.ty, Kind::Shared(_)))
+            && !self.stays_local(input)
+        {
+            return Err((PatternBinding, pat.span));
+        }
         let body = self.expr(body)?;
         for b in plan.bindings.iter().rev() {
             self.deactivate(b.slot)
@@ -302,7 +433,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         if alternatives.is_empty() {
             return Err((Match, at));
         }
-        let (test, count) = self.subject(input, self.file.written(at)?.start, (Match, at))?;
+        let private = self.storage(
+            input,
+            self.file.written(at)?.start,
+            alternatives.iter().any(|a| binds(a.pat)),
+            (Match, at),
+        )?;
+        let (test, count) = self.subject(input, private, (Match, at))?;
         let mut arms = Vec::new();
         let mut seen = BTreeSet::new();
         let mut rest = false;
@@ -388,8 +525,14 @@ impl<'tcx> Reader<'_, 'tcx> {
             if l.ty.is_some() || selector == Selector::Rest {
                 return Err((If, at));
             }
-            let (input, count) =
-                self.subject(l.init, self.file.written(test.span)?.start, (If, at))?;
+            let private = self.storage(
+                l.init,
+                self.file.written(test.span)?.start,
+                binds(l.pat),
+                (If, at),
+            )?;
+            let names = self.arm_names(l.pat, yes, true)?;
+            let (input, count) = self.subject(l.init, private, (If, at))?;
             if count == Some(1) {
                 return Err((If, at));
             }
@@ -397,7 +540,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 l.init,
                 l.pat,
                 yes,
-                Entrance::Conditional,
+                Entrance::Conditional(names),
                 input.setup.as_deref(),
             )?;
             if input
@@ -516,7 +659,9 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             expression(body, position)
         }
-        Form::Choose { test, arms, .. } => {
+        Form::Choose {
+            setup, test, arms, ..
+        } => {
             let reason = match (&arms[0].label, position) {
                 (Label::Case { .. }, Position::Argument) => return Err((MatchArgument, e.site)),
                 (_, Position::Argument) => return Err((IfArgument, e.site)),
@@ -527,8 +672,12 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             {
                 return Err((reason, e.site));
             }
-            // No test temporary can outlive a surrounding delivery.
-            // On this step the choice itself must be in unit position.
+            // A consumed anonymous result needs a frame in the arms.
+            // A test with no inspection by a pattern has only its
+            // earlier whole-result rule in unit position.
+            if let Some(s) = setup {
+                expression(&s.input, Position::Operand)?;
+            }
             if test.ty.marked_result()
                 && matches!(test.form, Form::Call { .. })
                 && position != Position::Unit

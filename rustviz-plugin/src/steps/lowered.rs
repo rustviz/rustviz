@@ -11,7 +11,7 @@ use flow::blocks;
 use interface::signature;
 mod subjects;
 mod transfers;
-use subjects::Subjects;
+pub(super) use subjects::Subjects;
 pub(super) use transfers::{Definition, Source};
 pub(super) mod invocation;
 pub(super) mod types;
@@ -592,22 +592,40 @@ fn inspection<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, p: Place<'tcx>) -> Option
     place_type(tcx, b, p, false)
 }
 
-// A pattern may also select a field after that dereference.
-// Only a registered subject can use this rule.
+// Only a registered subject may stand for its own private root.
 pub(super) fn subject_field<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     p: Place<'tcx>,
     subjects: &Subjects,
 ) -> Option<Ty<'tcx>> {
-    if !p.is_indirect() || !subjects.contains_key(&p.local) {
+    subjects.get(&p.local)?;
+    let d = &b.local_decls[p.local];
+    if p.projection.is_empty() {
+        return Some(d.ty);
+    }
+    if p.is_indirect() != d.ty.is_ref() {
         return None;
     }
-    if p.projection.len() == 1 {
+    if p.is_indirect() && p.projection.len() == 1 {
         inspection(tcx, b, p)
     } else {
         component(tcx, b, p).map(|(_, _, ty)| ty)
     }
+}
+// A move from a private tuple needs the overflow recipe,
+// except when a pattern is extracting a field of its subject.
+// Both the instruction classifier and the arithmetic reader
+// must agree on which moves require that extra evidence.
+pub(super) fn arithmetic_move<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    p: Place<'tcx>,
+    subjects: &Subjects,
+) -> bool {
+    !p.projection.is_empty()
+        && member(tcx, b, p).is_none()
+        && subject_field(tcx, b, p, subjects).is_none()
 }
 
 // Exactly the place used by one value access. Reborrows through
@@ -731,23 +749,33 @@ fn statement<'tcx>(
                 // The separate arithmetic pass must consume every
                 // operation and every field projection on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
-                Rvalue::Use(Operand::Move(p))
-                    if !cleanup && !p.projection.is_empty() && member(tcx, b, *p).is_none() =>
+                Rvalue::Use(operand @ (Operand::Move(p) | Operand::Copy(p)))
+                    if !cleanup && subjects.contains_key(&p.local) =>
                 {
-                    Ok(())
-                }
-                Rvalue::Use(Operand::Copy(p))
-                    if !cleanup && p.is_indirect() && subjects.contains_key(&p.local) =>
-                {
-                    if b.local_decls[pair.0.local].is_user_variable()
-                        && pair.0.as_local().is_some()
-                        && subject_field(tcx, b, *p, subjects) == Some(result)
-                        && !classify(tcx, file, result, at)?.moves()
+                    let moved = matches!(operand, Operand::Move(_));
+                    if pair
+                        .0
+                        .as_local()
+                        .is_some_and(|l| b.local_decls[l].is_user_variable())
+                        // A copy of the whole reference gives its receiver
+                        // its own region. The reference reader checks the
+                        // actual transmission and the two regions.
+                        && subject_field(tcx,b,*p,subjects).is_some_and(|src|match (src.kind(),result.kind()){
+                            (ty::Ref(_,a,m),ty::Ref(_,b,n))=>a==b && m==n,
+                            _=>src==result,
+                        })
+                        && classify(tcx, file, result, at)?.moves() == moved
+                        && !(p.is_indirect() && moved)
                     {
                         Ok(())
                     } else {
                         Err((Projection, at))
                     }
+                }
+                Rvalue::Use(Operand::Move(p))
+                    if !cleanup && arithmetic_move(tcx, b, *p, subjects) =>
+                {
+                    Ok(())
                 }
                 Rvalue::Use(Operand::Copy(p))
                     if !cleanup
@@ -1170,7 +1198,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             return Err((Name, at));
         }
         let ty = classify(tcx, file, d.ty, at)?;
-        let name = "&";
+        let name = if ty.is_reference() { "&" } else { "()" };
         roots.push(Root {
             name: name.into(),
             token: subject.operator,
@@ -1184,7 +1212,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
                 at,
                 opened.contains(&local),
             )?,
-            mutable: false,
+            mutable: d.mutability.is_mut() && !d.ty.is_ref(),
         });
     }
     // The decision precedes its arm declarations. The compiler
@@ -1287,7 +1315,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     )?;
     interfaces.insert(id.local_def_index.as_u32(), own);
     let definitions = transfers::read(b, &routes.paths, &formats)?;
-    let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
+    let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts, &subjects)?;
     Ok(Program {
         interfaces,
         formats,
@@ -1514,7 +1542,8 @@ mod tests {
                     &Subjects::new(),
                 )
                 .is_ok()
-                    && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()
+                    && arithmetic::read(tcx, body, &normal, &counts(body).1, &Subjects::new())
+                        .is_ok()
             }
             assert!(accepts(tcx, &file, &facts.body));
             for change in [

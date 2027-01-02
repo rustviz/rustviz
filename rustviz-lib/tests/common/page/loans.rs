@@ -582,7 +582,9 @@ impl<'a> Loans<'a> {
                 if from == "caller" {
                     caller = Some(holder);
                 }
-                if !headers.contains_key(from) {
+                if from == "subject" {
+                    assert!(binding.is_none() && source.result_input(origin.unwrap()).is_some());
+                } else if !headers.contains_key(from) {
                     assert!(origin.is_none());
                     if let Some(&call) = self.returns.origins.get(from) {
                         result.calls.insert(call);

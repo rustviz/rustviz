@@ -10,7 +10,6 @@ use anyhow::{bail, ensure, Context, Result};
 use history::State;
 use std::collections::{BTreeMap, BTreeSet};
 
-mod addressed;
 mod consequences;
 mod delivery;
 mod gaps;
@@ -26,10 +25,10 @@ mod schedule;
 mod stops;
 mod storage;
 mod structure;
+mod subjects;
 #[cfg(test)]
 mod tests;
 mod view;
-pub(in crate::steps::page) use addressed::Addressed;
 use consequences::Consequences;
 use delivery::Deliveries;
 use incidence::{align, conjoin, On, Row};
@@ -42,6 +41,7 @@ use questions::Questions;
 use schedule::Schedule;
 use stops::Stops;
 use structure::Structure;
+pub(in crate::steps::page) use subjects::SubjectMark;
 pub(in crate::steps::page) use view::{Item, View};
 
 /// A leaf of an entry. Prefix receipts are available as witnesses
@@ -69,8 +69,8 @@ pub(in crate::steps::page) struct Table<'h> {
     // A named destruction belongs to the following write or close.
     // It shares that date even if another row has no such destruction.
     dates: Vec<BTreeMap<Local, Date>>,
-    pointers: BTreeSet<Slot>,
-    addresses: Vec<BTreeMap<Id, Addressed>>,
+    omitted: BTreeSet<Slot>,
+    subjects: Vec<BTreeMap<Id, SubjectMark>>,
     payments: Payments,
     questions: Questions<'h>,
     delivery: Deliveries,
@@ -145,16 +145,11 @@ impl<'h> Table<'h> {
         );
         let mut table = Self {
             groups,
+            omitted: subjects::omissions(f, &arrivals),
             arrivals,
             columns,
             dates,
-            pointers: f
-                .bindings
-                .iter()
-                .enumerate()
-                .filter_map(|(s, b)| b.test_address().then_some(s))
-                .collect(),
-            addresses: vec![],
+            subjects: vec![],
             payments: Payments::default(),
             questions: Questions::default(),
             delivery: Deliveries::default(),
@@ -168,9 +163,9 @@ impl<'h> Table<'h> {
         };
         table.structure = Structure::collect(&table)?;
         let deliveries = Deliveries::trace(f, &table)?;
-        table.addresses = table
+        table.subjects = table
             .rows()
-            .map(|(r, _)| addressed::charges(f, &table, r, &deliveries.consumers[r.0]))
+            .map(|(r, _)| subjects::charges(f, &table, r, &deliveries.consumers[r.0]))
             .collect::<Result<_>>()?;
         table.collect_payments(&deliveries)?;
         table.questions = Questions::collect(f, &table)?;

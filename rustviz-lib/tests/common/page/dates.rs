@@ -12,6 +12,10 @@ pub(super) struct Ends {
     entries: BTreeMap<usize, usize>,
     frames: BTreeMap<usize, Bytes>,
     pub(super) subjects: BTreeMap<usize, Address>,
+    results: BTreeMap<usize, results::ResultAt>,
+    variables: BTreeSet<usize>,
+    shared_inputs: BTreeMap<usize, Bytes>,
+    temporary_scope: Option<Bytes>,
     assignments: BTreeMap<usize, Assignment>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
@@ -71,6 +75,25 @@ fn operand(mut e: &Expr) -> &Expr {
             _ => return e,
         };
     }
+}
+
+pub(super) fn shared_input(source: &Source<'_>, site: &Bytes) -> Option<Bytes> {
+    let (prefix, ends) = index(source);
+    let r = ends.shared_inputs.get(&(site.start - prefix))?;
+    assert!(site.end <= prefix + r.end);
+    Some(prefix + r.start..prefix + r.end)
+}
+
+pub(super) fn address_name<'a>(expression: &Expr, text: &'a str) -> &'a str {
+    let mut e = operand(expression);
+    while let Expr::Reference(r) = e {
+        e = operand(&r.expr)
+    }
+    let Expr::Path(path) = e else {
+        panic!("not a name at {text}")
+    };
+    let id = path.path.get_ident().expect("qualified keeper");
+    &text[id.span().byte_range()]
 }
 
 fn base(mut e: &Expr) -> &Expr {
@@ -170,9 +193,16 @@ fn supplied(e: &Expr) -> usize {
     }
 }
 
+pub(super) mod results;
+
 impl Ends {
-    fn subject(&mut self, test: &Expr) {
+    fn subject(&mut self, test: &Expr, scope: Option<Bytes>) {
         let Expr::Reference(p) = ungroup(test) else {
+            if let Some(r) = results::subject(test, &self.variables, scope) {
+                self.operations
+                    .insert(r.token.start, test.span().end().line);
+                assert!(self.results.insert(r.token.start, r).is_none());
+            }
             return;
         };
         let mut e = operand(&p.expr);
@@ -204,7 +234,18 @@ impl Ends {
     // The link to a field can be a literal in the tail of a block.
     // The value goes into the aggregate when the field is complete.
     fn arm(&mut self, p: &syn::Pat, test: &Expr, body: Bytes, at: usize) {
-        self.patterns.arm(p, test);
+        let last = test.span().byte_range().end;
+        let result = self
+            .results
+            .range(..last)
+            .next_back()
+            .map(|(_, r)| r)
+            .filter(|r| r.token.end == last);
+        if let Some(r) = result {
+            self.patterns.open(p, &r.token)
+        } else {
+            self.patterns.arm(p, test)
+        }
         struct Bound<'a>(&'a mut Ends, Bytes, usize);
         impl<'a> Visit<'a> for Bound<'_> {
             fn visit_pat_ident(&mut self, id: &'a syn::PatIdent) {
@@ -242,6 +283,19 @@ impl Ends {
 }
 
 impl<'a> Visit<'a> for Ends {
+    // In Rust 2024 a tail expression has its own temporary
+    // scope. syn treats it as the final statement without a
+    // semicolon. A match arm ends with its body, before a comma.
+    fn visit_stmt(&mut self, s: &'a syn::Stmt) {
+        let outer = self.temporary_scope.replace(s.span().byte_range());
+        syn::visit::visit_stmt(self, s);
+        self.temporary_scope = outer;
+    }
+    fn visit_arm(&mut self, a: &'a syn::Arm) {
+        let outer = self.temporary_scope.replace(a.body.span().byte_range());
+        syn::visit::visit_arm(self, a);
+        self.temporary_scope = outer;
+    }
     fn visit_use_rename(&mut self, rename: &'a syn::UseRename) {
         self.patterns.rename(rename)
     }
@@ -304,6 +358,14 @@ impl<'a> Visit<'a> for Ends {
                 );
             }
             Expr::Reference(r) => {
+                if r.mutability.is_none() {
+                    if let Expr::Path(x) = ungroup(&r.expr) {
+                        if let Some(id) = x.path.get_ident() {
+                            self.shared_inputs
+                                .insert(id.span().byte_range().start, e.span().byte_range());
+                        }
+                    }
+                }
                 // A temporary can be linked as one complete borrow expression.
                 let bytes = e.span().byte_range();
                 self.calculations
@@ -337,7 +399,7 @@ impl<'a> Visit<'a> for Ends {
                 // A release on entry links to the arm label. On a
                 // bypass the label is the if and only the test ran.
                 if let Expr::Let(test) = choice.cond.as_ref() {
-                    self.subject(&test.expr);
+                    self.subject(&test.expr, Some(choice.then_branch.span().byte_range()));
                     self.arm(
                         &test.pat,
                         &test.expr,
@@ -360,7 +422,7 @@ impl<'a> Visit<'a> for Ends {
                 }
             }
             Expr::Match(choice) => {
-                self.subject(&choice.expr);
+                self.subject(&choice.expr, self.temporary_scope.clone());
                 self.add(e, e);
                 self.choices.push((
                     choice.expr.span().byte_range(),
@@ -500,9 +562,15 @@ impl<'a> Visit<'a> for Ends {
 pub(super) fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
     source.ends.get_or_init(|| {
         let file = syn::parse_file(source.text).unwrap();
+        let prefix = file.shebang.as_deref().map_or(0, str::len);
         let mut ends = Ends::default();
+        ends.variables = source
+            .variables
+            .iter()
+            .map(|&t| source.bytes(t).start - prefix)
+            .collect();
         ends.visit_file(&file);
-        (file.shebang.as_deref().map_or(0, str::len), ends)
+        (prefix, ends)
     })
 }
 
@@ -652,6 +720,32 @@ impl Source<'_> {
     }
 }
 
+type Recipients<'a> = BTreeMap<&'a str, ([usize; 3], bool, bool, u64)>;
+fn recipients<'a>(
+    source: &Source<'_>,
+    headers: &loans::Headers<'a>,
+    operator: [usize; 3],
+    test: usize,
+    legs: &[u64],
+) -> Recipients<'a> {
+    let (prefix, ends) = index(source);
+    let mut expected = BTreeMap::new();
+    for (&slot, &(_, _, token, is_ref, mutable, _)) in headers {
+        if source.incoming(token) != Some(source.bytes(operator)) {
+            continue;
+        }
+        let body = &ends.frames[&(source.bytes(token).start - prefix)];
+        let leg = (0..legs.len())
+            .position(|leg| arm(source, test, leg).0 == (prefix + body.start..prefix + body.end))
+            .unwrap();
+        assert!(expected
+            .insert(slot, (token, is_ref, mutable, legs[leg]))
+            .is_none());
+    }
+
+    expected
+}
+
 // Every selected leg has a precise set of recipients. All its
 // arrows must start on the same column as the read *above* the
 // fork. A whole binding need not carry a field label.
@@ -672,21 +766,7 @@ pub(super) fn borrowed(
         let base = source.test_token(&a.root);
         let operator = source.test_token(&(key..key + 1));
         assert_eq!(source.token(operator), "&");
-        let mut expected = BTreeMap::new();
-        for (&slot, &(_, _, token, is_ref, mutable, _)) in headers {
-            if source.incoming(token) != Some(source.bytes(operator)) {
-                continue;
-            }
-            let body = &ends.frames[&(source.bytes(token).start - prefix)];
-            let leg = (0..legs.len())
-                .position(|leg| {
-                    arm(source, test, leg).0 == (prefix + body.start..prefix + body.end)
-                })
-                .unwrap();
-            assert!(expected
-                .insert(slot, (token, is_ref, mutable, legs[leg]))
-                .is_none());
-        }
+        let expected = recipients(source, headers, operator, test, legs);
         let mut seen = BTreeSet::new();
         let mut column = None;
         let all = legs.iter().fold(0, |m, w| m | w);
@@ -767,7 +847,11 @@ fn close(
     let brace = links[0];
     let (prefix, ends) = index(source);
     let start = source.bytes(declared).start - prefix;
-    if let Some(range) = ends.frames.get(&start) {
+    if let Some(range) = ends.frames.get(&start).or_else(|| {
+        ends.results
+            .get(&start)
+            .map(|s| s.scope.as_ref().expect("result has no enclosing statement"))
+    }) {
         // Take the closing delimiter of a group, or the complete
         // final token of a bare expression, including a long name.
         let a = prefix + range.start;

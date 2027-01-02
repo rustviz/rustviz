@@ -1027,6 +1027,7 @@ impl Reader<'_> {
                 return self.drop_fields(names, "first");
             }
             Delivery::Replace(x) => return self.take(format!(" moves into {x}")),
+            Delivery::Inspected => return self.take(" is complete. Its value is read here"),
             Delivery::Unused => {
                 ensure!(!drops(t), "lost drop");
                 return self.take(" is complete and isn’t kept");
@@ -2227,6 +2228,21 @@ impl Reader<'_> {
                 self.take(format!("{x}: {}", spelled(t)))?;
                 self.take(". You can’t move it out through ")?;
                 self.take(owner)?;
+            }
+            SubjectHeading(x, t) => {
+                ensure!(drops(t), "untested temporary");
+                self.take(x)?;
+                self.take(" is a temporary of type ")?;
+                self.take(spelled(t))?;
+            }
+            SubjectCall(f, t, read) => {
+                ensure!(!reference(t), "reference as owned result");
+                self.take(f)?;
+                self.take(" returns ")?;
+                self.noun(t, false, false)?;
+                if *read {
+                    self.take(". The result is read here")?;
+                }
             }
             Heading(x, t) => {
                 self.take(format!("{x}: {}, which can be ", spelled(t)))?;

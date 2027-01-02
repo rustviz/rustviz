@@ -184,6 +184,19 @@ impl Labels {
 
         let mut number = 0;
         for fork in t.structure.forks.values() {
+            let syntax = t.fork(fork.split)?;
+            if matches!(syntax.arms[0].label, Label::Let { .. }) {
+                if let Some(s) = f
+                    .bindings
+                    .iter()
+                    .position(|b| b.subject == Some(syntax.test))
+                {
+                    if !t.omitted.contains(&s) {
+                        result.spent.insert(syntax.test.start, s);
+                    }
+                    continue;
+                }
+            }
             let test = t
                 .together(fork.split, |_, h, local| {
                     let Local::Split(i) = local else { return None };

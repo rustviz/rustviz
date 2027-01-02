@@ -405,7 +405,16 @@ pub(in crate::steps::audit) fn forks(
                 spent: tests
                     .iter()
                     .find(|p| p.choice == t.fork.extent && p.split)
-                    .and_then(|p| p.slot),
+                    .and_then(|p| p.slot)
+                    .or_else(|| {
+                        f.bindings.iter().enumerate().position(|(s, b)| {
+                            !c.omitted.contains(&s)
+                                && b.subject == Some(t.fork.test)
+                                && t.fork.arms[0]
+                                    .body
+                                    .is_some_and(|yes| yes.end == b.scope.end)
+                        })
+                    }),
             });
             ensure!(
                 fork.syntax == t.fork && fork.ways & bit == 0,
@@ -534,6 +543,14 @@ pub(in crate::steps::audit) fn forks(
                         );
                         fork.columns.insert(s);
                     }
+                } else if fork.spent == Some(s) {
+                    ensure!(
+                        col.changes.last().is_some_and(|c| c.after.is_none()
+                            && t.start <= c.order
+                            && c.order <= t.end),
+                        "subject ends outside its leg"
+                    );
+                    fork.columns.insert(s);
                 } else if (f.bindings[root].token.start < t.fork.extent.start
                     || f.bindings[root].subject == Some(t.fork.test))
                     && (touched || expires)

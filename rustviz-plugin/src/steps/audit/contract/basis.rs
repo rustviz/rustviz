@@ -86,6 +86,43 @@ pub(in crate::steps::audit) struct Facts<'a> {
 }
 
 impl<'a> Facts<'a> {
+    /// A binding to an undropped result is paid on the recipient
+    /// alone. Recover it from the consumption, including the cases
+    /// that owe a borrow or an intermediate field balance there.
+    pub(super) fn result_receipt(&self, k: Id, s: Slot) -> Result<(Id, written::Place)> {
+        let source = match self.events[k].action {
+            Action::Read {
+                source,
+                mode: Mode::Move | Mode::Copy,
+                ..
+            }
+            | Action::Borrow { source, .. } => source,
+            _ => bail!("wrong binding operation"),
+        };
+        let write = k + 1;
+        let e = self.events.get(write).context("missing pattern receipt")?;
+        let Action::Write {
+            target,
+            input: Input::From(i),
+            ..
+        } = e.action
+        else {
+            bail!("missing pattern installation")
+        };
+        let b = &self.f.bindings[s];
+        ensure!(
+            b.result_subject()
+                && source.slot == s
+                && source.receiver == Some(target.token)
+                && source.token == b.token
+                && i == k
+                && self.events[k].row == e.row
+                && self.f.bindings[target.slot].subject.is_none(),
+            "wrong pattern receipt"
+        );
+        Ok((write, target))
+    }
+
     pub(super) fn issues<'b>(&'b self, origin: &'b Origin) -> Result<&'b [Id]> {
         Ok(match origin {
             Origin::Issue(id) => std::slice::from_ref(id),

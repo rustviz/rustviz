@@ -117,7 +117,9 @@ impl<'tcx> Runtime<'tcx> {
                 };
                 if place != expected {
                     let (path, _, _) =
-                        lowered::member(tcx, original, place).ok_or(Error::RuntimeDrop)?;
+                        // Check the projection against the very same root
+                        // as the original Drop, including a private subject.
+                        lowered::component(tcx, original, place).ok_or(Error::RuntimeDrop)?;
                     if expected.local != place.local
                         || !place
                             .projection

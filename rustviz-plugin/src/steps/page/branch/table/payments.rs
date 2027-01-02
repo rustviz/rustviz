@@ -118,7 +118,7 @@ impl Table<'_> {
                 | Holder::Parameter { .. } => None,
             },
         };
-        Ok(from.filter(|p| !matches!(p,Port::Binding(s) if self.pointers.contains(s))))
+        Ok(from.filter(|p| !matches!(p,Port::Binding(s) if self.omitted.contains(s))))
     }
 
     // The action giving a loss is also the one to cite in a
@@ -197,7 +197,7 @@ impl Table<'_> {
             // restore access through a pointer nobody can use.
             sheet.ordered.retain(|&id| {
                 !self
-                    .pointers
+                    .omitted
                     .contains(&h.shared.loans[&h.shared.ends[id].issue].owner)
             });
             self.payments.placement.push(BTreeMap::new());
@@ -252,7 +252,7 @@ impl Table<'_> {
                     continue;
                 };
                 self.payments.obstacles.insert((row, receipt), at);
-                if self.pointers.contains(&reference.slot) {
+                if self.omitted.contains(&reference.slot) {
                     continue;
                 }
                 losses

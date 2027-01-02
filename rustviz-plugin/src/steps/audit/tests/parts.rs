@@ -1000,38 +1000,7 @@ fn storage_and_a_loan_through_a_subject_are_separate_obligations() {
         |h| h.closes.swap(1, 2),
         |h| h.closes[1].cut += 1,
     ] {
-        with_compiler("137/by_address", |tcx, mut file| {
-            let mut records = read(tcx, &mut file);
-            evidence(tcx, &file, &mut records, Trace::Page);
-            let r = records
-                .iter_mut()
-                .find(|r| r.name == "conditional")
-                .unwrap();
-            facts(tcx, &file, r).unwrap();
-            let a = r
-                .values
-                .as_mut()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .values_mut()
-                .next()
-                .unwrap();
-            let b = &mut r
-                .proof
-                .as_mut()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .values_mut()
-                .next()
-                .unwrap()
-                .observed;
-            change(a);
-            change(b);
-            assert_eq!(a, b);
-            assert!(facts(tcx, &file, r).is_err());
-        });
+        disputed_subject("137/by_address", "conditional", change);
     }
 }
 
@@ -1076,6 +1045,100 @@ fn the_named_place_pays_for_the_test_and_for_each_borrowing_pattern() {
             ),
         ] {
             let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(from), "{from}");
+            p.timeline_panel = p.timeline_panel.replace(from, to);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
+        }
+    });
+}
+
+fn disputed_subject(example: &str, name: &str, change: fn(&mut History)) {
+    with_compiler(example, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == name).unwrap();
+        facts(tcx, &file, r).unwrap();
+        let a = r
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        let b = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap()
+            .observed;
+        change(a);
+        change(b);
+        assert_eq!(a, b);
+        assert!(facts(tcx, &file, r).is_err());
+    });
+}
+
+#[test]
+fn a_result_must_belong_to_its_test_and_remain_until_its_own_exit() {
+    use history::Action;
+    for change in [
+        (|h: &mut History| {
+            let Action::Read { receipt, .. } = &mut h.events[3].action else {
+                panic!()
+            };
+            *receipt = 0;
+        }) as fn(&mut History),
+        |h| {
+            let Action::Drop { value, .. } = &mut h.events[7].action else {
+                panic!()
+            };
+            *value = 4;
+        },
+        |h| h.closes[1].block = h.turns[0].fork.extent,
+        |h| h.turns[0].end += 1,
+    ] {
+        disputed_subject("139/from_calls", "address", change);
+    }
+}
+
+#[test]
+fn an_undropped_result_still_pays_for_every_binding_and_its_source() {
+    with_compiler("139/from_calls", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let make = || page::render(&file, &records);
+        publish(tcx, &file, &records, make()).unwrap();
+        for (from, to) in [
+            ("[[24,25,26]],[[24,16,17]]", "[[18,29,30]],[[24,16,17]]"),
+            ("[[24,21,24]],[[24,25,26]]", "[[24,21,24]],[[18,29,30]]"),
+            ("The result is read here.", "The result is dropped here."),
+            ("get() (Some) moves into n.", "get() moves into n."),
+            (
+                "mail() (Letter/1) stays in mail().",
+                "mail() (Letter/0) stays in mail().",
+            ),
+            ("get() is a temporary of type", "n is a temporary of type"),
+            (
+                "mail() (Letter/1) may be dropped here.",
+                "mail() (Letter/1) is dropped here.",
+            ),
+            (
+                r#"data-rv-drop="may" data-rv-drop-ways="1""#,
+                r#"data-rv-drop="may" data-rv-drop-ways="2""#,
+            ),
+            (
+                r#"data-rv-drop="may" data-rv-drop-ways="5""#,
+                r#"data-rv-drop="may" data-rv-drop-ways="3""#,
+            ),
+        ] {
+            let mut p = make();
             assert!(p.timeline_panel.contains(from), "{from}");
             p.timeline_panel = p.timeline_panel.replace(from, to);
             Document::parse(&p.timeline_panel).unwrap();

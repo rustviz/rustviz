@@ -113,6 +113,37 @@ impl Action {
 }
 
 impl Question<'_> {
+    // Check the same claim, links and completion line whether
+    // the compiler named this input first or in an isolation.
+    fn check_pair(
+        &self,
+        source: &Source<'_>,
+        edit: &str,
+        e: &serde_json::Value,
+        owner: usize,
+        index: usize,
+    ) -> Action {
+        let c = &self.invalid[owner];
+        let p = &c.pairs[index];
+        let action = Action::observed(e, edit, p.exclusive).claim(c, &p.site);
+        assert!(self.path.contains(&p.issue));
+        assert!(
+            c.actions.contains(&action),
+            "{action:?} outside {:?}",
+            c.actions
+        );
+        if let Some(line) = c.line {
+            // The number dates the completed operation in
+            // the original file, independently of the edit.
+            assert_eq!(
+                line,
+                super::super::dates::completion(source, p.site.start),
+                "wrong conflict date"
+            );
+        }
+        action
+    }
+
     fn without_moves(&self, source: &Source<'_>, offset: usize, stmt: &str, added: &Bytes) {
         // Keep the name lookup and the type required at each moved
         // operand. The replacement supplies a fresh value of that
@@ -312,29 +343,8 @@ impl Question<'_> {
                                 Action::target(err, &edit, &translated(site))
                             }
                         {
-                            let action = Action::observed(err, &edit, p.exclusive).claim(c, site);
-                            assert!(
-                                c.actions.contains(&action),
-                                "{action:?} outside {:?}: {}",
-                                c.actions,
-                                context()
-                            );
-                            assert!(
-                                original.is_some() && self.path.contains(issue),
-                                "{}",
-                                context()
-                            );
-                            if let Some(line) = c.line {
-                                // The diagnostic just located the place in
-                                // the edited file. The number describes the
-                                // completed operation in the original file.
-                                assert_eq!(
-                                    line,
-                                    super::super::dates::completion(source, site.start),
-                                    "wrong conflict date: {}",
-                                    context()
-                                );
-                            }
+                            assert!(original.is_some(), "{}", context());
+                            let action = self.check_pair(source, &edit, err, anchor, i);
                             expired.insert((anchor, i));
                             reasons.insert((anchor, action));
                             let goal = consequence(site);
@@ -430,23 +440,62 @@ impl Question<'_> {
                         );
                     }
                 }
-                // The last use and the obstacle may be the very
-                // same insertion. Require both labels on that use.
-                if !self.cycles.is_empty()
-                    && self.cycles.iter().any(secondary)
-                    && spans.iter().any(|s| {
+                // The last use and the obstacle can be this
+                // same insertion. Otherwise require the exact
+                // three spans of a conflict with a later demand.
+                let mut blocked = self.cycles.iter().filter(|s| secondary(s));
+                if let Some(issuing) = blocked.next() {
+                    let at_use = spans.iter().any(|s| {
                         s["is_primary"] == true
                             && covers(s, &inserted)
                             && s["label"]
                                 .as_str()
                                 .is_some_and(|l| l.contains("later used"))
-                    })
-                {
-                    assert!(!self.read && annotation.is_none() && !self.invalid.is_empty());
-                    assert_eq!(self.cycles.iter().filter(|site| secondary(site)).count(), 1);
-                    assert_eq!(code, if mutable { "E0499" } else { "E0502" });
-                    assert!(cycle.insert(index));
-                    continue;
+                    });
+                    let (first, second, last) = if mutable {
+                        (
+                            "first mutable borrow occurs here",
+                            "second mutable borrow occurs here",
+                            "first borrow later used here",
+                        )
+                    } else {
+                        (
+                            "mutable borrow occurs here",
+                            "immutable borrow occurs here",
+                            "mutable borrow later used here",
+                        )
+                    };
+                    let connected_use = self.active.is_empty()
+                        && spans.len() == 3
+                        && issuing.end <= offset
+                        && self.demanded.contains(issuing)
+                        && spans.iter().any(|s| {
+                            s["is_primary"] == false
+                                && covers(s, &translated(issuing))
+                                && s["label"] == first
+                        })
+                        && spans.iter().any(|s| {
+                            s["is_primary"] == true && covers(s, &inserted) && s["label"] == second
+                        })
+                        && spans.iter().any(|s| {
+                            s["is_primary"] == false
+                                && s["label"] == last
+                                && s["byte_start"].as_u64().unwrap() as usize
+                                    >= shift(offset) + stmt.len()
+                        });
+                    if at_use || connected_use {
+                        assert!(!self.read && annotation.is_none() && !self.invalid.is_empty());
+                        assert!(blocked.next().is_none());
+                        assert_eq!(code, if mutable { "E0499" } else { "E0502" });
+                        assert!(cycle.insert(index));
+                        if connected_use {
+                            // Require two independent controls. This
+                            // report must vanish both when separating
+                            // the reborrow and when separating the use.
+                            connected.insert(index, (issuing, demand::Goal::Cycle));
+                        }
+                        continue;
+                    }
                 }
                 if self.self_conflict.as_ref().is_some_and(secondary)
                     && matches!(code, "E0499" | "E0502" | "E0503")
@@ -526,6 +575,15 @@ impl Question<'_> {
             errors: &errors,
         };
         for ((start, end), reported) in additional {
+            if annotation.is_none() && !otherwise {
+                if let Some((owner, pair, action)) =
+                    original.earlier_shared(source, self, &(start..end), &reported)
+                {
+                    assert!(expired.insert((owner, pair)));
+                    reasons.insert((owner, action));
+                    continue;
+                }
+            }
             // A later access can itself be a supplier. Only an
             // alternative loan on the same place, recoverable from
             // this edit's predecessors, can take over its effect.
