@@ -4,6 +4,8 @@
 use super::*;
 
 mod edits;
+mod extension;
+pub(super) use extension::Arms;
 pub(super) mod paired;
 
 type Token = [usize; 3];
@@ -201,6 +203,7 @@ pub(super) fn using(source: &Source<'_>, call: &str, site: Token) -> String {
 
 pub(super) struct Loans<'a> {
     pub returns: Results<'a>,
+    pub arms: Arms,
     pub issues: BTreeMap<&'a str, Vec<Token>>,
     pub exclusive: BTreeSet<Token>,
     pub suppliers: Suppliers<'a>,
@@ -386,24 +389,6 @@ impl Conflict {
             }
         }
     }
-
-    fn future(&mut self, phrase: &str, mutable: bool) {
-        let (_, rest) = phrase.split_once(" conflict with the ").unwrap();
-        let (event, _) = rest.split_once(" on L").unwrap();
-        let action = match event {
-            "move" => Action::Move,
-            "assignment" => Action::Assign,
-            "end of the scope" => Action::End,
-            "read" => Action::Read,
-            "immutable borrow" | "call, which ends" => Action::Shared,
-            "reservation" if mutable => Action::Mutable,
-            "call" if !mutable => Action::Mutable,
-            "mutable borrow" => Action::Mutable,
-            "update" => Action::Update,
-            _ => panic!("unrecognized conflict: {phrase}"),
-        };
-        self.actions.insert(action);
-    }
 }
 
 // For each issuing token keep its actual visits. Only when the
@@ -412,6 +397,8 @@ impl Conflict {
 type Actual = BTreeMap<usize, BTreeMap<u32, Option<usize>>>;
 
 pub(super) struct Question<'a> {
+    loans: &'a Loans<'a>,
+    headers: &'a Headers<'a>,
     spelling: &'a str,
     pub read: bool,
     pub exclusive: bool,
@@ -644,7 +631,7 @@ impl<'a> Loans<'a> {
         &'b self,
         source: &Source<'_>,
         mark: Node<'_, '_>,
-        headers: &Headers<'_>,
+        headers: &'b Headers<'b>,
         slot: &'a str,
         spelling: &'b str,
         other: Option<Token>,
@@ -753,6 +740,10 @@ impl<'a> Loans<'a> {
         // Only a present holder needs an issue on this column.
         let present = |claim: &str| {
             sentence.match_indices(claim).any(|(at, _)| {
+                if claim.ends_with(" by ") && sentence[at + claim.len()..].starts_with("the call ")
+                {
+                    return false;
+                }
                 [" is", " may be", " is still", " may still be"]
                     .iter()
                     .any(|verb| sentence[..at].ends_with(verb))
@@ -818,10 +809,14 @@ impl<'a> Loans<'a> {
             .collect();
         assert_eq!(links[0], token);
         let premises = &links[1 + usize::from(other.is_some())..];
-        let extension = sentence.contains(&format!("Using {name} would make the "))
-            || sentence.contains(&format!("Using {name} would conflict with the "))
-            || sentence.contains(&format!("Using {name} would keep the mutable borrow of "))
-            || sentence.contains(&format!("Using {name} would keep the immutable borrow of "));
+        let extension = [
+            "would make ",
+            "would conflict with ",
+            "here would also keep ",
+            "here could also keep ",
+        ]
+        .iter()
+        .any(|suffix| sentence.contains(&format!("Using {name} {suffix}")));
         let mut self_conflict = None;
         let mut invalid = BTreeMap::<Token, Conflict>::new();
         let issuer = |owner: Token, site: Token| {
@@ -840,31 +835,24 @@ impl<'a> Loans<'a> {
             };
             let place = issuer(*owner, *site).expect("extension without a loan");
             let mutable = self.exclusive.contains(site);
-            let kind = if mutable { "mutable" } else { "immutable" };
-            assert!(sentence.contains(&format!("the {kind} borrow of ")));
-            assert!(
-                sentence.contains(&format!("{place} on L{}", site[0]))
-                    || sentence.contains(&format!("what {place} points to on L{}", site[0]))
-            );
             self.possible(source, slot, headers, &mut path);
             let issued = source.bytes(*site);
             assert!(path.contains(&issued), "unrelated issue: {sentence}");
-            if sentence.contains(&format!("Using {name} would conflict with the ")) {
-                assert!(mutable && *owner == token);
-                assert!(sentence.contains(&format!("Using {name} would conflict with the mutable borrow of what {name} points to on L{}",site[0])));
-                self_conflict = Some(issued);
-            } else {
+            if let Some((action, line)) = self
+                .arms
+                .read_example(source, mark, sentence, name, place, *site, mutable, rest)
+            {
                 let c = invalid.entry(*owner).or_default();
-                c.future(sentence, mutable);
-                if !branching {
-                    let (_, conflict) = sentence.split_once(" conflict with the ").unwrap();
-                    c.line = super::dates::number_in(conflict);
-                }
+                c.actions.insert(action);
+                c.line = Some(line);
                 c.pairs.push(Pair {
                     issue: issued,
                     exclusive: mutable,
                     site: source.bytes(rest[0]),
                 });
+            } else {
+                assert!(mutable && *owner == token);
+                self_conflict = Some(issued);
             }
         } else if reference && !read {
             // A common call, then the other required issues, precede
@@ -888,7 +876,10 @@ impl<'a> Loans<'a> {
                 // including the boundaries between sets of owners.
                 let owners = owners
                     .replace(" borrowed and also keeps ", " borrowed and also keep ")
-                    .replace(" borrowed and may also keep ", " borrowed and might also keep ");
+                    .replace(
+                        " borrowed and may also keep ",
+                        " borrowed and might also keep ",
+                    );
                 let qualifier = if self.returns.optional.contains(&site) {
                     " on some paths"
                 } else {
@@ -1051,8 +1042,11 @@ impl<'a> Loans<'a> {
         let kind = if pointer { "mutable" } else { "immutable" };
         let object = sentence.starts_with(&format!("{name} is {article} reference to "))
             || sentence.starts_with(&format!("{name} is the {kind} reference that "))
-            || sentence.starts_with(&format!("{name} is {article} reborrow of the reference that "))
-            || (!pointer && sentence.starts_with(&format!("{name} is a slice of the String that ")));
+            || sentence.starts_with(&format!(
+                "{name} is {article} reborrow of the reference that "
+            ))
+            || (!pointer
+                && sentence.starts_with(&format!("{name} is a slice of the String that ")));
         let write = sentence.ends_with(&format!("You can read or write through {name}."));
         let reborrow = sentence.contains(" reborrow of the reference returned by ");
         let received = sentence.contains(" holds an immutable reference to ")
@@ -1106,15 +1100,29 @@ impl<'a> Loans<'a> {
                 assert!(links.contains(&site), "{sentence}");
                 if call.ends_with(']') {
                     assert!(sentence.contains(call), "{sentence}");
-                } else if self.returns.slices.contains(slot) && self.returns.via_string.contains(&site) {
-                    assert!(sentence.contains(&format!("a slice of the String that {call}’s result refers to")), "{sentence}");
+                } else if self.returns.slices.contains(slot)
+                    && self.returns.via_string.contains(&site)
+                {
+                    assert!(
+                        sentence.contains(&format!(
+                            "a slice of the String that {call}’s result refers to"
+                        )),
+                        "{sentence}"
+                    );
                 } else if self.returns.mutable.contains_key(&site) && !pointer {
-                    assert!(sentence.contains(&format!("reborrow of the reference that {call} returned")), "{sentence}");
+                    assert!(
+                        sentence
+                            .contains(&format!("reborrow of the reference that {call} returned")),
+                        "{sentence}"
+                    );
                 } else {
                     assert!(
                         sentence.contains(&format!("the {kind} reference that {call} returned"))
                             || sentence.contains(&format!("the one that {call} returned"))
-                            || (pointer && sentence.contains(&format!("a mutable reborrow of the reference that {call} returned"))),
+                            || (pointer
+                                && sentence.contains(&format!(
+                                    "a mutable reborrow of the reference that {call} returned"
+                                ))),
                         "{sentence}"
                     );
                 }
@@ -1185,6 +1193,8 @@ impl<'a> Loans<'a> {
             }
         }
         Question {
+            loans: self,
+            headers,
             spelling,
             read,
             exclusive,

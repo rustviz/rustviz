@@ -99,9 +99,14 @@ pub(super) fn offer<'a>(
             .or_else(|| limits.get(&r.owner))
             .copied()
             .unwrap_or(r.decision);
+        let mut notice_site = None;
         let notice = match decision {
             Decision::Author { .. } => None,
-            Decision::Outside => Some(r.outside_notice()),
+            Decision::Outside => {
+                let (kind, site) = r.outside_notice();
+                notice_site = site;
+                Some(kind)
+            }
             Decision::Crowded { .. } => Some(Notice::Crowded),
             Decision::TooLarge {
                 dimension: "page" | "marks",
@@ -155,11 +160,7 @@ pub(super) fn offer<'a>(
             decision,
             drawn: matches!(decision, Decision::Inside) && notice.is_none(),
             notice,
-            notice_site: if decision == Decision::Outside {
-                r.obstacle.map(|o| o.site)
-            } else {
-                None
-            },
+            notice_site,
         });
     }
     let notes = groups

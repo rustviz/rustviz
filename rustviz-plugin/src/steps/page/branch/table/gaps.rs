@@ -6,7 +6,8 @@ use super::*;
 use crate::steps::{
     answer::Permissions,
     words::{
-        Across, Change, Claim, Join, Keeper, KeptBy, Line, Need, Obstruction, Referent, Restriction,
+        Across, Act, Alternative, BorrowKind, Change, Claim, Conflicts, Coverage, Extension, Join,
+        Keeper, KeptBy, Line, Need, Other, Referent, Relative, Restriction,
     },
 };
 use history::State;
@@ -21,7 +22,7 @@ impl<'a> View<'a> {
     pub fn needs(self, f: &Function, gap: usize, slot: Slot) -> (Vec<Restriction>, bool, Id) {
         let q = self.question(gap, slot);
         let bit = self.row.bit();
-        let rules = self.table.restrictions(f, q, q.on(bit), bit);
+        let rules = self.table.restrictions(f, q, q.on(bit), None);
         let last = q
             .last
             .values()
@@ -35,80 +36,99 @@ impl<'a> View<'a> {
     }
 }
 
-struct Loss<'a> {
-    owner: &'a str,
-    through: bool,
-    why: &'a Change,
-    line: usize,
-    links: [Site; 3],
-    bit: Ways,
-    certain: bool,
-}
-
-fn reasons(ways: Ways, losses: Vec<Loss<'_>>) -> Vec<Obstruction> {
-    let declarations = losses
-        .iter()
-        .map(|l| (l.owner, l.links[0].start))
-        .collect::<BTreeMap<_, _>>();
-    let mut list = Vec::<(Obstruction, Ways, bool)>::new();
-    for l in losses {
-        let certain = l.certain;
-        let cause = l.why.phrase_key();
-        let pos = list.iter().position(|(o, _, fixed)| {
-            o.owner == l.owner
-                && o.through == l.through
-                && *fixed == certain
-                && (!certain || (o.causes[0].0 == *cause && o.causes[0].1[0] == l.line))
-        });
-        if let Some(pos) = pos {
-            let (g, support, _) = &mut list[pos];
-            *support |= l.bit;
-            if let Some((_, rows)) = g.causes.iter_mut().find(|(c, _)| c == cause) {
-                rows.push(l.line);
-            } else {
-                g.causes.push((cause.clone(), vec![l.line]));
-            }
-        } else {
-            list.push((
-                Obstruction {
-                    owner: l.owner.into(),
-                    through: l.through,
-                    possible: false,
-                    causes: vec![(cause.clone(), vec![l.line])],
-                },
-                l.bit,
-                certain,
-            ))
-        }
-    }
-    let mut reasons: Vec<_> = list
-        .into_iter()
-        .map(|(mut o, w, fixed)| {
-            o.possible = !fixed && w != ways;
-            for (_, lines) in &mut o.causes {
-                lines.sort_unstable();
-                lines.dedup();
-            }
-            o.causes.sort_by_key(|(_, rows)| rows[0]);
-            o
-        })
-        .collect();
-    // Put certainties in written order, followed by the possible
-    // first conflicts in first-witness order.
-    reasons.sort_by_key(|o| o.possible);
-    for group in reasons.split_mut(|o| o.possible) {
-        group.sort_by_key(|o| (o.causes[0].1[0], declarations[o.owner.as_str()]));
-    }
-    reasons
-}
-
 impl Table<'_> {
+    // From a disjoint obstacle, ascend to the first choice
+    // entered by the proposed use. All paths through the
+    // selected sibling belong to the new "where" clause.
+    fn sibling(&self, mut d: Date, arrivals: Ways) -> Result<Other> {
+        while let Some((span, i)) = self.columns[d].position.leg {
+            let choice = &self.structure.forks[&span];
+            if self.crossing(choice.split) & arrivals != 0 {
+                let entrances = self.crossing(choice.entrances[i]);
+                ensure!(entrances & arrivals == 0, "overlapping alternatives");
+                let kind = match self.fork(choice.split)?.arms[i].label {
+                    history::Label::Case { .. } => Alternative::Arm,
+                    _ => Alternative::Branch,
+                };
+                return Ok(Other { entrances, kind });
+            }
+            d = choice.split;
+        }
+        bail!("missing separating choice")
+    }
+
+    // One example proves refusal. Its two actions need not occur
+    // on the same set of visits, or even at the proposed edit.
+    fn example(
+        &self,
+        file: &File,
+        f: &Function,
+        at: Date,
+        x: &history::Interference,
+        links: &mut Vec<Site>,
+    ) -> Result<Extension> {
+        let row = Row(x.visit);
+        let h = self.history(row);
+        let arrivals = self.crossing(at);
+        let order = |d| {
+            if self.crossing(d) & arrivals == 0 {
+                Relative::Apart
+            } else if d < at {
+                Relative::Before
+            } else {
+                Relative::After
+            }
+        };
+        let Action::Borrow { source, access, .. } = h.events[x.issue].action else {
+            bail!("extension without a loan")
+        };
+        let owner = &f.bindings[source.slot];
+        let date = self.date(row, Local::Event(x.issue))?;
+        let issue = Act {
+            owner: owner.label.clone(),
+            declaration: owner.token.start,
+            through: access.through,
+            change: match access.kind {
+                BorrowKind::Mutable => Change::Borrow,
+                BorrowKind::Shared => Change::SharedBorrow,
+                BorrowKind::Reserved => bail!("cannot extend a reservation"),
+            },
+            site: source.token.start,
+            line: x.from,
+            visits: self.crossing(date),
+            order: order(date),
+        };
+        ensure!(issue.order == Relative::Before, "no issue before extension");
+        links.extend([owner.token, source.token]);
+        let mut other = None;
+        let conflict = if let Some((lost, _)) = x.conflict {
+            let d = self
+                .conflict_date(row, lost, x.issue)?
+                .context("missing conflict")?;
+            let why = describe::loss::Obstruction::new(file, f, h, x.issue, lost);
+            links.push(why.site);
+            if order(d) == Relative::Apart {
+                other = Some(self.sibling(d, arrivals)?);
+            }
+            Some(why.act(f, self.crossing(d), order(d)))
+        } else {
+            None
+        };
+        Ok(Extension {
+            arrivals,
+            witnesses: x.witnesses,
+            issue,
+            conflict,
+            other,
+        })
+    }
+
     fn restrictions(
         &self,
         f: &Function,
         q: &Question<'_>,
         clauses: Vec<Clause>,
-        ways: Ways,
+        ways: Option<Ways>,
     ) -> Vec<Restriction> {
         clauses
             .into_iter()
@@ -171,7 +191,10 @@ impl Table<'_> {
                     .collect();
                 Restriction {
                     access: c.mode,
-                    possible: c.support != ways,
+                    coverage: ways.map_or(Coverage::LOCAL, |arrivals| Coverage {
+                        arrivals,
+                        on: c.support,
+                    }),
                     holders,
                 }
             })
@@ -254,8 +277,8 @@ impl Table<'_> {
         }
         let mut causes = On::default();
         for (&(_, position), ids) in &q.losses {
-            let certain = match position {
-                When::Here(d) => self.crossing(d) & ways == ways,
+            let visits = match position {
+                When::Here(d) => self.crossing(d),
                 When::Before(..) => bail!("need the incoming domain of an earlier operation"),
             };
             // The read and store of a compound update have one
@@ -269,7 +292,7 @@ impl Table<'_> {
                 )
             });
             for (r, _) in ids.iter() {
-                causes.put(r, (certain, update))?;
+                causes.put(r, (visits, update))?;
             }
         }
         let mut losses = vec![];
@@ -301,24 +324,28 @@ impl Table<'_> {
                     via,
                     ..
                 } => {
-                    let &(certain, update) = causes.get(r).context("unpaid cost")?;
+                    let &(visits, update) = causes.get(r).context("unpaid cost")?;
                     let (prefix, triple) = i.word.pieces.split_at(i.word.pieces.len() - 3);
                     if let Some(why) = via {
                         supplier.get_or_insert((why, prefix[1 + usize::from(hidden.is_some())]));
                     }
-                    losses.push(Loss {
-                        owner,
+                    let links: [Site; 3] =
+                        triple.try_into().context("missing links for a conflict")?;
+                    let act = Act {
+                        owner: owner.clone(),
+                        declaration: links[0].start,
                         through: *through,
-                        why: if update && *cause == Change::Assignment {
-                            &Change::Update
+                        change: if update && *cause == Change::Assignment {
+                            Change::Update
                         } else {
-                            cause
+                            cause.clone()
                         },
                         line: *line,
-                        bit: r.bit(),
-                        certain,
-                        links: triple.try_into().context("missing links for a conflict")?,
-                    });
+                        visits,
+                        site: links[2].start,
+                        order: Relative::Before,
+                    };
+                    losses.push((act, links));
                 }
                 Line::Borrowed { until: dates, .. } => {
                     open |= r.bit();
@@ -437,16 +464,16 @@ impl Table<'_> {
                             alternatives,
                         });
                         for site in inputs {
-                            if !losses.iter().any(|l| l.links.contains(&site)) {
+                            if !losses.iter().any(|(_, links)| links.contains(&site)) {
                                 word = word.also(site);
                             }
                         }
                     }
                 }
                 let mut seen = BTreeSet::new();
-                for loss in &losses {
-                    if seen.insert((loss.links[1].start, loss.links[2].start)) {
-                        word.pieces.extend(loss.links);
+                for (_, links) in &losses {
+                    if seen.insert((links[1].start, links[2].start)) {
+                        word.pieces.extend(links);
                     }
                 }
                 for (_, i) in entries.iter() {
@@ -456,9 +483,12 @@ impl Table<'_> {
                         }
                     }
                 }
-                joint.obstacles = reasons(ways, losses);
+                joint.obstacles = Conflicts {
+                    arrivals: ways,
+                    acts: losses.into_iter().map(|(a, _)| a).collect(),
+                };
             }
-            joint.restrictions = self.restrictions(f, q, q.clauses(), ways);
+            joint.restrictions = self.restrictions(f, q, q.clauses(), Some(ways));
             joint.until = until.into_iter().collect();
             joint.several = q.several != 0;
             let mut sites = BTreeMap::new();
@@ -478,13 +508,7 @@ impl Table<'_> {
             }
             if let Some(x) = extension {
                 let mut links = vec![];
-                joint.extension = Some(describe::loss::extension(
-                    file,
-                    f,
-                    self.history(Row(x.visit)),
-                    x,
-                    &mut links,
-                ));
+                joint.extension = Some(self.example(file, f, at, x, &mut links)?);
                 // A hypothetical conflict also identifies its issue.
                 // A self-conflict just needs the owner and issue.
                 let rest = word.pieces.split_off(1);
@@ -507,7 +531,10 @@ impl Table<'_> {
                 joined(Join::Unavailable {
                     name: name.clone(),
                     lines: dates,
-                    possible: states.full,
+                    moved: Coverage {
+                        arrivals: ways,
+                        on: q.moves.values().fold(0, |set, m| set | m.ways),
+                    },
                     empty: states.empty,
                 })
             } else if states.full {

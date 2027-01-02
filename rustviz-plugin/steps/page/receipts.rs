@@ -39,6 +39,87 @@ fn a_change_to_best_is_neither_a_last_use_of_the_name_nor_a_determinate_new_addr
 }
 
 #[test]
+fn two_borrows_on_one_line_can_supply_different_arguments() {
+    let page = draw("69/two_inputs");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, starts, ends) in [
+        ("5", [13, 25], [8, 11]),
+        // p is declared first, but q is passed first.
+        ("11", [29, 17], [12, 15]),
+        ("13", [13, 17], [13, 17]),
+    ] {
+        let mut seen = vec![];
+        for dot in marks(&d, "dot").filter(|&m| at(m, row, "a")) {
+            let links = &details(dot)["pieces"];
+            let (issue, input) = if row == "13" { (0, 0) } else { (1, 2) };
+            let start = links[issue][0][1].as_u64().unwrap();
+            let i = starts.iter().position(|&s| s == start).unwrap();
+            assert_eq!(links[input][0][1], ends[i]);
+            let text = dot.attribute("data-tooltip-text").unwrap();
+            assert!(
+                text.contains(&format!(" for argument {} ", i + 1)),
+                "{text}"
+            );
+            seen.push(i);
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, [0, 1]);
+    }
+    for (row, numbers) in [
+        ("47", ["argument 1", "argument 2"]),
+        ("52", ["arguments 1 and 4", "arguments 2 and 3"]),
+        ("53", ["argument 1", "argument 2"]),
+    ] {
+        let texts = marks(&d, "dot")
+            .filter(|&m| at(m, row, "a"))
+            .map(|m| m.attribute("data-tooltip-text").unwrap())
+            .collect::<Vec<_>>();
+        for number in numbers {
+            assert_eq!(
+                texts.iter().filter(|s| s.contains(number)).count(),
+                1,
+                "L{row} {texts:?}"
+            );
+        }
+    }
+    // Two arguments can carry one address. Two loans can
+    // also exchange positions on different visits.
+    for (row, count) in [("20", 1), ("35", 2)] {
+        let mut ends = 0;
+        for dot in marks(&d, "dot").filter(|&m| at(m, row, "a")) {
+            let text = dot.attribute("data-tooltip-text").unwrap();
+            assert!(!text.contains(" for argument "), "{text}");
+            ends += 1;
+        }
+        assert_eq!(ends, count);
+    }
+}
+
+#[test]
+fn the_returns_from_formatting_identify_the_names_used() {
+    let page = draw("69/same_return");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, names) in [
+        ("3", ["p", "q"]),
+        ("10", ["p and r", "q"]),
+        ("12", ["p", "q"]),
+    ] {
+        let texts = marks(&d, "dot")
+            .filter(|&m| at(m, row, "a"))
+            .map(|m| m.attribute("data-tooltip-text").unwrap())
+            .collect::<Vec<_>>();
+        for name in names {
+            let part = format!("used to format {name} ends here");
+            assert_eq!(
+                texts.iter().filter(|s| s.contains(&part)).count(),
+                1,
+                "{row} {texts:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_promise_identifies_the_next_receipt_even_when_the_operand_is_earlier() {
     let page = draw("69/later_receipt");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
@@ -144,7 +225,15 @@ fn the_extension_refers_to_the_conflicting_use_even_on_a_straight_line() {
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     for (line, from, conflict) in [("15", 4, 13), ("24", 20, 24)] {
         let n = marks(&d, "line").find(|&n| at(n, line, "p")).unwrap();
-        assert!(n.attribute("data-tooltip-text").unwrap().contains(&format!("Using p would make the immutable borrow of a on L{from} conflict with the assignment on L{conflict}, so you can’t use p here. You can reassign p.")));
+        let expected = if line == "15" {
+            "a may have been reassigned on L13. Using p would make the immutable borrow of a on L4 conflict with that, so you can’t use p here. You can reassign p."
+        } else {
+            "Using p would make the immutable borrow of a on L20 conflict with the assignment on L24, so you can’t use p here. You can reassign p."
+        };
+        assert!(n
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .ends_with(expected));
         let fields = details(n);
         for position in [from, conflict] {
             assert!(fields["pieces"]
@@ -548,5 +637,39 @@ fn a_call_can_be_an_alternative_to_a_local_or_to_another_call() {
         assert_eq!(line.attribute("data-rv-ways"), Some("3"));
         assert_eq!(line.attribute("data-tooltip-text"), Some(text));
         assert_eq!(details(line)["pieces"], links);
+    }
+}
+
+#[test]
+fn the_example_qualifies_each_action_and_the_refusal_stays_absolute() {
+    for (file, examples) in [
+        ("69/first_kept",&[
+            "b may have been borrowed immutably on L8. Using first would make that borrow conflict with the call on L11, so you can’t use first here.",
+            "b may have been borrowed immutably on L19. b may have been borrowed mutably by the call on L23. Using first would make that borrow conflict with that call, so you can’t use first here.",
+            "b may have been borrowed immutably on L32. Using first would make that borrow conflict with the call on L37, so you can’t use first here.",
+        ][..]),
+        ("68/several_ends",&[
+            "What q points to may have been borrowed mutably on L11. Using q would conflict with that borrow, so you can’t use q here."
+        ]),
+        ("69/another_arm",&[
+            "Using p here could also keep a borrowed in the other branch, where a is reassigned on L18. So you can’t use p here. You can reassign p.",
+            "a may have been borrowed immutably on L25. Using r here could also keep that borrow alive in another arm, where a may move on L41. So you can’t use r here.",
+            "Using r here would also keep a borrowed in the other branch, where a may be reassigned on L63. So you can’t use r here.",
+        ]),
+        ("67/the_other_arm",&[
+            "a may be reassigned on L16. Using p would make the immutable borrow of a on L3 conflict with that",
+            "Using p here would also keep a borrowed in the other branch, where a is reassigned on L16. So you can’t use p here.",
+            "a may have been reassigned on L16. Using r would make the immutable borrow of a on L3 conflict with that",
+        ]),
+        ("69/which_borrow",&[
+            "a may have been borrowed immutably on L4, so r may no longer be usable.",
+            "a was borrowed immutably on L11, so r may no longer be usable.",
+        ]),
+    ] {
+        let page = draw(file);
+        let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        for wanted in examples {
+            assert!(d.descendants().filter_map(|n| n.attribute("data-tooltip-text")).any(|s| s.contains(wanted)), "{file}: {wanted}");
+        }
     }
 }

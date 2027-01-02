@@ -4,10 +4,10 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, Change, Continuation,
-    Delivery, EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Need, NextValue, Pointee,
-    Product, ReadFor, Receipt, Referent, Remaining, Restriction, ResultForm, Supply, Survival, To,
-    WriteFrom,
+    Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, CallInputs, Change,
+    Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Need,
+    NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining, Restriction, ResultForm,
+    Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -119,6 +119,17 @@ fn abbreviated(name: &str) -> String {
 }
 
 mod across;
+
+// Uniform premises have already been proved on every contributing
+// visit. For a clause assembled across visits require an exact,
+// nonempty subset and read its modal verb from that set here.
+fn partial(Coverage { arrivals, on }: Coverage) -> Result<bool> {
+    ensure!(
+        on != 0 && on & !arrivals == 0,
+        "clause without matching arrivals"
+    );
+    Ok(on.count_ones() < arrivals.count_ones())
+}
 
 struct Reader<'a>(&'a str);
 
@@ -239,7 +250,15 @@ impl Reader<'_> {
         why: &EndCause,
         issued: &[usize],
         still: Option<Remaining>,
+        arguments: &Option<CallInputs>,
     ) -> Result<()> {
+        if arguments.is_some() {
+            ensure!(
+                matches!(why, EndCause::Call(_) | EndCause::Unused(_))
+                    && access.kind == BorrowKind::Shared,
+                "unrelated argument"
+            );
+        }
         if access.kind == BorrowKind::Reserved {
             ensure!(
                 still.is_none() && issued.is_empty(),
@@ -299,6 +318,7 @@ impl Reader<'_> {
             access,
             still,
             issued,
+            arguments,
             matches!(why, EndCause::Lifetime),
         )
     }
@@ -309,10 +329,15 @@ impl Reader<'_> {
         access: Borrowing,
         still: Option<Remaining>,
         issued: &[usize],
+        arguments: &Option<CallInputs>,
         first: bool,
     ) -> Result<()> {
         self.take(if first { "Th" } else { "th" })?;
-        self.take(if issued.is_empty() { "is " } else { "e " })?;
+        self.take(if issued.is_empty() && arguments.is_none() {
+            "is "
+        } else {
+            "e "
+        })?;
         self.take(match access.kind {
             BorrowKind::Shared => "immutable",
             BorrowKind::Mutable | BorrowKind::Reserved => "mutable",
@@ -322,11 +347,28 @@ impl Reader<'_> {
         if !issued.is_empty() {
             self.dates(issued)?;
         }
+        match arguments {
+            None => {}
+            Some(CallInputs::Positions(numbers)) => {
+                ensure!(
+                    numbers.first().is_some_and(|&n| n > 0)
+                        && numbers.windows(2).all(|a| a[0] < a[1]),
+                    "unknown position"
+                );
+                self.take(" used for argument")?;
+                self.take(if numbers.len() == 1 { " " } else { "s " })?;
+                self.list(&numbers.iter().map(usize::to_string).collect::<Vec<_>>())?;
+            }
+            Some(CallInputs::Formatted(names)) => {
+                self.take(" used to format ")?;
+                self.list(names)?;
+            }
+        }
         self.take(" ends here")?;
         if let Some(place) = still {
             self.take(", but ")?;
             self.target(owner, place.place == BorrowedPlace::Referent)?;
-            self.take(if place.possible {
+            self.take(if partial(place.coverage)? {
                 " may still be borrowed"
             } else {
                 " is still borrowed"
@@ -398,7 +440,7 @@ impl Reader<'_> {
         let immutable = r.access.kind == BorrowKind::Shared;
         if r.access.kind == BorrowKind::Reserved {
             ensure!(
-                !r.possible && !lifetime && !derived,
+                !partial(r.coverage)? && !lifetime && !derived,
                 "uncertain reservation"
             );
             let [call] = r.holders.as_slice() else {
@@ -421,14 +463,18 @@ impl Reader<'_> {
                 } else {
                     self.take(format!("By {name}’s signature, using {}", k.name))?;
                 }
-                self.take(if r.possible { " may keep " } else { " keeps " })?;
+                self.take(if partial(r.coverage)? {
+                    " may keep "
+                } else {
+                    " keeps "
+                })?;
                 self.target(x, r.access.through)?;
                 return self.take(" borrowed mutably");
             }
         }
         self.subject(x, r.access.through)?;
         let chain = !immutable && (derived || r.holders.len() > 1);
-        match (r.possible, lifetime || chain) {
+        match (partial(r.coverage)?, lifetime || chain) {
             (false, false) => self.take(" is borrowed ")?,
             (true, false) => self.take(" may be borrowed ")?,
             (false, true) => self.take(" is still borrowed ")?,
@@ -860,14 +906,14 @@ impl Reader<'_> {
                 self.possible_drop("it", t, *still)?;
                 self.take(" here")
             }
-            Exit::Departed { lines, possible } => {
+            Exit::Departed { lines, moved } => {
                 ensure!(takes(t), "move on a Copy type");
                 self.take(if string(t) {
                     ". Its String"
                 } else {
                     ". Its value"
                 })?;
-                if *possible {
+                if partial(*moved)? {
                     self.take(" may have")?;
                 }
                 self.take(" moved")?;
@@ -1049,11 +1095,23 @@ impl Reader<'_> {
         ensure!(n > 0 && options.len() > 1, "missing alternative owner");
         let optional = n < options.len();
         if common.is_empty() {
-            self.take(if optional && !extra_use { " may keep " } else { keep })?;
+            self.take(if optional && !extra_use {
+                " may keep "
+            } else {
+                keep
+            })?;
         } else if optional {
-            self.take(if extra_use { " and might also keep " } else { " and may also keep " })?;
+            self.take(if extra_use {
+                " and might also keep "
+            } else {
+                " and may also keep "
+            })?;
         } else {
-            self.take(if extra_use { " and also keep " } else { " and also keeps " })?;
+            self.take(if extra_use {
+                " and also keep "
+            } else {
+                " and also keeps "
+            })?;
         }
         let grouped = n > 1 && options.iter().any(|g| g.len() > 1);
         if grouped {
@@ -1110,14 +1168,16 @@ impl Reader<'_> {
             Join::Unavailable {
                 name,
                 lines,
-                possible,
+                moved,
                 empty,
             } => {
                 self.take(name)?;
                 if *empty {
                     self.take(" may have no value yet or")?;
                 }
-                if *possible || *empty {
+                let may = partial(*moved)?;
+                ensure!(!*empty || may, "empty despite a move on every visit");
+                if may {
                     self.take(" may have")?;
                 }
                 self.take(" moved")?;
@@ -1147,6 +1207,13 @@ impl Reader<'_> {
         self.take(line.to_string())
     }
 
+    fn position(&mut self, argument: Option<usize>) -> Result<()> {
+        if let Some(n) = argument {
+            self.take(format!(" for argument {n}"))?;
+        }
+        Ok(())
+    }
+
     fn continuing(
         &mut self,
         c: &Continuation,
@@ -1154,6 +1221,7 @@ impl Reader<'_> {
         access: Borrowing,
         call: &str,
         slice: bool,
+        argument: Option<usize>,
         joined: bool,
         still: Option<Remaining>,
     ) -> Result<()> {
@@ -1172,6 +1240,7 @@ impl Reader<'_> {
         if call.ends_with(']') {
             ensure!(
                 !joined
+                    && argument.is_none()
                     && !slice
                     && !c.slice_result
                     && still.is_none()
@@ -1235,7 +1304,9 @@ impl Reader<'_> {
                 if slice {
                     self.take(" as a string slice")?;
                 }
-                self.take(format!(" by {call}. "))?;
+                self.take(format!(" by {call}"))?;
+                self.position(argument)?;
+                self.take(". ")?;
                 if c.slice_result {
                     self.take("Rust takes a slice through the returned reference. That slice")?;
                 } else {
@@ -1263,9 +1334,10 @@ impl Reader<'_> {
                 if slice {
                     self.take(" as a string slice")?;
                 }
+                self.position(argument)?;
                 if joined {
                     self.take(". Its result isn’t used, so ")?;
-                    self.end(owner, access, still, &[], false)
+                    self.end(owner, access, still, &[], &None, false)
                 } else {
                     ensure!(still.is_none(), "extra return on a reservation");
                     self.take(" until it returns")
@@ -1278,6 +1350,7 @@ impl Reader<'_> {
                 if slice {
                     self.take(" as a string slice")?;
                 }
+                self.position(argument)?;
                 self.take(". This borrow stays active through the return")
             }
         }
@@ -1396,7 +1469,10 @@ impl Reader<'_> {
                 }
                 ensure!(!restrictions.is_empty(), "missing restriction");
                 for (i, r) in restrictions.iter().enumerate() {
-                    ensure!(!r.possible, "alternative at a uniform gap");
+                    ensure!(
+                        r.coverage == Coverage::LOCAL,
+                        "alternative at a uniform gap"
+                    );
                     if i > 0 {
                         ensure!(
                             i == 1
@@ -1513,11 +1589,14 @@ impl Reader<'_> {
                 self.target(x, *through)?;
                 self.take(format!(". That borrow ends when {call} returns"))
             }
-            Blocked(lines) => {
-                self.take(format!("The borrow behind {x} can’t extend past an action"))?;
-                self.dates(lines)
-            }
-            Conflict(cause, line) => {
+            Conflict(facts) => {
+                let causes: BTreeSet<_> = facts.acts.iter().map(|a| (&a.change, a.line)).collect();
+                if causes.len() != 1 {
+                    let dates: BTreeSet<_> = causes.iter().map(|&(_, line)| line).collect();
+                    self.take(format!("The borrow behind {x} can’t extend past an action"))?;
+                    return self.dates(&dates.into_iter().collect::<Vec<_>>());
+                }
+                let (cause, line) = *causes.first().unwrap();
                 if let Change::Activation(Some(call)) = cause {
                     self.take(format!("Once {call}’s arguments are ready on L{line}, "))?;
                     return self.take(format!("the borrow behind {x} can’t continue"));
@@ -1571,15 +1650,10 @@ impl Reader<'_> {
                         self.take(format!("{call} may have reserved a mutable borrow of "))?;
                         self.target(name, *through)?;
                     }
-                    Stretch::Blocked(lines) => {
-                        self.take(format!(
-                            "The borrow behind {name} may be blocked by an action"
-                        ))?;
-                        self.dates(lines)?;
+                    Stretch::Conflict(facts) => {
+                        self.conflicts(facts, false)?;
+                        self.take(format!(", so {name} may no longer be usable"))?;
                     }
-                    Stretch::Conflict(_, line) => self.take(format!(
-                        "The borrow behind {name} may be blocked by the action on L{line}"
-                    ))?,
                     Stretch::Receiving(ty) => {
                         self.take(format!("On some paths this assignment gives {name} "))?;
                         self.noun(ty, false, true)?;
@@ -1941,6 +2015,7 @@ impl Reader<'_> {
             CallBorrow {
                 result,
                 as_slice,
+                argument,
                 readers,
                 closes,
                 call,
@@ -1952,6 +2027,12 @@ impl Reader<'_> {
             } => {
                 use crate::steps::words::Readers;
                 ensure!(*joined || still.is_none(), "missing possible restriction");
+                if let Some(n) = argument {
+                    ensure!(
+                        *n > 0 && !closes && !weakened && access.kind == BorrowKind::Shared,
+                        "not a direct shared argument"
+                    );
+                }
                 ensure!(
                     !as_slice || access.kind == BorrowKind::Shared,
                     "invalid slice operand"
@@ -1965,7 +2046,9 @@ impl Reader<'_> {
                             && readers.is_none(),
                         "unexpected result loan"
                     );
-                    self.continuing(c, owner, *access, call, *as_slice, *joined, *still)?;
+                    self.continuing(
+                        c, owner, *access, call, *as_slice, *argument, *joined, *still,
+                    )?;
                     return self.take(".");
                 }
                 if readers.is_some() {
@@ -1993,17 +2076,32 @@ impl Reader<'_> {
                     self.take(" reserves a mutable borrow of ")?;
                     self.target(owner, access.through)?;
                     ensure!(still.is_none(), "reservation after return");
-                    if let Some(Readers::Across { certain, possible }) = readers {
-                        ensure!(!certain.is_empty() || !possible.is_empty(), "no reader");
-                        if !certain.is_empty() {
+                    if let Some(Readers::Across { groups }) = readers {
+                        let mut certain = None;
+                        let mut possible = Vec::new();
+                        let mut masks = BTreeSet::new();
+                        for (coverage, holders) in groups {
+                            ensure!(
+                                !holders.is_empty()
+                                    && coverage.arrivals == groups[0].0.arrivals
+                                    && masks.insert(coverage.on),
+                                "inconsistent reservation readers"
+                            );
+                            if partial(*coverage)? {
+                                possible.push(holders);
+                            } else {
+                                certain = Some(holders);
+                            }
+                        }
+                        ensure!(!masks.is_empty(), "no reader");
+                        if let Some(names) = certain {
                             self.take(". Rust still needs ")?;
                             self.target(owner, access.through)?;
                             self.take(" for ")?;
-                            self.list(certain)?;
+                            self.list(names)?;
                         }
                         for (i, group) in possible.iter().enumerate() {
-                            ensure!(!group.is_empty(), "no possible reader");
-                            if i == 0 && !certain.is_empty() {
+                            if i == 0 && certain.is_some() {
                                 self.take(", and may also need it for ")?;
                             } else {
                                 self.take(". Rust may still need ")?;
@@ -2065,11 +2163,12 @@ impl Reader<'_> {
                     if *as_slice {
                         self.take(" as a string slice")?;
                     }
+                    self.position(*argument)?;
                     self.take(" until it returns")?;
                     if let Some(place) = still {
                         self.take(". After that, ")?;
                         self.target(owner, place.place == BorrowedPlace::Referent)?;
-                        self.take(if place.possible {
+                        self.take(if partial(place.coverage)? {
                             " may still be borrowed"
                         } else {
                             " is still borrowed"
@@ -2083,7 +2182,8 @@ impl Reader<'_> {
                 why,
                 issued,
                 still,
-            } => self.release(owner, *access, why, issued, *still)?,
+                arguments,
+            } => self.release(owner, *access, why, issued, *still, arguments)?,
             OneReturn(call) => self.take(format!(
                 "{call} has returned. One immutable borrow ends here"
             ))?,
@@ -2244,6 +2344,9 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         }
         Notice::MutableBlock => "a block gives a mutable reference",
         Notice::BlockAssignment => "an assignment has a block on the right",
+        Notice::ReassignedReference => {
+            "an argument reassigns a reference used earlier in the same call"
+        }
         Notice::Repeated => "this file is used more than once",
         Notice::Substitution => "some characters in this file can’t be shown exactly",
         Notice::DropHint => {

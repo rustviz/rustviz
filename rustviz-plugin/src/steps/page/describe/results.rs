@@ -126,6 +126,9 @@ impl Book<'_> {
                     let after = use_at.after;
                     let last = demand(self.f, self.h, after);
                     links.push(last.site);
+                    // An indexed copy already links the entire subscript,
+                    // including its closing bracket, at the issuing call.
+                    links.extend(last.finish(self.file).filter(|s| s.end != path.end));
                     let date = last.end;
                     if matches!(use_at.by, Holder::Replaced { .. }) {
                         BorrowDate::Reassigned { assignment: date }
@@ -143,6 +146,7 @@ impl Book<'_> {
             unreachable!()
         };
         let claim = Claim::CallBorrow {
+            argument: self.view.number(issue),
             access,
             joined: false,
             as_slice: self.h.shared.slices.contains(&issue),

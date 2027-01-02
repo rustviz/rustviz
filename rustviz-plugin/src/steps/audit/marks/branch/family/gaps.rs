@@ -3,7 +3,7 @@
 //! separate from one lost only by making the proposed edit.
 use super::*;
 use crate::steps::words::{
-    Across, Borrowing, Change, Keeper, Need, Obstruction, Referent, Restriction,
+    Across, Borrowing, Change, Conflicts, Coverage, Keeper, Need, Referent, Restriction, Stretch,
 };
 
 pub(in crate::steps::audit::marks) struct Gap {
@@ -56,7 +56,10 @@ fn clauses(mut atoms: Vec<(Borrowing, &Keeper, Ways)>, all: Ways) -> Vec<Restric
         .map(|((access, bits), holders)| Restriction {
             holders,
             access,
-            possible: bits != all,
+            coverage: Coverage {
+                arrivals: all,
+                on: bits,
+            },
         })
         .collect::<Vec<_>>();
     clauses.sort_by_key(|r| (r.access, role(&r.holders[0])));
@@ -69,6 +72,7 @@ impl Gap {
         f: &Function,
         visits: &[(&Facts<'_>, &Contract)],
         forks: &BTreeMap<usize, Fork>,
+        occurrences: &Occurrences,
     ) -> Result<BTreeMap<(Slot, history::Position), Self>> {
         let mut groups = BTreeMap::new();
         for (v, &(h, c)) in visits.iter().enumerate() {
@@ -131,7 +135,8 @@ impl Gap {
         }
         let mut gaps = BTreeMap::new();
         for ((slot, (row, inline)), group) in groups {
-            let (mut word, evidence, actual) = group.word(file, f, slot, visits, forks)?;
+            let (mut word, evidence, actual) =
+                group.word(file, f, slot, visits, forks, occurrences, (row, inline))?;
             ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
             check_conclusion(&f.bindings[slot], &word.claim, &group.premises, &evidence)
                 .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
@@ -167,18 +172,6 @@ fn line(w: &Sentence) -> Result<&Line> {
 }
 
 impl Arrivals<'_> {
-    // A written operation is certain here exactly when no other
-    // alternative of a containing fork can reach this same question.
-    fn certain(&self, forks: &BTreeMap<usize, Fork>, site: Site) -> bool {
-        forks.values().all(|fork| {
-            fork.syntax.arms.iter().zip(&fork.choices).all(|(a, w)| {
-                !a.body
-                    .is_some_and(|b| b.start <= site.start && site.end <= b.end)
-                    || self.ways & !*w == 0
-            })
-        })
-    }
-
     fn word(
         &self,
         file: &File,
@@ -186,31 +179,33 @@ impl Arrivals<'_> {
         s: Slot,
         visits: &[(&Facts<'_>, &Contract)],
         forks: &BTreeMap<usize, Fork>,
+        occurrences: &Occurrences,
+        position: history::Position,
     ) -> Result<(Sentence, JointEvidence, Access)> {
         let b = &f.bindings[s];
         let name = &b.label;
-        let mut proof = JointEvidence::default();
+        let mut proof = JointEvidence {
+            arrivals: self.ways,
+            ..JointEvidence::default()
+        };
         let mut output = self.reasons[0].1.clone();
         output.fact = Fact::Gap(self.first, s);
         let mut heads = BTreeMap::new();
         let mut origins = BTreeMap::new();
-        let mut declarations = BTreeMap::new();
         let mut issues = BTreeMap::new();
         let mut last = BTreeSet::new();
         let mut witness = None;
         let mut all_loans = true;
-        let mut groups = Vec::<(String, bool, Option<(Change, usize)>)>::new();
-        let mut causes = BTreeMap::new();
+        let mut obstacles = Conflicts::default();
         let mut obstructions = vec![];
         let mut related = vec![];
         let mut atoms = vec![];
         let mut supplier = None;
         let mut several = false;
         let mut updates = BTreeSet::new();
-        for (n, (_, w)) in self.reasons.iter().enumerate() {
+        for (_, w) in &self.reasons {
             if let Line::Invalid { cause, .. } = line(w)? {
                 let target = w.sites.last().context("missing obstacle")?.start;
-                proof.obstacles.insert(n, target);
                 if *cause == Change::Update {
                     updates.insert(target);
                 }
@@ -321,38 +316,39 @@ impl Arrivals<'_> {
                     if !obstructions.contains(&triple) {
                         obstructions.push(triple);
                     }
-                    declarations.insert(owner.as_str(), triple[0].start);
-                    let certain = self.certain(forks, *w.sites.last().unwrap());
-                    if certain {
-                        proof.certain.insert(n);
-                    }
-                    let why = if *cause == Change::Assignment && updates.contains(&triple[2].start)
-                    {
-                        Change::Update
-                    } else {
-                        cause.phrase_key().clone()
+                    let State::Full(receipt) = a.state else {
+                        bail!("absent reference")
                     };
-                    let key = (
-                        owner.clone(),
-                        *through,
-                        certain.then_some((why.clone(), *line)),
+                    let local = &visits[bit.trailing_zeros() as usize].1.conflicts[&receipt];
+                    let Claim::Between(_, Stretch::Conflict(loss)) = &local.claim else {
+                        bail!("missing first conflict")
+                    };
+                    let [act] = loss.acts.as_slice() else {
+                        bail!("not one obstacle")
+                    };
+                    ensure!(
+                        act.visits & bit != 0
+                            && act.declaration == triple[0].start
+                            && act.site == triple[2].start
+                            && act.owner == *owner
+                            && act.through == *through
+                            && act.line == *line,
+                        "wrong conflict links"
                     );
-                    let (mask, rows) = causes.entry(key.clone()).or_insert_with(|| {
-                        groups.push(key);
-                        (0u64, Vec::<(Change, BTreeSet<usize>)>::new())
-                    });
-                    *mask |= bit;
-                    if let Some((_, v)) = rows.iter_mut().find(|(r, _)| *r == why) {
-                        v.insert(*line);
-                    } else {
-                        rows.push((why, BTreeSet::from([*line])));
+                    occurrences::verify(act, self.ways, visits.len(), forks)?;
+                    proof.obstacles.insert(n, act.clone());
+                    let mut entry = act.clone();
+                    if *cause == Change::Assignment && updates.contains(&entry.site) {
+                        entry.change = Change::Update;
                     }
+                    obstacles.arrivals = self.ways;
+                    obstacles.acts.push(entry);
                     all_loans = false;
                 }
                 _ => all_loans = false,
             }
         }
-        if self.loss.empty | self.loss.moved == 0 && groups.is_empty() {
+        if self.loss.empty | self.loss.moved == 0 && obstacles.is_empty() {
             let mut objects = vec![];
             for ((slot, _), target) in origins {
                 if !proof.targets.contains(&target) {
@@ -386,7 +382,20 @@ impl Arrivals<'_> {
             } else {
                 Access::Read
             };
-            let (reason, links) = extension(file, f, h, c, s, x)?;
+            let (mut reason, links) =
+                extension(file, f, h, c, s, x, occurrences, position, self.ways)?;
+            for act in std::iter::once(&reason.issue).chain(&reason.conflict) {
+                ensure!(
+                    act.visits & (1u64 << x.visit) != 0,
+                    "cited action absent on example"
+                );
+                occurrences::verify(act, self.ways, visits.len(), forks)?;
+            }
+            ensure!(
+                reason.witnesses & (1 << x.visit) != 0,
+                "missing selected witness"
+            );
+            reason.other = occurrences::scope(&reason, forks)?;
             proof.extension = Some(reason);
             extra = links;
         }
@@ -434,7 +443,7 @@ impl Arrivals<'_> {
             }
         }
         let mut general =
-            proof.extension.is_some() || !proof.targets.is_empty() || !groups.is_empty();
+            proof.extension.is_some() || !proof.targets.is_empty() || !obstacles.is_empty();
         if !general && !last.is_empty() {
             if all_loans {
                 let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut output.claim else {
@@ -459,29 +468,6 @@ impl Arrivals<'_> {
         }
         let joined = |form| Claim::AtBreak(Line::Joined(form, self.winner.clone()), self.rights);
         if general {
-            let mut obstacles = vec![];
-            for key in groups {
-                let (mask, mut clauses) = causes.remove(&key).unwrap();
-                clauses.sort_by_key(|(_, lines)| *lines.first().unwrap());
-                obstacles.push(Obstruction {
-                    owner: key.0,
-                    through: key.1,
-                    possible: key.2.is_none() && mask != self.ways,
-                    causes: clauses
-                        .into_iter()
-                        .map(|(k, lines)| (k, lines.into_iter().collect()))
-                        .collect(),
-                });
-            }
-            obstacles.sort_by_key(|o| o.possible);
-            for conjuncts in obstacles.chunk_by_mut(|a, b| !a.possible && !b.possible) {
-                conjuncts.sort_by_key(|o| {
-                    (
-                        o.causes.iter().flat_map(|(_, rows)| rows).min().copied(),
-                        declarations[o.owner.as_str()],
-                    )
-                });
-            }
             let restrictions = clauses(atoms, self.ways);
             let opposite = self.ways.count_ones() == 2
                 && self.loss.moved != 0
@@ -536,7 +522,10 @@ impl Arrivals<'_> {
                 (m, e) => joined(Join::Unavailable {
                     name: name.clone(),
                     lines: self.loss.dates(),
-                    possible: m | e != self.ways,
+                    moved: Coverage {
+                        arrivals: self.ways,
+                        on: m,
+                    },
                     empty: e != 0,
                 }),
             };

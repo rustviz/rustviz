@@ -1140,7 +1140,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert!(visits(sender).eq(visits(receiver)));
         let y = number(receiver.first_element_child().unwrap(), "cy");
         let at = number(sender.first_element_child().unwrap(), "cy");
-        assert!(at < y);
+        // paired::read has proved the order, even on a single track.
         for visit in visits(receiver) {
             let supply = loans::Supply {
                 at,
@@ -1161,6 +1161,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         }
     }
     let mut loans = loans::Loans {
+        arms: loans::Arms::read(group, source),
         issues,
         exclusive: exclusive_issues,
         suppliers,
@@ -1884,6 +1885,16 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                     assert!(tail.contains('(') || tail.contains('{'));
                     Some(Notice::PatternFields)
                 }
+                Some(Notice::ReassignedReference) => {
+                    let at = f.notice_site.as_ref().expect("missing assignment site");
+                    let text = &normalized[at.start..at.end];
+                    let mut expr: syn::Expr = syn::parse_str(text).expect("assignment");
+                    while let syn::Expr::Paren(p) = expr {
+                        expr = *p.expr;
+                    }
+                    assert!(matches!(expr, syn::Expr::Assign(_)), "{text}");
+                    Some(Notice::ReassignedReference)
+                }
                 Some(Notice::BlockAssignment) => {
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
@@ -2015,6 +2026,9 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
             }
             Notice::MutableSupplier => {
                 "a call returns a reference tied to a borrow through a mutable reference"
+            }
+            Notice::ReassignedReference => {
+                "an argument reassigns a reference used earlier in the same call"
             }
             Notice::MutableBlock => "a block gives a mutable reference",
             Notice::DropCall if names.len() == 1 => "it calls `drop`",

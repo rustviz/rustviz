@@ -1,7 +1,7 @@
 //! Check the sentence on each end after grouping, including ends
 //! folded into an argument. Simultaneous ends all leave together.
 use super::*;
-use crate::steps::words::{Alternative, BorrowedPlace, NextValue, Remaining};
+use crate::steps::words::{Alternative, BorrowedPlace, Coverage, NextValue, Remaining};
 
 impl Application<'_> {
     fn remaining(&self, end: &history::LoanEnd, slot: Slot) -> Result<Option<BorrowedPlace>> {
@@ -130,6 +130,12 @@ impl Application<'_> {
                     .any(|head| h.paths[head].contains(&end.issue));
             }
         }
+        if let Claim::Release { arguments, .. } = &word.claim {
+            ensure!(
+                *arguments == Contract::call_inputs(self.f, h, end),
+                "wrong carrying arguments"
+            );
+        }
         let (owner, still) = match (&end.point, &word.claim) {
             (
                 history::End::Use(history::LastUse {
@@ -165,6 +171,7 @@ impl Application<'_> {
                     owner,
                     still,
                     issued,
+                    ..
                 },
             ) => {
                 // Only a direct recipient before this assignment
@@ -258,7 +265,7 @@ impl Application<'_> {
                         && matches!(h.events[*after].action, Action::Complete { call: k } if k == *call)
                         && *name == self.name(*call)?
                         && matches!(&h.events[*call].action, Action::Call { args, .. }
-                            if args.contains(&Input::From(*arg)))
+                            if args.iter().any(|a| *a.address(h.events) == Input::From(*arg)))
                         && !h
                             .held
                             .get(&(*call, end.issue))
@@ -371,7 +378,7 @@ impl Application<'_> {
             *still
                 == self.remaining(end, source.slot)?.map(|place| Remaining {
                     place,
-                    possible: false
+                    coverage: Coverage::LOCAL,
                 }),
             "wrong continuing borrow at end"
         );

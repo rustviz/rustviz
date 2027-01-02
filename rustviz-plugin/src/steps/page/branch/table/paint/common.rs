@@ -1,7 +1,7 @@
 //! Ordinary levels and departures. Separate the receipt from
 //! any destruction which can precede it on a subset of arrivals.
 use super::*;
-use crate::steps::words::Remaining;
+use crate::steps::words::{Coverage, Remaining};
 use collect::Parts;
 use stops::Place;
 
@@ -224,7 +224,10 @@ impl Page<'_, '_> {
         } else {
             Exit::Departed {
                 lines: states.dates(),
-                possible: states.full || states.empty,
+                moved: Coverage {
+                    arrivals: ways,
+                    on: leaving.supporting(|_, v| matches!(v, history::State::Moved(_))),
+                },
             }
         };
         word.pieces.extend(states.losses.values().copied());
@@ -293,11 +296,12 @@ pub(super) fn remaining(values: &On<Remaining>, support: Ways) -> Result<Option<
     if values.ways & support == 0 {
         return Ok(None);
     }
-    let place = values
-        .unanimous(|_, v| Some(v.place))
-        .context("different remaining places")?;
-    Ok(Some(Remaining {
-        place,
-        possible: values.ways & support != support || values.iter().any(|(_, v)| v.possible),
-    }))
+    let remaining = values
+        .unanimous(|_, v| Some(*v))
+        .context("different remaining restrictions")?;
+    ensure!(
+        values.ways & !remaining.coverage.on == 0,
+        "no evidence on a paying visit"
+    );
+    Ok(Some(remaining))
 }

@@ -7,8 +7,8 @@ mod order;
 mod storage;
 use super::*;
 use crate::steps::words::{
-    Alternative, BorrowedPlace, EndCause, Keeper, KeptBy, Line, Need, NextValue, Readers,
-    Remaining, Survival,
+    Alternative, BorrowedPlace, CallInputs, Coverage, EndCause, Keeper, KeptBy, Line, Need,
+    NextValue, Readers, Remaining, Survival,
 };
 pub(in crate::steps::audit) use order::corresponding;
 pub(in crate::steps::audit) use storage::After;
@@ -20,9 +20,75 @@ struct Loans<'a> {
     grid: &'a Grid,
     reads_through: &'a [Vec<usize>],
     peers: &'a [Facts<'a>],
+    occurrences: &'a Occurrences,
 }
 
 impl Contract {
+    // Work backwards from the two loans ending at this call.
+    // The list contains exactly the saved operands. A lifetime
+    // constraint alone does not identify an argument.
+    pub(super) fn call_inputs(
+        f: &Function,
+        h: &Facts<'_>,
+        end: &history::LoanEnd,
+    ) -> Option<CallInputs> {
+        let Holder::Argument { call, operand } = end.last()?.by else {
+            return None;
+        };
+        let Action::Call {
+            ref format,
+            ref args,
+            ..
+        } = h.events[call].action
+        else {
+            return None;
+        };
+        let Action::Borrow { source, access, .. } = h.events[end.issue].action else {
+            return None;
+        };
+        if access.kind != BorrowKind::Shared
+            || args.len() < 2
+            || (format.is_some() && end.issue == operand)
+        {
+            return None;
+        }
+        let repeated = h.shared.ends.iter().any(|other| {
+            other.issue != end.issue && matches!(other.last().map(|u|u.by),
+                Some(Holder::Argument { call: c, operand: k }) if c == call && (format.is_none() || k!=other.issue))
+                && matches!(h.events[other.issue].action,
+                    Action::Borrow { source: p, access: a, .. } if a == access && p.slot == source.slot)
+        });
+        if !repeated {
+            return None;
+        }
+        let saved = &h.held[&(call, end.issue)];
+        if format.is_some() {
+            let mut seen = BTreeSet::new();
+            let mut names = vec![];
+            for &(id, _) in saved {
+                let Action::Borrow { source, .. } = h.events[id].action else {
+                    return None;
+                };
+                if seen.insert(source.slot) {
+                    names.push(f.bindings[source.slot].label.clone());
+                }
+            }
+            Some(CallInputs::Formatted(names))
+        } else {
+            Some(CallInputs::Positions(
+                saved
+                    .iter()
+                    .map(|(id, _)| {
+                        args.iter()
+                            .position(|a| *a.address(h.events) == Input::From(*id))
+                            .unwrap()
+                            + 1
+                    })
+                    .collect(),
+            ))
+        }
+    }
+
     pub(super) fn loans(
         &mut self,
         file: &File,
@@ -37,6 +103,7 @@ impl Contract {
             grid,
             reads_through: &member.reads_through,
             peers: &member.visits,
+            occurrences: &member.occurrences,
         };
         loans.releases(self)?;
         loans.gaps(self)?;
@@ -63,7 +130,7 @@ impl Loans<'_> {
         &self,
         point: (Id, usize),
         slots: impl Iterator<Item = Slot> + Clone,
-    ) -> Result<(NextValue, Option<Site>)> {
+    ) -> Result<(NextValue, Vec<Site>)> {
         let cut = point.0 + usize::from(point.1 == usize::MAX);
         let prefix = self
             .h
@@ -91,7 +158,7 @@ impl Loans<'_> {
                     .range(cut..)
                     .find(|(_, r)| r.slot == s);
                 if let Some((&k, _)) = found {
-                    let Action::Write { target, .. } = peer.events[k].action else {
+                    let Action::Write { target, rhs, .. } = peer.events[k].action else {
                         bail!("not an assignment after the last use")
                     };
                     ensure!(
@@ -99,8 +166,14 @@ impl Loans<'_> {
                         "the next assignment cannot be the declaration"
                     );
                     let end = peer.end(k)?;
-                    possible.insert(Some((s, target.token.start, target.token.end, end)));
-                    site = Some((target.token, end));
+                    possible.insert(Some((
+                        s,
+                        target.token.start,
+                        target.token.end,
+                        rhs.end,
+                        end,
+                    )));
+                    site = Some((target.token, rhs));
                 } else {
                     possible.insert(None);
                 }
@@ -108,9 +181,16 @@ impl Loans<'_> {
         }
         ensure!(!possible.is_empty(), "no visit for an end");
         Ok(match site {
-            None => (NextValue::None, None),
-            Some((t, end)) if possible.len() == 1 => (NextValue::On(end), Some(t)),
-            Some(_) => (NextValue::Varies, None),
+            None => (NextValue::None, vec![]),
+            Some((t, rhs)) if possible.len() == 1 => {
+                let sites = if t.last == rhs.last {
+                    vec![t]
+                } else {
+                    vec![self.grid.ending(rhs)?, t]
+                };
+                (NextValue::On(rhs.last), sites)
+            }
+            Some(_) => (NextValue::Varies, vec![]),
         })
     }
 
@@ -148,8 +228,8 @@ impl Loans<'_> {
             .is_some_and(|p| p.binary_search(&issue).is_ok())
     }
 
-    fn last_token(&self, k: Id) -> Result<Site> {
-        Contract::last_token(self.file, self.f, self.h, k)
+    fn last_tokens(&self, k: Id) -> Result<(Site, Option<Site>)> {
+        Contract::last_tokens(self.file, self.grid, self.f, self.h, k)
     }
 
     // A saved operand can keep an issue through the lifetime
@@ -390,7 +470,9 @@ impl Loans<'_> {
                     h.shared.loans[&issue].owner == loan.owner,
                     "shared reader of another receiver"
                 );
-                links.extend([source.token, self.last_token(end.after)?]);
+                let (at, finish) = self.last_tokens(end.after)?;
+                links.extend([source.token, at]);
+                links.extend(finish);
                 demands.push(d);
             }
             let names = Readers::Present {
@@ -443,12 +525,12 @@ impl Loans<'_> {
             };
             let slot = h.shared.loans[&i].owner;
             ensure!(slot == source.slot, "wrong owner of a loan");
-            let (token, row) = match end.requirement() {
-                history::Requirement::Use(last) => (self.last_token(last)?, h.end(last)?),
+            let ((token, finish), row) = match end.requirement() {
+                history::Requirement::Use(last) => (self.last_tokens(last)?, h.end(last)?),
                 history::Requirement::Entrance { turn } => {
                     let step = &h.turns[turn];
                     let (_, site) = arm_label(self.file, self.grid, &step.fork, step.arm)?;
-                    (site, site.first)
+                    ((site, None), site.first)
                 }
             };
             let detail = match access.kind {
@@ -481,7 +563,8 @@ impl Loans<'_> {
                 ),
                 source.token,
             )
-            .to(Some(token));
+            .to(Some(token))
+            .to(finish);
             ensure!(
                 c.loans_inside.insert(i, word).is_none(),
                 "duplicate loan date"
@@ -496,11 +579,22 @@ impl Loans<'_> {
         for (&receipt, loss) in &conflicts {
             let slot = loss.slot;
             let name = &f.bindings[slot];
+            let act = self.occurrences.cite(
+                &f.bindings[loss.owner],
+                loss.through,
+                loss.cause.clone(),
+                loss.links[2],
+                loss.line,
+                None,
+            )?;
             let word = Sentence::at(
                 Fact::Between(slot, receipt),
                 Claim::Between(
                     name.label.clone(),
-                    crate::steps::words::Stretch::Conflict(loss.cause.clone(), loss.line),
+                    crate::steps::words::Stretch::Conflict(crate::steps::words::Conflicts {
+                        arrivals: act.visits,
+                        acts: vec![act],
+                    }),
                 ),
                 name.token,
             )
@@ -839,7 +933,7 @@ impl Loans<'_> {
                         restrictions.push(Restriction {
                             access,
                             holders,
-                            possible: false,
+                            coverage: Coverage::LOCAL,
                         });
                     }
                     // Each issue has to agree on its own, even where
@@ -862,10 +956,13 @@ impl Loans<'_> {
                     }
                     let last = *dates.values().max().context("missing last demand")?;
                     let (date, turn) = h.date(last)?;
-                    links.push(match turn {
-                        Some(t) => arm_label(file, self.grid, &t.fork, t.arm)?.1,
-                        None => self.last_token(last.0)?,
-                    });
+                    if let Some(t) = turn {
+                        links.push(arm_label(file, self.grid, &t.fork, t.arm)?.1);
+                    } else {
+                        let (at, finish) = self.last_tokens(last.0)?;
+                        links.push(at);
+                        links.extend(finish);
+                    }
                     self.suppliers(&answer.demands, &mut links)?;
                     Line::Borrowed {
                         restrictions,
@@ -986,7 +1083,7 @@ impl Loans<'_> {
             }
             let still = still.map(|place| Remaining {
                 place,
-                possible: false,
+                coverage: Coverage::LOCAL,
             });
             let Action::Borrow { source, access, .. } = h.events[k].action else {
                 bail!("issue")
@@ -999,6 +1096,7 @@ impl Loans<'_> {
                     issued.push(source.token.first);
                 }
                 Claim::Release {
+                    arguments: Contract::call_inputs(f, h, end),
                     owner: label,
                     access,
                     why,
@@ -1077,7 +1175,7 @@ impl Loans<'_> {
                     for link in related {
                         word = word.to(Some(link));
                     }
-                    word = word.to(write);
+                    word = word.with_sites(&write);
                     if detached {
                         (row, word, None)
                     } else {
@@ -1090,11 +1188,16 @@ impl Loans<'_> {
                     }
                 }
                 history::End::Use(l) => {
-                    let last = self.last_token(l.after)?;
+                    let (last, finish) = self.last_tokens(l.after)?;
+                    let release = |claim| {
+                        Sentence::at(Fact::Release(id), claim, last)
+                            .to(Some(source.token))
+                            .to(finish)
+                    };
                     let row = h.events[l.after].row;
                     // The last need of the name is checked even if
                     // the address came from a different actual place.
-                    let last_name = |s: Slot, r: Option<Id>| -> Result<(EndCause, Option<Site>)> {
+                    let last_name = |s: Slot, r: Option<Id>| -> Result<(EndCause, Vec<Site>)> {
                         let value = match r {
                             Some(r) => {
                                 ensure!(
@@ -1137,10 +1240,7 @@ impl Loans<'_> {
                                 "wrong end after element copy"
                             );
                             let claim = payment(EndCause::AfterCopy);
-                            (
-                                Sentence::at(Fact::Release(id), claim, last).to(Some(source.token)),
-                                None,
-                            )
+                            (release(claim), None)
                         }
                         Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
                             let reset = matches!(l.by, Holder::Replaced { .. });
@@ -1196,8 +1296,7 @@ impl Loans<'_> {
                                 EndCause::Lifetime
                             };
                             (
-                                Sentence::at(Fact::Release(id), payment(why), last)
-                                    .to(Some(source.token))
+                                release(payment(why))
                                     .to(Some(f.bindings[slot].token))
                                     .to(recipient.map(|target| target.token)),
                                 None,
@@ -1222,15 +1321,14 @@ impl Loans<'_> {
                                             .0
                                             .clone(),
                                     ),
-                                    Some(site),
+                                    vec![site],
                                 )
                             } else {
                                 last_name(slot, receipt)?
                             };
-                            let word = Sentence::at(Fact::Release(id), payment(why), last)
-                                .to(Some(source.token))
+                            let word = release(payment(why))
                                 .to(Some(f.bindings[slot].token))
-                                .to(input);
+                                .with_sites(&input);
                             (word, None)
                         }
                         Holder::Storage { slot, last } => {
@@ -1256,9 +1354,7 @@ impl Loans<'_> {
                             );
                             let (why, write) = last_name(s, Some(receipt))?;
                             let claim = payment(why);
-                            let word = Sentence::at(Fact::Release(id), claim, last)
-                                .to(Some(source.token))
-                                .to(write);
+                            let word = release(claim).with_sites(&write);
                             let sender = &mut c.columns[s];
                             let after = if matches!(h.events[l.after].action,Action::Read{source,mode:Mode::Move,..} | Action::Mention{source,receipt:None,..} if source.slot==s)
                             {
@@ -1283,8 +1379,7 @@ impl Loans<'_> {
                                     EndCause::Call(name.clone())
                                 },
                             );
-                            let mut word =
-                                Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));
+                            let mut word = release(claim);
                             let Action::Call { args, .. } = &h.events[call].action else {
                                 bail!("caller")
                             };

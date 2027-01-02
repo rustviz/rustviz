@@ -772,6 +772,7 @@ impl Contract {
                                 bail!("missing loan")
                             };
                             Claim::CallBorrow {
+                                argument: Self::argument_number(h, i, id)?,
                                 as_slice: h.shared.slices.contains(&id),
                                 result: None,
                                 readers: None,
@@ -1201,7 +1202,7 @@ impl Contract {
             c.columns.push(subject.column(i));
         }
         let mut dropped_tests = BTreeSet::new();
-        c.references(file, f, h)?;
+        c.references(file, grid, f, h)?;
         // Basis has verified the ordered union. A visit with no
         // operation at a particular semicolon has the same column
         // as all other visits, with no changes.
@@ -1946,7 +1947,7 @@ impl Contract {
         }
         c.settle(file, f, h)?;
         c.statements(file, f, h)?;
-        c.check_sentences(file, f, h, &member.reads_through, &member.visits)?;
+        c.check_sentences(file, grid, f, h, &member.reads_through, &member.visits)?;
         Ok(c)
     }
 }

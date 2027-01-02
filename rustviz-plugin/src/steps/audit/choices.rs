@@ -2,6 +2,7 @@
 //! history. Recover the exact HIR occurrence at the reported bytes.
 //! Use child roles only after the independent parent check. No slot
 //! numbers or lowered exclusions enter.
+mod reassign;
 use super::*;
 use crate::steps::Reason;
 use rustc_hir::{
@@ -270,6 +271,11 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
             }
         }
         match e.kind {
+            E::Assign(target, ..)
+                if self.reason == Reason::ReassignedReference && self.at(e.span) =>
+            {
+                self.found = self.replaces_earlier_input(e, target);
+            }
             E::Call(f, _) if self.reason == Reason::DropCall => {
                 self.found =
                     self.at(f.span) && drop_call(self.tcx, self.types, self.file, self.locate, f);
@@ -321,6 +327,7 @@ pub(super) fn inspect(
         | Reason::DropCall
         | Reason::VectorElements
         | Reason::BlockAssignment
+        | Reason::ReassignedReference
         | Reason::IfArgument
         | Reason::MatchArgument
         | Reason::IfWithReference

@@ -568,11 +568,16 @@ on L15?
 In [owner](rustviz-plugin/steps/68/objections.rs), why
 can’t you [read or replace](rustviz-plugin/steps/68-reasons.md)
 `book` just before L11? Which answer changes after the call?
+In [first_kept](rustviz-plugin/steps/69/first_kept.rs),
+why does [a borrow on just one branch](rustviz-plugin/steps/69-witnesses.md)
+rule out `show(first);` after L11?
 
 What changes when the reference comes from a call? In
 [print_title](rustviz-plugin/steps/75/common_input.rs), `choose`
 always returns its first argument. Why must a use of `title`
 [keep the second argument borrowed](rustviz-plugin/steps/75-choices.md)?
+If both arguments borrow the same `String`, how do you tell
+[which borrow ends](rustviz-plugin/steps/71-joined.md)?
 
 Why can `items[0]` work as an initializer and as the object of `&`,
 yet still need another rule on the left of `=`? See the

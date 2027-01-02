@@ -2,7 +2,7 @@
 //! makes it true. The layout knows when that mark has been reached,
 //! but neither a brush nor a neighbouring answer supplies a fact.
 use super::*;
-use crate::steps::words::Stretch;
+use crate::steps::words::{Conflicts, Relative, Stretch};
 
 impl Book<'_> {
     fn waiting(&mut self, target: Place, k: Id) {
@@ -132,15 +132,15 @@ impl Book<'_> {
             };
             let s = source.slot;
             let name = self.body.columns[s].label.clone();
-            let (last, until) = match end.requirement() {
+            let (last, until, finish) = match end.requirement() {
                 history::Requirement::Use(id) => {
                     let last = demand(f, h, id);
-                    (last.site, last.end)
+                    (last.site, last.end, last.finish(self.file))
                 }
                 history::Requirement::Entrance { turn } => {
                     let t = &h.turns[turn];
                     let at = branch::entrance(self.file, &t.fork, t.arm).1;
-                    (at, at.first)
+                    (at, at.first, None)
                 }
             };
             let what = if access.kind == BorrowKind::Reserved {
@@ -163,6 +163,7 @@ impl Book<'_> {
                 source.token,
             )
             .also(last);
+            let word = finish.into_iter().fold(word, Word::also);
             self.body.columns[s].inside.loans.push(Loan {
                 issue: k,
                 end: match end.last().map(|u| u.by) {
@@ -177,6 +178,11 @@ impl Book<'_> {
             if let Some(loss) = self.losses.get(&id) {
                 let s = r.slot;
                 let b = &f.bindings[s];
+                let col = &mut self.body.columns[s];
+                let Some(&at) = col.invalid.get(&id) else {
+                    continue;
+                };
+                let visits = self.view.conflict_visits(id);
                 let sites = [
                     f.bindings[loss.source.slot].token,
                     loss.source.token,
@@ -186,16 +192,16 @@ impl Book<'_> {
                     Fact::Between(s, id),
                     Claim::Between(
                         b.label.clone(),
-                        Stretch::Conflict(loss.cause.clone(), loss.line),
+                        Stretch::Conflict(Conflicts {
+                            arrivals: visits,
+                            acts: vec![loss.act(f, visits, Relative::Before)],
+                        }),
                     ),
                     b.token,
                 );
-                let col = &mut self.body.columns[s];
-                if let Some(&at) = col.invalid.get(&id) {
-                    col.inside
-                        .conflicts
-                        .insert(id, (at, sites.into_iter().fold(word, Word::also)));
-                }
+                col.inside
+                    .conflicts
+                    .insert(id, (at, sites.into_iter().fold(word, Word::also)));
             }
         }
         if let Some(end) = f.body.return_end() {

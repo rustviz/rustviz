@@ -7,7 +7,13 @@ use crate::steps::words::{BorrowDate, Continuation, Ground, Receipt, ResultForm}
 impl Contract {
     // Recover the disposition by looking for the consumer. The calls
     // used as destinations need names before their inputs are checked.
-    pub(super) fn references(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
+    pub(super) fn references(
+        &mut self,
+        file: &File,
+        grid: &Grid,
+        f: &Function,
+        h: &Facts<'_>,
+    ) -> Result<()> {
         let mut uses = BTreeMap::new();
         for (i, e) in h.events.iter().enumerate() {
             match &e.action {
@@ -144,7 +150,7 @@ impl Contract {
                             "result needs a shared loan of the selected place"
                         );
                         let end = shared.ends.iter().find(|end| end.issue == k);
-                        let (until, mark) = if shared.returned == Some(k) {
+                        let (until, mark, finish) = if shared.returned == Some(k) {
                             ensure!(
                                 end.is_none()
                                     && matches!(to, Receipt::Caller)
@@ -156,7 +162,7 @@ impl Contract {
                                     && !shared.slices.contains(&i),
                                 "unexpected returned loan"
                             );
-                            (BorrowDate::Return, None)
+                            (BorrowDate::Return, None, None)
                         } else {
                             let end = end.context("untimed argument")?;
                             let at = end.at(&h.turns);
@@ -170,10 +176,11 @@ impl Contract {
                                 .find(|t| t.start > i && (t.start, t.fork.test.end) <= at)
                             {
                                 let test = t.fork.test;
-                                (BorrowDate::AtChoice { line: test.first }, Some(test))
+                                (BorrowDate::AtChoice { line: test.first }, Some(test), None)
                             } else {
                                 let usage = end.last().context("missing intervening test")?;
                                 let last = usage.after;
+                                let (token, finish) = Self::last_tokens(file, grid, f, h, last)?;
                                 (
                                     if matches!(usage.by, Holder::Replaced { .. }) {
                                         BorrowDate::Reassigned {
@@ -182,7 +189,8 @@ impl Contract {
                                     } else {
                                         BorrowDate::End(h.events[last].row)
                                     },
-                                    Some(Self::last_token(file, f, h, last)?),
+                                    Some(token),
+                                    finish,
                                 )
                             }
                         };
@@ -192,6 +200,7 @@ impl Contract {
                             until,
                         };
                         let claim = Claim::CallBorrow {
+                            argument: Self::argument_number(h, i, k)?,
                             joined: false,
                             access,
                             as_slice: shared.slices.contains(&k),
@@ -206,7 +215,8 @@ impl Contract {
                         let word = Sentence::event(k, claim, source.token)
                             .to(Some(*path))
                             .to(target)
-                            .to(mark);
+                            .to(mark)
+                            .to(finish.filter(|s| s.end != path.end));
                         ensure!(
                             self.extended.insert(k, word).is_none(),
                             "shared argument site"
@@ -491,8 +501,51 @@ impl Contract {
         })
     }
 
-    pub(super) fn last_token(file: &File, f: &Function, h: &Facts<'_>, k: Id) -> Result<Site> {
-        Ok(match h.events[k].action {
+    // Opposite direction from the renderer. Start at the saved
+    // direct issues for this call, then locate the written input.
+    pub(super) fn argument_number(h: &Facts<'_>, call: Id, id: Id) -> Result<Option<usize>> {
+        let Action::Borrow { source, access, .. } = h.events[id].action else {
+            bail!("missing borrowed argument")
+        };
+        let Action::Call {
+            ref args,
+            ref format,
+            ..
+        } = h.events[call].action
+        else {
+            bail!("missing destination")
+        };
+        if format.is_some() || access.kind != BorrowKind::Shared {
+            return Ok(None);
+        }
+        let another = h.shared.arguments.iter().any(|(&k, saved)| {
+            k != id
+                && saved.call == call
+                && saved.issues.first() == Some(&k)
+                && matches!(h.events[k].action, Action::Borrow { source: p, access: b, .. }
+                if p.slot == source.slot && b == access)
+        });
+        if !another {
+            return Ok(None);
+        }
+        let i = args
+            .iter()
+            .position(|a| *a.address(h.events) == Input::From(id))
+            .context("no position for this borrow")?;
+        Ok(Some(i + 1))
+    }
+
+    // Recover the complete use from the operation and the checked
+    // input of its receipt. A declaration can receive the value
+    // before that initializer has finished.
+    pub(super) fn last_tokens(
+        file: &File,
+        grid: &Grid,
+        f: &Function,
+        h: &Facts<'_>,
+        k: Id,
+    ) -> Result<(Site, Option<Site>)> {
+        let token = match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
             Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
             Action::Read { source, .. }
@@ -506,6 +559,32 @@ impl Contract {
                 _ => bail!("missing call"),
             },
             _ => bail!("no visible witness for the loan end"),
-        })
+        };
+        let finish = match h.events[k].action {
+            Action::Load {
+                base_end,
+                implicit: false,
+                ..
+            } if token.last != h.events[k].row => {
+                let base = file
+                    .range(token.start, base_end)
+                    .context("missing pointer")?;
+                let close = grid.ending(base)?;
+                ensure!(
+                    fragment(file, close) == Some(")"),
+                    "missing close of pointer"
+                );
+                Some(close)
+            }
+            Action::Inspect { .. } | Action::Store { .. } | Action::Write { .. } => {
+                let rhs = h.operand(k)?;
+                ensure!(rhs.last == h.events[k].row, "last use on the wrong row");
+                (rhs.last != token.last)
+                    .then(|| grid.ending(rhs))
+                    .transpose()?
+            }
+            _ => None,
+        };
+        Ok((token, finish))
     }
 }

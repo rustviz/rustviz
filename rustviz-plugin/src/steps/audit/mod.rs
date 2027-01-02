@@ -27,7 +27,9 @@ mod contract;
 mod listing;
 pub(super) use listing::DropHint;
 mod marks;
+mod occurrences;
 mod roles;
+use occurrences::Occurrences;
 mod speech;
 #[cfg(test)]
 mod tests;
@@ -125,6 +127,7 @@ struct Member<'a> {
     // one independently reconstructed first conflict.
     required_reads: BTreeMap<(usize, usize), Slot>,
     contracts: Vec<Contract>,
+    occurrences: Occurrences,
     forks: BTreeMap<usize, marks::Fork>,
 }
 
@@ -220,6 +223,7 @@ impl<'a> Member<'a> {
             owner: r.owner,
             top: r.heading.first,
             f,
+            occurrences: Occurrences::collect(file, &visits)?,
             visits,
             reads_through,
             required_reads,
@@ -302,12 +306,16 @@ fn members<'a>(
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
         };
+        let site = match (decision, why) {
+            (Decision::Outside, Some(Notice::ReassignedReference)) => {
+                let refusal = r.written.as_ref().err().context("no assignment refusal")?;
+                Some(refusal.site.context("missing assignment site")?)
+            }
+            (Decision::Outside, _) => r.obstacle.map(|o| o.site),
+            _ => None,
+        };
         ensure!(
-            (entry.drawn, entry.notice) == (drawn, why)
-                && entry.notice_site
-                    == r.obstacle
-                        .filter(|_| decision == Decision::Outside)
-                        .map(|o| o.site),
+            (entry.drawn, entry.notice, entry.notice_site) == (drawn, why, site),
             "wrong disposition for {}",
             r.name
         );

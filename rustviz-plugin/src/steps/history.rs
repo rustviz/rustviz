@@ -79,7 +79,56 @@ pub(super) struct Turn {
     pub end: usize,
 }
 
+/// A refusal names two written actions, or just the issue if
+/// the edit itself conflicts. Event indices vary across visits.
+/// Keep the kind too, since two operations can share a token.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Example {
+    pub issue: usize,
+    conflict: Option<(std::mem::Discriminant<Loss>, usize)>,
+}
+
 impl History {
+    pub fn example(&self, x: &Interference) -> Option<Example> {
+        use Action::*;
+        let Borrow { source, .. } = self.events[x.issue].action else {
+            return None;
+        };
+        let issue = source.token.start;
+        let conflict = if let Some((cause, _)) = x.conflict {
+            let at = match cause {
+                Loss::Close(s) => s,
+                Loss::Replace(k) | Loss::Update(k) => {
+                    // A replacing drop belongs to the next installation.
+                    self.events[k..].iter().find_map(|e| match e.action {
+                        Write { target, .. } | Store { target, .. } => Some(target.token.start),
+                        _ => None,
+                    })?
+                }
+                Loss::Activation(k) => {
+                    let Call { path, .. } = self.events[k].action else {
+                        return None;
+                    };
+                    path.start
+                }
+                Loss::Read(k)
+                | Loss::Move(k)
+                | Loss::SharedBorrow(k)
+                | Loss::Borrow(k)
+                | Loss::Reservation(k) => match self.events[k].action {
+                    Read { source, .. } | Load { source, .. } | Borrow { source, .. } => {
+                        source.token.start
+                    }
+                    _ => return None,
+                },
+            };
+            Some((std::mem::discriminant(&cause), at))
+        } else {
+            None
+        };
+        Some(Example { issue, conflict })
+    }
+
     /// A whole temporary originates at a named use or at the return
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
@@ -274,6 +323,10 @@ pub(super) enum Action {
     /// read belongs to one built-in compound update.
     Load {
         source: Place,
+        // The grouped base in *(p) can close beyond the name.
+        // For an implicit read retain the target token itself.
+        #[serde(skip)]
+        base_end: usize,
         receipt: Id,
         result: Kind,
         implicit: bool,

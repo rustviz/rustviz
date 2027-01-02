@@ -96,6 +96,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             return Err((Projection, e.span));
         };
+        self.stable_inputs(&args, self.file.written(e.span)?.end)?;
         let path = self.file.written(brackets)?;
         self.charge(path);
         Ok(Form::Call {

@@ -1,7 +1,7 @@
 //! Recover the complete visit list of each payment from the owners.
 //! Check even the links that differ between the paying visits.
 use super::*;
-use crate::steps::words::{EndCause, Readers};
+use crate::steps::words::{Coverage, EndCause, Readers};
 
 #[derive(Clone, Copy)]
 pub(in crate::steps::audit::marks::branch) struct Payment {
@@ -112,9 +112,25 @@ impl Ends {
             lines.insert(part.sites[1].first);
         }
         if let Claim::Release {
-            why, issued, still, ..
+            why,
+            issued,
+            still,
+            arguments,
+            ..
         } = &mut expected.claim
         {
+            // A narrower arrow still describes the same payment.
+            // Check the claim about the argument on all its dots.
+            let mut inputs = BTreeSet::new();
+            for (_, part) in self.parts.values() {
+                let Claim::Release { arguments, .. } = &part.claim else {
+                    bail!("release without a reason")
+                };
+                inputs.insert(arguments);
+            }
+            if inputs.len() == 1 {
+                *arguments = inputs.pop_first().unwrap().clone();
+            }
             if identify || matches!(why, EndCause::Reassigned(None)) {
                 *issued = lines.into_iter().collect();
             }
@@ -154,9 +170,11 @@ impl Family<'_> {
                             access,
                             still,
                             issued,
+                            arguments,
                             ..
                         } => {
                             issued.clear();
+                            *arguments = None;
                             (*access, still.take())
                         }
                         _ => bail!("wrong payment"),
@@ -203,7 +221,7 @@ impl Family<'_> {
                     );
                     if let Some(r) = remaining {
                         ensure!(
-                            !r.possible && *g.remaining.get_or_insert(r) == r,
+                            r.coverage == Coverage::LOCAL && *g.remaining.get_or_insert(r) == r,
                             "different surviving places"
                         );
                         g.on |= bit;
@@ -229,13 +247,16 @@ impl Family<'_> {
                 "payment on the wrong continuation"
             );
             if let Some(r) = &mut g.remaining {
-                r.possible = g.on != g.visits
-                    || !remaining::throughout(
-                        &self.visits,
-                        g.witness,
-                        g.crossing & !g.visits,
-                        r.place,
-                    )?;
+                let rest = remaining::where_present(
+                    &self.visits,
+                    g.witness,
+                    g.crossing & !g.visits,
+                    r.place,
+                )?;
+                r.coverage = Coverage {
+                    arrivals: g.crossing,
+                    on: g.on | rest,
+                };
             }
             let who = Payment {
                 owner: g.place.1,
@@ -420,30 +441,35 @@ impl Family<'_> {
         if appearances.is_empty() {
             return Ok(None);
         }
-        let mut certain = vec![];
         let mut classes = Vec::<(Vec<usize>, Vec<String>)>::new();
         for (slot, visits) in appearances {
             let name = f.bindings[slot].label.clone();
-            if visits.len() == entries.len() {
-                certain.push(name);
-            } else if let Some((_, names)) = classes.iter_mut().find(|(on, _)| *on == visits) {
+            if let Some((_, names)) = classes.iter_mut().find(|(on, _)| *on == visits) {
                 names.push(name);
             } else {
                 classes.push((visits, vec![name]));
             }
         }
-        Ok(Some(if classes.is_empty() && counts.len() == 1 {
-            Readers::Present {
-                holders: certain,
-                loans: *counts.first().unwrap(),
-                lifetime: bound,
-            }
-        } else {
-            Readers::Across {
-                certain,
-                possible: classes.into_iter().map(|(_, names)| names).collect(),
-            }
-        }))
+        let all = entries.iter().fold(0, |on, (v, ..)| on | 1u64 << v);
+        Ok(Some(
+            if classes.len() == 1 && classes[0].0.len() == entries.len() && counts.len() == 1 {
+                Readers::Present {
+                    holders: classes.pop().unwrap().1,
+                    loans: *counts.first().unwrap(),
+                    lifetime: bound,
+                }
+            } else {
+                Readers::Across {
+                    groups: classes
+                        .into_iter()
+                        .map(|(visits, names)| {
+                            let on = visits.into_iter().fold(0, |on, v| on | 1u64 << v);
+                            (Coverage { arrivals: all, on }, names)
+                        })
+                        .collect(),
+                }
+            },
+        ))
     }
 
     pub(super) fn calls(&mut self, f: &Function) -> Result<()> {
@@ -477,20 +503,30 @@ impl Family<'_> {
             let (first, i, _) = entries[0];
             let mut common = self.visits[first].c.transfers[&i].word.clone();
             let prior = self.prior(f, &entries)?;
-            let mut still_there = 0;
+            let mut positions = BTreeSet::new();
+            let mut still_there = 0u64;
+            let mut arrivals = 0u64;
             let mut place = None;
             for &(v, id, _) in &entries {
+                arrivals |= 1 << v;
                 let w = &self.visits[v].c.transfers[&id].word;
                 ensure!(
                     w.fact == common.fact && w.sites[..2] == common.sites[..2],
                     "different call identities"
                 );
                 let mut key = w.claim.clone();
-                let Claim::CallBorrow { readers, still, .. } = &mut key else {
+                let Claim::CallBorrow {
+                    readers,
+                    still,
+                    argument,
+                    ..
+                } = &mut key
+                else {
                     bail!("wrong role")
                 };
                 let Claim::CallBorrow {
                     readers: base,
+                    argument: number,
                     still: after,
                     ..
                 } = &common.claim
@@ -502,19 +538,33 @@ impl Family<'_> {
                         *place.get_or_insert(p) == p,
                         "different borrowed places after a call"
                     );
-                    still_there += 1;
+                    still_there |= 1 << v;
                 }
+                positions.insert(*argument);
+                *argument = *number;
                 *readers = base.clone();
                 *still = *after;
                 ensure!(key == common.claim, "different calls on a common arrow");
                 common = common.with_sites(&w.sites);
             }
-            let Claim::CallBorrow { readers, still, .. } = &mut common.claim else {
+            let Claim::CallBorrow {
+                readers,
+                still,
+                argument,
+                ..
+            } = &mut common.claim
+            else {
                 unreachable!()
             };
+            if positions.len() != 1 {
+                *argument = None;
+            }
             *readers = prior;
             *still = place.map(|mut r| {
-                r.possible = still_there < entries.len();
+                r.coverage = Coverage {
+                    arrivals,
+                    on: still_there,
+                };
                 r
             });
             for (v, id, s) in entries {

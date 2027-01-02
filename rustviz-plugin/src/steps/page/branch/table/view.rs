@@ -3,7 +3,7 @@
 //! is paid and which other arrivals owe the same reason.
 use super::super::describe::{construction::Mount, Destination};
 use super::*;
-use crate::steps::words::{Alternative, BorrowedPlace, NextValue, Remaining};
+use crate::steps::words::{Alternative, BorrowedPlace, Coverage, NextValue, Remaining};
 use delivery::Use;
 use stops::Place;
 
@@ -36,6 +36,11 @@ impl<'a> View<'a> {
         self.table.history(self.row)
     }
 
+    pub fn conflict_visits(self, receipt: Id) -> Ways {
+        self.table
+            .crossing(self.table.payments.obstacles[&(self.row, receipt)])
+    }
+
     pub fn names(self) -> &'a Labels {
         &self.table.labels
     }
@@ -55,6 +60,15 @@ impl<'a> View<'a> {
     pub fn sending(self, id: Id) -> bool {
         let (at, n) = self.table.payments.placement[self.row.0][&id];
         self.table.payments.ends[&at][n].arrows & self.row.bit() != 0
+    }
+
+    pub fn number(self, issue: Id) -> Option<usize> {
+        self.table.packing.numbers.get(&self.date(issue)).copied()
+    }
+
+    pub fn arguments(self, id: Id) -> Option<crate::steps::words::CallInputs> {
+        let key = &self.table.payments.placement[self.row.0][&id];
+        self.table.packing.arguments.get(key).cloned()
     }
 
     pub fn direct(self, id: Id) -> Option<(Id, Id)> {
@@ -260,7 +274,12 @@ impl<'a> View<'a> {
         }
     }
 
-    pub fn next(self, id: Id, slots: impl Iterator<Item = Slot>) -> (NextValue, Option<Site>) {
+    pub fn next(
+        self,
+        file: &File,
+        id: Id,
+        slots: impl Iterator<Item = Slot>,
+    ) -> (NextValue, Vec<Site>) {
         let t = self.table;
         let (at, _) = t.payments.placement[self.row.0][&id];
         let mut site = None;
@@ -270,23 +289,32 @@ impl<'a> View<'a> {
             let later = t.consequences.next[&(at, slot)].unanimous(|r, &next| {
                 Some(next.map(|i| {
                     let e = &t.history(r).events[i];
-                    let Action::Write { target, .. } = e.action else {
+                    let Action::Write { target, rhs, .. } = e.action else {
                         unreachable!()
                     };
                     // The link names the target. The promise concerns
                     // the installation, after the entire operand.
-                    (target.token, e.row)
+                    (target.token, rhs, e.row)
                 }))
             });
             let Some(receipt) = later else {
-                return (NextValue::Varies, None);
+                return (NextValue::Varies, vec![]);
             };
             site = site.or(receipt);
         }
         match site {
-            None => (NextValue::None, None),
-            Some((token, row)) if count == 1 => (NextValue::On(row), Some(token)),
-            Some(_) => (NextValue::Varies, None),
+            None => (NextValue::None, vec![]),
+            Some((token, rhs, row)) if count == 1 => {
+                // Keep the target last, including when this list
+                // will be repeated for another visit.
+                let mut links = vec![];
+                if row != token.last {
+                    links.push(file.final_token(rhs));
+                }
+                links.push(token);
+                (NextValue::On(row), links)
+            }
+            Some(_) => (NextValue::Varies, vec![]),
         }
     }
 
@@ -314,7 +342,10 @@ impl<'a> View<'a> {
                 earliest,
                 Remaining {
                     place,
-                    possible: issues.ways != t.crossing(at),
+                    coverage: Coverage {
+                        arrivals: t.crossing(at),
+                        on: issues.ways,
+                    },
                 },
             ));
         }

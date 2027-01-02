@@ -68,15 +68,19 @@ after the successful edge effect and before joining the other arm.
 
 One object with inventory, optional notes, optional `author_warnings`, integer height, code_panel and timeline_panel. Author warnings refer to physical lines and go to the author separately. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record gives owner, name, heading and the flattened publication decision. Author carries the directive line and a hidden flag. It is true exactly when a [helper](../steps/19-hide.md) also loses its code. Page limits can change an Inside record to TooLarge. A [failure in a drawing](../steps/19-errors.md) gives the page decision and notice InternalError with drawn set to false. The original decision stays in the checked trace. The record also has drawn and a nullable [notice](../src/steps/words.rs). The notes array contains the visible notices in groups.
 
-The `Outside` decision may give `Outside`, `If`, `Match`,
-`IfArgument`, `MatchArgument`, `IfWithReference`, `MatchWithReference`,
-`PatternBinding`, `PatternFields`, `BlockAssignment`,
-`MutableBlock`, `Impl`, `MutableReceiver`, `Receiver`,
-`MutableSupplier`, `DropCall`, `VectorElements` or `DropHint` as its notice. A notice names all
-the functions in the group. The two argument notices locate the
-choice inside an argument. The two `WithReference` notices say that
-the choice supplies an argument directly and that this receiving
-call takes a reference, possibly as the receiver. `TooLong`,
+For `Outside` the [writer](../src/steps/words.rs) and
+[library](../../rustviz-lib/src/lib.rs) list the `Notice` variants.
+A notice names all the functions in the group. Some identify
+an unsupported [expression position](../steps/75-reasons.md).
+For example `IfArgument` and `MatchArgument` locate a choice
+[inside an argument](../steps/71-positions.md).
+`IfWithReference` and `MatchWithReference` apply when the choice
+itself supplies a restricted input, a method receiver adjusted
+to a reference or an operand of an indexing operation.
+[ReassignedReference](../steps/71-reassigned.md) identifies
+a later input that assigns to the mutable reference through
+which an earlier input of the same call borrows.
+`TooLong`,
 `Crowded` and `Unchecked` have separate notices. A failed proof
 also gives `Unchecked`. Author omissions have no notice.
 
@@ -363,6 +367,15 @@ two visits to the same call can have `[1,2,3,1,4,3]` with the
 call at 1, the two issues at 2 and 4 and the argument at 3.
 Recover a return to a name by its arrow destination. A call
 sign at this height has precisely the mask of the arrow.
+
+When the last use is an [inspection, write or dereference](../steps/69-joined.md),
+the name can be on an earlier row. The payment keeps the anchor and issue first. If the last
+token of the operand is on a later row, it follows them
+unless already linked. For a multiline token use its last row.
+A promise of the next assignment keeps its target last, preceded
+by its own operand's ending if that is on a different row.
+A stroke or answer citing this use keeps both the name and
+the ending when they are on different rows.
 
 In the [two fresh suppliers](../steps/28-fresh.md) example with
 distinct owners the final call has one common `stem` with an open ring.

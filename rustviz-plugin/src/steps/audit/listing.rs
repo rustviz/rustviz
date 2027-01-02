@@ -302,6 +302,7 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::PatternBinding => Notice::PatternBinding,
         Reason::PatternFields => Notice::PatternFields,
         Reason::BlockAssignment => Notice::BlockAssignment,
+        Reason::ReassignedReference => Notice::ReassignedReference,
         Reason::MutableBlock => Notice::MutableBlock,
         Reason::ImplItem => Notice::Impl,
         Reason::MutableReceiver => Notice::MutableReceiver,

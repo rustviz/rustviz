@@ -358,7 +358,14 @@ impl Scan<'_> {
                 );
                 id
             }
-            Form::Load(p) => self.need(At::Load(*p))?,
+            Form::Load(p) => {
+                let id = self.need(At::Load(*p, e.ungrouped.end))?;
+                ensure!(
+                    self.basis.events[id].row == e.ungrouped.last,
+                    "wrong dereference row"
+                );
+                id
+            }
             Form::Build { fields, .. } => {
                 for field in fields {
                     self.expression(&field.value)?;
@@ -376,7 +383,7 @@ impl Scan<'_> {
                 ensure!(value.site.end == e.ungrouped.end, "incomplete update");
                 let right = self.operand(value)?;
                 let read = self.need(if target.through {
-                    At::Load(target.place)
+                    At::Load(target.place, target.place.token.end)
                 } else {
                     At::Read(target.place)
                 })?;

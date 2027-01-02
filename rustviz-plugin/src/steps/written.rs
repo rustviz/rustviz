@@ -693,6 +693,9 @@ struct Reader<'a, 'tcx> {
     transfers: BTreeMap<usize, usize>,
     inline: usize,
     changes: Vec<usize>,
+    // Most recent direct assignment to each mutable reference.
+    // Indexed by binding even inside a scope that shadows a name.
+    reassigned: HashMap<Slot, (Site, Span)>,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
@@ -1550,7 +1553,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 let value = Box::new(self.expr(right)?);
                 let target = self.destination(left)?;
                 if !target.through {
-                    self.suppliers[target.place.slot] = self.supplier(&value);
+                    let slot = target.place.slot;
+                    self.suppliers[slot] = self.supplier(&value);
+                    if self.bindings[slot].ty.is_mutable_reference() {
+                        self.reassigned.insert(slot, (site, e.span));
+                    }
                 }
                 let rhs = self
                     .file
@@ -1627,6 +1634,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
             } else if selected.iter().any(|&i| !self.shared_input(&args[i])) {
                 return Err((MutableSupplier, e.span));
+            }
+            // An index checks its own inputs, including when used
+            // directly as the receiver of a string operation.
+            if matches!(e.kind, E::Call(..) | E::MethodCall(..)) {
+                self.stable_inputs(args, site.end)?;
             }
             for arg in args {
                 if let Form::Borrow { source, access, .. } = arg.form {
@@ -1715,6 +1727,7 @@ pub(super) fn at_positions(
         inline: 0,
         changes: vec![],
         suppliers: vec![],
+        reassigned: HashMap::new(),
         exposed: BTreeSet::new(),
         pending: vec![],
     };

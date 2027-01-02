@@ -214,7 +214,10 @@ impl Dot {
             } else {
                 Exit::Departed {
                     lines: exits.dates(),
-                    possible: exits.moved != self.ways,
+                    moved: crate::steps::words::Coverage {
+                        arrivals: self.ways,
+                        on: exits.moved,
+                    },
                 }
             };
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
@@ -539,7 +542,7 @@ impl<'a> Family<'a> {
             .iter()
             .map(|v| (&v.history, &v.c))
             .collect::<Vec<_>>();
-        family.gaps = Gap::collect(file, f, &visits, &family.forks)?;
+        family.gaps = Gap::collect(file, f, &visits, &family.forks, &m.occurrences)?;
         Ok(family)
     }
 }

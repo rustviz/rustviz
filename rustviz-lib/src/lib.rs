@@ -548,6 +548,7 @@ pub enum Notice {
     PatternBinding,
     PatternFields,
     BlockAssignment,
+    ReassignedReference,
     MutableBlock,
     /// The method or associated function belongs to a trait implementation.
     Impl,

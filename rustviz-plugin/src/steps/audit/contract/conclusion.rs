@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     answer::Permissions,
-    words::{Across, Extension, Join, Line, Need, WouldKeep},
+    words::{Across, Act, Coverage, Extension, Join, Line, Need, WouldKeep},
     written::Binding,
 };
 
@@ -34,10 +34,10 @@ pub(in crate::steps::audit) struct JointEvidence {
     pub targets: Vec<Referent>,
     pub via: Option<WouldKeep>,
     pub extension: Option<Extension>,
-    pub certain: BTreeSet<usize>,
-    // Arrival to first byte of the actual obstacle. Two actions
-    // on the same line may be distinct operations.
-    pub obstacles: BTreeMap<usize, usize>,
+    pub arrivals: u64,
+    // Arrival to the actual written obstacle, including its full
+    // support even when it is first on a single arrival.
+    pub obstacles: BTreeMap<usize, Act>,
 }
 
 pub(in crate::steps::audit) fn conclusion(
@@ -45,7 +45,19 @@ pub(in crate::steps::audit) fn conclusion(
     word: &Claim,
     premises: &[&Claim],
 ) -> Result<()> {
-    check_conclusion(binding, word, premises, &JointEvidence::default())
+    ensure!(
+        (1..=64).contains(&premises.len()),
+        "wrong number of premises"
+    );
+    check_conclusion(
+        binding,
+        word,
+        premises,
+        &JointEvidence {
+            arrivals: u64::MAX >> (64 - premises.len()),
+            ..JointEvidence::default()
+        },
+    )
 }
 
 pub(in crate::steps::audit) fn check_conclusion(
@@ -57,7 +69,10 @@ pub(in crate::steps::audit) fn check_conclusion(
     let Claim::AtBreak(line, rights) = word else {
         bail!("no statement at a break")
     };
-    ensure!(!premises.is_empty(), "statement with no visits");
+    ensure!(
+        !premises.is_empty() && evidence.arrivals.count_ones() as usize == premises.len(),
+        "missing statement visit"
+    );
     let mut arrivals = Vec::with_capacity(premises.len());
     for claim in premises {
         let Claim::AtBreak(local, actual) = claim else {
@@ -153,6 +168,18 @@ pub(in crate::steps::audit) fn check_conclusion(
     }
 }
 
+// The premises are dense. Their visit numbers need not be.
+fn bits(mut arrivals: u64) -> impl Iterator<Item = u64> {
+    std::iter::from_fn(move || {
+        if arrivals == 0 {
+            return None;
+        }
+        let bit = 1u64 << arrivals.trailing_zeros();
+        arrivals ^= bit;
+        Some(bit)
+    })
+}
+
 // Check the assertion in both directions. Every alternative has a
 // witness and every arrival explains one of the alternatives.
 fn joined(
@@ -168,7 +195,8 @@ fn joined(
             let mut occupied = false;
             let mut vacant = false;
             let mut moves = BTreeSet::new();
-            for line in arrivals {
+            let mut on = 0;
+            for (bit, line) in bits(evidence.arrivals).zip(arrivals) {
                 match line {
                     Line::Full(..)
                     | Line::Reference(..)
@@ -188,20 +216,25 @@ fn joined(
                         ..
                     } => {
                         moves.insert(*line);
+                        on |= bit;
                     }
                     _ => bail!("omitted reason for loss"),
                 }
             }
             let states = if let Join::Unavailable {
                 lines,
-                possible,
+                moved,
                 empty,
                 ..
             } = form
             {
                 !moves.is_empty()
                     && moves.into_iter().eq(lines.iter().copied())
-                    && *possible == occupied
+                    && *moved
+                        == (Coverage {
+                            arrivals: evidence.arrivals,
+                            on,
+                        })
                     && *empty == vacant
             } else {
                 occupied && vacant && moves.is_empty()
@@ -238,7 +271,7 @@ impl JointEvidence {
         let mut uses = Vec::new();
         let mut needed = false;
         let mut restricted = 0;
-        for (i, l) in arrivals.iter().enumerate() {
+        for (i, (bit, l)) in bits(self.arrivals).zip(arrivals).enumerate() {
             match l {
                 Line::Empty(_)
                 | Line::Shadow {
@@ -294,9 +327,11 @@ impl JointEvidence {
                     // Only an implicit read of this same target
                     // warrants absorbing its assignment clause.
                     let update = *cause == Why::Assignment
-                        && self.obstacles.get(&i).is_some_and(|at| {
+                        && self.obstacles.get(&i).is_some_and(|act| {
                             arrivals.iter().enumerate().any(|(j, l)| {
-                                self.obstacles.get(&j) == Some(at)
+                                self.obstacles
+                                    .get(&j)
+                                    .is_some_and(|other| other.site == act.site)
                                     && matches!(
                                         l,
                                         Line::Invalid {
@@ -306,17 +341,22 @@ impl JointEvidence {
                                     )
                             })
                         });
-                    causes.push((
-                        owner,
-                        *through,
-                        if update {
-                            &Why::Update
-                        } else {
-                            cause.phrase_key()
-                        },
-                        *line,
-                        self.certain.contains(&i),
-                    ));
+                    let mut act = self
+                        .obstacles
+                        .get(&i)
+                        .context("missing first obstacle")?
+                        .clone();
+                    ensure!(
+                        act.owner == *owner
+                            && act.through == *through
+                            && act.change == *cause
+                            && act.line == *line,
+                        "wrong action for local loss"
+                    );
+                    if update {
+                        act.change = Why::Update;
+                    }
+                    causes.push(act);
                 }
                 Line::Borrowed {
                     restrictions,
@@ -331,7 +371,7 @@ impl JointEvidence {
                     restricted += 1;
                     for r in restrictions {
                         for k in &r.holders {
-                            uses.push((r.access, k, i));
+                            uses.push((r.access, k, bit));
                         }
                     }
                 }
@@ -361,7 +401,7 @@ impl JointEvidence {
         for r in &a.restrictions {
             let mut support = None;
             for k in &r.holders {
-                let mut found = BTreeSet::new();
+                let mut found = 0;
                 let mut need = None;
                 let mut sources = BTreeSet::new();
                 uses.retain(|&(access, u, i)| {
@@ -372,7 +412,7 @@ impl JointEvidence {
                     {
                         return true;
                     }
-                    found.insert(i);
+                    found |= i;
                     need = need.max(Some(u.need));
                     sources.insert(&u.from);
                     false
@@ -384,11 +424,16 @@ impl JointEvidence {
                 };
                 ensure!(source == k.from.as_ref(), "wrong common supplier");
                 ensure!(
-                    need == Some(k.need) && r.possible == (found.len() != arrivals.len()),
+                    need == Some(k.need)
+                        && r.coverage
+                            == (Coverage {
+                                arrivals: self.arrivals,
+                                on: found
+                            }),
                     "wrong keeper or certainty of a borrow"
                 );
                 ensure!(
-                    support.get_or_insert_with(|| found.clone()) == &found,
+                    support.get_or_insert(found) == &found,
                     "conjunction without common witnesses"
                 );
             }
@@ -407,47 +452,22 @@ impl JointEvidence {
             && a.restrictions[0].holders.len() == 1
             && a.restrictions[0].holders[0].need < Need::Lifetime;
         ensure!(a.opposite == complementary, "wrong opposition of arms");
-        for o in &a.obstacles {
-            ensure!(!o.causes.is_empty(), "no cause of loss");
-            let mut fixed = None;
-            let mut count = 0;
-            for (cause, rows) in &o.causes {
-                ensure!(!rows.is_empty(), "undated loss");
-                for row in rows {
-                    let mut n = 0;
-                    causes.retain(|&(label, through, why, line, certain)| {
-                        if label != &o.owner || through != o.through || why != cause || line != *row
-                        {
-                            return true;
-                        }
-                        // Where a conditional and an unconditional
-                        // occurrence share a line, pay them separately.
-                        if o.possible && certain {
-                            return true;
-                        }
-                        if fixed.is_some_and(|p| p != certain) {
-                            return true;
-                        }
-                        fixed = Some(certain);
-                        n += 1;
-                        false
-                    });
-                    ensure!(n != 0, "invented loss");
-                    count += n;
-                }
-            }
+        ensure!(
+            causes == a.obstacles.acts && causes.len() == self.obstacles.len(),
+            "missing or different first conflict"
+        );
+        if !causes.is_empty() {
             ensure!(
-                o.possible == (fixed == Some(false) && count < arrivals.len()),
-                "wrong certainty of an access"
+                a.obstacles.arrivals == self.arrivals,
+                "wrong audience for a loss"
             );
-            if fixed == Some(true) {
-                ensure!(
-                    o.causes.len() == 1 && o.causes[0].1.len() == 1,
-                    "alternative given for certain access"
-                );
-            }
         }
-        ensure!(causes.is_empty(), "missing cause of loss");
+        if let Some(e) = &a.extension {
+            ensure!(
+                e.arrivals == self.arrivals,
+                "wrong audience for an extension"
+            );
+        }
         Ok(())
     }
 }

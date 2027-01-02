@@ -37,6 +37,9 @@ pub(super) struct Grid {
     pub inline: BTreeSet<(Px, Px)>,
     // Leave 16 px after the two endpoint dots on a column.
     pub pairs: BTreeSet<(Px, Px)>,
+    // Boundaries in the complete lexical scan, before colouring.
+    // Used to check a link to the end of a right operand.
+    edges: Vec<u32>,
     // Full visible tokens recovered from the code SVG and file.
     controls: BTreeMap<usize, Site>,
     // Token starts indexing the full, checked source panel.
@@ -58,6 +61,24 @@ impl Grid {
             "expected one complete {word} token"
         );
         Ok(site)
+    }
+
+    pub fn ending(&self, rhs: Site) -> Result<Site> {
+        let end = u32::try_from(rhs.end)?;
+        let [.., start, stop] = &self.edges[..self.edges.partition_point(|&b| b <= end)] else {
+            bail!("missing last token")
+        };
+        let start = *start as usize;
+        let row = self.rows.get(rhs.last - 1).context("missing final line")?;
+        ensure!(
+            *stop == end && start >= rhs.start && row.start < rhs.end && rhs.end <= row.end,
+            "right operand ends inside a token or outside its row"
+        );
+        Ok(Site {
+            first: rhs.last,
+            start: start.max(row.start),
+            ..rhs
+        })
     }
 
     pub fn new(file: &Listing) -> Self {
@@ -85,8 +106,10 @@ impl Grid {
         // tokens first. The panel must reproduce each of them.
         let mut controls = BTreeMap::new();
         let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
+        let mut edges = vec![at as u32];
         for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
             let end = at + t.len as usize;
+            edges.push(end as u32);
             if t.kind == K::Ident && matches!(&file.text[at..end], "if" | "match" | "else") {
                 controls.insert(at, file.range(at, end).expect("whole token"));
             }
@@ -94,6 +117,7 @@ impl Grid {
         }
         Self {
             rows,
+            edges,
             stars: BTreeSet::new(),
             inline: BTreeSet::new(),
             pairs: BTreeSet::new(),

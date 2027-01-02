@@ -3287,6 +3287,66 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "lost_input",
+            include_str!("../../rustviz-plugin/steps/71/lost_input.rs"),
+            (3, 0, 3),
+        ),
+        (
+            "reassigned_ref",
+            include_str!("../../rustviz-plugin/steps/71/reassigned_ref.rs"),
+            (2, 0, 1),
+        ),
+        (
+            "reassigned_scope",
+            include_str!("../../rustviz-plugin/steps/71/reassigned_scope.rs"),
+            (5, 0, 5),
+        ),
+        (
+            "two_returns",
+            include_str!("../../rustviz-plugin/steps/71/two_returns.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "first_kept",
+            include_str!("../../rustviz-plugin/steps/69/first_kept.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "connected",
+            include_str!("../../rustviz-plugin/steps/69/connected.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_return",
+            include_str!("../../rustviz-plugin/steps/69/same_return.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "paired_inputs",
+            include_str!("../../rustviz-plugin/steps/69/two_inputs.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "whole_initializer",
+            include_str!("../../rustviz-plugin/steps/69/whole_initializer.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "another_arm",
+            include_str!("../../rustviz-plugin/steps/69/another_arm.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "which_input_borrow",
+            include_str!("../../rustviz-plugin/steps/69/which_borrow.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "two_acts",
+            include_str!("../../rustviz-plugin/steps/69/two_acts.rs"),
+            (3, 0, 0),
+        ),
+        (
             "later_receipt",
             include_str!("../../rustviz-plugin/steps/69/later_receipt.rs"),
             (4, 0, 0),
@@ -4364,11 +4424,21 @@ fn the_receipt_must_belong_to_this_program() {
             "rename(mut book: String)",
             "book = String::from(\n        \"Rust\"",
         ),
+        (
+            "edition(new: bool)",
+            "let book; if new { let year = 2024; }\n    book = (\n        String::from(\"Rust\")",
+        ),
+        (
+            "title(new: bool, next: String)",
+            "let book; if new { let year = 2024; }\n    book = (\n        next",
+        ),
         ("discard()", "String::from(\n        \"Rust\""),
     ] {
         let program = |close| format!("fn {signature} {{\n    {body}\n{close}\n    ;\n}}\n");
-        let first = program("    )\n");
-        let last = program("\n    )");
+        // A link to ')' still finds ')' on the other page.
+        // Only one of the two belongs to the expression.
+        let first = program("    )\n//  )");
+        let last = program("//  )\n    )");
         let a = common::plugin::render(&first).unwrap();
         let b = common::plugin::render(&last).unwrap();
         assert_eq!(a.height(), b.height());
@@ -4381,6 +4451,109 @@ fn the_receipt_must_belong_to_this_program() {
                 "{signature}"
             );
         }
+    }
+}
+
+#[test]
+fn the_formatter_uses_the_named_reference() {
+    let source = include_str!("../../rustviz-plugin/steps/69/same_return.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 4);
+    let timeline = page.timeline_panel_string();
+    let changed = timeline.replace("used to format p and r", "used to format q and r");
+    assert_ne!(changed, timeline);
+    assert!(
+        std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false)).is_err()
+    );
+}
+
+#[test]
+fn an_argument_number_is_a_source_coordinate() {
+    let source = include_str!("../../rustviz-plugin/steps/69/two_inputs.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 9);
+    let timeline = page.timeline_panel_string();
+    for (from, to) in [
+        ("used for argument 1", "used for argument 2"),
+        ("arguments 1 and 4", "arguments 1 and 3"),
+        ("used for argument 2", "used for argument 1"),
+        ("argument 2 until", "argument 1 until"),
+    ] {
+        let changed = timeline.replace(from, to);
+        assert_ne!(changed, timeline);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn the_date_and_the_underlined_operand_must_agree() {
+    let source = include_str!("../../rustviz-plugin/steps/69/whole_initializer.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 6);
+    let timeline = page.timeline_panel_string();
+    // Both these links reach a real closing delimiter.
+    // Leave the sentence and the date of the contact unchanged.
+    for (from, to) in [("[[6,4,5]]", "[[4,4,5]]"), ("[[46,8,9]]", "[[21,4,5]]")] {
+        let changed = timeline.replace(from, to);
+        assert_ne!(changed, timeline);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn two_matching_texts_still_need_the_right_visits() {
+    let source = include_str!("../../rustviz-plugin/steps/69/first_kept.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 4);
+    let timeline = page.timeline_panel_string();
+    for (from, to) in [
+        ("b may have been borrowed immutably on L8. Using first would make that borrow",
+        "Using first would make the immutable borrow of b on L8"),
+        ("b may have been borrowed mutably by the call on L23. Using first would make that borrow conflict with that call",
+        "Using first would make that borrow conflict with the call on L23"),
+    ] {
+        assert!(timeline.matches(from).count() >= 2);
+        let altered = timeline.replace(from,to);
+        assert!(std::panic::catch_unwind(|| page::verify_timeline(source, &page, &altered, false)).is_err());
+    }
+}
+
+#[test]
+fn the_other_arm_has_its_own_audience() {
+    let source = include_str!("../../rustviz-plugin/steps/69/another_arm.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 4);
+    let timeline = page.timeline_panel_string();
+    for (from, to) in [
+        (
+            "in another arm, where a may move on L41",
+            "in the other branch, where a may move on L41",
+        ),
+        (
+            "in another arm, where a may move on L41",
+            "in another arm, where a moves on L41",
+        ),
+        (
+            "Using r here could also keep that borrow alive",
+            "Using r here would also keep that borrow alive",
+        ),
+        (
+            "in the other branch, where a is reassigned on L18",
+            "in the other branch, where a may be reassigned on L18",
+        ),
+    ] {
+        assert!(timeline.matches(from).count() >= 2);
+        let altered = timeline.replace(from, to);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &altered, false))
+                .is_err()
+        );
     }
 }
 

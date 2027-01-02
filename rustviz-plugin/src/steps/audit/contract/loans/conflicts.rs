@@ -285,6 +285,9 @@ pub(in crate::steps::audit) fn extension(
     c: &Contract,
     slot: Slot,
     x: &history::Interference,
+    occurrences: &Occurrences,
+    gap: history::Position,
+    arrivals: u64,
 ) -> Result<(crate::steps::words::Extension, Vec<Site>)> {
     let Action::Borrow { source, access, .. } = h.events[x.issue].action else {
         bail!("missing possible issue")
@@ -293,9 +296,30 @@ pub(in crate::steps::audit) fn extension(
         x.owner == source.slot && x.through == access.through && h.events[x.issue].row == x.from,
         "wrong proposed extension"
     );
-    let (conflict, links) = if let Some((cause, _)) = x.conflict {
+    let issue = occurrences.cite(
+        &f.bindings[x.owner],
+        access.through,
+        match access.kind {
+            BorrowKind::Mutable => Why::Borrow,
+            BorrowKind::Shared => Why::SharedBorrow,
+            BorrowKind::Reserved => bail!("reserved receiver in an extension"),
+        },
+        source.token,
+        x.from,
+        Some(gap),
+    )?;
+    let (conflict, links) = if let Some((cause, line)) = x.conflict {
         let w = obstacle(file, f, h, c, slot, x.issue, cause)?;
-        (Some((w.cause, w.line)), Vec::from(w.links))
+        ensure!(w.line == line, "wrong date of proposed conflict");
+        let act = occurrences.cite(
+            &f.bindings[w.owner],
+            w.through,
+            w.cause,
+            w.links[2],
+            w.line,
+            Some(gap),
+        )?;
+        (Some(act), Vec::from(w.links))
     } else {
         ensure!(
             x.owner == slot && access.through && access.kind == BorrowKind::Mutable,
@@ -305,10 +329,11 @@ pub(in crate::steps::audit) fn extension(
     };
     Ok((
         crate::steps::words::Extension {
-            owner: f.bindings[x.owner].label.clone(),
-            access,
-            from: x.from,
+            arrivals,
+            witnesses: x.witnesses,
+            issue,
             conflict,
+            other: None,
         },
         links,
     ))

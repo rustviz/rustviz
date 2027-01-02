@@ -74,10 +74,92 @@ an old receipt can promise a new value. In
 pair of target and installation date. A single named promise
 requires agreement on both. The independent forwards search
 takes the end of the checked right operand. The installed
-test pairs the two dots by both links, requires the same
-visits on them and follows the issue at the earlier dot.
-Thus a later edit using the new pointer charges its actual
-supplier even when there was no arrow.
+test pairs two contacts by their links, requires the same
+visits on them and follows the issue at the earlier contact.
+The [close of a local](69/two_acts.rs) can share its dot with
+either contact. Read the items in order, using the links of
+each. The receiving contact is lower, except that a transfer
+across a brace on a single row can fit on one track. In this
+case the distinct columns, the order of the two event numbers
+and the brace after the operand identify the transfer. Thus a
+later edit using the new pointer charges its actual supplier
+even when there was no arrow.
+
+In particular the [installed reader](../../rustviz-lib/tests/common/page/dates.rs)
+can decide between one stop and two without consulting the
+coordinates it is testing. On a branching page a separate receipt
+has its own `StoreAt` with the same two links. Locate the target
+and its whole right operand in the syntax. If the operand itself
+is a choice, a supplier linked directly to the assignment token
+still belongs to its own arm. An address selected in that arm
+needs no waiting column. See [first_pointer](31/first_pointer.rs).
+A result using a waiting column links the choice keyword instead.
+For an ordinary single transfer into an assignment use the
+delivery row, including for a call result. In
+[the swap test](../../rustviz-lib/tests/delivery.rs), moving just
+the outer parenthesis down a row changes the receiving date in
+both cases. With two stops the supply keeps its earlier date.
+
+An end can identify a name and still need a second position.
+In [choose](69/whole_initializer.rs) the declaration is on L2.
+The last use of the new reference is rustc's inspection at
+the end of the initializer, on L6. In `later` the last use
+of the pointer is a store. Its identifying name and the end
+of its right side again occupy different rows.
+
+**Endpoint lemma.** For an inspection take the input span of
+the write supplying that receipt. For the last write itself,
+including a write through a pointer, take its own right span.
+For the [copy of an indexed element](79-joined.md) the loan
+is needed up to the bracket. There is no subsequent inspection
+of a reference. Take the subscript span in this case.
+The block order check identifies the write, checks the complete
+span against the operand and requires the final row of that
+span for the act in question. In particular an inspection can
+follow an earlier delivery in an arm. The last token in the
+span is unique by lexical partition. Keep its part on that row
+if the named link ends earlier. Do this on each visit before
+taking unions for strokes, answers and reservation readers, or
+concatenating lists of payments. The link can coincide with an
+issue already present. It cannot repeat the anchor, by the
+difference of rows. Thus the rule for splitting a payment list
+still applies.
+
+An endpoint identifies a role as well as a token. For
+example, the brace on L6 of [choose](69/whole_initializer.rs)
+closes the second arm and ends the initializer. Only the
+second arm can pay a local destruction at that brace. Every
+visit inspects the new reference there. In the second use
+of the token, follow the supplying write to the end of the
+whole right operand. Classifying that link by the smallest
+block containing its last byte would lose the first arm.
+
+There are two more applications of this rule.
+
+* A promise of the next receipt has its own write. All
+  continuations must agree on the end byte as well as the
+  name and date. Keep the final token immediately before
+  the assignment link if they are on different rows.
+* The pointer used by `*(p)` is an operand too. Take the
+  end of the ungrouped dereference on the source side and
+  that of its base on the instruction side. The former
+  starts at the star and the latter immediately inside
+  that unary expression. Both end at the same token.
+  The check of occurrences compares this exclusive byte
+  even if the source row alone agrees. Parentheses around
+  `*p` belong to neither extent. See the two closing
+  delimiters on L46 and L47 of
+  [last_write](18/last_write.rs).
+
+The listing and the inverse grid index token boundaries during
+their respective lexical scans. The latter recovers the operand
+from the checked demand, verifies its last boundary and compares
+the actual links after conversion to browser columns. Each index
+costs one offset per token. Repeated inquiries cost a binary
+search apiece. The installed reader independently checks the
+end byte of each such payment against the syntax, including
+when the question, date and both ends of the arrow all agree
+on a different highlight.
 
 Use the marked date of each change before gathering equal
 reasons. A formatting borrow grouped at the end of a call names

@@ -43,7 +43,14 @@ pub(super) fn altered(
             }
             assert!(found, "missing fact {selected:?} in {name} of {example}");
             let err = c
-                .check_sentences(&file, m.f, h, &m.reads_through, &m.visits)
+                .check_sentences(
+                    &file,
+                    &Grid::new(&file),
+                    m.f,
+                    h,
+                    &m.reads_through,
+                    &m.visits,
+                )
                 .unwrap_err();
             assert!(format!("{err:#}").contains(why), "{err:#}");
         }
@@ -260,7 +267,7 @@ fn the_last_use_names_this_reference_this_line_and_this_borrow() {
             };
             *still = Some(crate::steps::words::Remaining {
                 place: crate::steps::words::BorrowedPlace::Binding,
-                possible: false,
+                coverage: crate::steps::words::Coverage::LOCAL,
             });
         },
         "but a is still borrowed",
@@ -306,7 +313,7 @@ fn a_print_can_end_an_earlier_borrow_and_leave_another_live() {
             };
             *still = Some(crate::steps::words::Remaining {
                 place: crate::steps::words::BorrowedPlace::Binding,
-                possible: false,
+                coverage: crate::steps::words::Coverage::LOCAL,
             });
         },
         "After that, d is still borrowed.",

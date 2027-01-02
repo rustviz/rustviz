@@ -265,14 +265,13 @@ impl<'a> Facts<'a> {
         Ok(source.token.first)
     }
 
-    // The positions of calls and explicit copies already denote
-    // completion. For a receipt, look up the checked right operand.
-    pub fn end(&self, id: Id) -> Result<usize> {
-        let event = self.events.get(id).context("missing final use")?;
-        match event.action {
-            Action::Read { source, .. } | Action::Mention { source, .. } => Ok(source.token.first),
+    // One source of both the last-use date and the terminal link.
+    // Copying an element ends at ']', even inside a group. Inspection
+    // of a reference reaches the end of the complete initializer.
+    pub fn operand(&self, id: Id) -> Result<Site> {
+        match self.events[id].action {
             Action::Inspect { receipt, .. } => match self.events[receipt].action {
-                Action::Write { rhs, .. } => Ok(rhs.last),
+                Action::Write { rhs, .. } => Ok(rhs),
                 _ => bail!("missing initializer"),
             },
             Action::Write {
@@ -284,9 +283,20 @@ impl<'a> Facts<'a> {
                 let Action::Call { path, .. } = self.events[call].action else {
                     bail!("missing element")
                 };
-                Ok(path.last)
+                Ok(path)
             }
-            Action::Store { rhs, .. } | Action::Write { rhs, .. } => Ok(rhs.last),
+            Action::Store { rhs, .. } | Action::Write { rhs, .. } => Ok(rhs),
+            _ => bail!("not a receipt or inspection"),
+        }
+    }
+
+    pub fn end(&self, id: Id) -> Result<usize> {
+        let event = self.events.get(id).context("missing final use")?;
+        match event.action {
+            Action::Read { source, .. } | Action::Mention { source, .. } => Ok(source.token.first),
+            Action::Inspect { .. } | Action::Write { .. } | Action::Store { .. } => {
+                Ok(self.operand(id)?.last)
+            }
             Action::Load {
                 implicit: false, ..
             }

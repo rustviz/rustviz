@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     history::{Answer, Through},
-    words::{KeptBy, Line, Need},
+    words::{Coverage, KeptBy, Line, Need},
 };
 
 mod suppliers;
@@ -273,7 +273,9 @@ impl Interval {
                 let mut modes = BTreeSet::new();
                 for r in restrictions {
                     ensure!(
-                        !r.possible && !r.holders.is_empty() && modes.insert(r.access),
+                        r.coverage == Coverage::LOCAL
+                            && !r.holders.is_empty()
+                            && modes.insert(r.access),
                         "unwitnessed restriction"
                     );
                     for k in &r.holders {

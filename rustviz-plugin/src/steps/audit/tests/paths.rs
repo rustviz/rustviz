@@ -726,7 +726,7 @@ fn a_possible_loan_has_one_actual_date() {
                         name: "a".into(),
                         restrictions: vec![crate::steps::words::Restriction {
                             access: history::Access::SHARED,
-                            possible: true,
+                            coverage: crate::steps::words::Coverage { arrivals: 3, on: 1 },
                             holders: vec![crate::steps::words::Keeper {
                                 by: crate::steps::words::KeptBy::Name(3),
                                 name: "r".into(),
@@ -742,6 +742,18 @@ fn a_possible_loan_has_one_actual_date() {
                 rights,
             )
         };
+        // A different single visit would keep the very same
+        // sentence. The premises still determine which one it is.
+        let expected = claim(10).say();
+        for on in [0, 2, 3, 4] {
+            let mut altered = claim(10);
+            let Claim::AtBreak(Line::Joined(Join::Across(a), _), _) = &mut altered else {
+                unreachable!()
+            };
+            a.restrictions[0].coverage.on = on;
+            assert!(conclusion(&m.f.bindings[1], &altered, &facts).is_err());
+            assert_eq!(speech::check(&altered, &expected).is_ok(), on == 2);
+        }
         for date in [6, 8, 10, 11] {
             let statement = claim(date);
             speech::check(&statement, &statement.say()).unwrap();
@@ -883,7 +895,10 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
                     Join::Unavailable {
                         name: b.label.clone(),
                         lines: vec![7],
-                        possible,
+                        moved: crate::steps::words::Coverage {
+                            arrivals: 3,
+                            on: if possible { 1 } else { 3 },
+                        },
                         empty: false,
                     },
                     winner,
@@ -1154,6 +1169,23 @@ fn an_objection_to_the_new_use_can_belong_to_a_different_arm() {
         },
         "wrong permissions at break on L14",
     );
+    // Both actions run on both visits through the other arm.
+    // Only one prefix connects the two. Even changing both
+    // accounts together must fail before drawing.
+    refused(
+        "69/another_arm",
+        "changed",
+        |v, h| {
+            if v == 1 || v == 4 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 15).unwrap();
+                let x = g.slots[6].interference.as_mut().unwrap();
+                assert_eq!((x.visit, x.witnesses), (5, 1 << 5));
+                x.witnesses |= 1 << 2;
+            }
+            None
+        },
+        "wrong permissions at break on L15",
+    );
     // Keep the refusal and alter only the identity of the witness.
     // The earlier issue exists even on the proposed, wrong visit.
     refused(
@@ -1301,6 +1333,44 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
             "wrong permissions at break",
         );
     }
+}
+
+#[test]
+fn the_argument_number_belongs_to_the_address() {
+    refuse_phrases(
+        "69/same_return",
+        &[
+            ("used to format p and r", "used to format q and r"),
+            ("used to format p ends", "used to format q ends"),
+            ("used to format q ends", "used to format p ends"),
+        ],
+    );
+    refuse_phrases(
+        "69/two_inputs",
+        &[
+            ("used for argument 1", "used for argument 2"),
+            ("used for argument 2", "used for argument 1"),
+            ("arguments 1 and 4", "arguments 1 and 3"),
+            ("for argument 1 until", "for argument 2 until"),
+            ("for argument 2 until", "until"),
+        ],
+    );
+}
+
+#[test]
+fn the_end_of_an_operand_has_its_own_link() {
+    refuse_phrases(
+        "69/whole_initializer",
+        &[
+            // Another brace or an interior part of the same token
+            // would still leave the printed dates intact.
+            ("[[6,4,5]]", "[[4,4,5]]"),
+            ("[[14,4,5]]", "[[16,0,1]]"),
+            ("[[21,4,5]]", "[[21,5,6]]"),
+            ("[[34,8,14]]", "[[34,10,14]]"),
+            ("[[42,12,16]]", "[[42,13,16]]"),
+        ],
+    );
 }
 
 #[test]
@@ -1562,10 +1632,19 @@ fn conjunction_uses_the_witnesses_of_each_name() {
                 need: Need::Address,
                 from: None,
             };
-            let part = |holders| Restriction {
-                access: history::Access::SHARED,
-                possible: true,
-                holders,
+            let part = |holders: Vec<Keeper>| {
+                let who = &holders[0].name;
+                let (arrivals, on) = match name {
+                    "one" => (3, 1),
+                    "both_arms" => (3, if who == "p" { 1 } else { 2 }),
+                    "varying" => (15, if who == "p" { 3 } else { 5 }),
+                    _ => unreachable!(),
+                };
+                Restriction {
+                    access: history::Access::SHARED,
+                    coverage: crate::steps::words::Coverage { arrivals, on },
+                    holders,
+                }
             };
             for together in [true, false] {
                 let (p, q) = (keeper("p"), keeper("q"));
@@ -1841,6 +1920,10 @@ fn closing_words_keep_their_own_subject_qualifier_and_links() {
 #[test]
 fn an_end_cannot_date_the_next_receipt_by_its_target_or_input() {
     refuse_phrases(
+        "18/last_write",
+        &[("[[46,4,5]]", "[[47,4,5]]"), ("[[53,4,5]]", "[[54,4,5]]")],
+    );
+    refuse_phrases(
         "69/later_receipt",
         &[
             ("gets a new value on L6,", "gets a new value on L4,"),
@@ -1848,6 +1931,10 @@ fn an_end_cannot_date_the_next_receipt_by_its_target_or_input() {
             ("gets a new value on L16,", "gets a new value on L14,"),
             ("gets a new value on L26,", "gets a new value on L25,"),
             ("gets a new value on L37,", "gets a new value on L35,"),
+            ("[[6,8,9]]", "[[6,9,10]]"),
+            ("[[16,4,5]]", "[[16,5,6]]"),
+            ("[[26,8,9]]", "[[26,9,10]]"),
+            ("[[37,8,9]]", "[[37,9,10]]"),
         ],
     );
 }
@@ -2218,5 +2305,83 @@ fn a_return_has_both_a_supplier_and_a_physical_transfer() {
             None
         },
         "wrong deferred installation",
+    );
+}
+
+#[test]
+fn an_example_is_no_proof_of_an_unconditional_action() {
+    refuse_phrases(
+        "69/first_kept",
+        &[
+            (
+                "b may have been borrowed immutably on L8. Using first would make that borrow",
+                "Using first would make the immutable borrow of b on L8",
+            ),
+            (
+                "b may have been borrowed immutably on L8",
+                "b was borrowed immutably on L8",
+            ),
+            (
+                "conflict with the call on L11",
+                "conflict with the call on L10",
+            ),
+            (
+                "b may have been borrowed mutably by the call on L23",
+                "b was borrowed mutably by the call on L23",
+            ),
+            (
+                "so you can’t use first here",
+                "so you may not be able to use first here",
+            ),
+        ],
+    );
+    refuse_phrases("68/several_ends",&[
+        ("What q points to may have been borrowed mutably on L11. Using q would conflict with that borrow",
+         "Using q would conflict with the mutable borrow of what q points to on L11"),
+    ]);
+    refuse_phrases(
+        "67/the_other_arm",
+        &[(
+            "in the other branch, where a is reassigned on L16",
+            "in the other branch, where a may be reassigned on L16",
+        )],
+    );
+    refuse_phrases(
+        "69/another_arm",
+        &[
+            (
+                "Using p here could also keep a borrowed",
+                "Using p here would also keep a borrowed",
+            ),
+            (
+                "in another arm, where a may move on L41",
+                "in another arm, where a moves on L41",
+            ),
+            (
+                "in another arm, where a may move on L41",
+                "in the other branch, where a may move on L41",
+            ),
+            (
+                "Using r here would also keep a borrowed",
+                "Using r here could also keep a borrowed",
+            ),
+            (
+                "where a may be reassigned on L63",
+                "where a is reassigned on L63",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "69/which_borrow",
+        &[
+            (
+                "a may have been borrowed immutably on L4, so r may no longer be usable",
+                "a was borrowed immutably on L4, so r may no longer be usable",
+            ),
+            (
+                "a was borrowed immutably on L11, so r may no longer be usable",
+                "a was borrowed immutably on L11, so r is no longer usable",
+            ),
+        ],
     );
 }

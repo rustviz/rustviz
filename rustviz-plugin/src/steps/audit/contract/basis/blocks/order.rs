@@ -12,7 +12,7 @@ pub(super) enum At {
     Inspect(Slot),
     Mention(Place, Site),
     Read(Place),
-    Load(Place),
+    Load(Place, usize),
     Address(Place),
     Compute(Site),
     Complete,
@@ -36,7 +36,9 @@ impl At {
                 source, pattern, ..
             } => Self::Mention(source, pattern),
             Read { source, .. } => Self::Read(source),
-            Load { source, .. } => Self::Load(source),
+            Load {
+                source, base_end, ..
+            } => Self::Load(source, base_end),
             Borrow { source, .. } => Self::Address(source),
             Compute { site, .. } => Self::Compute(site),
             Complete { .. } => Self::Complete,

@@ -2,6 +2,7 @@
 //! Keep the original dates and footprints. Unpacking a gesture
 //! never has to guess when a particular fact became true.
 use super::*;
+use crate::steps::words::CallInputs;
 use history::{Access, BorrowKind, Element, Holder, Input, Origin};
 use marks::{Port, Shape};
 
@@ -16,6 +17,8 @@ pub(super) struct Packing {
     pub products: BTreeMap<Date, Date>,
     pub chains: BTreeSet<Date>,
     pub returns: BTreeMap<(Date, usize), Direct>,
+    pub arguments: BTreeMap<(Date, usize), CallInputs>,
+    pub numbers: BTreeMap<Date, usize>,
     // Multiple visible returns with the same owner and mode
     // at one position need the line of the issuing borrow.
     pub identify: BTreeSet<(Date, usize)>,
@@ -24,6 +27,123 @@ pub(super) struct Packing {
 }
 
 impl Table<'_> {
+    // Give the issue its position only when the call repeats this
+    // direct shared borrow on every visit paying that issue. Decide
+    // before making copies for a column, an arrow and an arm's sign.
+    fn number(&self, at: Date) -> Option<usize> {
+        self.together(at, |_, h, local| {
+            let Local::Event(operand) = local else {
+                return None;
+            };
+            let Action::Borrow { source, access, .. } = h.events[operand].action else {
+                return None;
+            };
+            if access.kind != BorrowKind::Shared {
+                return None;
+            }
+            let call = h.shared.arguments.get(&operand)?.call;
+            let Action::Call {
+                ref args,
+                format: None,
+                ..
+            } = h.events[call].action
+            else {
+                return None;
+            };
+            let mut same = args.iter().enumerate().filter_map(|(i, a)| {
+                let Input::From(k) = *a.address(&h.events) else {
+                    return None;
+                };
+                matches!(h.events[k].action, Action::Borrow {source:p,access:b,..}
+                    if p.slot == source.slot && b == access)
+                .then_some((i + 1, k))
+            });
+            let (first, k) = same.next()?;
+            if k == operand {
+                same.next().map(|_| first)
+            } else {
+                same.find_map(|(i, k)| (k == operand).then_some(i))
+            }
+        })
+    }
+
+    // Distinguish two returns to one place at this call.
+    // Include every argument which carried the loan.
+    fn arguments(&self, f: &Function, row: Row, id: Id) -> Option<CallInputs> {
+        let h = self.history(row);
+        let e = &h.shared.ends[id];
+        let Holder::Argument { call, operand } = e.last()?.by else {
+            return None;
+        };
+        let Action::Borrow { source, access, .. } = h.events[e.issue].action else {
+            return None;
+        };
+        let Action::Call {
+            ref args,
+            ref format,
+            ..
+        } = h.events[call].action
+        else {
+            return None;
+        };
+        if args.len() < 2
+            || access.kind != BorrowKind::Shared
+            || (format.is_some() && operand == e.issue)
+        {
+            return None;
+        }
+        let mut positions = vec![];
+        let mut names = vec![];
+        let mut other = false;
+        for (pos, input) in args.iter().enumerate() {
+            let Input::From(k) = *input.address(&h.events) else {
+                continue;
+            };
+            let Some(w) = h.shared.arguments.get(&k) else {
+                continue;
+            };
+            // Two heads of one result can require the very same
+            // predecessor. It still contributes a single position.
+            let mut carries = false;
+            for i in h.shared.kept(w) {
+                if i == e.issue {
+                    if carries {
+                        continue;
+                    }
+                    carries = true;
+                    if format.is_some() {
+                        let Action::Borrow { source, .. } = h.events[k].action else {
+                            return None;
+                        };
+                        let name = &f.bindings[source.slot].label;
+                        if !names.contains(name) {
+                            names.push(name.clone());
+                        }
+                    } else {
+                        positions.push(pos + 1);
+                    }
+                } else if !other && (format.is_none() || i != k) {
+                    let Some(&index) = self.payments.until[row.0].get(&i) else {
+                        continue; // no local end for a loan returned to the caller
+                    };
+                    let end = &h.shared.ends[index];
+                    other = matches!(end.last().map(|l| l.by),
+                        Some(Holder::Argument { operand: arg, call: c }) if c == call && arg == k)
+                        && matches!(h.events[i].action, Action::Borrow { source: p, access: a, .. }
+                            if p.slot == source.slot && a == access);
+                }
+            }
+        }
+        if !other {
+            return None;
+        }
+        if format.is_some() {
+            Some(CallInputs::Formatted(names))
+        } else {
+            Some(CallInputs::Positions(positions))
+        }
+    }
+
     fn attach(&self, at: Date) -> Option<Date> {
         let shape = self.marks.ordinary.get(&at)?;
         self.together(at, |r, h, local| {
@@ -214,13 +334,16 @@ impl Table<'_> {
 }
 
 impl Packing {
-    pub fn select(t: &Table<'_>) -> Result<Self> {
+    pub fn select(t: &Table<'_>, f: &Function) -> Result<Self> {
         let mut p = Self {
             stem: t.stem(),
             chains: t.chains(),
             ..Self::default()
         };
         for &date in t.marks.ordinary.keys() {
+            if let Some(n) = t.number(date) {
+                p.numbers.insert(date, n);
+            }
             if let Some(place) = t.attach(date) {
                 p.products.insert(date, place);
             }
@@ -235,6 +358,9 @@ impl Packing {
                     );
                     p.returns.insert((date, rank), direct);
                 } else if !matches!(end.reason, payments::Reason::Storage(_)) {
+                    if let Some(pos) = end.debts.unanimous(|r, &id| t.arguments(f, r, id)) {
+                        p.arguments.insert((date, rank), pos);
+                    }
                     let mode = end
                         .debts
                         .unanimous(|r, &id| {

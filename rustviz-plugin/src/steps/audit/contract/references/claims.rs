@@ -10,6 +10,7 @@ mod places;
 
 struct Application<'a> {
     file: &'a File,
+    grid: &'a Grid,
     f: &'a Function,
     h: &'a Facts<'a>,
     columns: &'a [Column],
@@ -139,6 +140,7 @@ impl Application<'_> {
             .context("missing saved operand")?;
         let issues = h.shared.results.get(&saved.call);
         let Claim::CallBorrow {
+            argument,
             owner,
             call,
             access,
@@ -170,6 +172,7 @@ impl Application<'_> {
                 .get(source.slot)
                 .is_some_and(|b| *owner == b.label)
                 && *call == self.name(saved.call)?
+                && *argument == Contract::argument_number(h, saved.call, k)?
                 && *access == kind
                 && *as_slice == h.shared.slices.contains(&k)
                 && *weakened == h.shared.weakens(k)
@@ -242,10 +245,12 @@ impl Application<'_> {
                 .iter()
                 .find(|t| t.start > saved.call && (t.start, t.fork.test.end) <= end)
                 .map(|t| t.fork.test);
-            let (expected, last) = match test {
-                Some(site) => (BorrowDate::AtChoice { line: site.first }, site),
+            let (expected, last, finish) = match test {
+                Some(site) => (BorrowDate::AtChoice { line: site.first }, site, None),
                 None => {
                     ensure!(end.1 == usize::MAX, "result borrow lost on entry");
+                    let (last, finish) =
+                        Contract::last_tokens(self.file, self.grid, self.f, h, end.0)?;
                     (
                         if reset {
                             BorrowDate::Reassigned {
@@ -254,7 +259,8 @@ impl Application<'_> {
                         } else {
                             BorrowDate::End(h.date(end)?.0)
                         },
-                        Contract::last_token(self.file, self.f, h, end.0)?,
+                        last,
+                        finish,
                     )
                 }
             };
@@ -264,8 +270,11 @@ impl Application<'_> {
             );
             let mut links = vec![source.token, path];
             links.extend(to);
-            if !links.contains(&last) {
-                links.push(last);
+            let finish = finish.filter(|end| end.end != path.end);
+            for site in [Some(last), finish].into_iter().flatten() {
+                if !links.contains(&site) {
+                    links.push(site);
+                }
             }
             ensure!(
                 word.sites == links,
@@ -330,6 +339,7 @@ impl Contract {
     pub(in crate::steps::audit) fn check_sentences(
         &self,
         file: &File,
+        grid: &Grid,
         f: &Function,
         h: &Facts<'_>,
         reads_through: &[Vec<usize>],
@@ -337,6 +347,7 @@ impl Contract {
     ) -> Result<()> {
         let check = Application {
             file,
+            grid,
             f,
             h,
             columns: &self.columns,
