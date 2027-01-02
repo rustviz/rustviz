@@ -93,6 +93,69 @@ pub(super) struct Visit {
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
+    // A pattern can mention a place without reading it. When it
+    // needs the tag, the assignment reads the place. Only the
+    // private integer travels on to the switch as an operand.
+    pub(super) fn control(&mut self, s: &mir::Statement<'tcx>) -> Check<()> {
+        let tag = match &s.kind {
+            S::PlaceMention(_) => return Ok(()),
+            S::Assign(pair) => pair,
+            _ => return Err(Error::Choices),
+        };
+        let Rvalue::Discriminant(place) = tag.1 else {
+            return Err(Error::Choices);
+        };
+        let local = place.as_local().ok_or(Error::Operand)?;
+        let span = s.source_info.span;
+        let id = if let Some(slot) = self.outline.named(local) {
+            let receipt = self.named[slot].ok_or(Error::Ownership)?;
+            let token = token(self.file, span, false)?;
+            let source = Place { slot, token };
+            self.record(
+                token.end,
+                token.first,
+                Read {
+                    source,
+                    receipt,
+                    mode: Mode::Discriminant,
+                },
+            )
+        } else {
+            // The call supplies the test. Leave its whole result
+            // in the original place until its own drop or close.
+            let Input::From(id) = self.scratch[local.index()]
+                .as_ref()
+                .ok_or(Error::Operand)?
+                .input
+            else {
+                return Err(Error::Operand);
+            };
+            let Call { path, result, .. } = &self.events[id].action else {
+                return Err(Error::Operand);
+            };
+            let (_, fork) = self.outline.tests.front().ok_or(Error::Choices)?;
+            if !span.at_least_rust_2024()
+                || !result.marked_result()
+                || local == mir::RETURN_PLACE
+                || id + 1 != self.events.len()
+                || site(self.file, span)? != fork.test
+                || path.start < fork.test.start
+                || path.end > fork.test.end
+                || self.parts[id] != fork.test.end
+                || self.tested.insert(local, self.turns.len()).is_some()
+            {
+                return Err(Error::Choices);
+            }
+            id
+        };
+        let value = Value {
+            input: Input::From(id),
+            row: Some(self.events[id].row),
+            constant: None,
+        };
+        self.store(tag.0, value, span)
+    }
+
     pub(super) fn depart(
         &mut self,
         bb: BasicBlock,
@@ -102,58 +165,11 @@ impl<'tcx> Machine<'_, 'tcx> {
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
         let next = switch.target(targets, edge).ok_or(Error::Choices)?;
-        let input = if let Some(test) = &switch.matching {
-            if let Some(local) = test.tag {
-                // The switch moved its private integer. The
-                // discriminant read leaves the enum itself in place.
-                if let Some(slot) = self.outline.named(local) {
-                    let receipt = self.named[slot].ok_or(Error::Ownership)?;
-                    let token = token(self.file, test.span, false)?;
-                    let source = Place { slot, token };
-                    let id = self.record(
-                        token.end,
-                        token.first,
-                        Read {
-                            source,
-                            receipt,
-                            mode: Mode::Discriminant,
-                        },
-                    );
-                    Input::From(id)
-                } else {
-                    let Input::From(id) = self.scratch[local.index()]
-                        .as_ref()
-                        .ok_or(Error::Operand)?
-                        .input
-                    else {
-                        return Err(Error::Operand);
-                    };
-                    let Call { path, result, .. } = &self.events[id].action else {
-                        return Err(Error::Operand);
-                    };
-                    if !test.span.at_least_rust_2024()
-                        || !result.marked_result()
-                        || local == mir::RETURN_PLACE
-                        || id + 1 != self.events.len()
-                        || site(self.file, test.span)? != fork.test
-                        || path.start < fork.test.start
-                        || path.end > fork.test.end
-                        || self.parts[id] != fork.test.end
-                        || self.tested.insert(local, self.turns.len()).is_some()
-                    {
-                        return Err(Error::Choices);
-                    }
-                    // The call itself completed at the end of its
-                    // argument list. Dispatch waits for all grouping.
-                    Input::From(id)
-                }
-            } else {
-                self.operand(discr, test.span)?.input
-            }
-        } else {
-            let span = self.body[bb].terminator().source_info.span;
-            self.operand(discr, span)?.input
-        };
+        let span = switch.matching.as_ref().map_or_else(
+            || self.body[bb].terminator().source_info.span,
+            |test| test.span,
+        );
+        let input = self.operand(discr, span)?.input;
         self.open.push(self.turns.len());
         let candidate = self.body[next].statements.is_empty()
             && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });

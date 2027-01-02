@@ -157,21 +157,12 @@ fn obstacle(
             (k, why, access.through, source.token, h.events[k].row)
         }
         Loss::Read(k) => {
-            let (Action::Read {
-                source,
-                mode: Mode::Copy | Mode::Share,
-                ..
-            }
-            | Action::Load {
-                source,
-                implicit: false,
-                ..
-            }) = h.events[k].action
-            else {
-                bail!("missing read")
-            };
+            let (source, receipt) =
+                Occurrences::read(&h.events[k].action).context("missing read")?;
             ensure!(
-                initial.kind == BorrowKind::Mutable && source.slot == x,
+                initial.kind == BorrowKind::Mutable
+                    && source.slot == x
+                    && receipt == h.shared.loans[&issue].receipt,
                 "compatible read"
             );
             let indirect = matches!(h.events[k].action, Action::Load { .. });

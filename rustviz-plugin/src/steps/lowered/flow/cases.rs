@@ -8,7 +8,6 @@ use crate::steps::history::{Label, Selector};
 
 pub(in crate::steps) struct Match {
     pub span: Span,
-    pub tag: Option<mir::Local>,
     boolean: bool,
     // The switch on an if let is attributed to the one pattern.
     predicate: Option<Site>,
@@ -60,7 +59,7 @@ pub(super) struct Markers {
 struct Scrutinee<'tcx> {
     place: Place<'tcx>,
     span: Span,
-    tag: Option<mir::Local>,
+    tagged: bool,
 }
 
 // Each ordinary entry has a switch key (None for otherwise) and
@@ -116,7 +115,7 @@ impl Markers {
         let block = &b[bb];
         let at = block.terminator().source_info.span;
         let bad = (Branch, at);
-        let (place_read, tag) = match discr {
+        let (place_read, tagged) = match discr {
             Operand::Move(p) => {
                 let dst = &b.local_decls[p.local];
                 let last = block.statements.last().ok_or(bad)?;
@@ -135,13 +134,13 @@ impl Markers {
                 {
                     return Err(bad);
                 }
-                (input, Some(input.local))
+                (input, true)
             }
-            Operand::Copy(p) => (*p, None),
+            Operand::Copy(p) => (*p, false),
             _ => return Err(bad),
         };
         let end = block.statements.len();
-        let start = end.checked_sub(1 + usize::from(tag.is_some())).ok_or(bad)?;
+        let start = end.checked_sub(1 + usize::from(tagged)).ok_or(bad)?;
         let mention = &block.statements[start];
         let span = mention.source_info.span;
         if !matches!(&mention.kind,S::PlaceMention(p) if **p==place_read) || span.from_expansion() {
@@ -160,7 +159,7 @@ impl Markers {
         Ok(Scrutinee {
             place: place_read,
             span,
-            tag,
+            tagged,
         })
     }
 
@@ -175,15 +174,15 @@ impl Markers {
         let Scrutinee {
             place: place_read,
             span,
-            tag,
+            tagged,
         } = *subject;
         let bad = (Branch, b[bb].terminator().source_info.span);
         let ty = place_type(b, place_read, false).ok_or(bad)?;
         let mut variants = BTreeMap::new();
-        match (tag, *ty.kind()) {
-            (None, ty::Bool) if matches!(targets.as_static_if(), Some((0, _, _))) => {}
-            (None, ty::Char | ty::Int(..) | ty::Uint(..)) => {}
-            (Some(_), ty::Adt(d, _))
+        match (tagged, *ty.kind()) {
+            (false, ty::Bool) if matches!(targets.as_static_if(), Some((0, _, _))) => {}
+            (false, ty::Char | ty::Int(..) | ty::Uint(..)) => {}
+            (true, ty::Adt(d, _))
                 if d.is_enum()
                     && (d.did().is_local() || Some(d.did()) == tcx.lang_items().option_type()) =>
             {
@@ -201,7 +200,7 @@ impl Markers {
         let mut table = BTreeMap::new();
         let mut keys = BTreeSet::new();
         for (value, target) in targets.iter() {
-            let label = if tag.is_some() {
+            let label = if tagged {
                 let (index, true) = variants.remove(&value).ok_or(bad)? else {
                     return Err(bad);
                 };
@@ -217,7 +216,7 @@ impl Markers {
         if table.contains_key(&other) {
             return Err(bad);
         }
-        if tag.is_some() && variants.is_empty() {
+        if tagged && variants.is_empty() {
             // No discriminant can reach this edge. On this pin the
             // whole suffix is one fake read followed by unreachable.
             let dead = &b[other];
@@ -262,7 +261,7 @@ impl Markers {
         subject: Scrutinee<'tcx>,
         mut table: Entries,
     ) -> Check<Switch> {
-        let Scrutinee { place, span, tag } = subject;
+        let Scrutinee { place, span, .. } = subject;
         let head = b[bb].terminator().source_info.span;
         let bad = (Branch, head);
         // Match starts before its subject and ends with it. The
@@ -316,7 +315,6 @@ impl Markers {
             cases,
             matching: Some(Match {
                 span,
-                tag,
                 boolean: place_type(b, place, false).ok_or(bad)?.is_bool(),
                 predicate,
                 labels,

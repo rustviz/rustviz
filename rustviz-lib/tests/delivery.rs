@@ -4470,6 +4470,26 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "before_the_split",
+            include_str!("../../rustviz-plugin/steps/117/before_the_split.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "which_variant",
+            include_str!("../../rustviz-plugin/steps/117/which_variant.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "test_inputs",
+            include_str!("../../rustviz-plugin/steps/117/test_inputs.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "reading_twice",
+            include_str!("../../rustviz-plugin/steps/117/reading_twice.rs"),
+            (6, 0, 0),
+        ),
+        (
             "after_the_supply",
             include_str!("../../rustviz-plugin/steps/116/after_the_supply.rs"),
             (2, 0, 0),

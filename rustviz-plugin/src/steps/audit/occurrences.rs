@@ -18,6 +18,29 @@ pub(super) struct Occurrences {
 }
 
 impl Occurrences {
+    // A read that can prevent extending an exclusive loan.
+    // The occurrence and its explanation must name the same
+    // operand. An implicit read belongs to the update instead.
+    pub fn read(action: &Action) -> Option<(crate::steps::written::Place, Id)> {
+        match action {
+            Action::Read {
+                source,
+                receipt,
+                mode,
+            } => match mode {
+                Mode::Copy | Mode::Share | Mode::Discriminant => Some((*source, *receipt)),
+                Mode::Update | Mode::Move | Mode::Field(_) => None,
+            },
+            Action::Load {
+                source,
+                receipt,
+                implicit: false,
+                ..
+            } => Some((*source, *receipt)),
+            _ => None,
+        }
+    }
+
     pub fn collect(file: &Listing, all: &[Facts<'_>]) -> Result<Self> {
         let mut result = Self::default();
         for (v, h) in all.iter().enumerate() {
@@ -35,16 +58,12 @@ impl Occurrences {
                         mode: Mode::Move,
                         ..
                     } => (source.token, Change::Move),
-                    Action::Read {
-                        source,
-                        mode: Mode::Copy | Mode::Share,
-                        ..
+                    Action::Read { .. } | Action::Load { .. } => {
+                        let Some((source, _)) = Self::read(&event.action) else {
+                            continue;
+                        };
+                        (source.token, Change::Read)
                     }
-                    | Action::Load {
-                        source,
-                        implicit: false,
-                        ..
-                    } => (source.token, Change::Read),
                     Action::Store { target, .. } | Action::Write { target, .. } => {
                         (target.token, Change::Assignment)
                     }
