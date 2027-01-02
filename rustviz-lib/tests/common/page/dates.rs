@@ -16,6 +16,7 @@ pub(super) struct Ends {
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
     initializers: BTreeMap<usize, Bytes>,
+    ranges: BTreeSet<usize>,
     dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
     printed: BTreeMap<usize, printing::Place>,
@@ -307,7 +308,13 @@ impl<'a> Visit<'a> for Ends {
                 e,
                 std::iter::once(m.receiver.as_ref()).chain(m.args.iter()),
             ),
-            Expr::Index(i) => self.add(i.bracket_token.span.open(), e),
+            Expr::Index(i) => {
+                let at = i.bracket_token.span.open();
+                if matches!(ungroup(&i.index), Expr::Range(_)) {
+                    self.ranges.insert(at.byte_range().start);
+                }
+                self.add(at, e);
+            }
             _ => {}
         }
     }
@@ -428,6 +435,13 @@ pub(super) fn arm(source: &Source<'_>, test: usize, leg: usize) -> (Bytes, bool)
 
 pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
     completion(source, source.bytes(at).start)
+}
+
+/// A range such as [..end] gives a view into the list. A
+/// single position can supply a reference stored in the list.
+pub(super) fn range_key(source: &Source<'_>, key: [usize; 3]) -> bool {
+    let (prefix, ends) = index(source);
+    ends.ranges.contains(&(source.bytes(key).start - prefix))
 }
 
 /// Was the whole initializer this subscript? For a later

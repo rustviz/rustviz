@@ -189,7 +189,7 @@ struct Machine<'a, 'tcx> {
     format_inputs: BTreeMap<mir::Local, Input>,
     /// A format result is delivered after argument storage ends.
     format_result: Option<(usize, usize, Option<Id>, Action)>,
-    /// A generated string range lasts until the Index call in this block.
+    /// A generated range lasts until the Index call in this block.
     range: Option<(Local, Vec<Value>)>,
     /// Whole enum places inspected by their tag, still awaiting
     /// Drop or storage end. The index identifies the exact test.
@@ -1749,7 +1749,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                             path,
                             definition,
                             parameters: if reference_call || result.has_lifetimes() {
-                                parameters::positions(self.tcx, id, params)?
+                                parameters::positions(
+                                    self.tcx,
+                                    id,
+                                    params,
+                                    range.map(|_| inputs.len() - 1),
+                                )?
                             } else {
                                 vec![]
                             },

@@ -394,6 +394,14 @@ fn kind<'tcx>(
         ),
         ty::Ref(_, inner, m) => match inner.kind() {
             ty::Str if !m.is_mut() => Ok(Kind::STR),
+            ty::Slice(_) => {
+                let base = super::whole::slice(tcx, file, *inner, span)?;
+                Ok(if m.is_mut() {
+                    Kind::Mutable(base)
+                } else {
+                    Kind::Shared(base)
+                })
+            }
             ty::Str | ty::Ref(..) => Err((Type, span)),
             _ => match kind(tcx, file, owner, *inner, span)? {
                 Kind::Value(ground) if m.is_mut() => Ok(Kind::Mutable(ground)),

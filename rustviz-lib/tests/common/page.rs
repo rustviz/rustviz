@@ -794,18 +794,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .next()
             .unwrap();
         types.insert(slot, declared.to_owned());
-        if ty.starts_with(&format!("{name}: &")) {
+        let contents = if let Some(inner) = declared.strip_prefix('&') {
             pointers.insert(slot);
-            if ty
-                .split(", which ")
-                .next()
-                .unwrap()
-                .strip_prefix(&format!("{name}: &mut "))
-                .is_some_and(|t| t.contains('&'))
-            {
-                containers.insert(slot);
-            }
-        } else if ty.split(", which ").next().unwrap().contains('&') {
+            inner
+        } else {
+            declared
+        };
+        // A shared slice of references owes the references it
+        // contains as well as the address of the slice itself.
+        if contents.contains('&') {
             containers.insert(slot);
         }
     }
@@ -1534,20 +1531,22 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         .unwrap()
                         .0;
                     assert!(loans.types.insert(slot, ty.to_owned()).is_none());
-                    if title.ends_with(", so reading it makes a copy.") {
+                    let base = ty.strip_prefix('&').unwrap();
+                    let base = base.strip_prefix("mut ").unwrap_or(base);
+                    let mode = if pointer { "moved" } else { "copied" };
+                    if base == "str"
+                        || matches!(syn::parse_str::<syn::Type>(base), Ok(syn::Type::Slice(_)))
+                    {
+                        assert_eq!(*title, format!("{name}: {ty}, which can be {mode}."));
+                    } else if title.ends_with(", so reading it makes a copy.") {
                         assert!(title.contains(&format!(". *{name} is ")));
                         copies.insert(slot);
                     } else {
-                        if title != &format!("{name}: &str, which can be copied.") {
-                            let (source, rest) = title.split_once(", which can be ").unwrap();
-                            let base = source.strip_prefix(&format!("{name}: &")).unwrap();
-                            let ty = base.strip_prefix("mut ").unwrap_or(base);
-                            let mode = if pointer { "moved" } else { "copied" };
-                            assert_eq!(
-                                rest,
-                                format!("{mode}. You can’t move the {ty} out of *{name}.")
-                            );
-                        }
+                        let (_, rest) = title.split_once(", which can be ").unwrap();
+                        assert_eq!(
+                            rest,
+                            format!("{mode}. You can’t move the {base} out of *{name}.")
+                        );
                     }
                 }
                 let fixed = details.items.len() == 2;

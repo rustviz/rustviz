@@ -160,8 +160,17 @@ pub(super) fn check<'tcx>(
     let text = base.is_str()
         || matches!(*base.kind(),ty::Adt(adt,_)
         if tcx.is_lang_item(adt.did(), rustc_hir::LangItem::String));
-    let slice = text
-        && item.is_str()
+    let part = match *item.kind() {
+        ty::Slice(t) => match *base.kind() {
+            ty::Slice(element) => same(tcx, element, t),
+            ty::Adt(owner, args) if tcx.is_diagnostic_item(rustc_span::sym::Vec, owner.did()) => {
+                same(tcx, args.type_at(0), t)
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    let slice = (part || text && item.is_str())
         && bounds(tcx, position).is_some()
         && matches!(key, Operand::Move(p) if p.projection.is_empty());
     if id.is_local()

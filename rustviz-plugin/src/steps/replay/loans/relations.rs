@@ -399,12 +399,16 @@ fn users(w: &Walk<'_, '_>) -> Check<Uses> {
     Ok(users)
 }
 
-fn spread(users: &Uses, seeds: impl IntoIterator<Item = (Local, usize)>) -> Suppliers {
+fn spread(
+    users: &Uses,
+    seeds: impl IntoIterator<Item = (Local, usize)>,
+    retain: impl Fn(Local, usize) -> bool,
+) -> Suppliers {
     let mut result = Suppliers::new();
     for (dest, index) in seeds {
         let mut stack = vec![dest];
         while let Some(l) = stack.pop() {
-            if result.entry(l).or_default().insert(index) {
+            if retain(l, index) && result.entry(l).or_default().insert(index) {
                 if let Some(next) = users.get(&l) {
                     stack.extend(next);
                 }
@@ -422,7 +426,7 @@ pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<Suppliers> {
         .values()
         .enumerate()
         .map(|(i, d)| (d.assigned_place().local, i));
-    Ok(spread(&users(w)?, seeds))
+    Ok(spread(&users(w)?, seeds, |_, _| true))
 }
 
 pub(super) fn origins(
@@ -505,7 +509,7 @@ pub(super) fn origins(
     let opened = if seeds.is_empty() {
         Suppliers::new()
     } else {
-        spread(&users(w)?, seeds)
+        spread(&users(w)?, seeds, |_, _| true)
     };
     let mut result = Suppliers::new();
     let inner = super::pointer_arguments::transfers(w, tcx, raw)?;
@@ -553,6 +557,23 @@ pub(super) fn origins(
         }
     }
     let addresses = crate::steps::lowered::indexing::addresses(tcx, body);
+    // The element lifetime can reach the outer lifetime of a
+    // borrowed view, including a copy or reborrow of that view.
+    // Follow this second route only while the same issue is
+    // already required at an interior position of every pointer.
+    let mut roots = Vec::new();
+    for (&dest, source) in w.temporaries.views.private.iter().chain(&addresses) {
+        if let Some(indices) = result.get(source) {
+            roots.extend(indices.iter().map(|&k| (dest, k)));
+        }
+    }
+    let redundant = if roots.is_empty() {
+        Suppliers::new()
+    } else {
+        spread(&users(w)?, roots, |l, k| {
+            result.get(&l).is_some_and(|set| set.contains(&k))
+        })
+    };
     let all = &w.origins;
     let none = BTreeSet::new();
     // At a return borrowing through &mut, all the reborrows
@@ -649,26 +670,14 @@ pub(super) fn origins(
         // carry each extra loan at an interior position.
         let expected = all.get(&l).unwrap_or(&none);
         let through = opened.get(&l).unwrap_or(&none);
-        let redundant = |issue: &usize| {
-            w.temporaries
-                .views
-                .private
-                .get(&l)
-                .or_else(|| addresses.get(&l))
-                .is_some_and(|input| {
-                    [*input, l]
-                        .iter()
-                        .all(|v| result.get(v).is_some_and(|set| set.contains(issue)))
-                })
-        };
         if !supplied
             || selected.len() != c.trail.len()
             || !selected.is_subset(expected)
             || !expected.is_subset(actual)
             || !through.is_subset(actual)
-            || !actual
-                .difference(expected)
-                .all(|k| through.contains(k) || redundant(k))
+            || !actual.difference(expected).all(|k| {
+                through.contains(k) || redundant.get(&l).is_some_and(|set| set.contains(k))
+            })
         {
             return Err(bad(c.first, "unrelated loan"));
         }

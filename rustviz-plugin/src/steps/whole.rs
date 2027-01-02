@@ -69,6 +69,7 @@ enum Head {
     Primitive,
     Address(bool),
     Tuple,
+    Slice,
     Local(DefId),
     String,
     Option,
@@ -123,6 +124,7 @@ impl<'tcx> Graph<'tcx> {
                 (Address(m.is_mut()), vec![vec![self.intern(*inner)]])
             }
             ty::Str => (Primitive, vec![]),
+            ty::Slice(item) => (Slice, vec![vec![self.intern(*item)]]),
             ty::Tuple(fields) => {
                 self.charge(fields.len(), at)?;
                 (Tuple, vec![fields.iter().map(|t| self.intern(t)).collect()])
@@ -196,7 +198,9 @@ impl<'tcx> Graph<'tcx> {
         let mut ready = vec![];
         for (i, node) in self.nodes.iter().enumerate() {
             match node.head {
-                Head::Primitive | Head::String | Head::Option | Head::Vec => ready.push(i),
+                Head::Primitive | Head::String | Head::Option | Head::Vec | Head::Slice => {
+                    ready.push(i)
+                }
                 Head::Tuple | Head::Local(_) | Head::Box | Head::Address(_) => {
                     for fields in &node.choices {
                         if fields.is_empty() {
@@ -263,6 +267,11 @@ impl<'tcx> Graph<'tcx> {
                             dates += title.text.len() - title.bytes;
                             out.push_str(&title.text);
                         }
+                        Head::Slice => {
+                            out.push('[');
+                            todo.push(Text("]"));
+                            todo.push(Node(node.choices[0][0], inside_mut));
+                        }
                         Head::Tuple => {
                             out.push('(');
                             let fields = &node.choices[0];
@@ -294,13 +303,12 @@ impl<'tcx> Graph<'tcx> {
     }
 }
 
-pub(super) fn classify<'tcx>(
+fn description<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
-    env: TypingEnv<'tcx>,
     t: Ty<'tcx>,
     at: Span,
-) -> Check<Kind> {
+) -> Check<(String, Vec<u32>, Vec<bool>)> {
     let mut graph = Graph::default();
     graph.intern(tcx.erase_and_anonymize_regions(t));
     while let Some(&ty) = graph.types.get(graph.nodes.len()) {
@@ -310,7 +318,29 @@ pub(super) fn classify<'tcx>(
     if !graph.inhabited() {
         return Err((Reason::Type, at));
     }
-    let (name, definitions, invariant) = graph.describe(file, at)?;
+    graph.describe(file, at)
+}
+
+pub(super) fn slice<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span) -> Check<Ground> {
+    if !t.is_slice() {
+        return Err((Reason::Type, at));
+    }
+    let (name, definitions, invariant) = description(tcx, file, t, at)?;
+    Ok(Ground::Slice(Rc::new(super::words::Slice {
+        name,
+        definitions,
+        invariant,
+    })))
+}
+
+pub(super) fn classify<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    env: TypingEnv<'tcx>,
+    t: Ty<'tcx>,
+    at: Span,
+) -> Check<Kind> {
+    let (name, definitions, invariant) = description(tcx, file, t, at)?;
     let t = tcx.erase_and_anonymize_regions(t);
     if !t.is_sized(tcx, env) {
         return Err((Reason::Type, at));

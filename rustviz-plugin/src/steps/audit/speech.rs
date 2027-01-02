@@ -53,6 +53,7 @@ fn ground(ty: &Ground) -> &str {
         Ground::I128 => "i128",
         Ground::U128 => "u128",
         Ground::Whole(w) => &w.name,
+        Ground::Slice(t) => &t.name,
     }
 }
 
@@ -156,6 +157,14 @@ impl Reader<'_> {
         let (an, word) = match t {
             Ground::Unit => (false, "unit value".to_owned()),
             Ground::Str => (false, "string slice".to_owned()),
+            Ground::Slice(t) => {
+                let item = t
+                    .name
+                    .strip_prefix('[')
+                    .and_then(|s| s.strip_suffix(']'))
+                    .context("missing slice brackets")?;
+                (false, format!("slice of {item} values"))
+            }
             Ground::Whole(w) => {
                 let name = if short {
                     abbreviated(&w.name)
@@ -2101,7 +2110,9 @@ impl Reader<'_> {
                 self.take(format!("{x}: {}, which can be ", spelled(t)))?;
                 self.take(if takes(t) { "moved" } else { "copied" })?;
                 match t {
-                    Kind::Value(_) | Kind::Shared(Ground::Str) | Kind::Mutable(Ground::Str) => {}
+                    Kind::Value(_)
+                    | Kind::Shared(Ground::Str | Ground::Slice(_))
+                    | Kind::Mutable(Ground::Str | Ground::Slice(_)) => {}
                     Kind::Shared(base) | Kind::Mutable(base) => {
                         if takes(&Kind::Value(base.clone())) {
                             self.take(". You can’t move the ")?;

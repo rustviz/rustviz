@@ -1,4 +1,4 @@
-//! A subscript of Vec<&T> supplies the inner reference. Recover
+//! A single element of Vec<&T> supplies the inner reference. Recover
 //! both ends of its transfer from the public occurrence links.
 //! The input loan of the list itself does not travel with it.
 use super::*;
@@ -44,6 +44,22 @@ impl<'a> Results<'a> {
                 .strip_prefix("&mut ")
                 .or_else(|| ty.strip_prefix('&'))
                 .unwrap_or(ty);
+            if dates::range_key(source, key[0]) {
+                // Leave the transfer to the ordinary call checker.
+                // For a named destination its type can also be read.
+                if let Some(item) = base
+                    .strip_prefix("Vec<")
+                    .and_then(|t| t.strip_suffix('>'))
+                    .or_else(|| base.strip_prefix('[').and_then(|t| t.strip_suffix(']')))
+                {
+                    if let Some(dest) = types.get(arrow.attribute("data-rv-to").unwrap()) {
+                        if dest.starts_with('&') {
+                            assert_eq!(dest, &format!("&[{item}]"));
+                        }
+                    }
+                }
+                continue;
+            }
             let Some(item) = base
                 .strip_prefix("Vec<")
                 .and_then(|t| t.strip_suffix('>'))

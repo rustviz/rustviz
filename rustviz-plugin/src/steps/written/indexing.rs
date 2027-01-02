@@ -29,16 +29,25 @@ impl<'tcx> Reader<'_, 'tcx> {
     /// takes the address of the element in place.
     pub(super) fn indexed_place(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
         let base = self.pending.len();
-        let item = kind(
-            self.cx,
-            self.file,
-            self.types.hir_owner.def_id,
-            self.types.expr_ty(e),
-            e.span,
-        )?;
-        let ty = match item {
-            Kind::Value(t) => Kind::Shared(t),
-            _ => self.element_address(e, &item)?,
+        let raw = self.types.expr_ty(e);
+        let ty = if raw.is_slice() {
+            let (place, mode) = self.autoref(e)?;
+            if place != raw || mode != BorrowKind::Shared {
+                return Err((Adjustment, e.span));
+            }
+            kind(
+                self.cx,
+                self.file,
+                self.types.hir_owner.def_id,
+                self.types.expr_ty_adjusted(e),
+                e.span,
+            )?
+        } else {
+            let item = kind(self.cx, self.file, self.types.hir_owner.def_id, raw, e.span)?;
+            match item {
+                Kind::Value(t) => Kind::Shared(t),
+                _ => self.element_address(e, &item)?,
+            }
         };
         let form = self.index_call(e)?;
         self.finish(base)?;
@@ -80,9 +89,16 @@ impl<'tcx> Reader<'_, 'tcx> {
             .type_dependent_def_id(e.hir_id)
             .ok_or((Projection, e.span))?;
         let (owner, access) = self.autoref(base)?;
-        let vector = matches!(*owner.kind(), ty::Adt(adt, params)
-            if tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
-                && params.type_at(0) == self.types.expr_ty(e));
+        let item = match *owner.kind() {
+            ty::Adt(adt, params) if tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) => {
+                Some(params.type_at(0))
+            }
+            ty::Slice(t) => Some(t),
+            _ => None,
+        };
+        let output = self.types.expr_ty(e);
+        let vector = !owner.is_slice() && item == Some(output);
+        let part = matches!(*output.kind(), ty::Slice(t) if item == Some(t));
         let text = owner.is_str()
             || matches!(*owner.kind(), ty::Adt(adt, _)
                 if tcx.is_lang_item(adt.did(), hir::LangItem::String));
@@ -110,7 +126,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let range = if vector && self.types.expr_ty(key) == tcx.types.usize {
             args.push(self.expr(key)?);
             None
-        } else if text && self.types.expr_ty(e).is_str() {
+        } else if part || text && output.is_str() {
             let bad = (Projection, key.span);
             let fields = bounds.ok_or(bad)?;
             self.positions.require(key, Entry::Range)?;
@@ -152,11 +168,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         let path = self.file.written(brackets)?;
         self.charge(path);
         Ok(Form::Call {
-            parameters: if vector && self.types.expr_ty(e).is_ref() {
+            parameters: if !args[0].ty.inner_lifetimes().is_empty() {
                 // The result is &Self::Output. Every lifetime below
                 // the receiver lifetime also occurs below this address.
                 let positions: Vec<_> = (0..=args[0].ty.inner_lifetimes().len()).collect();
-                vec![positions.clone(), vec![], positions]
+                let mut rows = vec![positions.clone()];
+                rows.resize_with(args.len(), Vec::new);
+                rows.push(positions);
+                rows
             } else {
                 vec![]
             },

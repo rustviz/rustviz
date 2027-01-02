@@ -71,6 +71,14 @@ struct Shape {
 }
 
 impl Shape {
+    fn positions(ground: &Ground) -> &[bool] {
+        match ground {
+            Ground::Whole(value) => &value.invariant,
+            Ground::Slice(slice) => &slice.invariant,
+            _ => &[],
+        }
+    }
+
     fn read(t: &Kind) -> Self {
         let (base, pointer, mutable) = match t {
             Kind::Value(v) => (v, 0, false),
@@ -78,9 +86,7 @@ impl Shape {
             Kind::Mutable(v) => (v, 1, true),
         };
         let mut invariant = vec![false; pointer];
-        if let Ground::Whole(w) = base {
-            invariant.extend(w.invariant.iter().map(|&b| b || mutable));
-        }
+        invariant.extend(Self::positions(base).iter().map(|&b| b || mutable));
         Self {
             outer: pointer,
             invariant,
@@ -229,15 +235,13 @@ impl Basis<'_> {
                     let inner = match &self.f.bindings[slot].ty {
                         Kind::Value(v) | Kind::Shared(v) | Kind::Mutable(v) => v,
                     };
-                    if let Ground::Whole(ty) = inner {
-                        for (n, &fixed) in ty.invariant.iter().enumerate() {
-                            out.invariant.push(grant || fixed);
-                            graph.connect(
-                                Operand(i, n + prefix),
-                                Binding(slot, n + base.outer),
-                                grant || fixed,
-                            );
-                        }
+                    for (n, &fixed) in Shape::positions(inner).iter().enumerate() {
+                        out.invariant.push(grant || fixed);
+                        graph.connect(
+                            Operand(i, n + prefix),
+                            Binding(slot, n + base.outer),
+                            grant || fixed,
+                        );
                     }
                     shapes[i] = out;
                 }

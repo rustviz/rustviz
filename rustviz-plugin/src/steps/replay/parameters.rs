@@ -8,6 +8,7 @@ pub(super) fn positions<'tcx>(
     tcx: TyCtxt<'tcx>,
     id: rustc_hir::def_id::DefId,
     params: ty::GenericArgsRef<'tcx>,
+    bounds: Option<usize>,
 ) -> Check<Vec<Vec<usize>>> {
     // Early-bound lifetimes of a local function are accounted for
     // by its declaration and constraints, not a generic type position.
@@ -35,6 +36,12 @@ pub(super) fn positions<'tcx>(
     }
     if count == seen.len() {
         groups.clear();
+    } else if let Some(count) = bounds {
+        // Index has one key. The source lists its scalar bounds.
+        if groups.len() != 3 || !groups[1].is_empty() || count > 2 {
+            return Err(Error::Operand);
+        }
+        groups.splice(1..2, (0..count).map(|_| Vec::new()));
     }
     Ok(groups)
 }

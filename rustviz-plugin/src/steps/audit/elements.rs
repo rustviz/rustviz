@@ -64,6 +64,7 @@ pub(super) fn copy(f: &Function, events: &[Event], id: Id) -> Result<Option<(Id,
         (Ground::Whole(w), Kind::Shared(v)) => {
             let defs = match v {
                 Ground::Whole(item) => &item.definitions[..],
+                Ground::Slice(slice) => &slice.definitions[..],
                 _ => &[],
             };
             w.name == ty.spelling()

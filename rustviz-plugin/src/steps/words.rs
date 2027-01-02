@@ -27,6 +27,15 @@ pub struct Whole {
     pub invariant: Vec<bool>,
 }
 
+/// The unsized place behind a slice pointer. There is deliberately
+/// no transfer mode for moving the place by value.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Slice {
+    pub name: String,
+    pub definitions: Vec<u32>,
+    pub invariant: Vec<bool>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Ground {
     I8,
@@ -49,6 +58,7 @@ pub enum Ground {
     String,
     Str,
     Whole(Rc<Whole>),
+    Slice(Rc<Slice>),
 }
 
 fn whole_noun(name: &str) -> String {
@@ -87,6 +97,7 @@ impl Ground {
             Self::String => "String",
             Self::Str => "str",
             Self::Whole(w) => &w.name,
+            Self::Slice(t) => &t.name,
         }
     }
 
@@ -112,6 +123,15 @@ impl Ground {
             Self::String => "a String",
             Self::Str => "a string slice",
             Self::Whole(w) => return whole_noun(&w.name),
+            Self::Slice(t) => {
+                return format!(
+                    "a slice of {} values",
+                    t.name
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .unwrap_or(&t.name)
+                )
+            }
         }
         .into()
     }
@@ -168,6 +188,7 @@ impl Kind {
             Self::Shared(Ground::Whole(w))
             | Self::Mutable(Ground::Whole(w))
             | Self::Value(Ground::Whole(w)) => &w.invariant,
+            Self::Shared(Ground::Slice(t)) | Self::Mutable(Ground::Slice(t)) => &t.invariant,
             _ => &[],
         }
     }
@@ -2234,7 +2255,7 @@ impl Claim {
                 let action = if ty.moves() { "moved" } else { "copied" };
                 let mut title = format!("{x}: {}, which can be {action}.", ty.spelling());
                 if let Kind::Mutable(t) | Kind::Shared(t) = ty {
-                    if !matches!(t, Ground::Str) {
+                    if !matches!(t, Ground::Str | Ground::Slice(_)) {
                         let value = Kind::Value(t.clone());
                         if value.moves() {
                             title

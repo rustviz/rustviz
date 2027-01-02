@@ -394,6 +394,14 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
         if !mutability.is_mut() && inner.is_str() {
             return Ok(Kind::Shared(Ground::Str));
         }
+        if inner.is_slice() {
+            let slice = types::slice(tcx, file, inner, at)?;
+            return Ok(if mutability.is_mut() {
+                Kind::Mutable(slice)
+            } else {
+                Kind::Shared(slice)
+            });
+        }
         if !inner.is_ref() {
             if let Kind::Value(ground) = classify(tcx, file, inner, at)? {
                 return Ok(if mutability.is_mut() {

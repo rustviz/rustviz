@@ -102,6 +102,10 @@ fn closed<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, at: Span) -> Check<()> {
             ty::Str => {
                 finite.insert(t);
             }
+            ty::Slice(element) => {
+                todo.push(element);
+                finite.insert(t);
+            }
             ty::Tuple(ts) => {
                 charge(ts.len())?;
                 todo.extend(ts.iter());
@@ -211,6 +215,11 @@ impl Name {
                 self.below_mut = previous;
                 Ok(())
             }
+            ty::Slice(item) => {
+                self.put("[", at)?;
+                self.read(tcx, file, item, at)?;
+                self.put("]", at)
+            }
             ty::Tuple(ts) => {
                 self.put("(", at)?;
                 for (n, field) in ts.iter().enumerate() {
@@ -244,7 +253,7 @@ impl Name {
     }
 }
 
-pub(super) fn whole<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span) -> Check<Kind> {
+fn description<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span) -> Check<Name> {
     closed(tcx, tcx.erase_and_anonymize_regions(t), at)?;
     let mut name = Name {
         text: String::new(),
@@ -254,6 +263,23 @@ pub(super) fn whole<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span)
         below_mut: false,
     };
     name.read(tcx, file, t, at)?;
+    Ok(name)
+}
+
+pub(super) fn slice<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span) -> Check<Ground> {
+    if !matches!(t.kind(), ty::Slice(_)) {
+        return Err((Type, at));
+    }
+    let name = description(tcx, file, t, at)?;
+    Ok(Ground::Slice(Rc::new(crate::steps::words::Slice {
+        name: name.text,
+        definitions: name.definitions,
+        invariant: name.invariant,
+    })))
+}
+
+pub(super) fn whole<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span) -> Check<Kind> {
+    let name = description(tcx, file, t, at)?;
     let env = ty::TypingEnv::fully_monomorphized();
     let t = tcx.erase_and_anonymize_regions(t);
     if !t.is_sized(tcx, env) {
