@@ -402,41 +402,6 @@ fn accepted(dir: &Path, group: &[&Case]) {
     }
 }
 
-// Each context and each group has its own directory, its own compiler
-// processes and no result another one reads. The order of the answers
-// is the order of the questions, whichever finishes first.
-fn side_by_side<T: Sync, R: Send>(jobs: &[T], ask: impl Fn(&Path, &T) -> R + Sync) -> Vec<R> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let next = AtomicUsize::new(0);
-    let lanes = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(8);
-    let mut answers: Vec<_> = std::thread::scope(|s| {
-        let lanes: Vec<_> = (0..lanes)
-            .map(|_| {
-                s.spawn(|| {
-                    let mut mine = vec![];
-                    while let Some((i, job)) = {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        jobs.get(i).map(|job| (i, job))
-                    } {
-                        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-                        mine.push((i, ask(dir.path(), job)));
-                    }
-                    mine
-                })
-            })
-            .collect();
-        lanes
-            .into_iter()
-            .flat_map(|lane| lane.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-            .collect()
-    });
-    answers.sort_by_key(|&(i, _)| i);
-    assert_eq!(answers.len(), jobs.len());
-    answers.into_iter().map(|(_, answer)| answer).collect()
-}
-
 #[test]
 fn every_place_and_kind_of_use() {
     let mut contexts = vec![];

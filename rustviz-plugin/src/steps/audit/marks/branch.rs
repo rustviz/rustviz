@@ -518,7 +518,14 @@ impl<'a> Ink<'a> {
             } else {
                 bottom.unwrap_or_else(|| grid.last(fork.syntax.join))
             };
-            let arms = self.marks.range(..until).filter_map(|(&y, &(_, ways))| {
+            // The ports of the loop and the room for its arrows are
+            // not actions in an arm, even when only the visits of one
+            // arm use them. On a single row a continue from the last
+            // arm lands above the first. routes checks their heights.
+            let arms = self.marks.range(..until).filter_map(|(&y, &(role, ways))| {
+                if matches!(role, Use::Loop(_) | Use::Approach(_)) {
+                    return None;
+                }
                 fork.choices
                     .iter()
                     .position(|&arm| ways & arm == ways)
