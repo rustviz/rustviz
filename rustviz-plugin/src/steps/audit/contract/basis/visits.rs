@@ -19,7 +19,11 @@ pub(in crate::steps::audit) struct Boundary {
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub(in crate::steps::audit) enum Use {
-    Read { token: Site, when: UseTime },
+    Read {
+        token: Site,
+        when: UseTime,
+        moving: bool,
+    },
     Insertion,
 }
 
@@ -248,6 +252,13 @@ fn required(
                     needed.push(Use::Read {
                         token: source.token,
                         when,
+                        moving: matches!(
+                            event.action,
+                            Action::Read {
+                                mode: history::Mode::Move,
+                                ..
+                            }
+                        ),
                     });
                     continue 'path;
                 }
@@ -261,7 +272,7 @@ fn required(
         }
     }
     Ok(needed.into_iter().min_by_key(|u| match u {
-        Use::Read { token, when } => (*when != UseTime::Direct, token.start),
+        Use::Read { token, when, .. } => (*when != UseTime::Direct, token.start),
         Use::Insertion => (true, usize::MAX),
     }))
 }
@@ -375,7 +386,7 @@ pub(super) fn compare(h: &Facts<'_>, p: &history::Piece) -> Result<()> {
                             && match u {
                                 Use::Insertion =>
                                     v.needed == Demand::Edit && v.route.contains(&Leg::Back),
-                                Use::Read { token, when } =>
+                                Use::Read { token, when, .. } =>
                                     v.needed == Demand::Written(token.start)
                                         && v.route.contains(&Leg::Back) == (when != UseTime::Direct),
                             }),

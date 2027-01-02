@@ -74,3 +74,11 @@ fn edits_in_a_plain_loop() {
         ],
     )
 }
+
+#[test]
+fn a_move_is_different_from_a_use() {
+    borrows::edits(
+        87,
+        &[("the_next_use", 10, 688, 425), ("same_line", 5, 266, 174)],
+    );
+}

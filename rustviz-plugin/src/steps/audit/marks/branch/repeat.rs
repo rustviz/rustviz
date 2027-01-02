@@ -116,7 +116,6 @@ impl Ink<'_> {
 
     pub(super) fn routes(
         &mut self,
-        file: &File,
         grid: &mut Grid,
         family: &mut Family<'_>,
         f: &Function,
@@ -156,7 +155,7 @@ impl Ink<'_> {
         let mut measured = None;
         for &slot in through {
             let x = axes[slot];
-            let why = continuation(file, f, s, family, slot, yes)?;
+            let why = continuation(f, s, family, slot, yes)?;
             let (back, head) = self.side(grid, s, slot, x, true, (yes, targets), why)?;
             let dispatch = s
                 .test
@@ -355,11 +354,16 @@ pub(super) fn question(
     };
     let (need, back) = match u {
         NextUse::Insertion => (NextNeed::SameMove, true),
-        NextUse::Read { token, when } => {
+        NextUse::Read {
+            token,
+            when,
+            moving,
+        } => {
             let back = when != crate::steps::words::UseTime::Direct;
             let mut call = None;
+            let mut tested = false;
             for (h, _) in visits {
-                for e in &h.events[h.first..] {
+                for (k, e) in h.operations() {
                     if let Action::Call {
                         path,
                         args,
@@ -374,6 +378,11 @@ pub(super) fn question(
                             if let Input::From(i) = *arg {
                                 if matches!(h.events[i].action, Action::Read {source, ..} if source.slot==slot && source.token==token)
                                 {
+                                    tested |= h.turns.iter().any(|t| {
+                                        matches!(t.input, Input::From(id) if id == k)
+                                            || (t.fork.test.start <= path.start
+                                                && path.end <= t.fork.test.end)
+                                    });
                                     ensure!(
                                         *call.get_or_insert(*path) == *path,
                                         "different consumers"
@@ -384,26 +393,25 @@ pub(super) fn question(
                     }
                 }
             }
-            if let Some(path) = call {
-                word = word.to(Some(path)).to(Some(token));
-                (
-                    NextNeed::Call {
-                        function: spelling(file.snippet(path)),
-                        line: token.first,
-                        when,
-                    },
-                    back,
-                )
-            } else {
-                word = word.to(Some(token));
-                (
-                    NextNeed::Use {
-                        line: token.first,
-                        when,
-                    },
-                    back,
-                )
-            }
+            word = word.to(call).to(Some(token));
+            let line = token.first;
+            let need = match (when, moving, call) {
+                (crate::steps::words::UseTime::NextBody, true, _) => NextNeed::Move {
+                    line,
+                    at_test: false,
+                },
+                (crate::steps::words::UseTime::NextTest, true, _) => NextNeed::Move {
+                    line,
+                    at_test: true,
+                },
+                (_, _, Some(path)) if !tested => NextNeed::Call {
+                    function: spelling(file.snippet(path)),
+                    line,
+                    when,
+                },
+                _ => NextNeed::Use { line, when },
+            };
+            (need, back)
         }
     };
     if back {
@@ -504,16 +512,15 @@ pub(super) fn occupant(
 
 // Use the proof's independently recovered obligations, then locate
 // the named use on an actual continuation. Calls are identified from
-// their consuming operand and only a whole unary call is spelled out.
+// their consuming operand so the short wording keeps its call link.
 fn continuation(
-    file: &File,
     f: &Function,
     s: &Syntax,
     family: &Family<'_>,
     owner: Slot,
     ways: Ways,
 ) -> Result<Option<(Claim, Vec<Site>)>> {
-    use crate::steps::{audit::contract::spelling, words::FutureUse};
+    use crate::steps::words::{FutureUse, UseTime};
     use history::{Action, Input};
     let mut tokens = BTreeMap::new();
     let mut uses = BTreeMap::new();
@@ -557,18 +564,17 @@ fn continuation(
                     }
                     let holder = b.label.clone();
                     let line = site.first;
-                    let u = if s
+                    let when = if s
                         .test
                         .is_some_and(|t| t.start <= site.start && site.end <= t.end)
                     {
-                        FutureUse::Test { holder, line }
+                        UseTime::NextTest
                     } else {
                         let body = s.body.start < site.start && site.end < s.body.end;
                         ensure!(
                             body || site.start >= s.statement.end,
                             "future use outside continuation"
                         );
-                        let mut call = None;
                         for w in &family.visits {
                             let row = &w.history;
                             for e in &row.events[row.first..] {
@@ -579,22 +585,26 @@ fn continuation(
                                     ..
                                 } = &e.action
                                 {
-                                    if args.len() == 1
-                                        && matches!(args[0],Input::From(k) if matches!(row.events[k].action,
-                                        Action::Read{source,..} if source.token==site && source.slot==reason.slot))
+                                    if matches!(&args[..], [Input::From(k)] if matches!(row.events[*k].action,
+                                        Action::Read{source,..} if source.token == site && source.slot == reason.slot))
                                     {
                                         tokens.insert(path.start, *path);
-                                        call = Some(spelling(file.snippet(*path)));
                                     }
                                 }
                             }
                         }
-                        FutureUse::Read {
-                            holder,
-                            line,
-                            call,
-                            body,
+                        if body {
+                            UseTime::NextBody
+                        } else {
+                            UseTime::AfterLoop
                         }
+                    };
+                    let certain = on_every_arrival(family, s, reason.slot, when, line)?;
+                    let u = FutureUse::Read {
+                        holder,
+                        line,
+                        when,
+                        certain,
                     };
                     uses.insert(site.start, u);
                 }
@@ -615,4 +625,69 @@ fn continuation(
         },
         tokens.into_values().collect(),
     )))
+}
+
+// Refute certainty by a single next visit on which the incoming
+// reference has no such use. Recover the position from the event
+// index at the compiler's decision, even for a one-line loop.
+fn on_every_arrival(
+    family: &Family<'_>,
+    s: &Syntax,
+    slot: Slot,
+    when: crate::steps::words::UseTime,
+    line: usize,
+) -> Result<bool> {
+    use crate::steps::words::UseTime;
+    use history::Action::*;
+    let destinations: BTreeSet<_> = family
+        .visits
+        .iter()
+        .filter(|v| v.history.entry != 0)
+        .filter_map(|v| v.history.to)
+        .collect();
+    ensure!(!destinations.is_empty(), "no next visit");
+    'arrival: for v in &family.visits {
+        let h = &v.history;
+        if !destinations.contains(&h.entry) {
+            continue;
+        }
+        let split = match s.test {
+            None => h.first,
+            Some(test) => {
+                h.turns
+                    .iter()
+                    .find(|t| t.fork.test == test)
+                    .context("missing decision before next use")?
+                    .start
+            }
+        };
+        for (k, e) in h.operations() {
+            let use_of = match e.action {
+                Empty { slot: s } | Enter { slot: s } if s == slot => break,
+                Write { target, .. } if target.slot == slot => break,
+                Read { source, .. }
+                | Load { source, .. }
+                | Borrow { source, .. }
+                | Store { target: source, .. }
+                | DropThrough { target: source, .. }
+                | Mention { source, .. } => source,
+                _ => continue,
+            };
+            if use_of.slot != slot || use_of.token.first != line {
+                continue;
+            }
+            let part = if k < split {
+                UseTime::NextTest
+            } else if h.to.is_none() {
+                UseTime::AfterLoop
+            } else {
+                UseTime::NextBody
+            };
+            if when == part {
+                continue 'arrival;
+            }
+        }
+        return Ok(false);
+    }
+    Ok(true)
 }

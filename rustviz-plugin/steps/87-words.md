@@ -18,11 +18,13 @@ There are three independent questions.
    lifetime when there is no future source operand. Retain the
    links to each call and operand even when naming only a line.
 3. Which of these source uses is certain at the next visit?
-   Take the intersection of the sites of reads of the incoming
-   reference over all ordinary continuations from the head.
-   Stop considering a receipt at the first new assignment to
-   its slot. A use in the intersection is in every next piece.
-   Any other named use is possible. A first use after the body
+   Take the intersection of the dates of reads of the incoming
+   reference over all ordinary continuations reached by returning
+   to the head. A date here means a holder, line and position
+   (test, body or following code). Stop considering a receipt
+   at the first new assignment to its slot. A date in the
+   intersection is in every next piece. Any other named use is
+   possible. A first use after the body
    can follow a decision to leave. An unconditional read in
    the body of a plain loop is certain. These statements concern
    the compiler's ordinary paths. No condition is evaluated or
@@ -31,10 +33,15 @@ There are three independent questions.
 The drawing can collect the visits of the operand as it
 enumerates the operations. The reader should start instead from
 the compiler's branch and destination records. For each proposed
-future operand ask whether any next row has a replacement first,
-or lacks that operand. If so, “is used” is too strong. The
-presence of this operand in the future-use set alone does not
-settle the question. A union can erase the missing row.
+date ask whether any next row has a replacement first, or
+lacks a use at that date. If so, “is used” is too strong.
+The presence of one operand in the future-use set alone does
+not settle the question. A union can erase the missing row.
+On L7 of `87/same_line.rs` different arms read the same r on
+the same line. That line is certain, though neither call is.
+On L13 a read at the test and a read inside the body have
+different positions. Only the former is certain. On L22 the
+spelling r is certain, but it need not be the r that arrived.
 
 A proposed move has two different sorts of witness. The edit
 itself can come round again, with no new value in between.

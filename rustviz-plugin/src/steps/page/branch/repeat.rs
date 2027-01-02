@@ -131,7 +131,7 @@ impl Fold {
             .iter()
             .filter(|v| v.h.piece.as_ref().unwrap().back)
             .fold(0, |bits, v| bits | v.bit);
-        let reasons = reasons(file, f, s, &heads);
+        let reasons = reasons(f, s, &heads);
         let (body, dispatch) = if let Some(at) = s.test {
             let test = self.trail(&mut heads, f, file);
             let (mut enter, mut skip): (Vec<_>, Vec<_>) = heads
@@ -291,18 +291,39 @@ pub(super) fn qualify(
                 _ => None,
             });
             if let Some(path) = call {
-                word = word.also(path).also(token);
+                word = word.also(path);
+            }
+            word = word.also(token);
+            let line = token.first;
+            // A consumer which forms the condition still has an
+            // underline. Naming the line avoids repeating the test.
+            let named = call.filter(|path| {
+                !h.turns.iter().any(|t| {
+                    let test = t.fork.test;
+                    test.start <= path.start && token.end <= test.end
+                })
+            });
+            if matches!(when, UseTime::NextBody | UseTime::NextTest)
+                && matches!(
+                    h.events[i].action,
+                    Action::Read {
+                        mode: history::Mode::Move,
+                        ..
+                    }
+                )
+            {
+                NextNeed::Move {
+                    line,
+                    at_test: when == UseTime::NextTest,
+                }
+            } else if let Some(path) = named {
                 NextNeed::Call {
                     function: describe::path(file, path),
-                    line: token.first,
+                    line,
                     when,
                 }
             } else {
-                word = word.also(token);
-                NextNeed::Use {
-                    line: token.first,
-                    when,
-                }
+                NextNeed::Use { line, when }
             }
         }
     };
@@ -427,15 +448,21 @@ fn last_state(h: &History, s: Slot, cut: Id) -> Option<State> {
         })
 }
 
+fn part(s: &Syntax, site: Site) -> crate::steps::words::UseTime {
+    use crate::steps::words::UseTime;
+    if site.start < s.body.start {
+        UseTime::NextTest
+    } else if site.end <= s.body.end {
+        UseTime::NextBody
+    } else {
+        UseTime::AfterLoop
+    }
+}
+
 // Explain the *owner's* restriction at the brace. The future uses
 // belong to the carriers, including those keeping only the lifetime.
 // No one path has to contain all of the named uses.
-fn reasons(
-    file: &File,
-    f: &Function,
-    s: &Syntax,
-    heads: &[&mut Visit<'_>],
-) -> BTreeMap<Slot, Word> {
+fn reasons(f: &Function, s: &Syntax, heads: &[&mut Visit<'_>]) -> BTreeMap<Slot, Word> {
     use crate::steps::words::FutureUse;
     use history::Input;
     let mut calls = BTreeMap::new();
@@ -444,9 +471,43 @@ fn reasons(
     let mut sites = BTreeMap::<Slot, BTreeMap<usize, Site>>::new();
     let mut indirect = BTreeSet::new();
     let mut ways = 0;
+    let mut arriving = 0;
+    let mut reads = BTreeMap::new();
     for v in heads {
         let h = v.h;
+        let later = h.piece.as_ref().unwrap().back;
+        if later {
+            arriving |= v.bit;
+        }
+        let mut written = BTreeSet::new();
         for e in &h.events[h.first()..] {
+            // Only a use of the incoming value can justify
+            // certainty about its date. An assignment on this
+            // very row can put a different receipt in the slot.
+            if later {
+                match e.action {
+                    Action::Enter { slot } | Action::Empty { slot } => {
+                        written.insert(slot);
+                    }
+                    Action::Write { target, .. } => {
+                        written.insert(target.slot);
+                    }
+                    Action::Read { source, .. }
+                    | Action::Borrow { source, .. }
+                    | Action::Load { source, .. }
+                    | Action::Mention { source, .. }
+                    | Action::Store { target: source, .. }
+                    | Action::DropThrough { target: source, .. }
+                        if !written.contains(&source.slot) =>
+                    {
+                        let site = source.token;
+                        *reads
+                            .entry((source.slot, site.first, part(s, site)))
+                            .or_insert(0) |= v.bit;
+                    }
+                    _ => {}
+                }
+            }
             let Action::Call {
                 path,
                 args,
@@ -492,19 +553,18 @@ fn reasons(
                     links.insert(at.start, at);
                     let holder = name.clone();
                     let line = at.first;
-                    let usage = if at.start < s.body.start {
-                        FutureUse::Test { holder, line }
-                    } else {
-                        let call = calls.get(&at.start).map(|&site| {
+                    let when = part(s, at);
+                    if when != crate::steps::words::UseTime::NextTest {
+                        if let Some(&site) = calls.get(&at.start) {
                             links.insert(site.start, site);
-                            describe::path(file, site)
-                        });
-                        FutureUse::Read {
-                            holder,
-                            line,
-                            call,
-                            body: at.end <= s.body.end,
                         }
+                    }
+                    let certain = reads.get(&(debt.slot, line, when)) == Some(&arriving);
+                    let usage = FutureUse::Read {
+                        holder,
+                        line,
+                        when,
+                        certain,
                     };
                     reasons.insert(at.start, usage);
                 }

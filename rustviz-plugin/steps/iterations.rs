@@ -511,8 +511,8 @@ fn read_the_move_and_assignment_on_the_same_line() {
         ("7", "take(s) on L7 needs it"),
         ("8", "s moved on L7"),
         ("9", "may have moved on L7"),
-        ("15", "take(s) on L13 needs it in the next iteration"),
-        ("20", "back to this move in the next iteration"),
+        ("15", "L13 would move it again in the next iteration"),
+        ("20", "the next iteration would move it again"),
     ] {
         assert!(line(end).contains(why), "{}", line(end));
         if matches!(end, "6" | "8" | "9") {

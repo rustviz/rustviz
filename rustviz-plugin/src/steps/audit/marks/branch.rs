@@ -724,7 +724,7 @@ pub(super) fn read(
     }
     area = ink.lanes(grid, &family, &mut centers, &through, area)?;
     if let Some(loop_) = &m.f.iteration {
-        ink.routes(file, grid, &mut family, m.f, loop_, &centers, &through)?;
+        ink.routes(grid, &mut family, m.f, loop_, &centers, &through)?;
     }
     ink.paired(&mut family, &centers)?;
     // Adjacent pending dots on one physical lane must leave

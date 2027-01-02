@@ -119,6 +119,7 @@ fn abbreviated(name: &str) -> String {
 }
 
 mod across;
+mod iteration;
 
 struct Reader<'a>(&'a str);
 
@@ -887,57 +888,10 @@ impl Reader<'_> {
                 possible,
                 uses,
             } => {
-                use crate::steps::words::FutureUse;
-                ensure!(!uses.is_empty(), "edge without a later use");
-                self.take("Rust checks ")?;
-                for (n, u) in uses.iter().enumerate() {
-                    if n > 0 {
-                        if uses.len() > 2 {
-                            self.take(",")?
-                        }
-                        if n + 1 == uses.len() {
-                            self.take(" and")?
-                        }
-                        self.take(" ")?;
-                    }
-                    match u {
-                        FutureUse::Input(x) => {
-                            self.take(format!("the lifetime of the input {x}"))?
-                        }
-                        FutureUse::Test { holder, line } => {
-                            self.take(format!("another use of {holder} at the test on L{line}"))?
-                        }
-                        FutureUse::Read {
-                            holder,
-                            call,
-                            line,
-                            body,
-                        } => {
-                            self.take(if *body {
-                                "a path back to "
-                            } else {
-                                "a path to "
-                            })?;
-                            if let Some(name) = call {
-                                self.take(format!("{name}({holder})"))?
-                            } else {
-                                self.take(format!("a use of {holder}"))?
-                            }
-                            self.take(format!(" on L{line}"))?;
-                            self.take(if *body {
-                                " in the next iteration"
-                            } else {
-                                " after the loop"
-                            })?;
-                        }
-                    }
-                }
-                self.take(". That ")?;
-                self.take(if *possible { "can keep " } else { "keeps " })?;
-                if *through {
-                    self.take("*")?
-                }
-                self.take(owner)?;
+                self.later_uses(uses)?;
+                self.take(", so ")?;
+                self.target(owner, *through)?;
+                self.take(if *possible { " may stay" } else { " stays" })?;
                 self.take(" borrowed here")?;
             }
             LeaveWhile => self.take("This way leaves the loop, also after zero iterations")?,
@@ -980,9 +934,19 @@ impl Reader<'_> {
                 }
                 let date = match need {
                     NextNeed::SameMove => {
-                        self.take(". Rust checks a path back to this move in the next iteration with no new value for ")?;
-                        self.take(name)?;
+                        self.take(if explained { ". The" } else { ", because the" })?;
+                        self.take(" next iteration would move it again")?;
                         &UseTime::Direct
+                    }
+                    NextNeed::Move { line, at_test } => {
+                        self.take(if explained { ". L" } else { ", because L" })?;
+                        self.take(line.to_string())?;
+                        self.take(" would move it again")?;
+                        if *at_test {
+                            &UseTime::NextTest
+                        } else {
+                            &UseTime::NextBody
+                        }
                     }
                     NextNeed::Use { line, when } => {
                         self.take(if explained { ". L" } else { ", because L" })?;

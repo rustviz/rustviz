@@ -113,7 +113,7 @@ fn read_back_the_single_return_arrow() {
                 "",
             ),
             (&held, "in the next iteration", "after the loop", ""),
-            (&held, "read(r) on L41", "read(r) on L42", ""),
+            (&held, "r is used on L41", "r is used on L42", ""),
             (
                 &range,
                 "data-rv-next=\"4\"",

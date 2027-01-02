@@ -666,25 +666,22 @@ fn qualifier(here: Option<Alternative>) -> &'static str {
     }
 }
 
-/// A use reached from the end of the loop body through its test.
-/// The date identifies the written use, not a particular execution.
+/// A future use of a particular incoming reference. Certainty
+/// belongs to the date the sentence names, including the part
+/// of the loop when two operands are written on the same line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum FutureUse {
     Input(String),
-    Test {
-        holder: String,
-        line: usize,
-    },
     Read {
         holder: String,
-        call: Option<String>,
         line: usize,
-        body: bool,
+        when: UseTime,
+        certain: bool,
     },
 }
 
 /// A back edge dates the test. The test's decision dates the use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum UseTime {
     Direct,
     NextTest,
@@ -713,6 +710,10 @@ pub enum NextNeed {
         function: String,
         line: usize,
         when: UseTime,
+    },
+    Move {
+        line: usize,
+        at_test: bool,
     },
     SameMove,
 }
@@ -1034,6 +1035,7 @@ fn while_borrowed(owner: &str) -> String {
 
 #[path = "words/across.rs"]
 mod across;
+mod iteration;
 
 impl Join {
     fn say(&self, allowed: Permissions, hidden: bool) -> String {
@@ -1232,23 +1234,7 @@ impl Claim {
         match self {
             BackToTest => "The end of the body leads back to the test.".into(),
             BackToBody => "The end of the body leads back to the start of the loop.".into(),
-            AcrossTest{owner,through,possible,uses}=>{
-                let mut clauses=Vec::new();
-                for u in uses{
-                    clauses.push(match u{
-                        FutureUse::Input(holder)=>format!("the lifetime of the input {holder}"),
-                        FutureUse::Test{holder,line}=>format!("another use of {holder} at the test on L{line}"),
-                        FutureUse::Read{holder,call,line,body}=>{
-                            let action=call.as_ref().map_or_else(||format!("a use of {holder}"), |name|format!("{name}({holder})"));
-                            if *body{format!("a path back to {action} on L{line} in the next iteration")}
-                            else{format!("a path to {action} on L{line} after the loop")}
-                        }
-                    });
-                }
-                let effect=if *possible{"can keep"}else{"keeps"};
-                let star=if *through{"*"}else{""};
-                format!("Rust checks {}. That {effect} {star}{owner} borrowed here.",conjunction(&clauses))
-            }
+            AcrossTest{owner,through,possible,uses}=>iteration::borrow(owner,*through,*possible,uses),
             LeaveWhile => "This way leaves the loop, also after zero iterations.".into(),
             Occupant(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
             PossiblyEmpty { name, moves } => {
@@ -1274,9 +1260,15 @@ impl Claim {
                     NextNeed::Call {function, line, when} => {
                         format!("{before} {why}{function}({name}) on L{line} needs it{}.", when.phrase())
                     }
+                    NextNeed::Move {line,at_test} => {
+                        let date = if *at_test { "at the next test" } else { "in the next iteration" };
+                        format!("{before} {why}L{line} would move it again {date}.")
+                    }
+                    NextNeed::SameMove if denied => {
+                        format!("{before} The next iteration would move it again.")
+                    }
                     NextNeed::SameMove => {
-                        let ban = if denied { "" } else { " You can’t move it here." };
-                        format!("{before}{ban} Rust checks a path back to this move in the next iteration with no new value for {name}.")
+                        format!("{before} {why}the next iteration would move it again.")
                     }
                 }
             }

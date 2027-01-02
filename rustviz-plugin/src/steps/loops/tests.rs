@@ -10,6 +10,7 @@ use roxmltree::Document;
 
 mod plain;
 mod positions;
+mod words;
 
 #[test]
 fn a_true_answer_does_not_excuse_a_missing_reason() {
@@ -117,7 +118,10 @@ fn a_verified_page_needs_its_ink_and_its_links() {
                 "until the next iteration",
             ),
             ("s owns a String.", "s no longer owns a String."),
-            ("no new value for s", "a new value for s"),
+            (
+                "the next iteration would move it again.",
+                "the next iteration would assign it a new value.",
+            ),
             (r#"data-rv-next="18""#, r#"data-rv-next="1e""#),
             (r#"data-rv-ways="14""#, r#"data-rv-ways="10""#),
             (r#"data-rv-drop-ways="2""#, r#"data-rv-drop-ways="8""#),
@@ -178,7 +182,7 @@ fn a_verified_page_needs_its_ink_and_its_links() {
             s.replace_range(part, &broken);
         });
         bad("remove a backwards link", &|s| {
-            let part = by_kind(s, "line", "needs it in the next iteration");
+            let part = by_kind(s, "line", "would move it again in the next iteration");
             let broken = s[part.clone()].replace("[1,2,3,4,5]", "[1,2,3,4,4]");
             s.replace_range(part, &broken);
         });
@@ -313,17 +317,14 @@ fn a_borrow_across_the_test_needs_the_right_use() {
         // A replacement of the same length also evades size checking.
         for (was, now) in [
             (
-                "back to read(r) on L8 in the next iteration",
-                "back to read(r) on L9 in the next iteration",
+                "r may be used on L8 in the next iteration",
+                "r may be used on L9 in the next iteration",
             ),
-            ("That keeps b borrowed here.", "That keeps a borrowed here."),
+            ("so b stays borrowed here.", "so a stays borrowed here."),
+            ("so b may stay borrowed here.", "so b stays borrowed here."),
             (
-                "That can keep b borrowed here.",
-                "That keeps b borrowed here.",
-            ),
-            (
-                "read(r) on L18 after the loop",
-                "read(r) on L18 in the next iteration",
+                "r may be used on L18 after the loop",
+                "r may be used on L18 in the next iteration",
             ),
             (
                 "Immutable borrows of d from different iterations end together here.",
@@ -458,12 +459,12 @@ fn reaching_the_test_does_not_put_the_use_in_the_body() {
                 "L58 needs m in the next iteration",
             ),
             (
-                "check(ticket) on L62 needs it at the next test",
-                "check(ticket) on L62 needs it after the loop",
+                "L62 would move it again at the next test",
+                "L62 would move it again after the loop",
             ),
             (
-                "take(book) on L69 needs it in the next iteration",
-                "take(book) on L69 needs it after the loop",
+                "L69 would move it again in the next iteration",
+                "L69 would move it again after the loop",
             ),
             (
                 "move it here. L48 needs m",
