@@ -69,8 +69,8 @@ impl<'a> Inside<'a> {
             }
         }
         let mut loans = Vec::new();
-        for (&issue, loan) in &h.shared.loans {
-            if loan.owner == slot {
+        for (&issue, &(source, _)) in &c.issued {
+            if source.slot == slot {
                 let stop = h
                     .shared
                     .ends
@@ -204,9 +204,7 @@ impl<'a> Inside<'a> {
                 start <= a && b <= end,
                 "loan changes part way through a stroke"
             );
-            let Action::Borrow { access, .. } = h.events[issue].action else {
-                bail!("missing loan")
-            };
+            let (_, access) = c.issued[&issue];
             let candidate = (!matches!(access.kind, BorrowKind::Shared), issue);
             loan = Some(loan.map_or(candidate, |other| candidate.max(other)));
         }

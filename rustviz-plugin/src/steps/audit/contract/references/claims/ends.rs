@@ -134,14 +134,7 @@ impl Application<'_> {
     pub(super) fn ending(&self, i: usize, word: &Sentence) -> Result<()> {
         let h = self.h;
         let end = h.shared.ends.get(i).context("no such end")?;
-        let Action::Borrow {
-            source,
-            access: kind,
-            ..
-        } = h.events[end.issue].action
-        else {
-            bail!("no borrow behind end")
-        };
+        let (source, kind) = self.issued[&end.issue];
         let kind = h.phase(kind, end.issue, end.at(&h.turns).0);
         let label = &self.columns[source.slot].label;
         let mut detached = false;
@@ -496,10 +489,12 @@ impl Application<'_> {
         }
         ensure!(
             *still
-                == self.remaining(end, source.slot)?.map(|place| Remaining {
-                    place,
-                    coverage: Coverage::LOCAL,
-                }),
+                == self
+                    .remaining(end, h.shared.loans[&end.issue].owner)?
+                    .map(|place| Remaining {
+                        place,
+                        coverage: Coverage::LOCAL,
+                    }),
             "wrong continuing borrow at end"
         );
         Ok(())

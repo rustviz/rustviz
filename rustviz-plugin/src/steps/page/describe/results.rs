@@ -158,9 +158,7 @@ impl Book<'_> {
                     until,
                 }
             });
-        let Borrow { access, .. } = self.h.events[issue].action else {
-            unreachable!()
-        };
+        let (_, access) = self.issued(issue);
         self.reader_links(issue, call, &mut links);
         let claim = Claim::CallBorrow {
             argument: self.view.borrow_input(issue),

@@ -361,7 +361,9 @@ impl<'a> View<'a> {
     pub fn remaining(self, id: Id) -> Option<Remaining> {
         let t = self.table;
         let (at, n) = t.payments.placement[self.row.0][&id];
-        let slot = t.payments.ends[&at][n].owner;
+        let marks::Port::Binding(slot) = t.payments.ends[&at][n].owner else {
+            return None;
+        };
         let places = &t.consequences.remaining;
         let mut candidates = Vec::new();
         for (through, place) in [

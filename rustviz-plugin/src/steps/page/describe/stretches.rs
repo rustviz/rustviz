@@ -40,9 +40,7 @@ impl Book<'_> {
     fn reservation(&self, k: Id, owner: &str) -> Option<(Fact, Word)> {
         let h = self.h;
         h.activation(k)?;
-        let Borrow { source, access, .. } = h.events[k].action else {
-            unreachable!()
-        };
+        let (source, access) = self.issued(k);
         let (call, path) = &self.body.calls[&h.shared.arguments[&k].call];
         let before = Stretch::Reserved {
             through: access.through,
@@ -147,9 +145,7 @@ impl Book<'_> {
         }
         for (index, end) in h.shared.ends.iter().enumerate() {
             let k = end.issue;
-            let Borrow { source, access, .. } = h.events[k].action else {
-                unreachable!()
-            };
+            let (source, access) = self.issued(k);
             let s = source.slot;
             let name = self.body.columns[s].label.clone();
             let (last, until, finish) = match end.requirement() {

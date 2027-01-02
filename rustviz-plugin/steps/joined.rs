@@ -239,7 +239,8 @@ fn a_result_keeps_the_whole_input_and_the_date_of_its_call() {
     assert_eq!(v[6], json!({"op":"Complete","call":7,"row":6}));
     assert_eq!(
         v[8],
-        json!({"op":"Drop","cause":"Discard","value":4,"row":7})
+        json!({"op":"EndTemporary","dropped":true,"value":4,"row":7,
+                "end":include_str!("51/grouped_clone.rs").find(");").unwrap()+2})
     );
 }
 

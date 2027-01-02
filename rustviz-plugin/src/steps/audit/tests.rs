@@ -1084,7 +1084,7 @@ fn the_whole_temporary_argument_and_its_drop_are_checked_again() {
     alter_both(
         "42/duplicate",
         "duplicate",
-        "wrong end at clone or push_str",
+        "wrong last use of a loan",
         |h| {
             let shared = h.shared.ends.iter_mut().find(|e| e.issue == 2).unwrap();
             let shared = shared.last_mut();
@@ -1092,25 +1092,38 @@ fn the_whole_temporary_argument_and_its_drop_are_checked_again() {
             shared.after = 6;
         },
     );
-    alter_both("42/duplicate", "duplicate", "wrong temporary", |h| {
-        let Action::Borrow { source, .. } = &mut h.events[5].action else {
-            panic!()
-        };
-        source.token.start += 1;
-    });
-    alter_both("42/duplicate", "duplicate", "wrong temporary source", |h| {
-        let Action::Borrow { receipt, .. } = &mut h.events[5].action else {
-            panic!()
-        };
-        *receipt = 0;
-        h.shared.loans.get_mut(&5).unwrap().receipt = 0;
-    });
+    alter_both(
+        "42/duplicate",
+        "duplicate",
+        "wrong temporary address",
+        |h| {
+            let Action::Lend { address, .. } = &mut h.events[5].action else {
+                panic!()
+            };
+            address.start += 1;
+        },
+    );
+    alter_both(
+        "42/duplicate",
+        "duplicate",
+        "wrong temporary producer",
+        |h| {
+            let Action::Lend { value, .. } = &mut h.events[5].action else {
+                panic!()
+            };
+            *value = 0;
+            h.shared.loans.get_mut(&5).unwrap().receipt = 0;
+        },
+    );
     alter_both(
         "42/scoped_clone",
         "inside",
         "wrong temporary disposal",
         |h| {
-            assert!(matches!(h.events[10].action, Action::Drop { .. }));
+            assert!(matches!(
+                h.events[10].action,
+                Action::EndTemporary { dropped: true, .. }
+            ));
             assert_eq!(h.events[10].row, 7);
             h.events[10].row = 8;
         },

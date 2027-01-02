@@ -481,7 +481,7 @@ impl Arrivals<'_> {
                 if *site != written || why.signature.as_ref().is_some_and(|x| x != head) {
                     break;
                 }
-                sets.push(h.result_owners(f, call)?);
+                sets.push(h.result_owners(f, call, Some(c))?);
                 for issue in h.result_loans(call)? {
                     let Action::Borrow { source, .. } = h.events[issue].action else {
                         bail!("missing required input");

@@ -52,14 +52,24 @@ pub(super) fn result_loans(h: &History, call: Id) -> std::collections::BTreeSet<
     found
 }
 
-pub(super) fn result_owners(f: &Function, h: &History, call: Id) -> Vec<String> {
+pub(super) fn result_owners(
+    f: &Function,
+    h: &History,
+    call: Id,
+    temps: &[(Site, Kind)],
+) -> Vec<String> {
     let mut owners = vec![];
     for k in result_loans(h, call) {
-        let owner = h.shared.loans[&k].owner;
-        let Borrow { access, .. } = h.events[k].action else {
-            unreachable!()
+        let label = match h.events[k].action {
+            Lend { site, .. } => {
+                let i = temps
+                    .binary_search_by_key(&(site.end, site.start), |(s, _)| (s.end, s.start))
+                    .expect("temporary input");
+                temporary(&temps[i].1, i + 1)
+            }
+            Borrow { source, access, .. } => access.target(&f.bindings[source.slot].label),
+            _ => unreachable!(),
         };
-        let label = access.target(&f.bindings[owner].label);
         if !owners.contains(&label) {
             owners.push(label);
         }
@@ -461,7 +471,7 @@ impl Book<'_> {
                                 .snippet(self.body.calls[&id].1)
                                 .starts_with('['))
                             .then_some(call),
-                            owners: result_owners(self.f, self.h, id),
+                            owners: result_owners(self.f, self.h, id, &self.view.names().temporary),
                             alternatives: vec![],
                         })
                     }
@@ -1163,13 +1173,25 @@ impl Book<'_> {
         });
     }
 
+    fn issued(&self, k: Id) -> (Place, history::Access) {
+        let (mut source, access) = self.h.issue(k).expect("loan operation");
+        if let Lend { value, .. } = self.h.events[k].action {
+            let Destination::Temporary { slot, .. } = self.to[value] else {
+                unreachable!()
+            };
+            source.slot = slot;
+        }
+        (source, access)
+    }
+
     fn access(&self, s: Slot, at: (Id, Option<Id>)) -> Brush {
         let point = at.1.map_or((at.0, usize::MAX), |r| {
             self.h.shared.ends[self.releases[r]].at(&self.h.turns)
         });
         let mut brush = held(self.f, s);
-        for (&issue, loan) in self.h.shared.loans.range(..=point.0) {
-            if loan.owner != s || (issue, usize::MAX) > point {
+        for (&issue, _) in self.h.shared.loans.range(..=point.0) {
+            let (source, access) = self.issued(issue);
+            if source.slot != s || (issue, usize::MAX) > point {
                 continue;
             }
             let end = self.releases.iter().enumerate().find_map(|(rank, &id)| {
@@ -1179,9 +1201,6 @@ impl Book<'_> {
             if end.is_some_and(|stop| (point, at.1) >= stop) {
                 continue;
             }
-            let Borrow { access, .. } = self.h.events[issue].action else {
-                unreachable!()
-            };
             if self.h.shared.at_cut(access, issue, point.0).kind == BorrowKind::Mutable {
                 return Brush::Missing;
             }
@@ -1249,7 +1268,8 @@ impl Book<'_> {
 
     fn release(&mut self, rank: usize, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
-        let owner = self.h.shared.loans[&issue].owner;
+        let (source, access) = self.issued(issue);
+        let owner = source.slot;
         let point = end.at(&self.h.turns);
         let after = self.access(owner, (point.0, Some(rank)));
         let still = self.view.remaining(id);
@@ -1258,9 +1278,6 @@ impl Book<'_> {
             return;
         }
         let label = self.body.columns[owner].label.clone();
-        let Borrow { source, access, .. } = self.h.events[issue].action else {
-            unreachable!()
-        };
         let access = self.h.shared.at_cut(access, issue, point.0);
         let release = |why| Claim::Release {
             arguments: self.view.arguments(id),
@@ -1962,43 +1979,6 @@ impl Book<'_> {
                         });
                         self.body.moments.push(m);
                     }
-                    let Call { args, .. } = &h.events[*call].action else {
-                        unreachable!()
-                    };
-                    if let Some(Input::From(k)) = args.first() {
-                        if let Lend {
-                            value,
-                            site,
-                            access,
-                        } = h.events[*k].action
-                        {
-                            if access.kind == BorrowKind::Reserved && !h.private_temporary(value) {
-                                let Destination::Temporary { slot, .. } = self.to[value] else {
-                                    unreachable!()
-                                };
-                                let (name, path) = &self.body.calls[call];
-                                let claim = Claim::Release {
-                                    issued: vec![],
-                                    arguments: None,
-                                    access,
-                                    still: None,
-                                    why: EndCause::Call(name.clone()),
-                                    owner: self.body.columns[slot].label.clone(),
-                                };
-                                let word = Word::new(fact, claim, *path).also(site);
-                                let mut dot = self.named(slot, word.clone(), Brush::Double);
-                                dot.separate = true;
-                                self.transfer(
-                                    row,
-                                    Port::Function(*call),
-                                    Port::Column(slot),
-                                    false,
-                                    word,
-                                    vec![dot],
-                                );
-                            }
-                        }
-                    }
                     continue;
                 }
                 Lend { value, .. } | EndTemporary { value, .. } if h.private_temporary(*value) => {
@@ -2006,8 +1986,9 @@ impl Book<'_> {
                 }
                 Lend {
                     value,
-                    site,
+                    address: site,
                     access,
+                    ..
                 } => {
                     let Destination::Temporary { slot, .. } = self.to[*value] else {
                         unreachable!()
@@ -2016,6 +1997,20 @@ impl Book<'_> {
                         unreachable!()
                     };
                     let (name, path) = &self.body.calls[&call];
+                    if h.shared.loans.contains_key(&id) {
+                        let word = self.sent(id, self.issued(id).0, call);
+                        let mut dot = self.named(slot, word.clone(), self.access(slot, (id, None)));
+                        dot.separate = true;
+                        self.transfer(
+                            row,
+                            Port::Column(slot),
+                            Port::Function(call),
+                            false,
+                            word,
+                            vec![dot],
+                        );
+                        continue;
+                    }
                     let claim = Claim::CallBorrow {
                         access: *access,
                         owner: self.body.columns[slot].label.clone(),

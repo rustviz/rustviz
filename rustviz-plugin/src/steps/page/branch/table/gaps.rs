@@ -502,7 +502,7 @@ impl Table<'_> {
                             let Action::Borrow { source, .. } = h.events[id].action else { unreachable!() };
                             inputs.push(source.token);
                         }
-                        Some(describe::result_owners(f, h, call))
+                        Some(describe::result_owners(f, h, call,&self.labels.temporary))
                     }).collect();
                     if let Some(sets) = owners {
                         let (owners, alternatives) = describe::result_inputs(&sets);

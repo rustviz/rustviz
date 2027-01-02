@@ -23,7 +23,7 @@ pub(super) struct Payments {
 }
 
 pub(super) struct Expiry {
-    pub owner: Slot,
+    pub owner: Port,
     pub debts: On<Id>,
     // Before packing any direct loans into a call.
     pub arrows: Ways,
@@ -293,7 +293,13 @@ impl Table<'_> {
                 let owner = debts
                     .unanimous(|r, &k| {
                         let h = self.history(r);
-                        Some(h.shared.loans[&h.shared.ends[k].issue].owner)
+                        let issue = h.shared.ends[k].issue;
+                        Some(match h.events[issue].action {
+                            Action::Lend { .. } => {
+                                Port::Temporary(self.date(r, Local::Event(issue)).ok()?)
+                            }
+                            _ => Port::Binding(h.shared.loans[&issue].owner),
+                        })
                     })
                     .context("different owners at one payment")?;
                 let mut arrows = 0;

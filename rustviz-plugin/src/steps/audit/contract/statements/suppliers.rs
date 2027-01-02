@@ -216,7 +216,7 @@ impl Wording<'_> {
         }
         // The direct supplying issue identifies this result. Its
         // explanation also owes the addresses in whole arguments.
-        let owners = self.h.result_owners(self.f, call)?;
+        let owners = self.h.result_owners(self.f, call, None)?;
         let Action::Call { path, .. } = self.h.events[call].action else {
             bail!("missing supplier call")
         };

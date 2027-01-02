@@ -111,14 +111,27 @@ pub(super) fn row(t: &Table<'_>, r: Row, file: &File) {
         for e in ends {
             assert_eq!(e.arrows & !e.debts.ways, 0);
             assert_eq!(e.debts.ways & !t.crossing(date), 0);
+            let owner = match e.owner {
+                marks::Port::Binding(s) => s,
+                marks::Port::Temporary(d) => {
+                    if let Some(&id) = e.debts.get(r) {
+                        let issue = h.shared.ends[id].issue;
+                        assert!(matches!(h.events[issue].action, Action::Lend { .. }));
+                        assert_eq!(t.date(r, Local::Event(issue)).unwrap(), d);
+                    }
+                    continue;
+                }
+                _ => panic!("a release needs a place"),
+            };
             for through in [false, true] {
                 let covers = |x: &&history::LoanEnd| {
                     let Action::Borrow { source, access, .. } = h.events[x.issue].action else {
-                        panic!()
+                        assert!(matches!(h.events[x.issue].action, Action::Lend { .. }));
+                        return false;
                     };
                     (x.issue, usize::MAX) <= when
                         && x.at(&h.turns) > when
-                        && source.slot == e.owner
+                        && source.slot == owner
                         && access.through == through
                 };
                 let remaining = h
@@ -131,7 +144,7 @@ pub(super) fn row(t: &Table<'_>, r: Row, file: &File) {
                 let ids = t
                     .consequences
                     .remaining
-                    .get(&(date, e.owner, through))
+                    .get(&(date, owner, through))
                     .and_then(|o| o.get(r));
                 assert!(remaining.iter().eq(ids.into_iter().flatten()));
             }

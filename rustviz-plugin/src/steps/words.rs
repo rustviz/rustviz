@@ -2521,7 +2521,7 @@ impl Claim {
                         return format!("{} is borrowed mutably by {call}. {what} {sent}{date}.",subject(owner,access.through));
                     }
                     let what_is_borrowed = subject(owner, access.through);
-                    if matches!(until, BorrowDate::Reassigned { .. }) {
+                    if matches!(until, BorrowDate::Reassigned { .. }) || owner.starts_with("the temporary ") {
                         return format!("{what_is_borrowed} is borrowed immutably{how} by {call}{position}. {what} {sent}{date}.");
                     }
                     let target = access.target(owner);

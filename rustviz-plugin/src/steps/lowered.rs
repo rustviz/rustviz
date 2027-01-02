@@ -9,7 +9,7 @@ mod library;
 pub(super) mod pointers;
 pub(super) mod temporaries;
 pub(super) mod views;
-pub(super) use borrowing::{access, pushed_clone};
+pub(super) use borrowing::access;
 mod borrowing;
 pub(super) mod bounds;
 mod flow;
@@ -662,10 +662,6 @@ fn instructions<'tcx>(
 ) -> Check<Interfaces> {
     let mut interfaces = Interfaces::new();
     let mut receivers = BTreeMap::new();
-    // A loan of a temporary has no named receiving column for
-    // a continuation. Follow it through the private adjustments.
-    let mut borrowed_temporaries = temps.pointers.clone();
-    let from_temporary = |set: &BTreeSet<mir::Local>, arg: &Operand<'_>| matches!(arg,Operand::Copy(p)|Operand::Move(p) if set.contains(&p.local));
     for &n in normal.iter().chain(cleanup) {
         let bb = mir::BasicBlock::from_usize(n);
         let block = &b[bb];
@@ -713,11 +709,6 @@ fn instructions<'tcx>(
                     && pair.0.projection.is_empty()
                 {
                     receivers.insert(dst, borrowing::Receiver::Literal);
-                }
-                if matches!(pair.1,Rvalue::Ref(_,_,p) if borrowed_temporaries.contains(&p.local))
-                    || matches!(&pair.1,Rvalue::Use(arg) if from_temporary(&borrowed_temporaries,arg))
-                {
-                    borrowed_temporaries.insert(dst);
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
                     if let Some(read) = indexing::read(b, &pair.1) {
@@ -805,9 +796,6 @@ fn instructions<'tcx>(
                 {
                     return Err((Call, at));
                 }
-                if from_temporary(&borrowed_temporaries, &arg.node) {
-                    borrowed_temporaries.insert(destination.local);
-                }
                 receivers.insert(
                     destination.local,
                     borrowing::Receiver::Address(super::history::BorrowKind::Shared),
@@ -819,10 +807,7 @@ fn instructions<'tcx>(
                     if params.iter().any(|arg| arg.as_region().is_none()) {
                         return Err((Call, at));
                     }
-                    if declared.selected.iter().any(|&i| {
-                        args.get(i)
-                            .is_none_or(|arg| from_temporary(&borrowed_temporaries, &arg.node))
-                    }) {
+                    if declared.selected.iter().any(|&n| n >= args.len()) {
                         return Err((Call, at));
                     }
                     interfaces.insert(id.index.as_u32(), declared);

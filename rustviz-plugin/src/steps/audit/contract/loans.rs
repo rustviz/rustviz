@@ -664,11 +664,8 @@ impl Loans<'_> {
         }
         for end in &h.shared.ends {
             let i = end.issue;
-            let Action::Borrow { source, access, .. } = h.events[i].action else {
-                bail!("issue without a borrow")
-            };
-            let slot = h.shared.loans[&i].owner;
-            ensure!(slot == source.slot, "wrong owner of a loan");
+            let (source, access) = c.issued[&i];
+            let slot = source.slot;
             let ((token, finish), row) = match end.requirement() {
                 history::Requirement::Caller => {
                     ensure!(
@@ -772,6 +769,9 @@ impl Loans<'_> {
             // holders can carry one and one call can hold several.
             let mut open = BTreeMap::<Slot, BTreeSet<Id>>::new();
             for (&issue, loan) in h.shared.loans.range(..gap.cut) {
+                if matches!(h.events[issue].action, Action::Lend { .. }) {
+                    continue;
+                }
                 let Some(&end) = until.get(&issue) else {
                     open.entry(loan.owner).or_default().insert(issue);
                     continue;
@@ -1299,12 +1299,16 @@ impl Loans<'_> {
             while let Some(e) = ends.next_if(|e| completion(h, e) <= point) {
                 ensure!(due.insert(e.issue), "duplicate end");
             }
-            let owner = h.shared.loans[&k].owner;
+            let (source, access) = c.issued[&k];
+            let owner = source.slot;
             // Several issues may survive. The name on the column
             // alone does not say which place remains borrowed.
             let mut still = None;
-            for (&other, loan) in h.shared.loans.range(..=point.0) {
-                if loan.owner != owner || (other, usize::MAX) > point || due.contains(&other) {
+            for (&other, _) in h.shared.loans.range(..=point.0) {
+                if c.issued[&other].0.slot != owner
+                    || (other, usize::MAX) > point
+                    || due.contains(&other)
+                {
                     continue;
                 }
                 let Action::Borrow { access, .. } = h.events[other].action else {
@@ -1324,9 +1328,6 @@ impl Loans<'_> {
                 place,
                 coverage: Coverage::LOCAL,
             });
-            let Action::Borrow { source, access, .. } = h.events[k].action else {
-                bail!("issue")
-            };
             let access = h.phase(access, k, point.0);
             ensure!(source.slot == owner, "wrong release owner");
             let label = c.columns[owner].label.clone();
@@ -1657,7 +1658,11 @@ impl Loans<'_> {
                                 saved.last().is_some_and(|a| a.0 == operand),
                                 "last saved operand"
                             );
-                            if k == operand {
+                            if k == operand
+                                && c.issued.contains_key(&k)
+                                && !(access.kind == BorrowKind::Reserved
+                                    && owner >= f.bindings.len())
+                            {
                                 ensure!(k < l.after, "return before argument");
                                 let between = k + 1..=l.after;
                                 // Read the operand numbers in order. Their checked
@@ -1735,13 +1740,13 @@ impl Loans<'_> {
         }
         // Geometry checks joined loans through the height of the
         // last argument. Other loans restrict the whole stroke.
-        for (&k, loan) in &h.shared.loans {
+        for (&k, &(source, access)) in &c.issued {
             let end = h.shared.ends.iter().position(|e| e.issue == k);
             if end.is_some_and(|id| joined.contains(&id)) {
                 continue;
             }
             let until = end.map(|id| (completion(h, &h.shared.ends[id]), Some(c.release_rank[id])));
-            for mark in &mut c.columns[loan.owner].changes {
+            for mark in &mut c.columns[source.slot].changes {
                 // A loan promised to the caller need not have a
                 // local release. Restrict every intervening change.
                 let (point, rank) = position(h, &c.release_rank, mark);
@@ -1753,14 +1758,11 @@ impl Loans<'_> {
                         matches!(mark.after, Some(Access::Read | Access::ReadWrite)),
                         "move during a borrow"
                     );
-                    mark.after = Some(
-                        if matches!(h.events[k].action,Action::Borrow {access,..} if h.phase(access,k,point.0).kind==BorrowKind::Mutable)
-                        {
-                            Access::None
-                        } else {
-                            Access::Read
-                        },
-                    );
+                    mark.after = Some(if h.phase(access, k, point.0).kind == BorrowKind::Mutable {
+                        Access::None
+                    } else {
+                        Access::Read
+                    });
                 }
             }
         }

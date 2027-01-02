@@ -121,6 +121,12 @@ impl Reasons {
         let mut due = BTreeMap::new();
         let mut add = |k: Id| -> Result<()> {
             let (p, r) = match b.events[k].action {
+                Lend { value, .. } => {
+                    if let Some(loan) = s.loans.get(&k) {
+                        due.insert(k, (loan.owner, value));
+                    }
+                    return Ok(());
+                }
                 Borrow {
                     source, receipt, ..
                 } => {
@@ -185,6 +191,7 @@ impl Reasons {
                 };
                 ensure!(operand < call, "argument position");
                 let (token, issues) = match b.events[operand].action {
+                    Lend { site, .. } if s.loans.contains_key(&operand) => (site, vec![operand]),
                     Borrow {
                         source, receipt, ..
                     } => {

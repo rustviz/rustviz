@@ -181,22 +181,6 @@ impl Marks {
             }
             Empty { slot } => return dot(*slot),
             Complete { call } => {
-                let Call { ref args, .. } = h.events[*call].action else {
-                    bail!("missing call")
-                };
-                if let Some(Input::From(k)) = args.first() {
-                    if let Lend { access, value, .. } = h.events[*k].action {
-                        if access.kind == history::BorrowKind::Reserved
-                            && !h.private_temporary(value)
-                        {
-                            return Ok(Some(flow(
-                                Function(event(*call)?),
-                                Temporary(event(*k)?),
-                                false,
-                            )));
-                        }
-                    }
-                }
                 return Ok(t
                     .payments
                     .starts

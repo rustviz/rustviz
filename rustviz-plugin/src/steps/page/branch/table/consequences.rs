@@ -72,7 +72,13 @@ impl Consequences {
         // Include rows which pay *nothing* at this date.
         let mut ask = vec![BTreeMap::new(); t.arrivals.len()];
         for (&date, ends) in &t.payments.ends {
-            let owners = ends.iter().map(|end| end.owner).collect::<BTreeSet<_>>();
+            let owners = ends
+                .iter()
+                .filter_map(|end| match end.owner {
+                    marks::Port::Binding(s) => Some(s),
+                    _ => None,
+                })
+                .collect::<BTreeSet<_>>();
             for (row, &local) in t.columns[date].visits.iter() {
                 let h = t.history(row);
                 let at = match local {
@@ -92,9 +98,7 @@ impl Consequences {
             let mut begin = h.shared.loans.keys().copied().peekable();
             let mut finish = h.shared.ends.iter().peekable();
             let key = |k: Id| {
-                let Action::Borrow { source, access, .. } = h.events[k].action else {
-                    unreachable!()
-                };
+                let (source, access) = h.issue(k).expect("loan operation");
                 (source.slot, access.through)
             };
             for (&at, (date, slots)) in &ask[r.0] {

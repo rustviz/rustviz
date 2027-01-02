@@ -169,6 +169,12 @@ impl Continuations {
                     // The private receiver has no name whose permission
                     // could be limited. Its issue still needs an operand.
                     ensure!(base.is_none() && p.slot.is_none(), "named temporary");
+                    if proof.loans.issues.contains_key(&k) {
+                        ensure!(
+                            seeds.entry(p.local).or_default().insert(k),
+                            "repeated loan of a fresh result"
+                        );
+                    }
                     continue;
                 }
                 let Borrow { access, source, .. } = proof.observed.events[k].action else {

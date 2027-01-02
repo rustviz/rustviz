@@ -90,10 +90,6 @@ impl Rows {
                 self.add(index.brackets.last, 1);
             }
             Form::Slice(inner) | Form::Element(inner) => self.term(inner, arithmetic),
-            Form::BorrowTemporary(inner) => {
-                self.add(e.site.first, 1);
-                self.term(inner, false);
-            }
             Form::Borrow {
                 source,
                 access,

@@ -102,9 +102,10 @@ impl Page<'_, '_> {
     pub(super) fn release(&self, mut p: Parts, at: Date, n: usize) -> Result<Moment> {
         let t = self.table;
         let e = &t.payments.ends[&at][n];
+        let slot = t.labels.slot(e.owner)?;
         let owner = p
             .dots
-            .remove(&e.owner)
+            .remove(&slot)
             .context("release without a receiving dot")?;
         ensure!(
             owner.ways == e.debts.ways && p.arrows.ways == e.arrows,
@@ -127,7 +128,7 @@ impl Page<'_, '_> {
             }
             let a = arrows.common(e.arrows)?;
             if let Port::Column(s) = a.from {
-                if s != e.owner {
+                if s != slot {
                     let sender = p.dots.remove(&s).context("missing sender")?;
                     ensure!(sender.ways == e.arrows, "wrong sending visits");
                     dots.push(sender.finish(vec![w], support)?);
@@ -155,12 +156,13 @@ impl Page<'_, '_> {
             };
             let e = &self.table.payments.ends[&at][n];
             let mut p = self.drafts.take(key, e.debts.ways)?;
-            let d = p.dots.remove(&e.owner).context("missing tip")?;
+            let slot = self.table.labels.slot(e.owner)?;
+            let d = p.dots.remove(&slot).context("missing tip")?;
             ensure!(
-                p.dots.is_empty() && columns.insert(e.owner, d).is_none(),
+                p.dots.is_empty() && columns.insert(slot, d).is_none(),
                 "overlapping tips"
             );
-            parts.push((e.debts.ways, e.owner, p, at, n));
+            parts.push((e.debts.ways, slot, p, at, n));
         }
         let transition = self.cross(level, ways, &columns)?;
         ensure!(transition.cuts.is_empty(), "loss at an alternative return");

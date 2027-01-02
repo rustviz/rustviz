@@ -783,3 +783,106 @@ fn the_address_of_a_sum() {
         },
     );
 }
+
+#[test]
+fn borrowing_a_fresh_title() {
+    let files = [
+        (
+            "84/borrowing_a_fresh_title".into(),
+            include_str!("../../../rustviz-plugin/steps/84/borrowing_a_fresh_title.rs").to_owned(),
+            58usize,
+        ),
+        (
+            "84/a_title_for_a_call".into(),
+            include_str!("../../../rustviz-plugin/steps/84/a_title_for_a_call.rs").to_owned(),
+            41usize,
+        ),
+    ];
+    common::run(
+        "a view of a fresh title",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!((r.bodies, r.drawn), (count, count), "{path}");
+            assert!(rv.notes().is_empty());
+            let drawing = rv.timeline_panel_string();
+            let doc = roxmltree::Document::parse(&drawing).unwrap();
+            let marks = |line: &str, what: &str| {
+                doc.descendants()
+                    .filter(|node| {
+                        node.attribute("data-rv-line") == Some(line)
+                            && node.attribute("data-rv-kind") == Some(what)
+                    })
+                    .map(|node| {
+                        (
+                            node.attribute("data-rv-label").unwrap().to_string(),
+                            node.attribute("data-rv-ways").map(str::to_owned),
+                            node.attribute("data-rv-details").unwrap().to_string(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if path.ends_with("/borrowing_a_fresh_title") {
+                let loan = marks("60", "arrow");
+                let passing = marks("61", "arrow");
+                let release = marks("62", "arrow");
+                let close = marks("63", "dot");
+                assert_eq!(
+                    (loan.len(), passing.len(), release.len(), close.len()),
+                    (2, 1, 1, 2)
+                );
+                for mark in [&loan[0], &loan[1], &passing[0], &release[0], &close[0]] {
+                    assert_eq!(mark.1.as_deref(), Some("1"));
+                }
+                assert!(loan[1]
+                    .2
+                    .contains("Its result is passed to len, so this borrow ends on L62."));
+                assert!(passing[0]
+                    .2
+                    .contains("Using it keeps the temporary String borrowed."));
+                assert!(release[0].2.contains(
+                    "len has returned, so this immutable borrow of the temporary String ends here."
+                ));
+                assert!(close[0].2.contains("The String it owns is dropped here."));
+                assert_eq!(close[1].1.as_deref(), Some("3"));
+                let two = marks("197", "arrow");
+                assert_eq!(two.len(), 7);
+                assert!(two[4].2.contains(
+                    "Using it keeps the temporary String and the temporary String₂ borrowed."
+                ));
+                for (n, label) in ["the temporary String", "the temporary String₂"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    assert!(two[5 + n]
+                        .2
+                        .contains(&format!("borrow of {label} ends here.")));
+                    let drops = marks("197", "dot");
+                    assert_eq!(drops[drops.len() - 1 - n].0, label);
+                }
+                assert!(!drawing.contains("the temporary i32"));
+            } else {
+                // The last clone must always borrow the third
+                // column, even on the way that skipped both earlier ones.
+                for (line, label, ways, columns) in [
+                    (183, "the temporary String₂", "1", [22, 35]),
+                    (185, "the temporary String₃", "7", [18, 31]),
+                ] {
+                    let read = marks(&line.to_string(), "arrow")
+                        .into_iter()
+                        .find(|a| a.0 == label)
+                        .unwrap();
+                    assert_eq!(read.1.as_deref(), Some(ways));
+                    let details: serde_json::Value = serde_json::from_str(&read.2).unwrap();
+                    assert_eq!(
+                        details["pieces"][0],
+                        serde_json::json!([[line, columns[0], columns[1]]])
+                    );
+                    assert!(read.2.contains(&format!(
+                        "push_str borrows {label} immutably as a string slice until it returns."
+                    )));
+                }
+            }
+        },
+    );
+}

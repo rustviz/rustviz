@@ -100,7 +100,7 @@ impl Level {
                 if !matches!(end.reason, Reason::Storage(_))
                     && !t.packing.returns.contains_key(&(d, n))
                 {
-                    self.dot(Port::Binding(end.owner), end.debts.ways);
+                    self.dot(end.owner, end.debts.ways);
                     if let Some(p) = end.from {
                         self.dot(p, end.arrows);
                     }
@@ -204,11 +204,7 @@ impl Schedule {
             let end = &t.payments.ends[&date][n];
             let root = carrier[&Ordinary(direct.final_input)];
             let level = levels.get_mut(&root).unwrap();
-            level
-                .columns
-                .entry(Port::Binding(end.owner))
-                .or_default()
-                .restored |= end.debts.ways;
+            level.columns.entry(end.owner).or_default().restored |= end.debts.ways;
         }
         let mut schedule = Self {
             parts,

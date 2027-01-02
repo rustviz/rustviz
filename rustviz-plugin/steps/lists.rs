@@ -543,15 +543,20 @@ fn borrowing_a_temporary_list_leaves_the_contents_independent() {
         assert_eq!(events[11]["op"], "EndTemporary");
         assert_eq!(events[11]["value"], 5);
         assert_eq!(h["shared"]["enclosed"]["9"]["issues"], json!([3, 4]));
-        for i in 0..2 {
-            assert_eq!(h["shared"]["ends"][i]["after"], 13);
+        let ends = h["shared"]["ends"].as_array().unwrap();
+        // pop releases the vector. is_some later releases the
+        // two stored addresses and its own borrow of the Option.
+        assert_eq!(ends.len(), 4);
+        for (end, (issue, after)) in ends.iter().zip([(6, 7), (3, 13), (4, 13), (12, 13)]) {
+            assert_eq!(end["issue"], issue);
+            assert_eq!(end["after"], after);
         }
         assert_eq!(events[13]["call"], 14);
     }
     let a = history(&rows, "another_title");
     let proof =
         &rows.iter().find(|r| r["name"] == "another_title").unwrap()["proof"]["Ok"]["loans"];
-    let index = proof["lent"]["5"]["index"].as_u64().unwrap().to_string();
+    let index = proof["issues"]["5"]["index"].as_u64().unwrap().to_string();
     assert!(proof["activations"][index].is_array());
     let src = include_str!("20/receiving_books.rs");
     check_edit(src, a, 29, 0, "exclusive", "&mut a;", &[("E0502", 29, 28)]);

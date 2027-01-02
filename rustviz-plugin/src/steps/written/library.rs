@@ -11,7 +11,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         id: DefId,
         params: ty::GenericArgsRef<'tcx>,
         result: Kind,
-        method: Option<(&hir::Expr<'tcx>, Use)>,
+        method: Option<&hir::Expr<'tcx>>,
         rest: &[hir::Expr<'tcx>],
     ) -> Check<Form> {
         let tcx = self.cx;
@@ -19,8 +19,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let call_types::Application { shape, selected } =
             call_types::ordinary(tcx, id, params).ok_or(bad)?;
         let supplied = method
-            .iter()
-            .map(|(r, _)| *r)
+            .into_iter()
             .chain(rest)
             .map(|a| tcx.erase_and_anonymize_regions(self.types.expr_ty_adjusted(a)));
         if shape.output() != tcx.erase_and_anonymize_regions(self.types.expr_ty(e))
@@ -30,7 +29,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let mut views = Views::new();
         let mut args = Vec::new();
-        if let Some((receiver, _)) = method {
+        if let Some(receiver) = method {
             if tcx.def_kind(id) != DefKind::AssocFn || !tcx.associated_item(id).is_method() {
                 return Err(bad);
             }
@@ -73,23 +72,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if text.is_none() {
             for a in rest {
                 let n = args.len();
-                args.push(match method {
-                    Some((_,Use::MethodStatement(stmt))) if tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_push_str"),id)
-                        && self.string_slice(a) && matches!(a.kind,E::AddrOf(_,_,inner) if matches!(inner.kind,E::MethodCall(..))
-                            && self.types.type_dependent_def_id(inner.hir_id)==tcx.lang_items().clone_fn()) => self.pushed_slice(a,stmt)?,
-                    _=>self.argument(a,n,&mut views)?,
-                });
-            }
-        }
-        // A Lend without a public origin proves an address up to
-        // this call only. It cannot yet pay for a later consumer.
-        for &n in &selected {
-            let input = match &args[n].form {
-                Form::Slice(x) => x.as_ref(),
-                _ => &args[n],
-            };
-            if matches!(input.form, Form::Lend { .. }) {
-                return Err(bad);
+                args.push(self.argument(a, n, &mut views)?);
             }
         }
         let slice_of = if tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id) {
@@ -141,6 +124,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Ok(Some(source.slot))
             }
             Form::Call { .. }
+            | Form::Lend { .. }
             | Form::Calculate {
                 op: Operator::CopyElement,
                 ..

@@ -122,7 +122,6 @@ pub(super) struct Outline {
     pub intervals: Vec<Between>,
     pub tail: Option<Receipt>,
     pub unit_at_brace: bool,
-    pub borrowed_clones: HashSet<usize>,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub builds: VecDeque<super::construction::SiteOfBuild>,
@@ -819,11 +818,9 @@ impl Outline {
             .transpose()?;
         let unit_at_brace =
             b.return_ty().is_unit() && tail.as_ref().is_some_and(|t| t.brace.is_some());
-        let mut borrowed_clones = HashSet::new();
 
         let mut intervals = vec![];
         let mut discards = vec![];
-        let mut temporary = HashSet::new();
         let mut match_statements = BTreeMap::new();
         let mut detached = BTreeMap::new();
         let mut unit_tails = HashMap::new();
@@ -910,32 +907,6 @@ impl Outline {
                     S::Let(l) => {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
-                    }
-                    S::Semi(e) if entered && types.expr_ty(e).is_unit() => {
-                        // Date the disposal from the enclosing statement.
-                        // Only a direct implicit slice of a fresh String
-                        // can use this path. Replay needs the actual Drop.
-                        if let E::MethodCall(_, _, [arg], _) = e.kind {
-                            if let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, inner) =
-                                arg.kind
-                            {
-                                if matches!(inner.kind, E::MethodCall(..))
-                                    && types.type_dependent_def_id(inner.hir_id)
-                                        == tcx.lang_items().clone_fn()
-                                    && types.type_dependent_def_id(e.hir_id).is_some_and(|id| {
-                                        tcx.is_diagnostic_item(
-                                            rustc_span::Symbol::intern("string_push_str"),
-                                            id,
-                                        )
-                                    })
-                                    && super::tracked_result(types.expr_ty(inner))
-                                {
-                                    borrowed_clones.insert(site(file, inner.span)?.end);
-                                    discards.push(next);
-                                    temporary.insert(inner.hir_id);
-                                }
-                            }
-                        }
                     }
                     S::Semi(e) | S::Expr(e)
                         if entered && super::tracked_result(types.expr_ty(e)) =>
@@ -1192,9 +1163,6 @@ impl Outline {
         let mut projection = None;
         for address in syntax.addresses {
             if bases.contains(&address.hir_id) {
-                continue;
-            }
-            if temporary.remove(&address.hir_id) {
                 continue;
             }
             if !named_place(address) && !matches!(address.kind, E::Field(..)) {
@@ -1586,7 +1554,6 @@ impl Outline {
             intervals,
             tail,
             unit_at_brace,
-            borrowed_clones,
             vars,
             borrows,
             projection,

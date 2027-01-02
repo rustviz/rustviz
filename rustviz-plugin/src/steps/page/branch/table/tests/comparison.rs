@@ -38,6 +38,14 @@ pub(super) fn check(file: &File, record: &Record, t: &Table<'_>, f: &Function) {
                     }
                 ) {
                     ports.insert(dot.slot, Port::Temporary(date(i)));
+                } else if let Action::EndTemporary { value, .. } = h.events[i].action {
+                    let issue = h.events[..i]
+                        .iter()
+                        .position(
+                            |e| matches!(e.action, Action::Lend { value: j, .. } if j == value),
+                        )
+                        .unwrap();
+                    ports.insert(dot.slot, Port::Temporary(date(issue)));
                 }
             }
         }
@@ -192,7 +200,7 @@ pub(super) fn check(file: &File, record: &Record, t: &Table<'_>, f: &Function) {
                         .find(|x| x.word.fact == Fact::Release(id));
                     if let Some(arrow) = actual {
                         assert_eq!(Some(port(arrow.from)), e.from);
-                        assert_eq!(port(arrow.to), Port::Binding(e.owner));
+                        assert_eq!(port(arrow.to), e.owner);
                     }
                 }
             }
@@ -291,7 +299,7 @@ fn changes(t: &Table<'_>, r: Row, b: &Body, name: &str) -> Vec<(Stop, Slot, Id)>
                 Action::Drop {
                     cause: history::Cause::Discard,
                     ..
-                }
+                } | Action::EndTemporary { .. }
             ) {
                 drops.push((stop, target, k));
             }
@@ -391,7 +399,7 @@ fn levels(
                     dots.insert(ports[&dot.slot]);
                 }
                 if let Some(a) = &m.arrow {
-                    restores.extend(a.returns.iter().map(|&(s, _)| Port::Binding(s)));
+                    restores.extend(a.returns.iter().map(|&(s, _)| ports[&s]));
                 }
             }
             let mut cuts = losses

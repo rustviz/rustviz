@@ -139,9 +139,13 @@ impl Walk<'_, '_> {
                 Action::Borrow { access, .. } if access.kind == BorrowKind::Reserved => {
                     Some(self.evidence.issues[&operand].index)
                 }
-                Action::Lend { access, .. } if access.kind == BorrowKind::Reserved => {
-                    Some(self.evidence.lent[&operand].index)
-                }
+                Action::Lend { access, .. } if access.kind == BorrowKind::Reserved => Some(
+                    self.evidence
+                        .issues
+                        .get(&operand)
+                        .unwrap_or_else(|| &self.evidence.lent[&operand])
+                        .index,
+                ),
                 _ => None,
             };
             if let Some(links) = h.shared.forwarded.get(&operand) {

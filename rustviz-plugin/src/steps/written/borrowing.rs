@@ -498,11 +498,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
         for arg in rest {
-            args.push(if selected.contains(&args.len()) {
-                self.expr(arg)?
-            } else {
-                self.argument(arg, args.len(), &mut views)?
-            });
+            args.push(self.argument(arg, args.len(), &mut views)?);
         }
         Ok(Form::Call {
             forward: None,
@@ -520,41 +516,6 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     // A shared address of a clone can be the slice argument
     // of push_str. Its String is dropped at this statement.
-    pub(super) fn pushed_slice(&mut self, e: &hir::Expr<'tcx>, statement: Site) -> Check<Expr> {
-        let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) = e.kind else {
-            return self.expr(e);
-        };
-        if !matches!(place.kind, E::MethodCall(..)) || !self.string_slice(e) {
-            return self.expr(e);
-        }
-        source(self.cx, e.hir_id, e.span)?;
-        let site = self.file.written(e.span)?;
-        let id = self
-            .types
-            .type_dependent_def_id(place.hir_id)
-            .ok_or((Call, place.span))?;
-        if Some(id) != self.cx.lang_items().clone_fn()
-            || !self.file.snippet(statement).ends_with(';')
-        {
-            return Err((Expression, e.span));
-        }
-        let value = self.expr(place)?;
-        self.positions.require(place, Entry::Address)?;
-        if value.ty != Kind::STRING || !matches!(value.form, Form::Call { .. }) {
-            return Err((Type, place.span));
-        }
-        self.charge(site);
-        self.discards.push((statement, Kind::STRING));
-        let ungrouped = self.file.ungrouped(e)?;
-        let address = Expr {
-            site,
-            ungrouped,
-            ty: Kind::Shared(Ground::String),
-            form: Form::BorrowTemporary(Box::new(value)),
-        };
-        address.into_slice(e.span)
-    }
-
     fn local_interface(&self, id: DefId) -> bool {
         self.cx.inherent_impl_of_assoc(id).is_some_and(|imp|{
             let owner=self.cx.type_of(imp).instantiate_identity().skip_norm_wip();
@@ -563,7 +524,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind, usage: Use) -> Check<Form> {
+    pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind) -> Check<Form> {
         let E::MethodCall(segment, receiver, rest, _) = e.kind else {
             return Err((Call, e.span));
         };
@@ -600,7 +561,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             id,
             self.types.node_args(e.hir_id),
             result,
-            Some((receiver, usage)),
+            Some(receiver),
             rest,
         )
     }

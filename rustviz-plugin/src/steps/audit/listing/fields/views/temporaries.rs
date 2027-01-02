@@ -32,6 +32,7 @@ pub(super) fn check<'tcx>(
         value,
         site,
         access,
+        ..
     } = h.events.get(k).context("temporary input")?.action
     else {
         return Ok(());

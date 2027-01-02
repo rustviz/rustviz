@@ -735,91 +735,57 @@ impl<'tcx> Walk<'_, 'tcx> {
     // by its MIR local on all three instructions. The ordinary edge
     // of the producing call installs it. The final Drop is one that
     // the elaborated path retained.
-    fn temporary(
-        &mut self,
-        h: &History,
-        i: usize,
-        k: Id,
-        slot: Slot,
-        receipt: Id,
-        local: Local,
-    ) -> Check<()> {
-        use mir::TerminatorKind as T;
+    // Storage of the lent value is independent of storage of the
+    // address. On this visit the maker and the retained drop must
+    // touch the same private MIR local as the Ref.
+    fn temporary(&mut self, h: &History, i: usize, k: Id, local: Local) -> Check<()> {
         let wrong = || bad(i, "temporary lifetime");
-        let b = &self.facts.body;
-        // The slice conversion adds no public event. Completion
-        // and delivery of unit immediately precede the disposal.
-        let [complete, push, drop, ..] = &h.events[k + 1..] else {
+        let Lend { value, .. } = h.events[k].action else {
             return Err(wrong());
         };
-        let Complete { call } = complete.action else {
-            return Err(wrong());
-        };
-        let Call {
-            args,
-            result: crate::steps::Kind::UNIT,
-            ..
-        } = &push.action
+        let Some((dropped, glue)) =
+            h.events
+                .iter()
+                .enumerate()
+                .skip(k + 1)
+                .find_map(|(j, e)| match e.action {
+                    EndTemporary {
+                        value: v, dropped, ..
+                    } if v == value => Some((j, dropped)),
+                    _ => None,
+                })
         else {
             return Err(wrong());
         };
-        if call != k + 2 || !matches!(&args[..], [Input::From(_), Input::From(j)] if *j==k) {
-            return Err(wrong());
+        if !glue {
+            return Ok(());
         }
-        let dropped = call + 1;
-        if slot < self.outline.vars.len()
-            || k.checked_sub(1) != Some(receipt)
-            || !matches!(
-                h.events[receipt].action,
-                Call {
-                    result: crate::steps::Kind::STRING,
-                    ..
-                }
-            )
-            || !matches!(drop.action, Drop {cause:Cause::Discard,value} if value==receipt)
-        {
-            return Err(wrong());
-        }
-        let before = self.points[receipt];
+        let before = self.points[value];
         let after = self.points[dropped];
-        if !(0 < before && before <= i && i + 1 < self.points[call] && self.points[call] < after) {
+        if !(0 < before && before <= i && i + 1 < after) {
             return Err(wrong());
         }
         let produced = self.path[before - 1];
         let disposed = self.path[after - 1];
-        let T::Call {
-            func: Operand::Constant(func),
-            destination,
-            ..
-        } = &b[produced.block].terminator().kind
-        else {
-            return Err(wrong());
-        };
-        let ty::FnDef(def, _) = *func.const_.ty().kind() else {
-            return Err(wrong());
-        };
-        if self.tcx.lang_items().clone_fn() != Some(def)
-            || destination.as_local() != Some(local)
-            || produced.statement_index != b[produced.block].statements.len()
-            || disposed.statement_index != b[disposed.block].statements.len()
-            || !matches!(&b[disposed.block].terminator().kind, T::Drop { place, replace: false, .. }
-                if place.as_local()==Some(local))
+        let b = &self.facts.body;
+        if !self.temporaries.supplied(local, produced)
+            || disposed != b.terminator_loc(disposed.block)
+            || !matches!(&b[disposed.block].terminator().kind,
+                mir::TerminatorKind::Drop {place, replace:false,..} if place.as_local()==Some(local))
             || self.dead.get(&local).is_none_or(|&end| end <= after)
         {
             return Err(wrong());
         }
-        // relations::locations already compared the complete
-        // sets of definitions, uses and drops at these locations.
-        self.evidence.temporaries.insert(
-            k,
-            Temporary {
-                local: local.index(),
-                created: position(produced),
-                dropped: position(disposed),
-                span: b.source_info(self.path[i]).span,
-                end: b.source_info(disposed).span,
-            },
-        );
+        let owner = Temporary {
+            local: local.index(),
+            created: position(produced),
+            dropped: position(disposed),
+            span: b.source_info(self.path[i]).span.source_callsite(),
+            end: b.source_info(disposed).span.source_callsite(),
+        };
+        if self.evidence.temporaries.insert(k, owner).is_some() {
+            return Err(wrong());
+        }
         Ok(())
     }
 
@@ -908,9 +874,26 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let k = self.events(i).find(|&k|
                     matches!(h.events[k].action,Lend{access:actual,value,..} if actual==access && value < k && self.points[value] <= i)
                 ).ok_or(bad(i,"temporary receiver"))?;
-                if self
-                    .evidence
-                    .lent
+                self.temporary(h, i, k, place.local)?;
+                let visible = matches!(
+                    b.local_decls[place.local].ty.kind(),
+                    ty::Adt(..) | ty::Tuple(_) | ty::Array(..)
+                );
+                let loans = if visible {
+                    let Lend { value, .. } = h.events[k].action else {
+                        unreachable!()
+                    };
+                    let fresh = Loan::temporary(self.outline.vars.len(), value);
+                    if h.shared.loans.insert(k, fresh).is_some()
+                        || self.issued.insert(index, k).is_some()
+                    {
+                        return Err(bad(i, "duplicate result input"));
+                    }
+                    &mut self.evidence.issues
+                } else {
+                    &mut self.evidence.lent
+                };
+                if loans
                     .insert(
                         k,
                         Witness {
@@ -973,9 +956,6 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         match self.outline.named(place.local) {
             Some(s) if s == source.slot => {}
-            None if access.direct_shared() => {
-                self.temporary(h, i, k, source.slot, receipt, place.local)?
-            }
             _ => return Err(bad(i, "wrong owner")),
         }
         // For a returned address each public issue on its MIR
@@ -1324,7 +1304,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         return Err(bad(i, "missing address"));
                     };
                     let unnamed = self.evidence.lent.contains_key(&k);
-                    if owner.is_none() != (unnamed || self.evidence.temporaries.contains_key(&k)) {
+                    if owner.is_none() != matches!(h.events[k].action, Lend { .. }) {
                         return Err(bad(i, "different receiver"));
                     }
                     trail.push(index);
@@ -1581,6 +1561,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         let origin = match h.events[supplier].action {
             Borrow { .. } => Some(Origin::Issue(supplier)),
             Lend { .. } if self.evidence.lent.contains_key(&supplier) => None,
+            Lend { .. } if self.evidence.issues.contains_key(&supplier) => {
+                Some(Origin::Issue(supplier))
+            }
             Call { .. } => Some(Origin::Result(supplier)),
             Read {
                 receipt,
@@ -2469,6 +2452,10 @@ impl<'tcx> Walk<'_, 'tcx> {
             if paid != before {
                 return Err(bad(lo, "unaccounted loan at insertion"));
             }
+            holders.retain(|_, ds| {
+                !ds.iter()
+                    .all(|d| matches!(h.events[d.issue].action, Lend { .. }))
+            });
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(mut list) = holders.remove(&slot) {
                     list.sort_by_key(|item| (item.by, std::cmp::Reverse(item.issue)));

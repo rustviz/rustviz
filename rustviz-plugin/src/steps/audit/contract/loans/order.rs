@@ -6,6 +6,9 @@ use super::*;
 type Issue = (usize, usize);
 
 fn occurrence(h: &Facts<'_>, k: Id) -> Result<Issue> {
+    if let Action::Lend { site, .. } = h.events[k].action {
+        return Ok(site.bounds());
+    }
     let Action::Borrow { source, .. } = h.events[k].action else {
         bail!("no public issue")
     };
@@ -19,7 +22,7 @@ impl Contract {
         for h in visits {
             let mut chain = BTreeSet::new();
             for (i, e) in h.events.iter().enumerate() {
-                if !matches!(e.action, Action::Borrow { .. }) {
+                if !matches!(e.action, Action::Borrow { .. }) && !h.shared.loans.contains_key(&i) {
                     continue;
                 }
                 let at = occurrence(h, i)?;
@@ -161,11 +164,12 @@ pub(in crate::steps::audit) fn corresponding(
     Ok((id, usize::MAX))
 }
 
+type Account = (bool, usize, usize);
 struct Charge {
     visit: usize,
     end: Id,
     site: Issue,
-    owner: Slot,
+    owner: Account,
     access: history::Access,
     // Tie by the name for a named end and by the argument
     // position for a direct borrow. Other senders use zero.
@@ -177,8 +181,10 @@ impl Charge {
     fn new(v: usize, h: &Facts<'_>, end: Id, due: &BTreeMap<Id, Id>) -> Result<Self> {
         let e = &h.shared.ends[end];
         let k = e.issue;
-        let Action::Borrow { source, access, .. } = h.events[k].action else {
-            bail!("no issue for a release")
+        let (owner, access) = match h.events[k].action {
+            Action::Lend { site, access, .. } => ((true, site.start, site.end), access),
+            Action::Borrow { source, access, .. } => ((false, source.slot, 0), access),
+            _ => bail!("no issue for a release"),
         };
         // Read each complete supplier path from the operand.
         // A formatter also borrows the pointer being printed.
@@ -225,8 +231,8 @@ impl Charge {
         Ok(Self {
             visit: v,
             end,
-            site: source.token.bounds(),
-            owner: source.slot,
+            site: occurrence(h, k)?,
+            owner,
             access,
             sender,
             parents,
@@ -243,7 +249,7 @@ fn levels(
     charges: &[Charge],
     rank: &BTreeMap<Issue, usize>,
 ) -> Result<BTreeMap<Issue, (usize, usize)>> {
-    let mut seen = BTreeMap::<Slot, BTreeMap<usize, Vec<Issue>>>::new();
+    let mut seen = BTreeMap::<Account, BTreeMap<usize, Vec<Issue>>>::new();
     let mut owners = BTreeMap::new();
     let mut parents = BTreeMap::<Issue, BTreeSet<Issue>>::new();
     for c in charges {
@@ -277,13 +283,13 @@ fn levels(
     if same {
         return Ok(owners.keys().map(|&s| (s, (rank[&s], 0))).collect());
     }
-    let mut up = BTreeMap::<Slot, BTreeSet<Slot>>::new();
+    let mut up = BTreeMap::<Account, BTreeSet<Account>>::new();
     for (site, ps) in &parents {
         for p in ps {
             up.entry(owners[site]).or_default().insert(owners[p]);
         }
     }
-    let mut counts = BTreeMap::<Slot, usize>::new();
+    let mut counts = BTreeMap::<Account, usize>::new();
     for &x in seen.keys() {
         let mut work = BTreeSet::from([x]);
         let mut visited = BTreeSet::new();

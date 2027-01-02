@@ -20,15 +20,26 @@ struct Row<'h> {
     index: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Owner {
+    Slot(Slot),
+    Temporary((usize, usize)),
+}
+
 impl Row<'_> {
     fn key(&self, i: Id) -> Issue {
         if i < self.first {
             return Issue::Earlier(self.index, i);
         }
-        let Action::Borrow { source, .. } = self.h.events[i].action else {
-            unreachable!()
-        };
+        let (source, _) = self.h.issue(i).expect("loan operation");
         Issue::Here(source.token.bounds())
+    }
+
+    fn owner(&self, k: Id) -> Owner {
+        match self.h.events[k].action {
+            Action::Lend { site, .. } => Owner::Temporary(site.bounds()),
+            _ => Owner::Slot(self.h.shared.loans[&k].owner),
+        }
     }
 
     fn pays(&self, e: &history::LoanEnd) -> bool {
@@ -105,7 +116,7 @@ pub(super) struct Sheet<D> {
 // skip intermediates whose own ends fall elsewhere.
 #[derive(Default)]
 struct Batch {
-    sites: BTreeMap<Issue, (Slot, Ways)>,
+    sites: BTreeMap<Issue, (Owner, Ways)>,
     children: BTreeMap<Issue, BTreeSet<Issue>>,
 }
 
@@ -125,7 +136,7 @@ impl Batch {
         if !self.alternative() {
             return self.sites.keys().map(|&k| (k, (rank[&k], 0))).collect();
         }
-        let mut below = BTreeMap::<Slot, Vec<Slot>>::new();
+        let mut below = BTreeMap::<Owner, Vec<Owner>>::new();
         for (k, children) in &self.children {
             let s = self.sites[k].0;
             below
@@ -245,11 +256,7 @@ pub(super) fn sheets_for<'h, D: Copy + Ord>(
             let Some(time) = paid else { continue };
             let key = row.key(issue);
             let batch = batches.entry(time).or_default();
-            batch
-                .sites
-                .entry(key)
-                .or_insert((h.shared.loans[&issue].owner, 0))
-                .1 |= 1 << i;
+            batch.sites.entry(key).or_insert((row.owner(issue), 0)).1 |= 1 << i;
             // Keep every simultaneous ancestor, including those
             // reached through intermediates paid at another date.
             for head in parents(h, issue) {
@@ -283,13 +290,11 @@ pub(super) fn sheets_for<'h, D: Copy + Ord>(
                     continue;
                 };
                 let issue = row.key(e.issue);
-                let Action::Borrow { source, access, .. } = h.events[e.issue].action else {
-                    unreachable!()
-                };
+                let (_, access) = h.issue(e.issue).expect("loan operation");
                 let series = (
                     date,
                     layers[&date][&issue],
-                    source.slot,
+                    row.owner(e.issue),
                     access,
                     sender(h, e)?,
                 );

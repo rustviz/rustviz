@@ -182,7 +182,8 @@ fn the_end_of_pop_and_its_result_need_separate_arrows() {
         publish(tcx, &file, &records, draw()).unwrap();
         let pop = file.text.find("pop().is_some()").unwrap();
         let at = |op: &str| format!("&quot;At&quot;:[{pop},{},&quot;{op}&quot;]", pop + 3);
-        let end = at("Complete");
+        let issue = file.text.find("vec![title].pop()").unwrap();
+        let end = format!("&quot;ReleaseAt&quot;:[{issue},{pop}]");
         let result = at("Call");
         let page = &mut wrong.timeline_panel;
         assert_eq!(page.matches(&end).count(), 2);

@@ -80,6 +80,8 @@ fn no_arrival_chooses_the_page_for_another() {
         "68/on_leaving",
         "68/closing",
         "17/surviving",
+        "84/borrowing_a_fresh_title",
+        "84/a_title_for_a_call",
     ] {
         let mut count = 0;
         inspect(source, |_, _| count += 1);
@@ -378,7 +380,7 @@ fn a_shortened_return_still_orders_its_neighbours() {
             .iter()
             .find(|l| l.anchor == Ordinary(d.final_input))
             .unwrap();
-        let c = &level.columns[&marks::Port::Binding(ends[1].owner)];
+        let c = &level.columns[&ends[1].owner];
         assert_eq!(c.restored, 3);
         assert_eq!(c.dots, if r.name == "last" { 3 } else { 0 });
     });

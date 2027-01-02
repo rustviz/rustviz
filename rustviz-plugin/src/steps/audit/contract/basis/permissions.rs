@@ -52,6 +52,13 @@ impl Basis<'_> {
                 if !(from < cut && (cut, inline.unwrap_or(file.lines[first - 1])) <= until) {
                     continue;
                 }
+                if matches!(self.events[demand.issue].action, Action::Lend { .. }) {
+                    ensure!(
+                        matches!(demand.by, Holder::Argument { .. }),
+                        "temporary available by name"
+                    );
+                    continue;
+                }
                 let x = s.loans[&demand.issue].owner;
                 if let Holder::Named { slot, .. }
                 | Holder::Parameter { slot }
@@ -245,7 +252,9 @@ impl Basis<'_> {
         let f = self.f;
         let mut expected = BTreeMap::new();
         for (&id, loan) in &s.loans {
-            let Action::Borrow { access, .. } = self.events[id].action else {
+            let (Action::Borrow { access, .. } | Action::Lend { access, .. }) =
+                self.events[id].action
+            else {
                 bail!("missing loan")
             };
             if access.kind != BorrowKind::Reserved {

@@ -269,7 +269,7 @@ fn a_waiting_slice_and_a_returned_slice_reach_different_calls() {
 }
 
 #[test]
-fn the_resolved_method_can_have_a_raw_spelling_but_needs_a_named_input() {
+fn the_resolved_method_can_borrow_a_name_or_a_fresh_value() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = dir.path().join("spelling.rs");
     std::fs::write(
@@ -293,12 +293,29 @@ fn temporary(s: String) { String::as_str(&s.clone()); }
         [
             ("spell", "Inside"),
             ("indirect", "Inside"),
-            ("temp", "Outside"),
+            ("temp", "Inside"),
             ("through_unique", "Inside"),
             ("explicit_unique", "Inside"),
-            ("temporary", "Outside")
+            ("temporary", "Inside")
         ]
     );
+    for n in [2, 5] {
+        let h = &rows[n]["values"]["Ok"];
+        let events = h["events"].as_array().unwrap();
+        let address = events.iter().position(|e| e["op"] == "Lend").unwrap();
+        let call = events
+            .iter()
+            .position(|e| {
+                e["definition"]
+                    .as_str()
+                    .is_some_and(|x| x.ends_with("::as_str"))
+            })
+            .unwrap();
+        assert_eq!(h["shared"]["results"][call.to_string()], json!([address]));
+        assert!(events[call]["slice_of"].is_null());
+        assert_eq!(events[call + 1]["op"], "EndTemporary");
+        assert_eq!(events[call + 1]["value"], events[address]["value"]);
+    }
     assert_eq!(rows[0]["values"]["Ok"]["events"][3]["slice_of"], 0);
     for row in &rows[3..=4] {
         let h = &row["values"]["Ok"];

@@ -166,6 +166,19 @@ pub(super) struct Expr {
 }
 
 impl Expr {
+    // A view of an unnamed whole can last through another call.
+    // Storing it also requires a reason for a later E0716 at a gap.
+    fn of_temporary(&self) -> bool {
+        match &self.form {
+            Form::Lend { .. } => true,
+            Form::Slice(e) => e.of_temporary(),
+            Form::Call { args, selected, .. } if self.ty.is_reference() => {
+                selected.iter().any(|&i| args[i].of_temporary())
+            }
+            _ => false,
+        }
+    }
+
     // Walk only the actual suppliers of the returned address.
     // Prefix statements and unrelated operands have their own ends.
     fn from_references(&self, bindings: &[Binding]) -> bool {
@@ -211,7 +224,6 @@ impl Expr {
                 }
             }
             Form::Borrow { .. }
-            | Form::BorrowTemporary(_)
             | Form::Read(_)
             | Form::Call { .. }
             | Form::FieldAddress { .. }
@@ -352,8 +364,6 @@ pub(super) enum Form {
         #[serde(skip_serializing_if = "Option::is_none")]
         forward: Option<Forwarding>,
     },
-    /// A whole String is kept until this statement ends.
-    BorrowTemporary(Box<Expr>),
     /// The operand still has its own type &String.
     Slice(Box<Expr>),
     Assign {
@@ -655,7 +665,7 @@ enum Use {
     Element,
     Return,
     Finish,
-    MethodStatement(Site),
+    Discard,
     Field,
     Argument,
     // The receiver checker already consumed the autoref.
@@ -1016,9 +1026,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     break;
                 }
                 S::Semi(e) | S::Expr(e) => {
-                    // A temporary in this one position dies at the
-                    // semicolon. Never pass that date to a nested call.
-                    let value = self.expr_in(e, Some(Use::MethodStatement(statement)))?;
+                    let value = self.expr_in(e, Some(Use::Discard))?;
                     if value.ty.is_reference() {
                         let mut leaf = &value;
                         while let Form::Block(frame) = &leaf.form {
@@ -1270,8 +1278,8 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     // The caller supplies only information which is not on the
-    // edge itself: the enclosing consumer of a tail, a semicolon's
-    // extent, or resolution as a constructor.
+    // edge itself, such as the destination of a tail or a discarded
+    // statement result.
     fn expr_in(&mut self, e: &hir::Expr<'tcx>, enclosing: Option<Use>) -> Check<Expr> {
         use super::roles::Input as I;
         let usage = match self.positions.entry(e)? {
@@ -1297,11 +1305,17 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         let base = self.pending.len();
         let expr = self.operand(e, usage)?;
+        if expr.of_temporary()
+            && matches!(usage, Use::Field | Use::Finish | Use::Return | Use::Element)
+            && !matches!(enclosing, Some(Use::Discard))
+        {
+            return Err((Call, e.span));
+        }
         // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
         if matches!(
             usage,
-            Use::Return | Use::Finish | Use::Field | Use::MethodStatement(_) | Use::Element
+            Use::Return | Use::Finish | Use::Field | Use::Discard | Use::Element
         ) || expr.ty.marked_result()
             || (expr.ty.is_reference() && matches!(expr.form, Form::Call { .. }))
         {
@@ -1489,7 +1503,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     self.call(e, f, args, ty.clone(), ungrouped)?
                 }
                 Some(Application::Method(..)) => {
-                    let call = self.method(e, ty.clone(), usage)?;
+                    let call = self.method(e, ty.clone())?;
                     if let Form::Call { path, .. } = &call {
                         self.dot_calls.insert(path.bounds());
                     }

@@ -31,7 +31,7 @@ impl Scan<'_> {
                             (Kind::Shared(t), BorrowKind::Shared) | (Kind::Mutable(t), BorrowKind::Reserved | BorrowKind::Mutable) if t==v),
             "wrong temporary argument"
         );
-        let input = self.owner(value, *access, value.site)?;
+        let input = self.owner(value, *access, arg.site)?;
         if let Some(step) = forward {
             let Input::From(k) = input else {
                 bail!("untraceable temporary")
@@ -130,13 +130,16 @@ impl Scan<'_> {
                             | Form::Format { .. }
                             | Form::Calculate { .. }
                     ))
-                && x.site == at
+                && at.start <= x.site.start
+                && x.site.end <= at.end
                 && !access.through,
             "wrong temporary supplier"
         );
         let (Input::From(k) | Input::Computed(k)) = self.expression_input(x)? else {
             bail!("missing temporary")
         };
+        let address = at;
+        let at = x.site;
         let loan = self.need(At::Lend(k))?;
         let event = &self.basis.events[loan];
         ensure!(
@@ -144,7 +147,7 @@ impl Scan<'_> {
                 && self.result.lent.insert(k, at).is_none()
                 && event.row == at.last
                 && self.basis.positions[loan] == at.end
-                && matches!(event.action,Lend{value,site,access:a} if value==k && site==at && a==access),
+                && matches!(event.action,Lend{value,site,access:a,address:s} if value==k && site==at && a==access && address==s),
             "temporary loan"
         );
         Ok(Input::From(loan))

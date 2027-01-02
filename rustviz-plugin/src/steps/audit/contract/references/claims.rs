@@ -15,6 +15,7 @@ struct Application<'a> {
     h: &'a Facts<'a>,
     builds: &'a BTreeMap<Id, Diamond>,
     columns: &'a [Column],
+    issued: &'a BTreeMap<Id, (written::Place, history::Access)>,
     transfers: &'a BTreeMap<Id, Transfer>,
     reader_sites: &'a BTreeMap<Id, Vec<Site>>,
     reads_through: &'a [Vec<usize>],
@@ -161,14 +162,12 @@ impl Application<'_> {
         let mut seen = BTreeSet::new();
         let mut labels = owners.iter();
         for issue in h.result_loans(k)? {
-            let Action::Borrow { source, access, .. } = h.events[issue].action else {
-                bail!("no borrowed owner")
-            };
+            let (source, access) = self.issued[&issue];
             if seen.insert((source.slot, access.through)) {
                 ensure!(
                     labels.next()
                         == Some(&crate::steps::audit::borrowed_name(
-                            &self.f.bindings[source.slot].label,
+                            &self.columns[source.slot].label,
                             access.through
                         )),
                     "missing or wrong result owner"
@@ -200,83 +199,59 @@ impl Application<'_> {
         Ok(())
     }
 
-    // The loan of a temporary is not a second issue against the
-    // variable that supplied its value. Match it to its own column.
-    fn temporary(&self, k: Id, word: &Sentence) -> Result<()> {
+    // Only the formatter owns a private address of a visible
+    // whole. It is read once by the package and ends at the sink.
+    fn printed(&self, k: Id, word: &Sentence) -> Result<()> {
         let h = self.h;
-        let (loan, call, back) = match &h.events[k].action {
-            Action::Lend { .. } => {
-                let arrow = self.transfers.get(&k).context("missing temporary input")?;
-                let Subject::Call(call) = arrow.to else {
-                    bail!("temporary destination")
-                };
-                (k, call, false)
-            }
-            Action::Complete { call } => {
-                let Action::Call { args, .. } = &h.events[*call].action else {
-                    bail!("no consumer")
-                };
-                let Some(Input::From(loan)) = args.first() else {
-                    bail!("no receiver")
-                };
-                (*loan, *call, true)
-            }
-            _ => bail!("no loan of a temporary"),
+        let arrow = self.transfers.get(&k).context("missing printed input")?;
+        let Subject::Call(call) = arrow.to else {
+            bail!("formatter destination")
         };
         let Action::Lend {
             value,
-            access,
             site,
-        } = h.events[loan].action
+            address,
+            access,
+        } = h.events[k].action
         else {
-            bail!("wrong temporary")
+            bail!("expected a printed temporary")
         };
         let Subject::Slot(s) = self
             .transfers
             .get(&value)
-            .context("missing temporary value")?
+            .context("missing printed value")?
             .to
         else {
             bail!("missing owner")
         };
-        let Action::Call { path, ref args, .. } = h.events[call].action else {
-            bail!("no call")
+        let Action::Call {
+            path,
+            ref args,
+            format: Some(_),
+            ..
+        } = h.events[call].action
+        else {
+            bail!("expected a print")
         };
-        let owner = &self.columns[s].label;
-        let name = self.name(call)?;
-        let expected = if back {
-            ensure!(
-                access.kind == BorrowKind::Reserved && word.sites == [path, site],
-                "wrong activation"
-            );
-            Claim::Release {
-                arguments: None,
-                issued: vec![],
-                access,
-                owner: owner.clone(),
-                why: EndCause::Call(name),
-                still: None,
-            }
-        } else {
-            ensure!(
-                args.iter()
-                    .any(|arg| arg.address(h.events) == &Input::From(loan))
-                    && word.sites == [site, path],
-                "wrong consumer"
-            );
-            Claim::CallBorrow {
-                argument: None,
-                access,
-                owner: owner.clone(),
-                call: name,
-                as_slice: h.shared.slices.contains(&loan),
-                weakened: h.weakened.contains(&loan),
-                readers: None,
-                still: None,
-                result: None,
-                separate_end: false,
-                joined: false,
-            }
+        ensure!(
+            access == history::Access::SHARED
+                && site == address
+                && args.contains(&Input::From(k))
+                && word.sites == [site, path],
+            "wrong printed temporary"
+        );
+        let expected = Claim::CallBorrow {
+            argument: None,
+            access,
+            owner: self.columns[s].label.clone(),
+            call: self.name(call)?,
+            as_slice: false,
+            weakened: false,
+            readers: None,
+            still: None,
+            result: None,
+            separate_end: false,
+            joined: false,
         };
         ensure!(word.claim == expected, "wrong loan of temporary");
         Ok(())
@@ -310,16 +285,7 @@ impl Application<'_> {
         let Action::Call { path, .. } = h.events[saved.call].action else {
             bail!("missing destination call")
         };
-        let Action::Borrow {
-            source,
-            access: kind,
-            ..
-        } = h.events[k].action
-        else {
-            bail!("not a borrow")
-        };
-        // A fresh issue can reach the result only through this
-        // operand. Every argument must last through the call itself.
+        let (source, kind) = self.issued[&k];
         ensure!(
             result.is_some() == issues.is_some_and(|v| v.contains(&k)),
             "wrong continuation of argument"
@@ -484,9 +450,7 @@ impl Application<'_> {
             "wrong supplier of discarded result"
         );
         if supplies {
-            let Action::Borrow { source, access, .. } = h.events[issue].action else {
-                bail!("missing input loan")
-            };
+            let (source, access) = self.issued[&issue];
             ensure!(
                 match result {
                     Kind::Shared(_) =>
@@ -512,14 +476,7 @@ impl Application<'_> {
             bail!("no call behind end")
         };
 
-        let Action::Borrow {
-            source,
-            access: kind,
-            ..
-        } = h.events[end.issue].action
-        else {
-            bail!("missing borrowed argument")
-        };
+        let (source, kind) = self.issued[&end.issue];
         let Claim::Release {
             owner, access, why, ..
         } = claim
@@ -567,6 +524,7 @@ impl Contract {
             h,
             builds: &self.builds,
             columns: &self.columns,
+            issued: &self.issued,
             transfers: &self.transfers,
             reader_sites: &self.reader_sites,
             reads_through,
@@ -623,18 +581,11 @@ impl Contract {
                     check.result(k, word)?;
                     shown.insert(k);
                 }
-                (
-                    Fact::Event(k),
-                    Claim::CallBorrow { .. }
-                    | Claim::Release {
-                        arguments: None, ..
-                    },
-                ) if matches!(
-                    h.events[k].action,
-                    Action::Lend { .. } | Action::Complete { .. }
-                ) =>
+                (Fact::Event(k), Claim::CallBorrow { .. })
+                    if !h.shared.loans.contains_key(&k)
+                        && matches!(h.events[k].action, Action::Lend { .. }) =>
                 {
-                    check.temporary(k, word)?
+                    check.printed(k, word)?
                 }
                 (Fact::Event(k) | Fact::Direct(k, _), claim)
                     if matches!(word.fact, Fact::Direct(..))

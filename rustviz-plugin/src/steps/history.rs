@@ -220,8 +220,15 @@ impl History {
         }
     }
 
-    /// Every written block has a close. Only a declaration leaving
-    /// scope requires its own closing dot.
+    /// Resolve a loan on this visit. A temporary's slot is a private
+    /// key until the column of its producing expression is known.
+    pub fn issue(&self, k: Id) -> Option<(Place, Access)> {
+        self.shared
+            .loans
+            .get(&k)?
+            .place(&self.events.get(k)?.action)
+    }
+
     /// The loan of a freshly computed scalar is checked like any other
     /// temporary, but there is no named owner or destructor to draw.
     pub fn private_temporary(&self, value: Id) -> bool {
@@ -229,6 +236,8 @@ impl History {
               if matches!(result,Kind::Value(_)) && !result.marked_result())
     }
 
+    /// Every written block has a close. Only a declaration leaving
+    /// scope requires its own closing dot.
     pub fn departures(&self) -> impl Iterator<Item = &Close> {
         self.closes.iter().filter(|c| !c.slots.is_empty())
     }
@@ -540,7 +549,10 @@ pub(super) enum Action {
     /// Private storage lent to a call. It is never a new named place.
     Lend {
         value: Id,
+        /// Production identifies the owner. An explicit address
+        /// also includes its & and any intervening text.
         site: Site,
+        address: Site,
         #[serde(skip_serializing_if = "Access::direct_shared")]
         access: Access,
     },
@@ -1183,6 +1195,38 @@ pub(super) struct Loan {
     /// Loans required by the pointer being reborrowed, in issue order.
     #[serde(flatten, serialize_with = "loan_parents")]
     pub parents: Vec<Id>,
+}
+
+impl Loan {
+    // The borrowed place has a receipt, but no binding. These keys
+    // follow the named slots and are local to this walk. As
+    // with any receipt, only the source occurrence crosses visits.
+    pub fn temporary(names: usize, receipt: Id) -> Self {
+        Self {
+            owner: names + receipt,
+            receipt,
+            parents: vec![],
+        }
+    }
+
+    pub fn place(&self, action: &Action) -> Option<(Place, Access)> {
+        match *action {
+            Action::Borrow { source, access, .. } => Some((source, access)),
+            Action::Lend {
+                address: site,
+                access,
+                value,
+                ..
+            } if self.receipt == value => Some((
+                Place {
+                    slot: self.owner,
+                    token: site,
+                },
+                access,
+            )),
+            _ => None,
+        }
+    }
 }
 
 // Keep the checked history of a single reborrow readable by

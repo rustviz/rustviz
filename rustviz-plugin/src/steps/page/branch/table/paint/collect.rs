@@ -47,8 +47,7 @@ impl Table<'_> {
                 );
                 if let Some(a) = &m.arrow {
                     ensure!(
-                        a.to == Port::Column(e.owner)
-                            && agrees(e.from.context("no sender")?, a.from)?,
+                        agrees(e.owner, a.to)? && agrees(e.from.context("no sender")?, a.from)?,
                         "wrong release ports"
                     );
                 }
@@ -215,12 +214,14 @@ impl Drafts {
                         _ => Fact::At(at, w.pieces[0].end, op.op()),
                     }
                 }
+                // Nested receivers begin at the same byte. Each
+                // private address retains the whole interval.
+                Fact::Direct(k, _) if matches!(h.events[k].action, Action::Lend { .. }) => {
+                    Fact::At(at, w.pieces[0].end, h.events[k].action.op())
+                }
                 Fact::Direct(..) => Fact::DirectAt(at),
                 Fact::Release(r) => {
-                    let Action::Borrow { source, .. } = h.events[h.shared.ends[r].issue].action
-                    else {
-                        unreachable!("end without a borrow")
-                    };
+                    let (source, _) = h.issue(h.shared.ends[r].issue).expect("loan operation");
                     Fact::ReleaseAt(source.token.start, at)
                 }
                 Fact::Storage(i, n) => {
@@ -271,7 +272,9 @@ impl Drafts {
                     let placement = t.payments.placement[r.0][k];
                     ensure!(
                         t.packing.returns[&placement].final_input == key.at()
-                            && t.payments.ends[&placement.0][placement.1].owner == *s,
+                            && t.labels
+                                .slot(t.payments.ends[&placement.0][placement.1].owner)?
+                                == *s,
                         "wrong return on input"
                     );
                     *k = placement.1;

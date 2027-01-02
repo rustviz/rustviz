@@ -28,8 +28,8 @@ use super::super::{
         Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, SliceRange, State,
     },
     words::{
-        BorrowKind, Change as Why, EndCause, Exit, Ground, Hidden, Pointee, ReadFor, Referent,
-        Restriction, To, Transfer as Behaviour, WriteFrom,
+        BorrowKind, Change as Why, Exit, Ground, Hidden, Pointee, ReadFor, Referent, Restriction,
+        To, Transfer as Behaviour, WriteFrom,
     },
     written,
 };
@@ -208,6 +208,9 @@ pub(super) struct FreeSign {
 pub(super) struct Contract {
     pub after: BTreeMap<Slot, loans::After>,
     pub columns: Vec<Column>,
+    // Map the compiler issue to the actual column after numbering
+    // the anonymous places on every arm of this function.
+    pub issued: BTreeMap<Id, (written::Place, history::Access)>,
     pub omitted: BTreeSet<Slot>,
     pub requests: Vec<(usize, bool)>,
     pub transfers: BTreeMap<Id, Transfer>,
@@ -737,7 +740,11 @@ impl Contract {
                 );
                 (Slot(source.slot), source.token, by_move)
             }
-            Action::Lend { value, site, .. } => {
+            Action::Lend {
+                value,
+                address: site,
+                ..
+            } => {
                 let Slot(s) = self.transfers.get(&value).context("unowned temporary")?.to else {
                     bail!("temporary without a column")
                 };
@@ -1366,7 +1373,6 @@ impl Contract {
             c.columns.push(subject.column(i));
         }
         let mut dropped_tests = BTreeSet::new();
-        c.references(file, grid, f, h)?;
         // Basis has verified the ordered union. A visit with no
         // operation at a particular semicolon has the same column
         // as all other visits, with no changes.
@@ -1409,9 +1415,37 @@ impl Contract {
                 full: Access::Read,
             });
         }
+        for (&k, loan) in &h.shared.loans {
+            let place = match h.events[k].action {
+                Borrow { source, access, .. } => (source, access),
+                Lend {
+                    site,
+                    value,
+                    access,
+                    address,
+                } => {
+                    ensure!(
+                        value == loan.receipt && !access.through,
+                        "wrong temporary issue"
+                    );
+                    let &(_, slot) = temporary
+                        .get(&site.bounds())
+                        .context("unnumbered temporary")?;
+                    (
+                        written::Place {
+                            slot,
+                            token: address,
+                        },
+                        access,
+                    )
+                }
+                _ => bail!("issue without a place"),
+            };
+            c.issued.insert(k, place);
+        }
+        c.references(file, grid, f, h)?;
         let mut discards = h.discards.iter().peekable();
         let mut seen = BTreeSet::new();
-        let mut borrowed = None;
         let mut replacement: Option<(Slot, Id)> = None;
         for (i, e) in h.events.iter().enumerate() {
             let mut row = e.row;
@@ -1638,28 +1672,6 @@ impl Contract {
                         );
                     }
                 }
-                // The borrow needs its column before the consuming
-                // call. Keep it open until this value's destruction.
-                Borrow {
-                    source,
-                    receipt,
-                    access,
-                } if source.slot >= f.bindings.len() => {
-                    let (stmt, ty) = discards.peek().context("missing temporary statement")?;
-                    let &(_, s) = temporary.get(&stmt.bounds()).context("missing temporary")?;
-                    ensure!(
-                        *ty == Kind::STRING && supply(f, h.events, *receipt)? == ty,
-                        "wrong temporary type"
-                    );
-                    c.use_input(h, *receipt, Destination::Discard(s), &mut seen)?;
-                    ensure!(
-                        s == source.slot
-                            && access.direct_shared()
-                            && c.columns[s].kind == Kind::STRING
-                            && borrowed.replace((*receipt, s)).is_none(),
-                        "wrong temporary owner"
-                    );
-                }
                 Call { args, path, .. } => {
                     if member.starts.contains(&path.bounds()) {
                         c.start_sign(h, i)?;
@@ -1686,49 +1698,6 @@ impl Contract {
                                 results::argument(file, &mut c, h, *k, i, &mut seen)?;
                             } else {
                                 c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
-                            }
-                            if let Lend { site, access, .. } = h.events[*k].action {
-                                if access.kind == BorrowKind::Reserved {
-                                    let end = i - 1;
-                                    ensure!(
-                                        matches!(h.events[end].action,Complete{call} if call==i),
-                                        "missing activation"
-                                    );
-                                    let Subject::Slot(slot) = c.transfers[k].from else {
-                                        bail!("missing receiver")
-                                    };
-                                    let col = &mut c.columns[slot];
-                                    let name = c.calls[&i].0.clone();
-                                    let claim = Claim::Release {
-                                        arguments: None,
-                                        issued: vec![],
-
-                                        access,
-                                        owner: col.label.clone(),
-                                        why: EndCause::Call(name),
-                                        still: None,
-                                    };
-                                    let word = Sentence::event(end, claim, *path).to(Some(site));
-                                    let row = h.events[end].row;
-                                    col.add(end, row, word.clone(), col.full);
-                                    c.groups.insert(Fact::Event(end), Fact::Event(end));
-                                    ensure!(
-                                        c.transfers
-                                            .insert(
-                                                end,
-                                                Transfer {
-                                                    row,
-                                                    from: Subject::Call(i),
-                                                    to: Subject::Slot(slot),
-                                                    moves: false,
-                                                    word,
-                                                    sign: None
-                                                }
-                                            )
-                                            .is_none(),
-                                        "reused activation"
-                                    );
-                                }
                             }
                             if let Call { path, .. } = h.events[*k].action {
                                 // Only direct suppliers are siblings. The
@@ -1971,11 +1940,7 @@ impl Contract {
                         let &(n, s) = temporary.get(&stmt.bounds()).context("missing temporary")?;
                         let kind = supply(f, h.events, *value)?;
                         ensure!(kind == ty && drops(kind), "wrong temporary type");
-                        if let Some(prior) = borrowed.take() {
-                            ensure!(prior == (*value, s), "wrong temporary dropped");
-                        } else {
-                            c.use_input(h, *value, Destination::Discard(s), &mut seen)?;
-                        }
+                        c.use_input(h, *value, Destination::Discard(s), &mut seen)?;
                         let token = end_token(file, *stmt, ";")?;
                         let word = Sentence::event(i, Claim::TemporaryEnd(kind.clone(), n), token);
                         c.columns[s].close(i, row, vec![word], Some(i));
@@ -2095,10 +2060,7 @@ impl Contract {
             }
         }
         ensure!(
-            borrowed.is_none()
-                && literal.is_none()
-                && replacement.is_none()
-                && discards.next().is_none(),
+            literal.is_none() && replacement.is_none() && discards.next().is_none(),
             "unused destructor"
         );
         // A test consumes its operand, including a direct read which

@@ -106,8 +106,10 @@ impl Request {
         for (&id, loan) in &h.shared.loans {
             if let history::Action::Borrow { source, .. } = h.events[id].action {
                 self.tokens.insert(source.token.start, source.slot);
+                self.join(self.events + id, loan.owner);
+            } else {
+                self.join(self.events + id, self.events + loan.receipt);
             }
-            self.join(self.events + id, loan.owner);
         }
         for turn in &h.turns {
             let test = turn.fork.test;

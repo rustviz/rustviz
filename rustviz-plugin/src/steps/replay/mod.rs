@@ -188,7 +188,6 @@ struct Machine<'a, 'tcx> {
     /// A named local holds its entry or last installing instruction.
     named: Vec<Option<Id>>,
     /// Number of unnamed whole values already dropped.
-    discarded: usize,
     /// A scratch carries its producer through to the consuming operand.
     scratch: Vec<Option<Value>>,
     /// Each generated address supplies one tuple position. Save
@@ -878,13 +877,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             return self.scratch[base.index()].take().ok_or(Error::Operand);
         }
-        if let Some(&site) = self
-            .program
-            .temporaries
-            .borrows
-            .get(here)
-            .filter(|s| !self.outline.borrowed_clones.contains(&s.end))
-        {
+        if let Some(&site) = self.program.temporaries.borrows.get(here) {
             let Some(Value {
                 input: Input::From(k) | Input::Computed(k),
                 ..
@@ -915,6 +908,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 site.last,
                 Lend {
                     value: *k,
+                    address: outline::site(self.file, span.source_callsite())?,
                     site,
                     access,
                 },
@@ -959,47 +953,6 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
         }
         let outer = site(self.file, span)?;
-        if access.direct_shared() && self.outline.named(place.local).is_none() {
-            if !lowered::pushed_clone(self.tcx, self.body, here.block, place.local) {
-                return Err(Error::Operand);
-            }
-            // The address is a new operand. Its owner stays in the
-            // scratch until the Drop on the successful path.
-            let Some(Value {
-                input: Input::From(k),
-                ..
-            }) = &self.scratch[place.local.index()]
-            else {
-                return Err(Error::Ownership);
-            };
-            let receipt = *k;
-            let owner = &self.events[receipt];
-            if !matches!(
-                owner.action,
-                Call {
-                    result: Kind::STRING,
-                    ..
-                }
-            ) {
-                return Err(Error::Operand);
-            }
-            let row = owner.row;
-            let slot = self.named.len() + self.discarded;
-            let id = self.record(
-                outer.end,
-                row,
-                Borrow {
-                    source: Place { slot, token: outer },
-                    receipt,
-                    access,
-                },
-            );
-            return Ok(Value {
-                constant: None,
-                input: Input::From(id),
-                row: Some(row),
-            });
-        }
         let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
         if self.outline.named(place.local) != Some(source.slot)
             || source.token.start < outer.start
@@ -1171,15 +1124,7 @@ impl<'tcx> Machine<'_, 'tcx> {
     // The clone in push_str has a named installation for the
     // diagram. It is discharged by its ordinary discard instead.
     fn temporary_end(&self, loc: mir::Location) -> Option<(Local, Site)> {
-        self.program
-            .temporaries
-            .ends
-            .get(&loc)
-            .copied()
-            .filter(|(l, _)| {
-                !matches!(self.scratch[l.index()], Some(Value { input: Input::From(i), .. })
-                if self.outline.borrowed_clones.contains(&self.parts[i]))
-            })
+        self.program.temporaries.ends.get(&loc).copied()
     }
 
     fn end_temporary(&mut self, loc: mir::Location, l: mir::Local, site: Site) -> Check<()> {
@@ -1363,6 +1308,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             input.token.last,
                             Lend {
                                 value: k,
+                                address: input.token,
                                 site: input.token,
                                 access: Access::SHARED,
                             },
@@ -1445,7 +1391,6 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Scope);
         }
         let action = if dropped {
-            self.discarded += 1;
             Drop {
                 value,
                 cause: Cause::Discard,
@@ -1779,8 +1724,20 @@ impl<'tcx> Machine<'_, 'tcx> {
                                 result: Kind::Shared(Ground::String),
                                 ..
                             } if a.reference_element().is_some() => None,
+                            Lend { value, access, .. }
+                                if access.kind == BorrowKind::Shared
+                                    && matches!(
+                                        self.events[value].action,
+                                        Call {
+                                            result: Kind::STRING,
+                                            ..
+                                        }
+                                    ) =>
+                            {
+                                None
+                            }
                             Call {
-                                result: Kind::Shared(Ground::String),
+                                result: Kind::Shared(Ground::String) | Kind::Mutable(Ground::String),
                                 ..
                             } => None,
                             _ => return Err(Error::Operand),
@@ -2068,7 +2025,6 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             open: vec![],
             slices: Default::default(),
             named: vec![None; outline.vars.len()],
-            discarded: 0,
             range: None,
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             format_inputs: BTreeMap::new(),

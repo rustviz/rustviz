@@ -1864,7 +1864,7 @@ impl Reader<'_> {
                     return self.take(format!(". From the assignment on L{assignment}, this borrow no longer restricts {owner}"));
                 }
                 self.borrow_date(c.until)?;
-                if access.kind != BorrowKind::Shared {
+                if access.kind != BorrowKind::Shared || owner.starts_with("the temporary ") {
                     return Ok(());
                 }
                 self.take(". While it’s borrowed, you can only read ")?;

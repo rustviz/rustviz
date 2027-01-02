@@ -140,13 +140,17 @@ pub(super) fn inspect<'tcx>(
                 let Lend {
                     value,
                     site,
+                    address,
                     access,
                 } = h.events[k].action
                 else {
                     continue;
                 };
                 ensure!(
-                    loans.remove(&k) && access == history::Access::SHARED && k < by,
+                    site == address
+                        && loans.remove(&k)
+                        && access == history::Access::SHARED
+                        && k < by,
                     "wrong printed temporary"
                 );
                 let ty = producer(h, positions, value, k, site)?;
@@ -191,11 +195,6 @@ pub(super) fn inspect<'tcx>(
             let Input::From(k) = *input else {
                 bail!("no loan at the written input")
             };
-            // A cloned string in a pushed slice is a separate, discarded
-            // owner. Its column is required by the slice and statement.
-            if matches!(h.events[k].action,Borrow{source,..} if source.slot>=h.exit.len()) {
-                continue;
-            }
             ensure!(
                 path.end <= head.end && loans.remove(&k) && k < by,
                 "wrong temporary consumer"
@@ -203,6 +202,7 @@ pub(super) fn inspect<'tcx>(
             let Lend {
                 value,
                 site,
+                address,
                 access,
             } = h.events[k].action
             else {
@@ -210,6 +210,10 @@ pub(super) fn inspect<'tcx>(
             };
             let ty = crate::steps::lowered::classify(tcx, file, types.expr_ty(owner), owner.span)
                 .map_err(|_| anyhow::anyhow!("unknown temporary type"))?;
+            ensure!(
+                locate(addressed.span.source_callsite()) == Some(address),
+                "wrong temporary address"
+            );
             ensure!(
                 !access.through
                     && locate(owner.span.source_callsite()) == Some(site)
@@ -252,7 +256,7 @@ pub(super) fn inspect<'tcx>(
     {
         ensure!(
             call < id && (end, value, glue, row) == (at, producer, dropped, line),
-            "temporary from event {value} due at byte {end}, found {producer} at {at}"
+            "wrong temporary disposal. Expected temporary from event {value} at byte {end} on line {row}, found {producer} at {at} on line {line}"
         );
     }
     Ok(())

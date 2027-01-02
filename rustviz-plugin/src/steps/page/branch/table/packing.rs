@@ -257,9 +257,14 @@ impl Table<'_> {
         let Holder::Argument { operand, call } = u.by else {
             return None;
         };
-        let Action::Borrow { access, .. } = h.events[first].action else {
+        let (_, access) = h.issue(first)?;
+        // An unnamed receiver has no earlier access line. Both
+        // reservation and activation are due even at adjacent inputs.
+        if access.kind == BorrowKind::Reserved
+            && matches!(h.events[first].action, Action::Lend { .. })
+        {
             return None;
-        };
+        }
         if operand != first
             || u.after <= first
             || (access.kind != BorrowKind::Shared && first + 1 != u.after)
@@ -278,7 +283,7 @@ impl Table<'_> {
         for k in first..u.after {
             let d = date(k)?;
             let Shape::Transfer {
-                from: Port::Binding(_),
+                from: Port::Binding(_) | Port::Temporary(_),
                 to: Port::Function(j),
                 moved: false,
             } = *self.marks.ordinary.get(&d)?
@@ -380,11 +385,7 @@ impl Packing {
                         .debts
                         .unanimous(|r, &id| {
                             let h = t.history(r);
-                            let Action::Borrow { access, .. } =
-                                h.events[h.shared.ends[id].issue].action
-                            else {
-                                return None;
-                            };
+                            let (_, access) = h.issue(h.shared.ends[id].issue)?;
                             Some(access)
                         })
                         .context("different modes on one release")?;

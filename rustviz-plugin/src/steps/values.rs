@@ -98,25 +98,12 @@ struct Frame<'a> {
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
     temporaries: Vec<(Id, bool)>,
-    // Temporary columns follow all declarations, in destruction
-    // order. A statement can borrow just one such value.
-    next_temporary: Slot,
-    borrowed: Option<Id>,
     slices: std::collections::BTreeSet<Id>,
 }
 
 impl Frame<'_> {
     fn emit(&mut self, row: usize, action: Action) -> Id {
         let id = self.events.len();
-        if matches!(
-            action,
-            Drop {
-                cause: Cause::Discard,
-                ..
-            }
-        ) {
-            self.next_temporary += 1;
-        }
         self.events.push(Event {
             row,
             action,
@@ -458,7 +445,7 @@ impl Frame<'_> {
         })
     }
 
-    fn lend(&mut self, e: &Expr, access: Access) -> Check<Pending> {
+    fn lend(&mut self, e: &Expr, access: Access, address: Site) -> Check<Pending> {
         let entry = self.temporaries.len();
         let (Input::From(value) | Input::Computed(value)) = self.eval(e)?.input else {
             return Err(Error::MissingResult);
@@ -474,6 +461,7 @@ impl Frame<'_> {
             e.site.last,
             Lend {
                 value,
+                address,
                 site: e.site,
                 access,
             },
@@ -545,7 +533,7 @@ impl Frame<'_> {
                 access,
                 forward,
             } => {
-                let pending = self.lend(value, *access)?;
+                let pending = self.lend(value, *access, e.site)?;
                 if let Some(step) = forward {
                     let Input::From(id) = pending.input else {
                         return Err(Error::Carrier);
@@ -555,31 +543,6 @@ impl Frame<'_> {
                 Ok(pending)
             }
             Form::FieldAddress { source, field } => self.read(*source, Mode::Field(field.clone())),
-            Form::BorrowTemporary(value) => {
-                let Input::From(receipt) = self.eval(value)?.input else {
-                    return Err(Error::MissingResult);
-                };
-                if self.borrowed.replace(receipt).is_some() {
-                    return Err(Error::Carrier);
-                }
-                let row = self.events[receipt].row;
-                let id = self.emit(
-                    row,
-                    Borrow {
-                        source: Place {
-                            slot: self.next_temporary,
-                            token: e.site,
-                        },
-                        receipt,
-                        access: Access::SHARED,
-                    },
-                );
-                Ok(Pending {
-                    arm_value: None,
-                    input: Input::From(id),
-                    row: Some(row),
-                })
-            }
             Form::Slice(value) => {
                 let p = self.expression(value, due)?;
                 let Input::From(operand) = p.input else {
@@ -659,7 +622,7 @@ impl Frame<'_> {
                                     }
                                 ) =>
                         {
-                            self.lend(expr, Access::SHARED)?.input
+                            self.lend(expr, Access::SHARED, expr.site)?.input
                         }
                         FormatInput::Produced(expr) => self.eval(expr)?.input,
                     };
@@ -1136,18 +1099,7 @@ impl Frame<'_> {
             }
             Statement::Evaluate(e) => {
                 let result = self.eval(e)?;
-                if let Some(value) = self.borrowed.take() {
-                    if e.ty != Kind::UNIT {
-                        return Err(Error::Carrier);
-                    }
-                    self.emit(
-                        completed.last,
-                        Drop {
-                            value,
-                            cause: Cause::Discard,
-                        },
-                    );
-                } else if e.ty.marked_result() {
+                if e.ty.marked_result() {
                     let Input::From(value) = result.input else {
                         return Err(Error::MissingResult);
                     };
@@ -1304,8 +1256,6 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::ConflictsAt
         events: vec![],
         cuts: vec![],
         temporaries: vec![],
-        next_temporary: f.bindings.len(),
-        borrowed: None,
         forwarded: Default::default(),
         slices: Default::default(),
         closes: vec![],

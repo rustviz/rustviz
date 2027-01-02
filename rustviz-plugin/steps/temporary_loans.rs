@@ -26,7 +26,9 @@ fn temporary_loans_have_a_real_address_and_a_later_end_on_each_selected_way() {
                         assert_eq!(e["value"], owner);
                         assert_eq!(events[owner]["definition"], "make");
                         owners.push(owner);
-                        let loan = &proof["loans"]["lent"][id.to_string()];
+                        let loan = &proof["loans"]["issues"][id.to_string()];
+                        assert!(proof["loans"]["temporaries"][id.to_string()]["created"].is_array());
+                        assert_eq!(h["shared"]["loans"][id.to_string()]["receipt"], owner);
                         assert!(loans.insert(loan["index"].as_u64().unwrap()));
                         assert_eq!(events[id + 1]["op"], "Complete");
                         assert_eq!(events[id + 1]["call"], id + 2);

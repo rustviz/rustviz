@@ -119,10 +119,25 @@ impl<'a> Facts<'a> {
         Ok(loans)
     }
 
-    pub fn result_owners(&self, f: &Function, call: Id) -> Result<Vec<String>> {
+    pub fn result_owners(
+        &self,
+        f: &Function,
+        call: Id,
+        page: Option<&Contract>,
+    ) -> Result<Vec<String>> {
         let mut names = vec![];
         let mut seen = BTreeSet::new();
         for issue in self.result_loans(call)? {
+            if let Action::Lend { .. } = self.events[issue].action {
+                let c = page.context("fresh loan in a stored result")?;
+                let (source, access) = c.issued[&issue];
+                ensure!(
+                    !access.through && seen.insert((source.slot, false)),
+                    "reused temporary"
+                );
+                names.push(c.columns[source.slot].label.clone());
+                continue;
+            }
             let Action::Borrow { source, access, .. } = self.events[issue].action else {
                 bail!("missing result input")
             };

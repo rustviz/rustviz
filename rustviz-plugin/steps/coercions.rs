@@ -255,7 +255,16 @@ fn requirement(s:&String)->&str{s}
 fn without_an_owner(){let z=first(&std::string::String::new());}
 "#,
     );
-    for name in ["indirect", "requirement", "without_an_owner"] {
+    // std::string::String has the real conversion. The statement
+    // stores a view of a temporary, which expires before a later use.
+    let unused = rows
+        .iter()
+        .find(|f| f["name"] == "without_an_owner")
+        .unwrap();
+    assert_eq!(unused["decision"], "Outside");
+    assert_eq!(unused["written"]["Err"]["reason"], "Call");
+    assert!(unused["lowered"]["Ok"].is_object());
+    for name in ["indirect", "requirement"] {
         let r = rows.iter().find(|f| f["name"] == name).unwrap();
         assert_eq!(r["decision"], "Outside", "{r}");
         assert!(

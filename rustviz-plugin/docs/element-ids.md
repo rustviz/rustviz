@@ -326,6 +326,17 @@ offset is the start of the end anchor. The proof under each
 indices for the whole body. Two visits can agree on an occurrence
 and have different local event or end numbers.
 
+For [a temporary borrowed by a call](../steps/84-a-fresh-title.md),
+the history uses `Lend` and `EndTemporary`. The production is
+identified by `site`. An explicit `&` belongs to the separate
+`address` span on the loan. On a branch the link of the loan
+is `At(start, end, Lend)`, even if it pays for the return too.
+In `title().clone().len()`, the two receivers start at the
+same byte. The two ends distinguish them. `EndAt` identifies
+the later end of storage by the production and its destruction
+site. A temporary's loan owner number is local to this visit.
+Use the producing span to find the column across visits.
+
 In [one reference before a choice](../steps/26-ends.md), the
 same issue can end at different marks. The second offset of
 `ReleaseAt` distinguishes them. In `shared.ends` on one visit,

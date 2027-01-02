@@ -47,7 +47,7 @@ impl Visit<'_> {
                 w.printed(&self.history) == *raw,
                 "release disagrees with owner"
             );
-            if self.history.shared.loans[&self.history.shared.ends[k].issue].owner != s {
+            if self.c.issued[&self.history.shared.ends[k].issue].0.slot != s {
                 let t = self
                     .c
                     .transfers
@@ -159,7 +159,7 @@ impl Family<'_> {
                         continue;
                     };
                     let end = &h.shared.ends[k];
-                    if h.shared.loans[&end.issue].owner != s {
+                    if v.c.issued[&end.issue].0.slot != s {
                         continue;
                     }
                     let raw = change.words[0].printed(h);
@@ -343,7 +343,7 @@ impl Family<'_> {
         let mut visits = BTreeMap::<_, Vec<Vec<String>>>::new();
         for v in &self.visits {
             for &call in v.history.shared.results.keys() {
-                let names = v.history.result_owners(f, call)?;
+                let names = v.history.result_owners(f, call, Some(&v.c))?;
                 visits
                     .entry(v.c.calls[&call].1.bounds())
                     .or_default()

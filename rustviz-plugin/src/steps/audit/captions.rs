@@ -110,6 +110,10 @@ impl Sentence {
                 }
                 ref action => Fact::At(self.sites[0].start, self.sites[0].end, action.op()),
             },
+            Fact::Direct(id, _) if matches!(h.events[id].action, Action::Lend { .. }) => {
+                let span = self.sites[0];
+                Fact::At(span.start, span.end, history::Op::Lend)
+            }
             Fact::Direct(..) => Fact::DirectAt(self.sites[0].start),
             // The first link is the return. The next one identifies
             // which issue it ends, including repeated call inputs.

@@ -88,10 +88,14 @@ impl Reader<'_, '_> {
                     else {
                         return None;
                     };
-                    if !self
-                        .temporaries
-                        .get(&place.as_local()?)
-                        .is_some_and(Temporary::drops)
+                    // The ordinary storage pass will reclaim the
+                    // drops of earlier, borrowed producers. Leave
+                    // all others subject to the formatter's check
+                    // of its whole inputs in reverse order.
+                    let owner = place.as_local()?;
+                    if owner.index() <= self.body.arg_count
+                        || self.body.local_decls[owner].is_user_variable()
+                        || self.body.source_info(loc).span.ctxt() != self.ctx
                     {
                         return None;
                     }

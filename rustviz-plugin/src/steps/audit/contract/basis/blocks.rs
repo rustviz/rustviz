@@ -41,8 +41,6 @@ struct Scan<'a> {
     margins: Vec<(usize, usize)>,
     operations: std::iter::Enumerate<std::slice::Iter<'a, Event>>,
     front: Id,
-    temporary: Option<Id>,
-    next_temporary: Slot,
     result: Syntax,
 }
 
@@ -59,8 +57,6 @@ impl Basis<'_> {
             margins: vec![],
             operations: self.events.iter().enumerate(),
             front: 0,
-            temporary: None,
-            next_temporary: self.f.bindings.len(),
             result: Syntax::default(),
         };
         for slot in 0..self.f.parameters {
@@ -73,7 +69,6 @@ impl Basis<'_> {
                 scan.deliver(result, k)?;
             }
         }
-        ensure!(scan.temporary.is_none(), "undiscarded temporary");
         ensure!(scan.next().is_none(), "extra operation on selected way");
         ensure!(
             scan.result.turns.len() == self.via.len(),
@@ -209,10 +204,7 @@ impl Scan<'_> {
                 written::Action::Evaluate(e) => {
                     let result = self.expression(e)?;
                     self.recipient(result, None)?;
-                    let discarded = if let Some(owner) = self.temporary.take() {
-                        ensure!(e.ty == Kind::UNIT, "borrowed temporary outside statement");
-                        Some((owner, Kind::STRING))
-                    } else if whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)) {
+                    let discarded = if whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)) {
                         Some((result.context("missing statement result")?, e.ty.clone()))
                     } else {
                         None
@@ -233,7 +225,6 @@ impl Scan<'_> {
                             }),
                             "temporary ended before consumer"
                         );
-                        self.next_temporary += usize::from(destroy);
                         self.result.discards.push((s.site, ty));
                     }
                 }
@@ -353,23 +344,6 @@ impl Scan<'_> {
                     "wrong String adjustment"
                 );
                 k
-            }
-            Form::BorrowTemporary(value) => {
-                let k = self.expression(value)?.context("missing temporary owner")?;
-                ensure!(
-                    self.temporary.replace(k).is_none() && value.ty == Kind::STRING,
-                    "extra temporary owner"
-                );
-                let place = written::Place {
-                    slot: self.next_temporary,
-                    token: e.site,
-                };
-                let id = self.address(place, history::Access::SHARED, self.basis.events[k].row)?;
-                ensure!(
-                    matches!(self.basis.events[id].action,Action::Borrow{receipt,..} if receipt==k),
-                    "wrong temporary receipt"
-                );
-                id
             }
             Form::Load(p, index) => {
                 let supplier = match index {

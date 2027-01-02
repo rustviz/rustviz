@@ -99,12 +99,7 @@ impl Scan<'_> {
                 }
             }
             Action::Borrow { source, access, .. } => {
-                let place = if let Some(b) = f.bindings.get(source.slot) {
-                    &b.ty
-                } else {
-                    ensure!(self.temporary.is_some(), "missing borrowed temporary");
-                    &Kind::STRING
-                };
+                let place = &f.bindings.get(source.slot).context("missing binding")?.ty;
                 let ground = match (place, access.through) {
                     (Kind::Value(g), false) | (Kind::Mutable(g), true) => g,
                     _ => bail!("wrong place for reference"),
@@ -289,7 +284,7 @@ impl Scan<'_> {
                         op: history::Operator::CopyElement,
                         ..
                     } => None,
-                    Form::Call { .. } => None,
+                    Form::Call { .. } | Form::Lend { .. } => None,
                     _ => bail!("no binding behind slice"),
                 };
 

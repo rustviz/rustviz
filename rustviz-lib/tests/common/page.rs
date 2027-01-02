@@ -776,13 +776,31 @@ struct Temporary {
 }
 
 impl Temporary {
-    fn dot(&mut self, fact: &serde_json::Value, ways: u64, y: usize, drop: bool) {
+    fn dot(
+        &mut self,
+        source: &Source<'_>,
+        fact: &serde_json::Value,
+        ways: u64,
+        y: usize,
+        drop: bool,
+    ) {
         if self.subject.is_none() {
             if fact["At"][2] == "Lend" {
-                let site = (
-                    fact["At"][0].as_u64().unwrap() as usize,
-                    Some(fact["At"][1].as_u64().unwrap() as usize),
-                );
+                // The outgoing arrow links the whole address.
+                // Storage belongs to the expression inside that address.
+                use syn::spanned::Spanned;
+                let start = fact["At"][0].as_u64().unwrap() as usize;
+                let end = fact["At"][1].as_u64().unwrap() as usize;
+                let mut input = syn::parse_str::<syn::Expr>(&source.text[start..end]).unwrap();
+                while let syn::Expr::Paren(p) = input {
+                    input = *p.expr;
+                }
+                let site = if let syn::Expr::Reference(r) = input {
+                    let inner = r.expr.span().byte_range();
+                    (start + inner.start, Some(start + inner.end))
+                } else {
+                    (start, Some(end))
+                };
                 assert!(self.receipt.replace((site, ways, y)).is_none());
             } else if let Some(end) = fact["EndAt"].as_array() {
                 assert_eq!(end.len(), 4);
@@ -1717,6 +1735,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 if let Some(t) = tested.get_mut(slot) {
                     assert!(!hollow && details.items.len() == 1);
                     t.dot(
+                        source,
                         &details.items[0].fact,
                         mask(mark, "data-rv-ways"),
                         y,

@@ -141,11 +141,14 @@ impl<'a> Results<'a> {
         }
         let names = group
             .children()
-            .filter(|h| h.attribute("data-rv-kind") == Some("header"))
+            .filter(|h| matches!(h.attribute("data-rv-kind"), Some("header" | "temporary")))
             .map(|h| {
                 (
                     h.attribute("data-rv-var").unwrap(),
-                    h.attribute("data-rv-label").unwrap(),
+                    (
+                        h.attribute("data-rv-label").unwrap(),
+                        h.attribute("data-rv-kind") == Some("temporary"),
+                    ),
                 )
             })
             .collect::<BTreeMap<_, _>>();
@@ -175,8 +178,12 @@ impl<'a> Results<'a> {
                 let mut loans = BTreeSet::new();
                 for (_, site, base) in actual {
                     loans.insert((site, base));
-                    let label = names[base];
-                    let owner = if types[base].starts_with('&') {
+                    let (label, anonymous) = names[base];
+                    let owner = if anonymous {
+                        assert!(!types.contains_key(base));
+                        assert!(label.starts_with("the temporary "));
+                        label.to_owned()
+                    } else if types[base].starts_with('&') {
                         assert!(types[base].starts_with("&mut "));
                         format!("what {label} points to")
                     } else {

@@ -51,7 +51,7 @@ pub(super) fn predict(
     };
     if !f.bindings.iter().any(|b| b.ty.is_reference())
         && !events.iter().any(|e| {
-            matches!(e.action, Borrow { .. })
+            matches!(e.action, Borrow { .. } | Lend { .. })
                 || matches!(&e.action, Call { result, .. } if result.is_reference())
         })
     {
@@ -62,14 +62,41 @@ pub(super) fn predict(
     // A use by name cannot reach a receipt once it gives up this
     // slot, whether or not that change involves a destructor.
     let mut removed = BTreeMap::new();
-    // A borrowed temporary also has a slot, after the named ones.
-    let mut pending: Vec<Conflicts> = (0..latest.len() + f.discards.len())
-        .map(|_| Conflicts::default())
-        .collect();
+    let mut pending: Vec<Conflicts> = (0..latest.len()).map(|_| Conflicts::default()).collect();
     let mut losses = BTreeMap::new();
     let mut operands = BTreeMap::new();
+    // The formatter takes an address inside its private package.
+    // The package has its own lifetime proof at the sink.
+    let printed = events
+        .iter()
+        .filter_map(|e| match &e.action {
+            Call {
+                args,
+                format: Some(_),
+                ..
+            } => Some(args),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|a| match a {
+            Input::From(k) => Some(*k),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
     for (id, e) in events.iter().enumerate() {
         let (slot, receipt) = match &e.action {
+            Lend { value, .. } if !printed.contains(&id) => {
+                if matches!(&events[*value].action, Call {result,..} | Build {result,..} if result.marked_result())
+                {
+                    shared
+                        .loans
+                        .insert(id, Loan::temporary(f.bindings.len(), *value));
+                    operands.insert(id, Origin::Issue(id));
+                } else {
+                    operands.insert(id, Origin::Literal);
+                }
+                continue;
+            }
             Borrow {
                 source,
                 receipt,

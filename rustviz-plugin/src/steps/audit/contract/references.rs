@@ -126,7 +126,9 @@ impl Contract {
                 };
                 if mutable && !shared.weakens(k) {
                     mutable_supplier |= match &h.events[k].action {
-                        Action::Borrow { access, .. } => access.kind != BorrowKind::Shared,
+                        Action::Lend { access, .. } | Action::Borrow { access, .. } => {
+                            access.kind != BorrowKind::Shared
+                        }
                         Action::Call { result, .. } => result.is_mutable_reference(),
                         _ => false,
                     };
@@ -147,7 +149,13 @@ impl Contract {
                     Action::Call {
                         path, ref result, ..
                     } if reference(result) => (Origin::Result(k), path),
-                    Action::Borrow { source, access, .. } => {
+                    Action::Lend { value, site, .. }
+                        if scalar(temporary_type(h.events, value)?) =>
+                    {
+                        (Origin::Literal, site)
+                    }
+                    Action::Borrow { .. } | Action::Lend { .. } => {
+                        let &(source, access) = self.issued.get(&k).context("unproved issue")?;
                         ensure!(
                             !access.through || f.bindings[source.slot].ty.is_mutable_reference(),
                             "reborrow of a place without a mutable reference"
@@ -213,9 +221,9 @@ impl Contract {
                             access,
                             as_slice: shared.slices.contains(&k),
                             call: call.clone(),
-                            owner: f.bindings[source.slot].label.clone(),
+                            owner: self.columns[source.slot].label.clone(),
                             readers: None,
-                            weakened: false,
+                            weakened: h.weakened.contains(&k),
                             separate_end: false,
                             still: None,
                             result: Some(continuation),
@@ -251,7 +259,7 @@ impl Contract {
                     .eq(shared.results.get(&i).context("missing result")?),
                 "incomplete result requirements"
             );
-            let owners = h.result_owners(f, i)?;
+            let owners = h.result_owners(f, i, Some(self))?;
             if matches!(to, Receipt::Caller) {
                 ensure!(
                     owners.len() == issues.len() && issues.is_subset(&shared.returned),
@@ -514,6 +522,7 @@ impl Contract {
             "wrong pending argument"
         );
         Ok(match h.events[id].action {
+            Action::Lend { site, .. } if id == issue => site,
             Action::Borrow { source, .. } if id == issue => source.token,
             Action::Borrow {
                 source, receipt, ..
@@ -565,6 +574,9 @@ impl Contract {
     // Opposite direction from the renderer. Start at the saved
     // direct issues for this call, then locate the written input.
     pub(super) fn borrow_input(h: &Facts<'_>, call: Id, id: Id) -> Result<Option<CallInput>> {
+        if matches!(h.events[id].action, Action::Lend { .. }) {
+            return Ok(None);
+        }
         let Action::Borrow { source, access, .. } = h.events[id].action else {
             bail!("missing borrowed argument")
         };

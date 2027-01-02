@@ -106,52 +106,6 @@ fn check_field<'tcx>(
     Ok(())
 }
 
-// Only the successful chain clone -> conversion -> push_str ->
-// drop can borrow an unnamed String. The instruction pass checks
-// the call types. Replay follows each pointer operand on the chain.
-pub(in crate::steps) fn pushed_clone<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    b: &Body<'tcx>,
-    block: mir::BasicBlock,
-    owner: mir::Local,
-) -> bool {
-    let [producer] = *b.basic_blocks.predecessors()[block].as_slice() else {
-        return false;
-    };
-    let T::Call {
-        func: Operand::Constant(make),
-        destination,
-        target: Some(here),
-        ..
-    } = &b[producer].terminator().kind
-    else {
-        return false;
-    };
-    let T::Call {
-        call_source: mir::CallSource::OverloadedOperator,
-        target: Some(push),
-        ..
-    } = &b[block].terminator().kind
-    else {
-        return false;
-    };
-    let T::Call {
-        func: Operand::Constant(use_slice),
-        target: Some(end),
-        ..
-    } = &b[*push].terminator().kind
-    else {
-        return false;
-    };
-    *here == block
-        && destination.as_local() == Some(owner)
-        && matches!(*make.const_.ty().kind(), ty::FnDef(def, _) if Some(def)==tcx.lang_items().clone_fn())
-        && matches!(*use_slice.const_.ty().kind(), ty::FnDef(def, _) if tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_push_str"),def))
-        && matches!(&b[*end].terminator().kind,T::Drop{place,replace:false,..} if place.as_local()==Some(owner))
-}
-
-// Distinguish a fresh loan from a saved &T.
-// Check the two types at each Ref, including scratch reborrows.
 // A receiver needs a fresh Ref of a named place or of a temporary
 // holding just such a Ref. A reservation must go straight to a call.
 pub(super) fn check<'tcx>(

@@ -85,13 +85,6 @@ impl Labels {
                         .calls
                         .entry(path.start)
                         .or_insert_with(|| describe::call_name(file, f, t.history(r), path, args));
-                    if t.history(r).shared.results.contains_key(&id) {
-                        let sets = result.inputs.entry(path.bounds()).or_default();
-                        let owners = describe::result_owners(f, t.history(r), id);
-                        if !sets.contains(&owners) {
-                            sets.push(owners);
-                        }
-                    }
                 }
                 if let Action::Read { source, .. }
                 | Action::Borrow { source, .. }
@@ -306,6 +299,21 @@ impl Labels {
                 .binary_search_by_key(&(site.end, site.start), |(s, _)| (s.end, s.start))
                 .expect("known owner");
             result.temps.insert(at, (base + i, site));
+        }
+        // The last consumer may owe the loan of an earlier
+        // anonymous input. Name it only after numbering every site.
+        for (r, a) in t.rows() {
+            let h = t.history(r);
+            for &id in h.shared.results.keys().filter(|&&k| k >= a.first) {
+                let Action::Call { path, .. } = h.events[id].action else {
+                    bail!("no result")
+                };
+                let sets = result.inputs.entry(path.bounds()).or_default();
+                let owners = describe::result_owners(f, h, id, &result.temporary);
+                if !sets.contains(&owners) {
+                    sets.push(owners);
+                }
+            }
         }
         Ok(result)
     }

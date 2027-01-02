@@ -23,14 +23,15 @@ fn the_clone_has_an_owner_of_its_own_until_after_the_call() {
     assert_eq!(e[2]["source"]["slot"], 0);
     assert_eq!(e[4]["args"], json!([{"From":2}]));
     assert_eq!(e[4]["result"], "String");
-    assert_eq!(e[5]["op"], "Borrow");
-    assert_eq!(e[5]["source"]["slot"], 2);
-    assert_eq!(e[5]["receipt"], 4);
+    assert_eq!(e[5]["op"], "Lend");
+    assert_eq!(e[5]["value"], 4);
+    assert_eq!(s["loans"]["5"]["receipt"], 4);
+    assert!(s["loans"]["5"]["owner"].as_u64().unwrap() >= 2);
     assert_eq!(s["slices"], json!([5]));
     assert_eq!(e[7]["args"], json!([{"From":1},{"From":5}]));
-    assert_eq!(e[8]["op"], "Drop");
+    assert_eq!(e[8]["op"], "EndTemporary");
     assert_eq!(e[8]["value"], 4);
-    assert_eq!(e[8]["cause"], "Discard");
+    assert_eq!(e[8]["dropped"], true);
     assert_eq!(e[9]["mode"], "Move");
     assert_eq!(e[9]["receipt"], 0);
     let ends = s["ends"].as_array().unwrap();
@@ -61,13 +62,16 @@ fn numbering_includes_the_unused_strings_around_the_calls() {
     let e = h["events"].as_array().unwrap();
     let drops = e
         .iter()
-        .filter(|a| a["cause"] == "Discard")
+        .filter(|a| a["cause"] == "Discard" || a["op"] == "EndTemporary" && a["dropped"] == true)
         .collect::<Vec<_>>();
     assert_eq!(drops.len(), 4);
     for (i, k) in h["shared"]["slices"].as_array().unwrap().iter().enumerate() {
         let b = &e[k.as_u64().unwrap() as usize];
-        assert_eq!(b["source"]["slot"], 4 + i);
-        assert_eq!(b["receipt"], drops[i + 1]["value"]);
+        assert_eq!(b["op"], "Lend");
+        assert_eq!(b["value"], drops[i + 1]["value"]);
+        let loan = &h["shared"]["loans"][k.to_string()];
+        assert_eq!(loan["receipt"], b["value"]);
+        assert!(loan["owner"].as_u64().unwrap() >= 3);
         assert_eq!(b["row"], 5 + i);
     }
     let proof = &r["proof"]["Ok"]["loans"];
@@ -97,9 +101,11 @@ fn an_inside_scope_drops_the_clone_before_the_source() {
     let r = drawn("42/scoped_clone");
     let h = &r["values"]["Ok"];
     let e = h["events"].as_array().unwrap();
-    let mut drops = e.iter().filter(|a| a["op"] == "Drop");
+    let mut drops = e
+        .iter()
+        .filter(|a| a["op"] == "Drop" || a["op"] == "EndTemporary" && a["dropped"] == true);
     let temp = drops.next().unwrap();
-    assert_eq!(temp["cause"], "Discard");
+    assert_eq!(temp["op"], "EndTemporary");
     assert_eq!(temp["row"], 7);
     let local = drops.next().unwrap();
     assert_eq!(local["cause"], json!({"Exit":1}));
@@ -137,14 +143,29 @@ fn other(mut s:String){s.push_str(&String::from("other"));}
             ("stored", "Outside"),
             ("tail", "Inside"),
             ("pass", "Inside"),
-            ("forwarded", "Outside"),
+            ("forwarded", "Inside"),
             ("sink", "Inside"),
             ("ordinary", "Inside"),
             ("other", "Inside"),
         ]
     );
-    for n in [4, 7] {
-        let row = &rows[n];
+    let forwarded = &rows[7]["values"]["Ok"];
+    let call = forwarded["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|e| e["definition"] == "pass")
+        .unwrap();
+    assert_eq!(forwarded["shared"]["results"][call.to_string()], json!([5]));
+    let last = forwarded["shared"]["ends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["issue"] == 5)
+        .unwrap();
+    assert!(last["after"].as_u64().unwrap() as usize > call);
+    {
+        let row = &rows[4];
         assert!(
             row["written"]["Err"].is_object() && row["lowered"]["Err"].is_object(),
             "{row}"

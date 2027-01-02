@@ -120,7 +120,7 @@ impl Basis<'_> {
             // unnamed inspection. A destructor is not an extra use.
             let mut require = |slot: Slot, receipt: Id| -> Result<()> {
                 ensure!(
-                    matches!(changes[slot].last(), Some((_,State::Full(k))) if *k == receipt),
+                    matches!(changes.get(slot).and_then(|all| all.last()), Some((_,State::Full(k))) if *k == receipt),
                     "wrong reaching receipt"
                 );
                 last.insert(receipt, id);
@@ -202,23 +202,7 @@ impl Basis<'_> {
                     access,
                 } => {
                     let owner = source.slot;
-                    if owner < f.bindings.len() {
-                        require(owner, receipt)?;
-                    } else {
-                        ensure!(
-                            !access.through
-                                && access.kind == BorrowKind::Shared
-                                && receipt < id
-                                && matches!(
-                                    self.events[receipt].action,
-                                    Call {
-                                        result: Kind::STRING,
-                                        ..
-                                    }
-                                ),
-                            "wrong temporary owner"
-                        );
-                    }
+                    require(owner, receipt)?;
                     let parents = if access.through {
                         ensure!(
                             matches!(f.bindings[owner].ty, Kind::Mutable(_)),
@@ -310,8 +294,33 @@ impl Basis<'_> {
                     ref args,
                     ref result,
                     ref requires,
+                    ref format,
                     ..
                 } => {
+                    if format.is_none() {
+                        for arg in args {
+                            let Input::From(v) = *arg.address(self.events) else {
+                                continue;
+                            };
+                            ensure!(v < id, "late argument");
+                            let Lend { value, access, .. } = self.events[v].action else {
+                                continue;
+                            };
+                            ensure!(!access.through && value < v, "not a fresh loan");
+                            if super::super::whole(super::super::temporary_type(
+                                self.events,
+                                value,
+                            )?) {
+                                ensure!(
+                                    loans
+                                        .insert(v, Loan::temporary(f.bindings.len(), value))
+                                        .is_none(),
+                                    "duplicate input"
+                                );
+                                paths.insert(v, vec![v]);
+                            }
+                        }
+                    }
                     if reference(result) {
                         // Contributing positions are checked by syntax. Distinct
                         // positions can require exactly the same set of issues.
@@ -321,6 +330,14 @@ impl Basis<'_> {
                             let origin = match *args[r.position].address(self.events) {
                                 Input::Constant => Origin::Literal,
                                 Input::From(v) if v < id => match self.events[v].action {
+                                    Lend { .. } => {
+                                        leaves.insert(v);
+                                        if loans.contains_key(&v) {
+                                            Origin::Issue(v)
+                                        } else {
+                                            Origin::Literal
+                                        }
+                                    }
                                     Borrow { .. } => {
                                         leaves.insert(v);
                                         Origin::Issue(v)

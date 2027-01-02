@@ -704,6 +704,12 @@ pub(super) fn resolve(
                 }
                 a.demands = demands;
             }
+            // A fresh place can still have a saved argument here.
+            // Its address has no spelling at this insertion point.
+            held.retain(|_, ds| {
+                !ds.iter()
+                    .all(|d| matches!(h.events[d.issue].action, Lend { .. }))
+            });
             if !held.is_empty() {
                 return Err(Error::Carrier);
             }

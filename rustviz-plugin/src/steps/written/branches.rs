@@ -453,7 +453,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             Ok(cost)
         }
         Form::Slice(inner) | Form::Element(inner) => expression(inner, position.operand()),
-        Form::FieldAddress { .. } | Form::BorrowTemporary(_) => Err((Branch, e.site)),
+        Form::FieldAddress { .. } => Err((Branch, e.site)),
         // The whole right side runs before selecting the place.
         // A built-in update also reads the current contents after
         // this choice. Neither operation carries an address over it.

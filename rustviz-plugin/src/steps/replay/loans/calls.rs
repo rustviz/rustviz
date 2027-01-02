@@ -529,7 +529,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                     {
                         if let Some(root) = c.root {
                             self.writes.entry(call).or_default().push(root);
-                        } else if !matches!(c.origin, Some(Origin::Result(k)) if c.operand==Some(k) && input==&Input::From(k))
+                        } else if !matches!(c.origin,Some(Origin::Issue(k)) if matches!(h.events[k].action,Lend{..})
+                                    && c.operand==Some(k) && input==&Input::From(k))
+                            && !matches!(c.origin, Some(Origin::Result(k)) if c.operand==Some(k) && input==&Input::From(k))
                         {
                             return Err(bad(i, "unnamed mutable argument"));
                         }
@@ -666,7 +668,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(i, "argument order"));
             }
             match h.events[operand].action {
-                Borrow { .. } if c.origin == Some(Origin::Issue(operand)) => {}
+                Borrow { .. } | Lend { .. } if c.origin == Some(Origin::Issue(operand)) => {}
                 Call { .. } if c.origin == Some(Origin::Result(operand)) => {}
                 ref a
                     if a.reference_element()
@@ -789,7 +791,15 @@ impl<'tcx> Walk<'_, 'tcx> {
             let permanent = edges.suppliers(&instance.private, 0, mid);
             for (position, region, origin, local) in actuals {
                 if longer.contains(&region) && !permanent.contains(&region) {
-                    let origin = origin.ok_or(bad(i, "temporary escapes in result"))?;
+                    let origin = match origin {
+                        Some(o) => o,
+                        None if matches!(inputs[position].address(&h.events),Input::From(k)
+                            if self.evidence.lent.contains_key(k) && matches!(h.events[*k].action,Lend {value,..} if h.private_temporary(value))) =>
+                        {
+                            Origin::Literal
+                        }
+                        _ => return Err(bad(i, "missing result origin")),
+                    };
                     selected.push(position);
                     if let Some(l) = local {
                         // Two operands can keep the same earlier loan alive.
@@ -819,7 +829,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             Origin::Issue(k)
                                 if !h.shared.weakens(k)
                                     && matches!(
-                                        h.events[k].action, Borrow {access, ..} if access.kind != BorrowKind::Shared
+                                        h.events[k].action, Borrow {access, ..} | Lend {access,..} if access.kind != BorrowKind::Shared
                                     ) => {}
                             Origin::Result(k)
                                 if !h.shared.weakens(k)

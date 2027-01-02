@@ -465,7 +465,12 @@ fn result_trail(w: &Walk<'_, '_>, h: &History, call: Id, first: usize) -> Check<
         if !seen.insert(k) {
             continue;
         }
-        if let Some(loan) = w.evidence.issues.get(&k) {
+        if let Some(loan) = w
+            .evidence
+            .issues
+            .get(&k)
+            .or_else(|| w.evidence.lent.get(&k))
+        {
             expected.insert(loan.index);
         }
         for link in w.evidence.forwarded.get(&k).into_iter().flatten() {

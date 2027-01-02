@@ -39,6 +39,13 @@ pub(super) fn chain(h: &History, heads: &[Id]) -> Result<Vec<Id>> {
     while let Some(k) = todo.pop() {
         let loan = h.shared.loans.get(&k).context("missing ancestor")?;
         all.push(k);
+        if let Lend { value, access, .. } = h.events[k].action {
+            ensure!(
+                !access.through && value == loan.receipt && value < k && loan.parents.is_empty(),
+                "wrong fresh root"
+            );
+            continue;
+        }
         let Borrow {
             access,
             receipt,
@@ -292,16 +299,21 @@ fn names(
             Source::Borrow(base) => {
                 let k = event(proof, at, |a| matches!(a, Borrow { .. } | Lend { .. }))?;
                 let origin = if let Lend { value, .. } = h.events[k].action {
-                    let loan = proof.loans.lent.get(&k).context("missing private issue")?;
+                    let visible = proof.loans.issues.contains_key(&k);
+                    let loan = if visible {
+                        &proof.loans.issues[&k]
+                    } else {
+                        proof.loans.lent.get(&k).context("missing private issue")?
+                    };
                     ensure!(
                         value < k
                             && d.points[value] < at
                             && loan.owner.is_none()
                             && loan.reserve == location(d, k)?
-                            && used_lent.insert(k),
+                            && (visible || used_lent.insert(k)),
                         "wrong private receiver instruction"
                     );
-                    None
+                    visible.then_some(Origin::Issue(k))
                 } else {
                     if let Some(l) = base {
                         let Borrow {
@@ -881,6 +893,17 @@ fn gaps(
                 }
                 let owner = h.shared.loans[&issue].owner;
                 let receipt = h.shared.loans[&issue].receipt;
+                if let Lend { value, .. } = h.events[issue].action {
+                    ensure!(
+                        value == receipt
+                            && matches!(v.by, Holder::Argument { .. })
+                            && !h.events[..g.cut]
+                                .iter()
+                                .any(|e| matches!(e.action,EndTemporary{value:k,..} if k==value)),
+                        "expired anonymous argument"
+                    );
+                    continue;
+                }
                 if !retired.get(&owner).is_some_and(|&end| end < g.cut)
                     && !replaced.get(&receipt).is_some_and(|&end| end < g.cut)
                 {
@@ -1189,6 +1212,15 @@ pub(super) fn verify(
         "wrong issue list"
     );
     for (&k, loan) in &h.shared.loans {
+        if let Lend { value, .. } = h.events.get(k).context("missing loan")?.action {
+            ensure!(
+                value == loan.receipt
+                    && raw.issues[&k].owner.is_none()
+                    && raw.issues[&k].reserve == location(dates, k)?,
+                "wrong loan of fresh place"
+            );
+            continue;
+        }
         let Borrow {
             source, receipt, ..
         } = h.events.get(k).context("missing borrow")?.action
