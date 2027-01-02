@@ -93,6 +93,12 @@ impl Interval {
         let hidden = a.hidden_by.map(|x| (&b.spelling, &f.bindings[x].label));
         let selected =
             |pair: &Option<(String, String)>| pair.as_ref().map(|(x, y)| (x, y)) == hidden;
+        // Drawing key, end arrow. Even a shadowed name owes the
+        // borrowing clause for every current demand on it or *it.
+        ensure!(
+            matches!(line, Line::Borrowed { .. }) != a.demands.is_empty(),
+            "key: borrowing clause at statement break"
+        );
         let free = a.invalid.is_none() && a.demands.is_empty();
         let no_use = !a.read
             && !a.exclusive

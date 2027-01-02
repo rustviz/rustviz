@@ -574,7 +574,7 @@ fn each_kind_has_its_own_visible_explanation() {
             "You may still be able to give it a new value."
         )),
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
-        ("split", "One line for each way through an if or match, left to right in code order. In an if without else, the right leg skips the block."),
+        ("split", "One line for each branch of this if or match, left to right in code order. In an if without else, the right leg skips the block."),
         ("ring", "The ways part or meet here."),
         ("back", "The left arrow starts at a continue or at the end of the body. It returns to the test in while or to the start of the body in loop. Rust checks the code again with the values left by the body."),
         ("leave", "The right arrow leaves the loop at a break or at the test of a while. A while can end even before the first iteration."),
@@ -585,12 +585,12 @@ fn each_kind_has_its_own_visible_explanation() {
         ("copy", "A value that can be copied, such as a number, is passed on."),
         ("borrow_mut", "A mutable borrow starts here, or is reserved for a call. The arrow leads away from what was borrowed."),
         ("borrow", "A variable, or what it points to, is borrowed immutably. The arrow leads away from it."),
-        ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns."),
+        ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed. Not every end has an arrow. Where you can add a statement, the hover says if it's still borrowed."),
         ("drop", "A value is dropped, for example a String."),
         ("possible", "Dropped here on some of the ways, not on all."),
         ("star star-drop", "The value is read or changed through the reference: *r."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
-        ("fn", "A function call. One call can have several signs. A ƒ without an arrow means the result isn't kept."),
+        ("fn", "A function call. One call can have several signs. A ƒ without an arrow can show an argument, a test or an unused result."),
         ("build", "A value that's being put together, for example a struct or a tuple."),
         ("header header", "Two variables with the same name, numbered in the order of their declarations."),
     ] {
@@ -711,6 +711,69 @@ fn a_call_can_reserve_a_borrow_or_end_two_with_one_arrow_back() {
             .unwrap();
         assert!(super::details(y)["items"][0]["fact"]["Direct"].is_array());
     }
+}
+
+#[test]
+fn a_borrow_without_an_arrow_back_can_outlive_the_call() {
+    let page = draw("120/old_best");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrows = || super::marks(&doc, "arrow");
+    assert!(arrows().any(|m| {
+        super::at(m, "9", "second")
+            && kind(m) == "borrow"
+            && m.attribute("data-rv-to-label") == Some("longest")
+    }));
+    assert!(!arrows().any(|m| {
+        m.attribute("data-rv-event") == Some("end_borrow")
+            && m.attribute("data-rv-to-label") == Some("second")
+    }));
+    // Even after the last use of best, the lifetime shared with
+    // before still needs the loan. At the next break it is gone.
+    for (row, expected) in [
+        (
+            "10",
+            "second is still borrowed immutably for before. This borrow ends on L11.",
+        ),
+        ("11", "second owns a String."),
+    ] {
+        let line = super::marks(&doc, "line")
+            .find(|&m| super::at(m, row, "second"))
+            .unwrap();
+        assert!(
+            line.attribute("data-tooltip-text")
+                .unwrap()
+                .starts_with(expected)
+        );
+    }
+}
+
+#[test]
+fn two_signs_without_arrows_and_one_kept_result() {
+    let page = draw("49/used_by");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let signs: Vec<_> = super::marks(&doc, "fn")
+        .filter(|&m| super::at(m, "9", "id"))
+        .collect();
+    assert_eq!(signs.len(), 3);
+    let mut arrows =
+        super::marks(&doc, "arrow").filter(|m| m.attribute("data-rv-line") == Some("9"));
+    let output = arrows.next().unwrap();
+    assert!(arrows.next().is_none());
+    assert_eq!(output.attribute("data-rv-to-label"), Some("b"));
+    for sign in &signs {
+        assert_eq!(
+            sign.attribute("data-rv-var"),
+            output.attribute("data-rv-var")
+        );
+    }
+    let mut arms = signs
+        .into_iter()
+        .filter(|&m| super::details(m)["items"][0]["fact"]["At"][2] == "Save");
+    let a = forks::ways(arms.next().unwrap());
+    let b = forks::ways(arms.next().unwrap());
+    assert!(arms.next().is_none());
+    assert_eq!(a & b, 0);
+    assert_eq!(a | b, forks::ways(output));
 }
 
 #[test]

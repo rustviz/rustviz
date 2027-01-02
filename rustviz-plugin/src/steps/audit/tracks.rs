@@ -608,8 +608,8 @@ impl Geometry {
             ensure!(port == expected, "wrong arrow sign");
             Ok(Some(id))
         } else {
-            // A construction without an incoming transfer and
-            // an unkept result each stand on their own at the edge.
+            // A standalone diamond or ƒ belongs at the edge.
+            // marks::signs checks which role the ƒ has here.
             ensure!(
                 self.last_lane().is_none_or(|c| c + 52 < x - half),
                 "detached sign among columns"
