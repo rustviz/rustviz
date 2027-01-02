@@ -114,13 +114,16 @@ impl Book<'_> {
                     BorrowDate::Return
                 } else if let Some(turn) = self.h.turns.iter().find(|t| {
                     call < t.start
-                        && (t.start, t.fork.test.end)
-                            <= release.expect("local loan").at(&self.h.turns)
+                        && release.is_none_or(|e| (t.start, t.fork.test.end) <= e.at(&self.h.turns))
                 }) {
                     links.push(turn.fork.test);
                     BorrowDate::AtChoice {
                         line: turn.fork.test.first,
                     }
+                } else if self.h.shared.suspended.contains_key(&issue) {
+                    let head = self.f.iteration.as_ref().expect("loop").keyword;
+                    links.push(head);
+                    BorrowDate::AtLoop { header: head.first }
                 } else {
                     let use_at = end.expect("no intervening dispatch");
                     let after = use_at.after;

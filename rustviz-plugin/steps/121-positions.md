@@ -85,3 +85,37 @@ last use above the loop and [the program](121/move_before_a_loop.rs)
 is accepted. Here the page must still explain why *adding* a
 use below can be forbidden, even though the saved address came
 from the first book.
+
+## Generated programs
+
+[make_loops.py](121/make_loops.py) takes an integer seed, a
+count, an output directory and optionally `mut`. It asks the
+edition 2024 compiler twice, first to select candidates and then
+to check each batch of selected programs on its own. There is no
+consultation of the drawing or of its check. Running it twice
+with seed 4011 and count 72, once with each kind of reference,
+gives eight per kind and form. The ninth form moves a ticket in
+the test. Both branch orders, both explicit transfers, dropped
+locals, writes to the holder and uses after a loop are possible.
+
+### When an argument waits
+
+In [these examples](121/results_in_a_loop.rs) a result can
+outlive an iteration. It has one producing instruction. Its
+suppliers remain in the history. The result sentence, like the
+issuing event, belongs to the part containing that instruction.
+When the continuation reaches a later test or the top of the
+loop the issue can be dated there. At the header, each successor
+pays an end or a further continuation. The checker obtains that
+obligation from the independent use and region checks. It counts
+the result sentences on the new instructions only.
+
+There are two different intervals in the third example. The
+argument waits in its private place until the matching call.
+The name supplying it can survive the whole visit. Verify the
+saved address against the operand of that actual MIR call and
+the range of its later argument. Retain the dispatch extent
+at its instruction even on earlier visits. Looking among just
+the current visit's branch entries lost the evidence the second
+time through. No adjacency of producer and consumer follows
+from the length of either interval.

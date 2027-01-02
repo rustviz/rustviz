@@ -1302,6 +1302,10 @@ impl Reader<'_> {
                 self.take(". The borrow is still active at the test on L")?;
                 line
             }
+            BorrowDate::AtLoop { header } => {
+                self.take(". The borrow is still active at the top of the loop on L")?;
+                header
+            }
             BorrowDate::Reassigned { .. } => bail!("unexpected replacement"),
             BorrowDate::Return => bail!("unexpected return date"),
         };
@@ -1393,6 +1397,9 @@ impl Reader<'_> {
                 }
                 BorrowDate::AtChoice { line } => self.take(format!(
                     ". The borrow is still active at the test on L{line}"
+                )),
+                BorrowDate::AtLoop { header } => self.take(format!(
+                    ". The borrow is still active at the top of the loop on L{header}"
                 )),
                 BorrowDate::Return => self.take(". This borrow stays active through the return"),
             };

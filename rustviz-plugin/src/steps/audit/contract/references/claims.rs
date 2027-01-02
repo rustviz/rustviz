@@ -240,13 +240,23 @@ impl Application<'_> {
                     }
                 }
             }
+            let crossing = h.shared.suspended.contains_key(&k);
             let test = h
                 .turns
                 .iter()
-                .find(|t| t.start > saved.call && (t.start, t.fork.test.end) <= end)
+                .find(|t| t.start > saved.call && (crossing || (t.start, t.fork.test.end) <= end))
                 .map(|t| t.fork.test);
             let (expected, last, finish) = match test {
                 Some(site) => (BorrowDate::AtChoice { line: site.first }, site, None),
+                None if crossing => {
+                    let site = self
+                        .f
+                        .iteration
+                        .as_ref()
+                        .context("no header for result")?
+                        .keyword;
+                    (BorrowDate::AtLoop { header: site.first }, site, None)
+                }
                 None => {
                     ensure!(end.1 == usize::MAX, "result borrow lost on entry");
                     let (last, finish) =
@@ -483,7 +493,11 @@ impl Contract {
             }
         }
         ensure!(
-            shown.iter().eq(h.recipients.keys()),
+            // Earlier calls can still supply the visitor's receipts.
+            // Their signs belong at the earlier instructions.
+            shown
+                .iter()
+                .eq(h.recipients.range(h.first..).map(|(k, _)| k)),
             "missing result sentence"
         );
         Ok(())

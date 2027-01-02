@@ -16,7 +16,7 @@ pub(in crate::steps) mod pointers;
 mod relations;
 mod storage;
 
-use super::{Check, Error, Kind, Machine, Outline};
+use super::{Check, Error, Kind, Machine, Outline, Site};
 use crate::steps::{
     history::{Action::*, *},
     lowered::{Definition, Source},
@@ -572,6 +572,7 @@ struct Walk<'a, 'tcx> {
     slices: &'a BTreeMap<usize, Id>,
     file: &'a super::File,
     visits: &'a [super::control::Visit],
+    dispatches: &'a BTreeMap<usize, Site>,
     live: relations::Live,
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
@@ -727,6 +728,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         slices: &m.slices,
         file: m.file,
         visits: &m.visits,
+        dispatches: &m.dispatches,
         live: relations::Live::default(),
         facts: m.facts,
         killed: BTreeMap::new(),
@@ -1712,10 +1714,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         let Some(last) = c.last.filter(|&end| i < end) else {
             return false;
         };
-        let Some(turn) = self.visits.iter().position(|v| v.first == i + 1) else {
+        let Some(extent) = self.dispatches.get(&i) else {
             return false;
         };
-        let extent = h.turns[turn].fork.extent;
         // The switch must belong to a later operand of this exact
         // MIR call. Its span includes any calls computing the input.
         let block = &self.facts.body[self.path[last].block];

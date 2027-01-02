@@ -141,6 +141,11 @@ impl Contract {
                     Action::Call {
                         path, ref result, ..
                     } if reference(result) => (Origin::Result(k), path),
+                    // The earlier call was paid on its issuing visit.
+                    // Its result can still supply a current receipt.
+                    Action::Borrow { source, .. } if i < h.first => {
+                        (Origin::Issue(k), source.token)
+                    }
                     Action::Borrow { source, access, .. } => {
                         ensure!(
                             mutable
@@ -149,6 +154,7 @@ impl Contract {
                                         || f.bindings[source.slot].ty.is_mutable_reference())),
                             "result needs a shared loan of the selected place"
                         );
+                        ensure!(k >= h.first, "call split at a loop boundary");
                         let end = shared.ends.iter().find(|end| end.issue == k);
                         let (until, mark, finish) = if shared.returned == Some(k) {
                             ensure!(
@@ -163,6 +169,25 @@ impl Contract {
                                 "unexpected returned loan"
                             );
                             (BorrowDate::Return, None, None)
+                        } else if shared.suspended.contains_key(&k) {
+                            ensure!(
+                                end.is_none() && h.to.is_some(),
+                                "wrong crossing of an argument"
+                            );
+                            if let Some(t) = h.turns.iter().find(|t| t.start > i) {
+                                let test = t.fork.test;
+                                (BorrowDate::AtChoice { line: test.first }, Some(test), None)
+                            } else {
+                                let header =
+                                    f.iteration.as_ref().context("no loop at crossing")?.keyword;
+                                (
+                                    BorrowDate::AtLoop {
+                                        header: header.first,
+                                    },
+                                    Some(header),
+                                    None,
+                                )
+                            }
                         } else {
                             let end = end.context("untimed argument")?;
                             let at = end.at(&h.turns);
@@ -247,7 +272,7 @@ impl Contract {
                     "local borrow escaped"
                 );
             }
-            if matches!(to, Receipt::Unused) {
+            if i >= h.first && matches!(to, Receipt::Unused) {
                 self.unused.insert(i);
             }
             let form = if mutable {

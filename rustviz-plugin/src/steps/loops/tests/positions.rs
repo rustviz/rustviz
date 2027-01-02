@@ -236,3 +236,34 @@ fn a_repaired_move_may_still_have_happened_on_every_arrival() {
         ],
     );
 }
+
+#[test]
+fn a_returned_reference_can_keep_its_argument_through_the_test() {
+    check_marks(
+        "121/results_in_a_loop",
+        &[
+            (
+                "arrow",
+                "7",
+                "book",
+                "still active at the top of the loop on L8",
+                "still active at the test on L8",
+            ),
+            (
+                "dot",
+                "7",
+                "book",
+                "still active at the top of the loop on L8",
+                "still active at the top of the loop on L9",
+            ),
+            ("arrow", "14", "second", "ends on L15", "ends on L16"),
+            (
+                "arrow",
+                "41",
+                "first",
+                "still active at the test on L42",
+                "still active at the top of the loop on L39",
+            ),
+        ],
+    );
+}

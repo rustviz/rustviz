@@ -180,6 +180,9 @@ struct Machine<'a, 'tcx> {
     dead: BTreeMap<Local, usize>,
     turns: Vec<Turn>,
     visits: Vec<control::Visit>,
+    /// Unlike a visit's open arms, a dispatch remains evidence
+    /// for the saved inputs at that instruction in the full walk.
+    dispatches: BTreeMap<usize, Site>,
     open: Vec<usize>,
     slices: std::collections::BTreeMap<usize, Id>,
     departure: Option<Departure>,
@@ -1864,6 +1867,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             dead: BTreeMap::new(),
             turns: vec![],
             visits: vec![],
+            dispatches: BTreeMap::new(),
             open: vec![],
             slices: Default::default(),
             departure: None,

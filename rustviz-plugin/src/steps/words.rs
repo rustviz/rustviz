@@ -588,6 +588,10 @@ pub enum BorrowDate {
     AtChoice {
         line: usize,
     },
+    /// The first boundary carrying this issue to another visit.
+    AtLoop {
+        header: usize,
+    },
     /// The function returns a reference requiring this loan.
     Return,
 }
@@ -2266,6 +2270,7 @@ impl Claim {
                             BorrowDate::End(row) => format!("{action}. This borrow ends on L{row}."),
                             BorrowDate::Reassigned { assignment } => format!("{action}. From the assignment on L{assignment}, this borrow no longer restricts {owner}."),
                         BorrowDate::AtChoice { line } => format!("{action}. The borrow is still active at the test on L{line}."),
+                        BorrowDate::AtLoop { header } => format!("{action}. The borrow is still active at the top of the loop on L{header}."),
                         BorrowDate::Return => format!("{action}. This borrow stays active through the return."),
                         };
                     }
@@ -2293,6 +2298,7 @@ impl Claim {
                         BorrowDate::End(row) => format!(", so this borrow ends on L{row}"),
                         BorrowDate::Reassigned { assignment } => format!(". From the assignment on L{assignment}, this borrow no longer restricts {owner}"),
                     BorrowDate::AtChoice { line } => format!(". The borrow is still active at the test on L{line}"),
+                    BorrowDate::AtLoop { header } => format!(". The borrow is still active at the top of the loop on L{header}"),
                     BorrowDate::Return => unreachable!("returned result handled above"),
                     };
                     if access.kind == BorrowKind::Mutable {

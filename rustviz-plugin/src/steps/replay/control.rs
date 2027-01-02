@@ -207,6 +207,13 @@ impl<'tcx> Machine<'_, 'tcx> {
         self.open.push(self.turns.len());
         let candidate = self.body[next].statements.is_empty()
             && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });
+        if self
+            .dispatches
+            .insert(self.path.len() - 1, fork.extent)
+            .is_some()
+        {
+            return Err(Error::Choices);
+        }
         self.visits.push(Visit {
             first: self.path.len(),
             ordinal,
