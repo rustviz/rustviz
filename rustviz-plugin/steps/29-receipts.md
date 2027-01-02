@@ -179,7 +179,7 @@ entry intervenes within the arguments in this class.
 The writer scans forward from the reservation, retaining
 the last such read of each name. Link it to that read, the
 last demand of the loan (which can be a later call), and
-the chain to the original borrow. The [inverse](../src/steps/audit/contract/reservations.rs)
+the chain to the original borrow. The [inverse](../src/steps/audit/contract/loans.rs)
 starts with **all** earlier loans on that place ending after
 the reservation. It requires each to be shared and to end
 before the checked activation. It scans the operands backwards

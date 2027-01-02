@@ -90,9 +90,11 @@ pub(in crate::common::page) fn read<'a, 'input>(
                     continue;
                 }
             }
-            assert!(["Event", "At", "StoreAt"]
-                .iter()
-                .any(|k| item.fact[*k].is_number()));
+            assert!(
+                item.fact["Event"].is_number()
+                    || item.fact["At"].is_array()
+                    || item.fact["StoreAt"].is_number()
+            );
             let mut links = dates::links(source, &d, item);
             if let Some((selection, _)) = places.selected.get(&links[0]) {
                 assert_eq!(d.pieces[item.pieces[1] - 1], *selection);

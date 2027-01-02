@@ -315,7 +315,7 @@ impl Basis<'_> {
                             "wrong temporary owner"
                         );
                     }
-                    let parent = if access.through {
+                    let parents = if access.through {
                         ensure!(
                             matches!(f.bindings[owner].ty, Kind::Mutable(_)),
                             "wrong pointer"
@@ -328,12 +328,11 @@ impl Basis<'_> {
                                 if let Some(&call) = returned_by.get(&k) {
                                     returned_by.insert(id, call);
                                 }
-                                Some(k)
+                                vec![k]
                             }
                             Origin::Result(call) => {
-                                let [k] = results[&call][..] else {
-                                    bail!("no single mutable input")
-                                };
+                                let inputs = &results[&call];
+                                ensure!(!inputs.is_empty(), "no mutable inputs");
                                 ensure!(
                                     matches!(
                                         self.events[call].action,
@@ -345,19 +344,18 @@ impl Basis<'_> {
                                     "shared result as mutable supplier"
                                 );
                                 returned_by.insert(id, call);
-                                Some(k)
+                                inputs.clone()
                             }
-                            Origin::Parameter(_) => None,
+                            Origin::Parameter(_) => vec![],
                             Origin::Literal => bail!("reborrow from literal"),
                         }
                     } else {
-                        None
-                    };
-                    let mut path = if let Some(k) = parent {
-                        paths.get(&k).context("no prior parent")?.clone()
-                    } else {
                         vec![]
                     };
+                    let mut path = Vec::new();
+                    for k in &parents {
+                        path.extend_from_slice(paths.get(k).context("no prior parent")?);
+                    }
                     path.push(id);
                     paths.insert(id, path);
                     loans.insert(
@@ -366,7 +364,7 @@ impl Basis<'_> {
                             owner,
                             field: field.as_ref().map(|s| s.index),
                             receipt,
-                            parent,
+                            parents,
                         },
                     );
                     continue;
@@ -479,7 +477,6 @@ impl Basis<'_> {
                     };
                     ensure!(
                         k < call
-                            && id + 1 == self.events.len()
                             && requires.len() == 1
                             && requires[0].position == 0
                             && matches!(self.events[k].action, Borrow { source, access, receipt, field:None }

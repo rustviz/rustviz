@@ -6,15 +6,15 @@ use super::*;
 #[derive(Default)]
 pub(in crate::steps::page) struct Labels {
     pub columns: Vec<ResultColumn>,
-    pub places: BTreeMap<usize, ResultSlot>,
-    pub tested: BTreeMap<usize, TestSlot>,
+    pub places: BTreeMap<(usize, usize), ResultSlot>,
+    pub tested: BTreeMap<(usize, usize), TestSlot>,
     // For a last use in an arm we need the visits with a later
     // mention of the name, including visits reading it after a join.
     reads: BTreeMap<Slot, BTreeMap<usize, Ways>>,
     pub products: BTreeMap<Date, usize>,
     pub calls: BTreeMap<usize, String>,
     // Required inputs can vary by arrival even for one call.
-    pub inputs: BTreeMap<usize, Vec<Vec<String>>>,
+    pub inputs: BTreeMap<(usize, usize), Vec<Vec<String>>>,
     pub temps: BTreeMap<Date, (Slot, Site)>,
 }
 
@@ -42,8 +42,10 @@ impl Labels {
         use marks::Port::*;
         Ok(match port {
             Binding(s) => s,
-            Saved(span) => self.places[&span.0].slot,
-            Tested(span) => self.tested[&span.0].slot.context("unnamed subject")?,
+            Saved(span) => self.places[&(span.0, span.1)].slot,
+            Tested(span) => self.tested[&(span.0, span.1)]
+                .slot
+                .context("unnamed subject")?,
             Temporary(date) => self.temps[&date].0,
             _ => bail!("column on a port without storage"),
         })
@@ -52,7 +54,22 @@ impl Labels {
     pub(super) fn collect(t: &Table<'_>, file: &File, f: &Function) -> Result<Self> {
         let mut result = Self::default();
         let mut products = BTreeMap::new();
+        let mut heads = BTreeMap::new();
         for (d, c) in t.columns.iter().enumerate() {
+            // A call or product port in the SVG names a head,
+            // never an enclosing expression. Check the inverse of
+            // this shorter key before folding ports across visits.
+            let head = match c.position.role {
+                Operation::Call(s) => Some((history::Op::Call, s)),
+                Operation::Build(s) => Some((history::Op::Build, s)),
+                _ => None,
+            };
+            if let Some((op, s)) = head {
+                ensure!(
+                    *heads.entry((op, s.0)).or_insert(s) == s,
+                    "ambiguous port head"
+                );
+            }
             if let Operation::Build(span) = c.position.role {
                 if !t.delivery.fresh.contains_key(&d) {
                     products.insert(span, d);
@@ -67,7 +84,7 @@ impl Labels {
                         .entry(path.start)
                         .or_insert_with(|| describe::call_name(file, f, t.history(r), path, args));
                     if t.history(r).shared.results.contains_key(&id) {
-                        let sets = result.inputs.entry(path.start).or_default();
+                        let sets = result.inputs.entry(path.bounds()).or_default();
                         let owners = describe::result_owners(f, t.history(r), id);
                         if !sets.contains(&owners) {
                             sets.push(owners);
@@ -149,7 +166,7 @@ impl Labels {
                                 Some(target.token)
                             })
                             .context("different installations inside one choice")?;
-                        links.insert(token.start, token);
+                        links.insert(token.bounds(), token);
                     }
                     heading.pieces.extend(links.into_values());
                 }
@@ -159,7 +176,7 @@ impl Labels {
                     heading,
                 });
             }
-            result.places.insert(start, place);
+            result.places.insert(choice.bounds(), place);
         }
 
         let mut number = 0;
@@ -203,7 +220,7 @@ impl Labels {
             let slot = dropped.then_some(t.groups.named() + result.columns.len());
             let keyword = if pattern.is_some() { "if let" } else { "match" };
             result.tested.insert(
-                start,
+                choice.bounds(),
                 TestSlot {
                     slot,
                     keyword,
@@ -248,11 +265,11 @@ impl Labels {
                 let statements = h
                     .closes
                     .iter()
-                    .flat_map(|c| c.statements.iter().map(|s| s.end))
+                    .flat_map(|c| c.statements.iter().map(|s| s.bounds()))
                     .collect::<BTreeSet<_>>();
                 let mut here = discarded
                     .iter()
-                    .filter(|(_, s)| statements.contains(&s.end));
+                    .filter(|(_, s)| statements.contains(&s.bounds()));
                 for (k, e) in h.events.iter().enumerate() {
                     if matches!(
                         e.action,

@@ -5,6 +5,18 @@ use super::*;
 use crate::steps::history::{Action, Mode};
 use crate::steps::words::{BorrowKind, Stretch};
 
+pub(super) fn spelling(f: &Function, slot: Slot) -> Result<Sentence> {
+    let b = f
+        .bindings
+        .get(slot)
+        .context("anonymous column hidden by a name")?;
+    Ok(Sentence::at(
+        Fact::Spelling(slot),
+        Claim::OtherBinding(b.spelling.clone()),
+        b.token,
+    ))
+}
+
 pub(super) struct Inside<'a> {
     h: &'a Facts<'a>,
     f: &'a Function,
@@ -44,6 +56,9 @@ impl<'a> Inside<'a> {
         for (i, event) in h.events.iter().enumerate() {
             let place = match &event.action {
                 Action::Enter { slot } | Action::Empty { slot } => history::Subject::root(*slot),
+                Action::Borrow { source, field, .. } if h.shared.returned == Some(i) => {
+                    source.subject(field.as_ref())
+                }
                 Action::Read {
                     source,
                     field,
@@ -90,7 +105,120 @@ impl<'a> Inside<'a> {
         })
     }
 
+    pub(super) fn spelling(&self) -> Result<Sentence> {
+        spelling(self.f, self.c.places.place(self.slot).slot)
+    }
+
+    // Reconstruct the rights expressed by a connector before
+    // applying lexical selection. This is independent of the
+    // state left by the preceding dot. Do it before shortening
+    // a return to a scope sentence or folding alternative visits.
     pub(super) fn fact(
+        &self,
+        grid: &Grid,
+        a: Px,
+        b: Px,
+        invalid: Option<&BTreeMap<Px, Px>>,
+    ) -> Result<(Sentence, Access)> {
+        let mut sentence = self.occupant(grid, a, b, invalid)?;
+        let Claim::Between(_, what) = &sentence.claim else {
+            bail!("missing account of the occupant")
+        };
+        let f = self.f;
+        let s = self.c.places.place(self.slot).slot;
+        let mut access = match what {
+            Stretch::Full(_) | Stretch::Receiving(_) | Stretch::Parameter(_) => {
+                let binding = f.bindings.get(s).context("missing binding for the value")?;
+                let writes = if self.c.places.place(self.slot).field.is_some() {
+                    match binding.ty {
+                        crate::steps::words::Kind::Mutable(_) => true,
+                        crate::steps::words::Kind::Shared(_) => false,
+                        _ => binding.mutable,
+                    }
+                } else {
+                    binding.mutable
+                };
+                if writes {
+                    Access::ReadWrite
+                } else {
+                    Access::Read
+                }
+            }
+            Stretch::Partial
+            | Stretch::Empty
+            | Stretch::Moved { .. }
+            | Stretch::Conflict(_)
+            | Stretch::Building => Access::None,
+            Stretch::ForCaller { mutable: true } => Access::None,
+            Stretch::ForCaller { mutable: false } => Access::Read,
+            Stretch::Temporary(_) => Access::Read,
+            Stretch::Borrow { .. } | Stretch::Reserved { .. } => bail!("loan as a value"),
+            Stretch::Subject { .. } | Stretch::Waiting { .. } | Stretch::WaitingToStore { .. } => {
+                Access::Waiting
+            }
+            Stretch::Returning => bail!("undated return"),
+        };
+        // A shared borrow of a surviving part still explains these
+        // rows on the owner's column. It does not restore the right
+        // to read that owner after a different part has moved.
+        if !matches!(what, Stretch::Conflict(_)) {
+            let (h, c) = (self.h, self.c);
+            let mut access_to_column = access;
+            let mut loan = None;
+            for &(start, end, issue) in &self.loans {
+                if start == end || end <= a || b <= start {
+                    continue;
+                }
+                ensure!(
+                    start <= a && b <= end,
+                    "loan changes part way through a stroke"
+                );
+                let Action::Borrow { access, .. } = h.events[issue].action else {
+                    bail!("missing loan")
+                };
+                access_to_column = match (access_to_column, access.kind) {
+                    (Access::None, _) | (_, BorrowKind::Mutable) => Access::None,
+                    (Access::Read | Access::ReadWrite, _) => Access::Read,
+                    _ => bail!("loan on a waiting value"),
+                };
+                let candidate = (!matches!(access.kind, BorrowKind::Shared), issue);
+                loan = Some(loan.map_or(candidate, |other| candidate.max(other)));
+            }
+
+            if let Some((_, issue)) = loan {
+                sentence = c
+                    .loans_inside
+                    .get(&issue)
+                    .cloned()
+                    .context("unexplained loan")?;
+                ensure!(
+                    matches!(
+                        sentence.claim,
+                        Claim::Between(_, Stretch::Borrow { .. } | Stretch::Reserved { .. })
+                    ),
+                    "wrong continuing loan"
+                );
+            }
+            access = access_to_column;
+        }
+        if let Some(binding) = f.bindings.get(s) {
+            if f.body.return_end().is_some_and(|row| grid.last(row) <= a)
+                && binding.scope == f.body.block
+            {
+                let close = self.c.columns[s].changes.last().context("missing close")?;
+                ensure!(close.words[0].fact == Fact::End(s), "wrong closing brace");
+                sentence = Sentence::at(
+                    Fact::Departure(s),
+                    Claim::Between(binding.label.clone(), Stretch::Returning),
+                    binding.token,
+                )
+                .to(Some(close.words[0].sites[0]));
+            }
+        }
+        Ok((sentence, access))
+    }
+
+    fn occupant(
         &self,
         grid: &Grid,
         a: Px,
@@ -107,35 +235,9 @@ impl<'a> Inside<'a> {
                 at,
             )
         };
-        let mut loan = None;
-        for &(start, end, issue) in &self.loans {
-            if start == end || end <= a || b <= start {
-                continue;
-            }
-            ensure!(
-                start <= a && b <= end,
-                "loan changes part way through a stroke"
-            );
-            let Action::Borrow { access, .. } = h.events[issue].action else {
-                bail!("missing loan")
-            };
-            let candidate = (!matches!(access.kind, BorrowKind::Shared), issue);
-            loan = Some(loan.map_or(candidate, |other| candidate.max(other)));
-        }
-        // A temporary can itself be borrowed until the call.
-        let borrowed = || -> Result<Sentence> {
-            let (_, issue) = loan.context("missing loan")?;
-            c.loans_inside
-                .get(&issue)
-                .cloned()
-                .context("unexplained loan")
-        };
         let subject = c.places.place(s);
         let root = subject.slot;
         let Some(binding) = f.bindings.get(root) else {
-            if loan.is_some() {
-                return borrowed();
-            }
             if let Some(head) = col.title.first() {
                 let waiting = match &head.claim {
                     Claim::ResultColumn { name, keyword, .. }
@@ -180,21 +282,6 @@ impl<'a> Inside<'a> {
             before_b.is_none_or(|(y, _)| y <= a),
             "value changed under one explanation"
         );
-        if f.body.return_end().is_some_and(|row| grid.last(row) <= a)
-            && binding.scope == f.body.block
-        {
-            let close = c.columns[root].changes.last().context("missing close")?;
-            ensure!(
-                close.words[0].fact == Fact::End(root),
-                "wrong closing brace"
-            );
-            return Ok(Sentence::at(
-                Fact::Departure(root),
-                Claim::Between(binding.label.clone(), Stretch::Returning),
-                token,
-            )
-            .to(Some(close.words[0].sites[0])));
-        }
         if invalid
             .and_then(|spans| spans.range(..=a).next_back())
             .is_some_and(|(_, &next)| a < next)
@@ -204,9 +291,6 @@ impl<'a> Inside<'a> {
                 .get(&before_b.context("loss before receipt")?.1)
                 .cloned()
                 .context("no conflict at this height");
-        }
-        if loan.is_some() {
-            return borrowed();
         }
         let enclosing = |id, what| {
             Sentence::at(
@@ -235,6 +319,21 @@ impl<'a> Inside<'a> {
                 enclosing(id, Stretch::Parameter(binding.ty.clone()))
             }
             Action::Enter { .. } => word(id, full(), token),
+            Action::Borrow { source, access, .. } => {
+                let mutable = f.result.is_mutable_reference();
+                ensure!(
+                    h.shared.returned == Some(id)
+                        && access.through
+                        && access.kind
+                            == if mutable {
+                                BorrowKind::Mutable
+                            } else {
+                                BorrowKind::Shared
+                            },
+                    "wrong reborrow for caller"
+                );
+                word(id, Stretch::ForCaller { mutable }, source.token)
+            }
             Action::Empty { .. } => enclosing(id, Stretch::Empty),
             Action::Save { .. } => {
                 let next = col

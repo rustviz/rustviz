@@ -8,6 +8,7 @@ pub(super) struct Ends {
     pub(super) patterns: patterns::Patterns,
     operations: BTreeMap<usize, usize>,
     selectors: BTreeSet<usize>,
+    subscripts: BTreeMap<usize, (Bytes, usize)>,
     entries: BTreeMap<usize, usize>,
     frames: BTreeMap<usize, Bytes>,
     assignments: BTreeMap<usize, Assignment>,
@@ -17,6 +18,7 @@ pub(super) struct Ends {
     dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
+    receivers: BTreeMap<usize, Bytes>,
     calculations: BTreeMap<(usize, usize), usize>,
     tails: BTreeMap<usize, Tail>,
 }
@@ -191,7 +193,12 @@ impl<'a> Visit<'a> for Ends {
             return;
         }
         let inner = ungroup(e);
-        if matches!(inner, Expr::Binary(_) | Expr::Unary(_) | Expr::Lit(_)) {
+        // A whole call can deliver a number on another line
+        // than its receiver. Look it up with both endpoints.
+        if matches!(
+            inner,
+            Expr::Binary(_) | Expr::Unary(_) | Expr::Lit(_) | Expr::Call(_) | Expr::MethodCall(_)
+        ) {
             let bytes = e.span().byte_range();
             let row = if scalar(inner) {
                 inner.span().start().line
@@ -310,8 +317,23 @@ impl<'a> Visit<'a> for Ends {
                     );
                 }
             }
-            Expr::MethodCall(m) => self.add(&m.method, e),
-            Expr::Index(i) => self.add(i.bracket_token.span.open(), e),
+            Expr::MethodCall(m) => {
+                self.inputs(&m.method, e, m.args.iter());
+                self.receivers.insert(
+                    m.method.span().byte_range().start,
+                    m.receiver.span().byte_range(),
+                );
+            }
+            Expr::Index(i) => {
+                let delimiters = i.bracket_token.span;
+                self.add(delimiters.open(), e);
+                let open = delimiters.open().byte_range().start;
+                let close = delimiters.close().byte_range().end;
+                assert!(self
+                    .subscripts
+                    .insert(open, (i.expr.span().byte_range(), close))
+                    .is_none());
+            }
             _ => {}
         }
     }
@@ -415,6 +437,64 @@ pub(super) fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
         ends.visit_file(&file);
         (file.shebang.as_deref().map_or(0, str::len), ends)
     })
+}
+
+// A copied element has no continuing reference in a destination.
+// Its receiver can nevertheless be borrowed across several lines.
+// Recover the actual bracket pair and the base from the source.
+pub(super) fn indexed_base(source: &Source<'_>, pieces: &[[usize; 3]]) -> Bytes {
+    let (prefix, ends) = index(source);
+    let open = source.bytes(pieces[0]).start;
+    let (base, close) = &ends.subscripts[&(open - prefix)];
+    let end = prefix + close;
+    assert_eq!(source.bytes(*pieces.last().unwrap()).end, end);
+    let mut parts = pieces.iter().map(|&p| source.bytes(p)).peekable();
+    for row in pieces[0][0]..=pieces.last().unwrap()[0] {
+        let start = source.physical[row - 1];
+        let lo = start.max(open);
+        let units = source.visible[row - 1].encode_utf16().count();
+        let hi = source.bytes([row, 0, units]).end.min(end);
+        if lo >= hi {
+            continue;
+        }
+        let next = if parts.peek().is_some_and(|p| p.start < hi) {
+            let piece = parts.next().unwrap();
+            assert!(lo <= piece.start && piece.end == hi);
+            piece.start
+        } else {
+            hi
+        };
+        assert!(
+            source.text[lo..next].trim().is_empty(),
+            "missing part of subscript"
+        );
+    }
+    assert!(parts.next().is_none());
+    prefix + base.start..prefix + base.end
+}
+
+// A sign can be printed below a join. Read the branch from the
+// innermost body at the actual source of the value.
+pub(super) fn supply(source: &Source<'_>, at: [usize; 3]) -> &'static str {
+    let (prefix, ends) = index(source);
+    let start = source.bytes(at).start - prefix;
+    let (_, matched, arm) = ends
+        .choices
+        .iter()
+        .flat_map(|(_, arms, matched)| {
+            arms.iter()
+                .enumerate()
+                .map(move |(i, body)| (body, *matched, i))
+        })
+        .filter(|(body, ..)| body.contains(&start))
+        .min_by_key(|(body, ..)| body.len())
+        .expect("no branch for this supply");
+    match (matched, arm) {
+        (true, _) => "This arm",
+        (false, 0) => "The if block",
+        (false, 1) => "The else branch",
+        _ => unreachable!(),
+    }
 }
 
 // The fork key names a byte in the test, even when the test
@@ -640,10 +720,7 @@ impl Transfers {
             let at = first[0];
             let fact = &item.fact;
             let event = fact["Event"].as_u64();
-            let expected = if event.is_some()
-                || fact["At"].is_number()
-                || fact["Calculated"].is_array()
-            {
+            let expected = if event.is_some() || fact["At"].is_array() {
                 let start = key(at);
                 let stop = source.bytes(*first.last().unwrap()).end - prefix;
                 let mut date = ends
@@ -715,7 +792,7 @@ impl Transfers {
                     }
                     assert!(
                         d.items.iter().take_while(|i| i.fact != *fact).any(|i| {
-                            (i.fact["At"].is_number()
+                            (i.fact["At"].is_array()
                                 || i.fact["StoreAt"].is_number()
                                 || i.fact["Element"].is_array())
                                 && i.pieces.contains(&pair[0])
@@ -913,30 +990,93 @@ fn formatted(source: &Source<'_>, d: &Details, item: &Item) {
 // On each visit read every saved operand, in order. A direct
 // loan needs only one token for both the issue and the input.
 fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
-    let Some((_, rest)) = item.text.split_once(" for argument") else {
-        return;
-    };
+    #[derive(Debug, PartialEq)]
+    enum Input {
+        Receiver,
+        Only,
+        Number(usize),
+    }
+    let fact = &item.fact;
+    let release =
+        fact["Release"].is_number() || fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array();
+    let mut printed = vec![];
+    if release {
+        let Some((_, rest)) = item.text.split_once(" used for ") else {
+            return;
+        };
+        let mut text = rest.split_once(" ends here").unwrap().0;
+        if let Some(args) = text.strip_prefix("the receiver") {
+            printed.push(Input::Receiver);
+            text = if args.is_empty() {
+                ""
+            } else {
+                args.strip_prefix(" and ").unwrap()
+            };
+        }
+        if text == "the argument" {
+            printed.push(Input::Only);
+        } else if !text.is_empty() {
+            let rest = text.strip_prefix("argument").unwrap();
+            let plural = rest.starts_with("s ");
+            let numbers = rest
+                .trim_start_matches('s')
+                .split_whitespace()
+                .filter(|&s| s != "and")
+                .map(|s| Input::Number(s.trim_end_matches(',').parse().unwrap()))
+                .collect::<Vec<_>>();
+            assert_eq!(plural, numbers.len() > 1);
+            printed.extend(numbers);
+        }
+    } else {
+        let next = if let Some((_, rest)) = item.text.split_once(" for argument ") {
+            let (n, next) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap());
+            printed.push(Input::Number(n.parse().unwrap()));
+            next
+        } else if let Some((_, next)) = item.text.split_once(" as its receiver") {
+            printed.push(Input::Receiver);
+            next
+        } else if let Some((_, next)) = item.text.split_once(" for its argument") {
+            printed.push(Input::Only);
+            next
+        } else {
+            return;
+        };
+        assert!(
+            fact["Direct"].is_array()
+                || fact["DirectAt"].is_number()
+                || fact["At"].is_array()
+                || fact["Event"].is_number()
+        );
+        assert!(
+            next.starts_with(" until it returns.")
+                || next.starts_with(". Its result ")
+                || next.starts_with(". Rust takes a slice through the returned reference.")
+                || next == ". This borrow stays active through the return.",
+            "missing result or return in {}",
+            item.text
+        );
+    }
+    // syn separates the receiver from the parenthesized arguments
+    // even if the same place supplies both of them.
     let (prefix, ends) = index(source);
     let parts = operands(source, d, item);
     let byte = |i: usize| source.bytes(d.pieces[i - 1][0]).start - prefix;
     let position = |call, operand| {
-        ends.fields[&byte(call)]
-            .iter()
-            .position(|(s, _)| s.contains(&byte(operand)))
-            .unwrap()
-            + 1
+        let head = byte(call);
+        let at = byte(operand);
+        if ends.receivers.get(&head).is_some_and(|r| r.contains(&at)) {
+            return Input::Receiver;
+        }
+        let args = &ends.fields[&head];
+        let i = args.iter().position(|(s, _)| s.contains(&at)).unwrap();
+        if args.len() == 1 {
+            Input::Only
+        } else {
+            Input::Number(i + 1)
+        }
     };
-    let fact = &item.fact;
-    if fact["Release"].is_number() || fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array() {
-        let numbers = rest.split_once(" ends here").unwrap().0;
-        let plural = numbers.starts_with("s ");
-        let printed = numbers
-            .trim_start_matches('s')
-            .split_whitespace()
-            .filter(|&s| s != "and")
-            .map(|n| n.trim_end_matches(',').parse::<usize>().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(plural, printed.len() > 1);
+    assert!(!printed.is_empty());
+    if release {
         for links in parts[1..].split(|p| *p == parts[0]) {
             let origin = d.pieces[links[0] - 1][0];
             let projection = links
@@ -954,25 +1094,9 @@ fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
             assert_eq!(printed, actual, "wrong call argument in {}", item.text);
         }
     } else {
-        assert!(
-            fact["Direct"].is_array()
-                || fact["DirectAt"].is_number()
-                || fact["At"].is_number()
-                || fact["Event"].is_number()
-        );
-        let rest = rest.strip_prefix(' ').unwrap();
-        let (n, next) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap());
-        assert!(
-            next.starts_with(" until it returns.")
-                || next.starts_with(". Its result ")
-                || next.starts_with(". Rust takes a slice through the returned reference.")
-                || next == ". This borrow stays active through the return.",
-            "missing result or return in {}",
-            item.text
-        );
         assert_eq!(
-            n.parse::<usize>().unwrap(),
-            position(parts[1], parts[0]),
+            printed,
+            [position(parts[1], parts[0])],
             "wrong call argument in {}",
             item.text
         );
@@ -989,6 +1113,14 @@ pub(super) fn inspect(
     // Read the operand anew, even for the first contact of
     // a payment with different issues on different visits.
     for item in &d.items {
+        if let Some((name, _)) = item.text.split_once(" supplies ") {
+            assert_eq!(
+                name,
+                supply(source, d.pieces[item.pieces[0] - 1][0]),
+                "{}",
+                item.text
+            );
+        }
         numbered(source, d, item);
         formatted(source, d, item);
         let fact = &item.fact;

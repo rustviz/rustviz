@@ -78,6 +78,8 @@ pub(in crate::steps::audit) struct JointEvidence {
     // Arrival to the actual written obstacle, including its full
     // support even when it is first on a single arrival.
     pub obstacles: BTreeMap<usize, Act>,
+    // The original input can be a part of the conflicting place.
+    pub inputs: BTreeMap<usize, String>,
 }
 
 pub(in crate::steps::audit) fn conclusion<'a>(
@@ -356,7 +358,7 @@ impl JointEvidence {
                     if let Some(call) = via {
                         ensure!(
                             call.owners
-                                .contains(&crate::steps::audit::borrowed_name(owner, *through)),
+                                .contains(self.inputs.get(&i).context("missing required input")?),
                             "unrelated owner of a result"
                         );
                         if let Some(common) = &a.via {

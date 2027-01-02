@@ -1,7 +1,7 @@
 //! The borrower can be a private pointer for an already exclusive
 //! operand. Identify it by the temporary which the Call consumes.
 use super::{bad, overlaps, position, Check, Walk};
-use crate::steps::history::{Action, BorrowKind, Demand, History, Holder};
+use crate::steps::history::{Action, BorrowKind, Demand, History};
 use rustc_borrowck::consumers::{BorrowSet, TwoPhaseActivation};
 use rustc_middle::mir::{self, Location};
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,10 +95,8 @@ impl Walk<'_, '_> {
     pub(super) fn activations(&mut self, h: &History) -> Check<()> {
         let set = &self.facts.borrow_set;
         let mut expected = BTreeMap::<usize, Location>::new();
-        for (&local, &holder) in &self.saved {
-            let Holder::Argument { operand, call } = holder else {
-                return Err(bad(0, "call argument"));
-            };
+        for (&local, saved) in &self.saved {
+            let (operand, call) = (saved.operand, saved.call);
             let mut reservation = match h.events[operand].action {
                 Action::Borrow { access, .. } if access.kind == BorrowKind::Reserved => {
                     Some(self.evidence.issues[&operand].index)

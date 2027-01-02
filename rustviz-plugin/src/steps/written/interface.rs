@@ -210,8 +210,8 @@ pub(super) fn signature(
         hir::FnRetTy::Return(syntax) => lifetimes.outer(tcx, syntax, &result)?,
         _ => None,
     };
-    // A reference returned through &mut must have that parameter's
-    // lifetime. The body check distinguishes the two kinds of result.
+    // All mutable suppliers name the result lifetime. The
+    // shared view from a mutable receiver still needs just one.
     let mutable = signature
         .inputs()
         .iter()
@@ -222,9 +222,11 @@ pub(super) fn signature(
     if result.is_mutable_reference() || (mutable && result.is_reference()) {
         if !matches!(output, Some(Name::Parameter(_)))
             || !lifetimes.outlives.is_empty()
-            || inputs.iter().flatten().count() != 1
-            || !signature.inputs().iter().zip(&inputs).any(|(t, name)| {
-                matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)) && *name == output
+            || !mutable
+            || (!result.is_mutable_reference() && inputs.iter().flatten().count() != 1)
+            || signature.inputs().iter().zip(&inputs).any(|(t, name)| {
+                name.is_some()
+                    && (*name != output || !matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)))
             })
         {
             return Err((Type, sig.decl.output.span()));

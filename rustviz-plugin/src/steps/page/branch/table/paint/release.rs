@@ -58,8 +58,9 @@ impl Caption {
         }
         let claim = claims.common(owner.ways)?;
         let anchor = sites
-            .unanimous(|_, tokens| Some(tokens[0].start))
-            .context("different anchors")?;
+            .unanimous(|_, tokens| Some(tokens[0]))
+            .context("different anchors")?
+            .start;
         // The first bit gives the public name of the list.
         // The contents always come from *all* contributing rows.
         let (first, part) = sites.iter().next().context("empty release")?;

@@ -156,9 +156,10 @@ impl<'h> Table<'h> {
             labels: Labels::default(),
         };
         table.structure = Structure::collect(&table)?;
-        table.collect_payments()?;
+        let deliveries = Deliveries::trace(&table)?;
+        table.collect_payments(&deliveries)?;
         table.questions = Questions::collect(f, &table)?;
-        table.delivery = Deliveries::collect(file, f, &table)?;
+        table.delivery = deliveries.place(file, f, &table)?;
         table.marks = Marks::collect(f, &table)?;
         table.consequences = Consequences::collect(f, &table)?;
         table.packing = Packing::select(&table, f)?;
@@ -211,7 +212,7 @@ struct States {
     partial: Ways,
     full: bool,
     empty: bool,
-    losses: BTreeMap<usize, crate::steps::written::Place>,
+    losses: BTreeMap<(usize, usize), crate::steps::written::Place>,
     vacant: Ways,
     occurred: Ways,
 }
@@ -231,7 +232,7 @@ impl States {
                 else {
                     unreachable!()
                 };
-                self.losses.insert(source.occurrence().start, source);
+                self.losses.insert(source.occurrence().bounds(), source);
                 self.vacant |= r.bit();
                 self.occurred |= t.crossing(t.date(r, Local::Event(k))?);
             }

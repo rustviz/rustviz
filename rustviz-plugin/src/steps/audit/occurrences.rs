@@ -28,7 +28,7 @@ enum Operation {
 pub(super) struct Occurrences {
     // A read and a write can concern the same written place.
     // Different actions on a single row must stay distinct.
-    actions: BTreeMap<(usize, Operation), Vec<(usize, Point)>>,
+    actions: BTreeMap<((usize, usize), Operation), Vec<(usize, Point)>>,
     gaps: BTreeMap<Position, BTreeMap<usize, Point>>,
 }
 
@@ -82,7 +82,7 @@ impl Occurrences {
                 let site = event.action.receiver().unwrap_or(site);
                 result
                     .actions
-                    .entry((site.start, what))
+                    .entry((site.bounds(), what))
                     .or_default()
                     .push((v, (i, usize::MAX)));
             }
@@ -90,7 +90,7 @@ impl Occurrences {
                 let at = file.final_token(c.block).start;
                 result
                     .actions
-                    .entry((at, Operation::Close))
+                    .entry(((at, c.block.end), Operation::Close))
                     .or_default()
                     .push((v, (c.cut, at)));
             }
@@ -103,17 +103,17 @@ impl Occurrences {
     /// assignment. Check the event census against the enclosing arms.
     pub fn moved(
         &self,
-        token: usize,
+        token: Site,
         n: usize,
         forks: &BTreeMap<usize, marks::Fork>,
     ) -> Result<u64> {
         let hits = self
             .actions
-            .get(&(token, Operation::Move))
+            .get(&(token.bounds(), Operation::Move))
             .context("missing move")?;
         let actual = hits.iter().fold(0, |mask, (i, _)| mask | (1 << i));
         ensure!(
-            actual != 0 && actual == domain(token, n, forks),
+            actual != 0 && actual == domain(token.start, n, forks),
             "wrong visits for a move"
         );
         Ok(actual)
@@ -144,7 +144,7 @@ impl Occurrences {
         };
         let hits = self
             .actions
-            .get(&(site.start, operation))
+            .get(&(site.bounds(), operation))
             .context("absent action")?;
         let mut visits = 0;
         let mut order = None;

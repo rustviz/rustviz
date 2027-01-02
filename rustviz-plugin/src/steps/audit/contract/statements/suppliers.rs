@@ -195,19 +195,11 @@ impl Wording<'_> {
         if !required.contains(&issue) {
             return Ok(None);
         }
-        let mut seen = BTreeSet::new();
-        let mut owners = vec![];
-        for &k in required {
-            let Action::Borrow { source, access, .. } = self.h.events[k].action else {
-                bail!("missing result loan")
-            };
-            if seen.insert((source.slot, access.through)) {
-                owners.push(crate::steps::audit::borrowed_name(
-                    &self.f.bindings[source.slot].label,
-                    access.through,
-                ));
-            }
-        }
+        let owners = self.h.result_owners(self.f, call)?;
+        ensure!(
+            owners.contains(&self.h.borrowed_label(self.f, issue)?),
+            "result does not require this place"
+        );
         let Action::Call { path, .. } = self.h.events[call].action else {
             bail!("missing supplier call")
         };

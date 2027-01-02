@@ -280,3 +280,48 @@ fn one_heading_keeps_each_downcast_and_its_receiving_token() {
         }
     }
 }
+
+#[test]
+fn a_save_can_wait_for_a_pattern_frame_to_close() {
+    let rows = checked("130/waiting_arms");
+    assert!(
+        rows.iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    for (name, end, delivery) in [
+        ("assign", Some("Drop"), "Write"),
+        ("update", Some("Retire"), "Write"),
+        ("write_through", None, "Store"),
+        ("replace", None, "WriteField"),
+    ] {
+        let h = &rows.iter().find(|r| r["name"] == name).unwrap()["values"]["Ok"];
+        assert_eq!(h.as_array().unwrap().len(), 2);
+        for i in 0..2 {
+            let v = &h[i]["value"];
+            let turn = &v["turns"][0];
+            let e = v["events"].as_array().unwrap();
+            let save = e.iter().position(|x| x["op"] == "Save").unwrap();
+            let join = turn["end"].as_u64().unwrap() as usize;
+            if i == 0 {
+                let closing = &v["closes"][1];
+                assert_eq!(closing["slots"], json!([2]));
+                assert_eq!(closing["cut"], join);
+                assert_eq!(join, save + 1 + usize::from(end.is_some()));
+                if let Some(op) = end {
+                    assert_eq!(e[save + 1]["op"], op);
+                }
+            } else {
+                assert_eq!(join, save + 1);
+            }
+            let store = if name == "replace" {
+                assert_eq!(e[join]["op"], "Drop");
+                &e[join + 1]
+            } else {
+                &e[join]
+            };
+            assert_eq!(store["op"], delivery);
+            assert_eq!(store["input"]["From"], save);
+        }
+    }
+}

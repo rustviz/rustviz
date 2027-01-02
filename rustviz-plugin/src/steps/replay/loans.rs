@@ -571,6 +571,15 @@ impl LastOperand {
     }
 }
 
+// One argument is evaluated on this visit. Its private local
+// may have other definitions on other visits. Keep only the
+// compiler indices attributable to this evaluation as a reason.
+struct SavedInput {
+    operand: Id,
+    call: Id,
+    indices: BTreeSet<usize>,
+}
+
 struct Walk<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     interfaces: &'a crate::steps::Interfaces,
@@ -591,7 +600,7 @@ struct Walk<'a, 'tcx> {
     // Whole-body requirements, including those with no installation
     // or no corresponding actual ancestor on this visit.
     origins: BTreeMap<Local, BTreeSet<usize>>,
-    saved: BTreeMap<Local, Holder>,
+    saved: BTreeMap<Local, SavedInput>,
     writes: BTreeMap<Id, Vec<Object>>,
     last_operand: LastOperand,
     /// For a loan of *r only the lifetime of that base matters to a
@@ -758,6 +767,74 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
 impl<'tcx> Walk<'_, 'tcx> {
     fn events(&self, step: usize) -> std::ops::Range<usize> {
         self.points.partition_point(|&p| p <= step)..self.points.partition_point(|&p| p <= step + 1)
+    }
+
+    // The assignment to _0 and the return terminator are distinct
+    // instructions. Check the particular operand at the former and
+    // its continued demand at the latter, even on a path with drops.
+    fn returned_loan(&self, h: &History) -> Check<Option<Id>> {
+        let b = &self.facts.body;
+        let ty::Ref(_, _, mode) = *b.return_ty().kind() else {
+            return Ok(None);
+        };
+        let c = self
+            .carriers
+            .first(mir::RETURN_PLACE)
+            .ok_or(bad(0, "missing return place"))?;
+        let at = c
+            .first
+            .checked_sub(1)
+            .ok_or(bad(0, "missing return instruction"))?;
+        let mut values = self.events(at).filter_map(|i| match &h.events[i].action {
+            Return { input } => Some(input),
+            _ => None,
+        });
+        if values.next() != Some(&c.operand.map_or(Input::Constant, Input::From))
+            || values.next().is_some()
+            || c.last != Some(self.path.len() - 1)
+        {
+            return Err(bad(at, "return place supplier"));
+        }
+        if mode == mir::Mutability::Mut {
+            // Trace the public loan to this visit's selected parameter.
+            let Origin::Issue(k) = c.origin else {
+                return Err(bad(c.first, "no mutable return loan"));
+            };
+            if c.operand != Some(k)
+                || self.issued.len() != 1
+                || !matches!(h.events[k].action, Borrow { source, receipt, access, field:None }
+                    if access.through && access.kind == BorrowKind::Mutable
+                    && source.slot < b.arg_count && c.root == Some(Object::root(source.slot))
+                    && matches!(h.events[receipt].action, Enter { slot } if slot == source.slot))
+            {
+                return Err(bad(c.first, "mutable return supplier"));
+            }
+            Ok(Some(k))
+        } else if b.args_iter().any(|l| {
+            matches!(
+                b.local_decls[l].ty.kind(),
+                ty::Ref(_, _, mir::Mutability::Mut)
+            )
+        }) {
+            // A shared result of a standard operation must carry
+            // exactly the receiver's loan into the return place.
+            let Origin::Result(call) = c.origin else {
+                return Err(bad(c.first, "missing returned operation"));
+            };
+            let &[k] = h.shared.results[&call].as_slice() else {
+                return Err(bad(c.first, "returned loans"));
+            };
+            if c.operand != Some(call)
+                || self.issued.len() != 1
+                || !matches!(h.events[k].action, Borrow { source, access, .. }
+                    if access.through && access.kind == BorrowKind::Shared && source.slot < b.arg_count)
+            {
+                return Err(bad(c.first, "shared return supplier"));
+            }
+            Ok(Some(k))
+        } else {
+            Ok(None)
+        }
     }
 
     // A named pointer starts a new operand. Private steps
@@ -1048,9 +1125,11 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             _ => return Err(bad(i, "wrong owner")),
         }
-        // The last public issue reaching the base is the parent.
+        // For a returned address each public issue on its MIR
+        // trail is a direct input. For a reborrow the last
+        // public issue alone is the immediate predecessor.
         // A formatting address borrows the slot, not its referent.
-        let parent = if access.through {
+        let parents = if access.through {
             let c = self
                 .carriers
                 .at(place.local, i)
@@ -1058,12 +1137,18 @@ impl<'tcx> Walk<'_, 'tcx> {
             if c.receipt != Some(receipt) {
                 return Err(bad(i, "base receipt"));
             }
-            c.trail
+            let mut public = c
+                .trail
                 .iter()
-                .rev()
-                .find_map(|idx| self.issued.get(idx).copied())
+                .filter_map(|idx| self.issued.get(idx).copied());
+            match c.origin {
+                Origin::Result(_) => public.collect(),
+                Origin::Issue(k) if public.next_back() == Some(k) => vec![k],
+                Origin::Parameter(_) if public.next().is_none() => vec![],
+                _ => return Err(bad(i, "wrong reborrow base")),
+            }
         } else {
-            None
+            vec![]
         };
         if h.shared
             .loans
@@ -1073,7 +1158,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     owner: source.slot,
                     field: selected.map(|(_, index)| index),
                     receipt,
-                    parent,
+                    parents,
                 },
             )
             .is_some()
@@ -1462,60 +1547,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(0, "issue inventory"));
         }
-        if matches!(*b.return_ty().kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
-            // Follow the actual return local to the single incoming
-            // parameter. Its public loan is still live at Return.
-            let c = self
-                .carriers
-                .first(mir::RETURN_PLACE)
-                .ok_or(bad(0, "missing return place"))?;
-            let Origin::Issue(k) = c.origin else {
-                return Err(bad(c.first, "no mutable return loan"));
-            };
-            if b.arg_count != 1
-                || c.root != Some(Object::root(0))
-                || c.operand != Some(k)
-                || c.last != Some(self.path.len() - 1)
-                || self.issued.len() != 1
-                || !matches!(h.events[k].action,Borrow{access,..} if access.through && access.kind==BorrowKind::Mutable)
-                || !self
-                    .events(c.first - 1)
-                    .any(|j| matches!(h.events[j].action, Return { input: Input::From(i) } if i==k))
-            {
-                return Err(bad(c.first, "mutable return supplier"));
-            }
-            h.shared.returned = Some(k);
-        } else if b.return_ty().is_ref()
-            && b.args_iter().any(|l| {
-                matches!(
-                    b.local_decls[l].ty.kind(),
-                    ty::Ref(_, _, mir::Mutability::Mut)
-                )
-            })
-        {
-            // A shared result of a standard operation must carry
-            // exactly the receiver's loan into the return place.
-            let c = self
-                .carriers
-                .first(mir::RETURN_PLACE)
-                .ok_or(bad(0, "missing return place"))?;
-            let Origin::Result(call) = c.origin else {
-                return Err(bad(c.first, "missing returned operation"));
-            };
-            let &[k] = h.shared.results[&call].as_slice() else {
-                return Err(bad(c.first, "returned loans"));
-            };
-            if c.operand != Some(call)
-                || c.last != Some(self.path.len() - 1)
-                || self.issued.len() != 1
-                || !matches!(h.events[k].action, Borrow { source, access, .. }
-                    if access.through && access.kind == BorrowKind::Shared && source.slot < b.arg_count)
-                || !matches!(Action::last_operation(&h.events),Some(Return { input: Input::From(i) }) if *i == call)
-            {
-                return Err(bad(c.first, "shared return supplier"));
-            }
-            h.shared.returned = Some(k);
-        }
+        h.shared.returned = self.returned_loan(h)?;
         h.shared.caller_bound = relations::origins(self, input, &regions, &h.shared)?;
         for (_, c) in self.carriers.all() {
             if let (Some(r), Some(p)) = (c.receipt, &c.root) {
@@ -1527,15 +1559,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .iter()
                     .rev()
                     .filter_map(|i| self.issued.get(i).copied());
-                let mut next = Some(k);
-                for seen in public {
-                    if Some(seen) != next {
-                        return Err(bad(c.first, "issue ancestry"));
-                    }
-                    next = h.shared.loans[&seen].parent;
-                }
-                if next.is_some() {
-                    return Err(bad(c.first, "incomplete issue ancestry"));
+                if public.ne(h.shared.lineage(k)) {
+                    return Err(bad(c.first, "issue ancestry"));
                 }
             }
         }
@@ -1974,6 +1999,34 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
     }
 
+    // Keep the contributing names in evaluation order. An unnamed
+    // return may gather several lifetimes from its selected inputs.
+    fn named_inputs<'b>(
+        &'b self,
+        shared: &Shared,
+        events: &'b [Event],
+        operand: Id,
+    ) -> impl Iterator<Item = (Slot, Id, &'b BTreeSet<usize>)> + 'b {
+        let vars = &self.outline.vars;
+        let origins = &self.origins;
+        shared
+            .contributors(operand)
+            .into_iter()
+            .filter_map(move |k| {
+                let (Read {
+                    source, receipt, ..
+                }
+                | Borrow {
+                    source, receipt, ..
+                }) = events[k].action
+                else {
+                    return None;
+                };
+                let local = vars.get(source.slot)?.local;
+                Some((source.slot, receipt, origins.get(&local)?))
+            })
+    }
+
     fn argument_holder(
         &self,
         shared: &Shared,
@@ -1990,32 +2043,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Some(Holder::Argument { operand, call });
             }
         }
-        // The compiler kept this index through the operand
-        // local. An unnamed return can get its lifetime from
-        // several inputs. Find the first contributing name
-        // reached by this index, even if its current value
-        // brings no public issue to the call.
+        // A contributing name can keep a loan alive even when
+        // its current value brings no public issue to the call.
         let index = self.evidence.issues.get(&issue)?.index;
-        shared.contributors(operand).into_iter().find_map(|k| {
-            let (Read {
-                source, receipt, ..
-            }
-            | Borrow {
-                source, receipt, ..
-            }) = events[k].action
-            else {
-                return None;
-            };
-            let local = self.outline.vars.get(source.slot)?.local;
-            self.origins
-                .get(&local)?
-                .contains(&index)
-                .then_some(Holder::Lifetime {
-                    slot: source.slot,
-                    receipt: Some(receipt),
-                    argument: Some((operand, call)),
-                })
-        })
+        self.named_inputs(shared, events, operand)
+            .find(|(_, _, all)| all.contains(&index))
+            .map(|(slot, receipt, _)| Holder::Lifetime {
+                slot,
+                receipt: Some(receipt),
+                argument: Some((operand, call)),
+            })
     }
 
     fn reason(&mut self, h: &History, issue: Id, i: usize) -> Check<LoanEnd> {
@@ -2155,11 +2192,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             // A direct &x can still be forwarded through a private
             // reborrow before the next argument starts. Its final
             // operand has already been saved at the insertion.
-            for (&local, &by) in &self.saved {
-                let Holder::Argument { operand, call } = by else {
-                    unreachable!()
-                };
-                if operand < g.cut && g.cut < call {
+            for (&local, saved) in &self.saved {
+                if saved.operand < g.cut && g.cut < saved.call {
                     lo = lo.max(
                         self.carriers
                             .first(local)
@@ -2187,6 +2221,19 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             for (&local, indices) in &self.origins {
                 if self.formats.private.contains_key(&local) || indices.is_disjoint(&before) {
+                    continue;
+                }
+                // A private join local can acquire an issue from a
+                // different arm in the whole-body transfer graph.
+                // On this visit a literal and its private adjustments
+                // supply no holder, even if the temporary becomes live
+                // inside the bracket. Still account for every live issue.
+                if self.carriers.first(local).is_some_and(|c| {
+                    c.receipt.is_none()
+                        && c.operand.is_none()
+                        && c.origin == Origin::Literal
+                        && c.trail.is_empty()
+                }) {
                     continue;
                 }
                 let live = self.live.needed(local, self.path[lo]);
@@ -2224,11 +2271,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let by = if let Some(slot) = named {
                         self.named_holder(slot, index, lo)
                     } else {
-                        let Some(&Holder::Argument { operand, call }) = self.saved.get(&local)
-                        else {
-                            return Err(bad(lo, "anonymous carrier at gap"));
-                        };
-                        self.argument_holder(&h.shared, &h.events, operand, call, issue)
+                        let saved = self
+                            .saved
+                            .get(&local)
+                            .ok_or(bad(lo, "anonymous carrier at gap"))?;
+                        if !saved.indices.contains(&index) {
+                            // This operand supplies no reason on this visit.
+                            // The full active set still needs an account below.
+                            continue;
+                        }
+                        self.argument_holder(&h.shared, &h.events, saved.operand, saved.call, issue)
                             .ok_or(bad(lo, "unidentified operand"))?
                     };
                     let owner = h.shared.loans[&issue].owner;
@@ -2795,6 +2847,71 @@ fn the_second_installation_needs_an_edge_at_its_own_assignment() {
 }
 
 #[test]
+fn a_shared_lifetime_does_not_choose_the_mutable_parameter() {
+    use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
+    with_compiler("88/higher_score", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d).ends_with("bigger"))
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let runtime = Runtime::new(tcx, &facts.body).unwrap();
+        assert_eq!(program.normal.len(), 2);
+        for path in program.normal.iter() {
+            let mut m = Machine::for_path(tcx, &file, def, &program, &path.via, &runtime).unwrap();
+            let mut h = m.trace().unwrap();
+            let mut raw = m.facts.input_facts.as_deref().unwrap().clone();
+            let mut proof = prove(&m, &raw, &mut h).unwrap();
+            let slot = path.via[0].arm;
+            let issue = h.shared.returned.unwrap();
+            assert!(proof.returned_parameter(slot, issue));
+            assert!(!proof.returned_parameter(1 - slot, issue));
+            assert!(h.shared.ends.is_empty());
+
+            // Change just the local in the first reborrow. The two
+            // inputs have the same universal and different local regions.
+            let (&dst, _) = proof
+                .reborrows
+                .iter()
+                .find(|(_, rs)| rs.iter().any(|r| r.source == slot + 1))
+                .unwrap();
+            proof.reborrows.get_mut(&dst).unwrap()[0].source = 2 - slot;
+            for s in [0, 1] {
+                assert!(!proof.returned_parameter(s, issue));
+            }
+
+            // The same local regions are still connected. Only the
+            // instruction supplying the result has been changed.
+            let &[_, a, b] = proof.single_path(0).unwrap() else {
+                panic!()
+            };
+            let edge = raw
+                .subset_base
+                .iter_mut()
+                .find(|(from, to, _)| (from.as_usize(), to.as_usize()) == (a, b))
+                .unwrap();
+            let at = m
+                .facts
+                .location_table
+                .as_ref()
+                .unwrap()
+                .mid_index(m.path[0]);
+            assert_ne!(at, edge.2);
+            edge.2 = at;
+            h.shared = Shared::default();
+            assert!(matches!(
+                prove(&m, &raw, &mut h),
+                Err(Error::Loan {
+                    reason: "reborrow constraints",
+                    ..
+                })
+            ));
+        }
+    });
+}
+
+#[test]
 fn each_parameter_needs_its_own_return_edge_at_the_copy() {
     use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
     with_compiler("53/larger_number", |tcx, file| {
@@ -2865,12 +2982,16 @@ fn a_chosen_reference_keeps_each_edge_to_the_call_or_literal() {
             assert_eq!(to, 1);
             assert!(proof.copied_regions(0).is_none());
             if name == "preview" {
-                let Return {
-                    input: Input::From(k),
-                } = h.events.last().unwrap().action
-                else {
-                    panic!()
-                };
+                let k = h
+                    .events
+                    .iter()
+                    .find_map(|e| match e.action {
+                        Return {
+                            input: Input::From(k),
+                        } => Some(k),
+                        _ => None,
+                    })
+                    .unwrap();
                 assert_eq!(origin, Origin::Result(k));
                 let call = proof.instances.iter_mut().find(|v| v.call == k).unwrap();
                 assert_eq!(call.result.take(), Some(from));

@@ -328,12 +328,12 @@ impl Family<'_> {
     // label is unconditional exactly when it has full support. Keep
     // the remaining simultaneous requirements together by arrival.
     pub(super) fn results(&mut self, f: &Function) -> Result<()> {
-        let mut visits = BTreeMap::<usize, Vec<Vec<String>>>::new();
+        let mut visits = BTreeMap::<_, Vec<Vec<String>>>::new();
         for v in &self.visits {
             for &call in v.history.shared.results.keys() {
                 let names = v.history.result_owners(f, call)?;
                 visits
-                    .entry(v.c.calls[&call].1.start)
+                    .entry(v.c.calls[&call].1.bounds())
                     .or_default()
                     .push(names);
             }
@@ -363,8 +363,9 @@ impl Family<'_> {
                 } = &mut w.claim
                 {
                     let first = w.sites.first().context("missing result expression")?;
-                    let (always, options) =
-                        groups.get(&first.start).context("missing result visit")?;
+                    let (always, options) = groups
+                        .get(&first.bounds())
+                        .context("missing result visit")?;
                     owners.clone_from(always);
                     alternatives.clone_from(options);
                 }
@@ -499,7 +500,7 @@ impl Family<'_> {
     }
 
     pub(super) fn calls(&mut self, f: &Function) -> Result<()> {
-        let mut groups = BTreeMap::<usize, Vec<(usize, Id, Slot)>>::new();
+        let mut groups = BTreeMap::<_, Vec<(usize, Id, Slot)>>::new();
         for (v, visit) in self.visits.iter().enumerate() {
             for (&id, t) in &visit.c.transfers {
                 if !matches!(t.word.claim, Claim::CallBorrow { .. }) {
@@ -520,7 +521,7 @@ impl Family<'_> {
                     "borrow on wrong dot"
                 );
                 groups
-                    .entry(t.word.sites[0].start)
+                    .entry(t.word.sites[0].bounds())
                     .or_default()
                     .push((v, id, s));
             }

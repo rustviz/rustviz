@@ -45,7 +45,7 @@ impl Fork {
 pub(super) struct Losses {
     moved: Ways,
     empty: Ways,
-    sites: BTreeMap<usize, crate::steps::written::Place>,
+    sites: BTreeMap<(usize, usize), crate::steps::written::Place>,
 }
 
 impl Losses {
@@ -72,7 +72,7 @@ impl Losses {
                     "wrong loss source"
                 );
                 self.moved |= bit;
-                self.sites.insert(source.occurrence().start, source);
+                self.sites.insert(source.occurrence().bounds(), source);
             }
             State::Full(_) | State::Partial(_) => {}
         }
@@ -91,8 +91,8 @@ impl Losses {
         }
         let mut actual = 0;
         let mut lines = BTreeSet::new();
-        for (&operation, site) in &self.sites {
-            actual |= occurrences.moved(operation, n, forks)?;
+        for site in self.sites.values() {
+            actual |= occurrences.moved(site.occurrence(), n, forks)?;
             lines.insert(site.date().first);
         }
         let on = actual & arrivals;

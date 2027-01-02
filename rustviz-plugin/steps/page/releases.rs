@@ -30,6 +30,125 @@ fn links(n: Node<'_, '_>) -> Vec<u64> {
 }
 
 #[test]
+fn a_waiting_argument_and_an_arm_can_send_the_same_address() {
+    let page = draw("109/already_saved");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, call, origins) in [
+        (
+            "7",
+            "two",
+            json!([[[7, 4, 7]], [[6, 13, 14]], [[7, 8, 9]], [[7, 30, 31]]]),
+        ),
+        (
+            "17",
+            "three",
+            json!([[[14, 4, 9]], [[13, 13, 14]], [[14, 10, 11]], [[14, 32, 33]]]),
+        ),
+        (
+            "38",
+            "show",
+            json!([[[35, 4, 8]], [[34, 12, 13]], [[35, 9, 10]], [[37, 15, 19]]]),
+        ),
+    ] {
+        let ends = arrows(&d, row);
+        assert_eq!(ends.len(), 2);
+        for owner in ["a", "b"] {
+            let back = ends
+                .iter()
+                .find(|n| n.attribute("data-rv-to-label") == Some(owner))
+                .unwrap();
+            assert!(at(*back, row, call));
+            assert_eq!(support(*back), if owner == "a" { 1 } else { 3 });
+            if owner == "b" {
+                let d = details(*back);
+                assert_eq!(d["pieces"], origins);
+                assert_eq!(d["items"][0]["pieces"], json!([1, 2, 3, 1, 2, 3, 4]));
+            }
+        }
+    }
+    for (name, words) in [
+        ("b", "b is borrowed immutably by three."),
+        ("a", "a may be borrowed immutably by three."),
+    ] {
+        let line = marks(&d, "line").find(|&n| at(n, "15", name)).unwrap();
+        assert_eq!(support(line), 3);
+        assert!(line
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with(words));
+    }
+    // When the first input changes to &a the first arm has no
+    // remaining use of p. Only the other arm returns b from three.
+    for (row, name, ways) in [("24", "p", 1), ("27", "three", 2)] {
+        let end = arrows(&d, row)
+            .into_iter()
+            .find(|n| n.attribute("data-rv-to-label") == Some("b"))
+            .unwrap();
+        assert!(at(end, row, name));
+        assert_eq!(support(end), ways);
+    }
+}
+
+#[test]
+fn a_separate_end_returns_to_the_owner_on_exactly_the_visits_of_the_loan() {
+    let page = draw("107/back_to_owner");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(arrows(&d, "6").len(), 2);
+    assert_eq!(arrows(&d, "11").len(), 1);
+    for (row, call, owner, ways, pieces) in [
+        (
+            "6",
+            "say",
+            "a",
+            Some("1"),
+            json!([[[6, 4, 7]], [[6, 16, 17]]]),
+        ),
+        (
+            "6",
+            "say",
+            "b",
+            Some("2"),
+            json!([[[6, 4, 7]], [[6, 28, 29]]]),
+        ),
+        (
+            "11",
+            "v[i]",
+            "v",
+            None,
+            json!([[[11, 8, 9]], [[11, 12, 13]]]),
+        ),
+    ] {
+        let open = marks(&d, "arrow")
+            .find(|&m| at(m, row, owner) && m.attribute("data-rv-event") == Some("borrow"))
+            .unwrap();
+        let end = arrows(&d, row)
+            .into_iter()
+            .find(|m| m.attribute("data-rv-to-label") == Some(owner))
+            .unwrap();
+        assert!(at(end, row, call));
+        assert_eq!(end.attribute("data-rv-var"), open.attribute("data-rv-to"));
+        assert_eq!(end.attribute("data-rv-to"), open.attribute("data-rv-var"));
+        assert_eq!(end.attribute("data-rv-ways"), ways);
+        assert_eq!(open.attribute("data-rv-ways"), ways);
+        assert!(end
+            .children()
+            .any(|n| n.attribute("stroke-dasharray") == Some("5 3")));
+        assert_eq!(details(end)["pieces"], pieces);
+        let mut dots =
+            marks(&d, "dot").filter(|&m| at(m, row, owner) && details(m) == details(end));
+        assert_eq!(dots.next().unwrap().attribute("data-rv-ways"), ways);
+        assert!(dots.next().is_none());
+    }
+    // A direct call with no intervening action still takes one arrow.
+    let direct = marks(&d, "arrow")
+        .filter(|n| n.attribute("data-rv-line") == Some("16"))
+        .collect::<Vec<_>>();
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].attribute("data-rv-event"), Some("borrow"));
+    assert_eq!(direct[0].attribute("data-rv-to-label"), Some("say"));
+}
+
+#[test]
 fn two_arms_choose_red_and_only_one_borrow_ends() {
     let page = draw("68/teams");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

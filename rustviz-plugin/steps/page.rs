@@ -25,6 +25,7 @@ mod results_at_choices;
 mod stops;
 mod stores;
 mod strokes;
+mod visibility;
 
 pub(super) fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1811,7 +1812,7 @@ fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
 }
 
 #[test]
-fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
+fn a_waiting_call_returns_a_borrow_for_both_an_address_and_a_copy() {
     let page = draw("11/arguments");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let end = "see has returned, so this immutable borrow of x ends here.";
@@ -1828,9 +1829,13 @@ fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
         Some("see borrows x immutably until it returns.")
     );
     assert_eq!(start.attribute("data-rv-event"), Some("borrow"));
-    assert!(!marks(&doc, "arrow").any(|n| at(n, "26", "see")));
-    assert!(marks(&doc, "dot")
-        .any(|n| at(n, "26", "x") && n.attribute("data-tooltip-text") == Some(end)));
+    let ret = marks(&doc, "arrow").find(|&n| at(n, "26", "see")).unwrap();
+    assert_eq!(ret.attribute("data-rv-var"), start.attribute("data-rv-to"));
+    assert_eq!(ret.attribute("data-rv-to"), start.attribute("data-rv-var"));
+    assert_eq!(ret.attribute("data-rv-event"), Some("end_borrow"));
+    assert_eq!(ret.attribute("data-tooltip-text"), Some(end));
+    assert_eq!(details(ret)["pieces"], json!([[[24, 4, 7]], [[24, 9, 10]]]));
+    assert!(marks(&doc, "dot").any(|n| at(n, "26", "x") && details(n) == details(ret)));
     let page = draw("11/holders");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let shared = marks(&doc, "line").find(|&n| at(n, "8", "x")).unwrap();
@@ -3571,7 +3576,9 @@ fn the_inner_read_leaves_the_reservation_live_on_the_same_leg() {
     let fact = &details(end)["items"][0]["fact"];
     let release = fact["ReleaseAt"].as_array().unwrap();
     assert_eq!(release.len(), 2);
-    assert_eq!(details(dots[0])["items"][0]["fact"]["At"], release[0]);
+    let issue = &details(dots[0])["items"][0]["fact"]["At"];
+    assert_eq!(issue[0], release[0]);
+    assert_eq!(issue[2], "Borrow");
     let src = include_str!("25/reserved_in_arm.rs");
     assert_eq!(
         src.find("v.push").unwrap(),
@@ -3985,7 +3992,7 @@ fn a_computed_result_does_not_claim_a_move_from_an_integer() {
     let page = draw("29/replace_number");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert!(marks(&d, "dot").any(|n| at(n, "4", "if result")
-        && n.attribute("data-tooltip-text") == Some("This arm supplies an i32.")));
+        && n.attribute("data-tooltip-text") == Some("The if block supplies an i32.")));
     assert!(marks(&d, "dot").any(|n| at(n, "7", "i")
         && n.attribute("data-tooltip-text")
             == Some("The value of the if expression is assigned to i.")));
@@ -4319,7 +4326,8 @@ fn a_grey_heading_explains_occupancy_while_a_triangle_tells_of_a_drop() {
         let items = words["items"].as_array().unwrap();
         assert_eq!(items.len(), 1 + usize::from(mask.is_some()));
         if let Some(mask) = mask {
-            assert_eq!(items[0]["fact"]["Prior"], items[1]["fact"]["At"]);
+            assert_eq!(items[0]["fact"]["Prior"], items[1]["fact"]["At"][0]);
+            assert_eq!(items[1]["fact"]["At"][2], "Write");
             assert_eq!(items[0]["pieces"], json!([1]));
             assert_eq!(items[1]["pieces"], json!([1, 2]));
             assert_eq!(
@@ -4381,10 +4389,7 @@ fn nested_field_tests_keep_their_own_binding_notice() {
 fn four_operands_for_the_same_call_on_one_row_keep_their_own_support() {
     let p = draw("30/one_row_arguments");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    for (row, word) in [
-        ("5", "This arm supplies a u8 to two."),
-        ("9", "n is copied into two."),
-    ] {
+    for row in ["5", "9"] {
         let signs = marks(&doc, "fn")
             .filter(|&n| at(n, row, "two"))
             .collect::<Vec<_>>();
@@ -4392,6 +4397,12 @@ fn four_operands_for_the_same_call_on_one_row_keep_their_own_support() {
         let mut sites = BTreeSet::new();
         let mut calls = BTreeSet::new();
         for (s, ways) in signs.iter().zip(["3", "c", "5", "a"]) {
+            let word = match (row, ways) {
+                ("5", "3" | "5") => "The if block supplies a u8 to two.",
+                ("5", "c" | "a") => "The else branch supplies a u8 to two.",
+                ("9", _) => "n is copied into two.",
+                _ => unreachable!(),
+            };
             assert_eq!(s.attribute("data-rv-ways"), Some(ways));
             assert_eq!(s.attribute("data-tooltip-text"), Some(word));
             let d = details(*s);
@@ -6019,11 +6030,18 @@ fn a_formatted_call_lends_its_inputs_only_until_its_own_return() {
         && n.attribute("data-tooltip-text") == Some("push borrows v mutably until it returns.")));
     // The loan on label survives the inner block because the
     // formatter needs view. Link the name, lender and earlier use.
-    let end = marks(&doc, "arrow")
-        .find(|&n| at(n, "25", "println!"))
-        .unwrap();
+    let mut ends = marks(&doc, "arrow").filter(|&n| at(n, "25", "println!"));
+    let view = ends.next().unwrap();
+    let label = ends.next().unwrap();
+    assert!(ends.next().is_none());
+    assert_eq!(view.attribute("data-rv-to-label"), Some("view"));
     assert_eq!(
-        details(end)["pieces"],
+        details(view)["pieces"],
+        json!([[[18, 4, 12]], [[20, 8, 12]]])
+    );
+    assert_eq!(label.attribute("data-rv-to-label"), Some("label"));
+    assert_eq!(
+        details(label)["pieces"],
         json!([[[18, 4, 12]], [[17, 16, 21]], [[20, 8, 12]]])
     );
 }

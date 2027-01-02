@@ -33,23 +33,23 @@ fn cut(p: Subject) -> Px {
     }
 }
 
+fn call_loan(word: &Claim) -> bool {
+    matches!(
+        word,
+        Claim::CallBorrow { .. }
+            | Claim::Release {
+                why: EndCause::Call(_) | EndCause::Unused(_) | EndCause::AfterCopy,
+                ..
+            }
+    )
+}
+
 fn arm(port: Subject, word: &Claim, name: Option<&str>) -> Px {
     if let Some(name) = name {
         return 24 + cut(port).max(10) + 14 * name.width() as Px;
     }
     match port {
-        Subject::Call(_)
-            if matches!(
-                word,
-                Claim::CallBorrow { .. }
-                    | Claim::Release {
-                        why: EndCause::Call(_) | EndCause::Unused(_),
-                        ..
-                    }
-            ) =>
-        {
-            50
-        }
+        Subject::Call(_) if call_loan(word) => 50,
         Subject::Build(..) => cut(port) + 26,
         _ => 34,
     }
@@ -694,14 +694,7 @@ impl Geometry {
                 Ok((number(x)?, number(y)?))
             })
             .collect::<Result<Vec<Point>>>()?;
-        if matches!(
-            t.word.claim,
-            Claim::CallBorrow { .. }
-                | Claim::Release {
-                    why: EndCause::Call(_) | EndCause::Unused(_),
-                    ..
-                }
-        ) {
+        if call_loan(&t.word.claim) {
             ensure!(
                 matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),
                 "three visible dashes"
@@ -778,7 +771,8 @@ impl Geometry {
                 ensure!(
                     id == source
                         && id < target
-                        && (t.word.fact == Fact::Event(id) || matches!(t.word.fact, Fact::At(_)))
+                        && (t.word.fact == Fact::Event(id)
+                            || matches!(t.word.fact, Fact::At(_, _, history::Op::Call)))
                         && v == y
                         && u - x == 24,
                     "short, reversed or misplaced call transfer"

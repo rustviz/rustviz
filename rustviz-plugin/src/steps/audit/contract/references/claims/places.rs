@@ -5,7 +5,7 @@ use super::*;
 use crate::steps::words::{Delivery, Supply};
 
 impl Application<'_> {
-    fn local_owner(&self, mut id: Id) -> Result<Option<Slot>> {
+    fn address_source(&self, mut id: Id) -> Result<Id> {
         loop {
             let next = match self.h.events[id].action {
                 Action::Write {
@@ -18,18 +18,11 @@ impl Application<'_> {
                 } => k,
                 Action::Read { receipt, .. } => receipt,
                 Action::Borrow {
-                    source,
-                    access,
-                    receipt,
-                    ..
-                } => {
-                    if !access.through {
-                        return Ok(Some(source.slot));
-                    }
-                    receipt
+                    access, receipt, ..
+                } if access.through => receipt,
+                Action::Borrow { .. } | Action::Enter { .. } | Action::Call { .. } => {
+                    return Ok(id)
                 }
-                // Neither a parameter nor a call identifies a local.
-                Action::Enter { .. } | Action::Call { .. } => return Ok(None),
                 _ => bail!("no source for this pointer"),
             };
             ensure!(next < id, "pointer source after use");
@@ -59,7 +52,13 @@ impl Application<'_> {
             } => (source, receipt, field),
             _ => bail!("no pointer at this event"),
         };
-        let owner = self.local_owner(receipt)?;
+        let from = self.address_source(receipt)?;
+        let (owner, call) = match h.events[from].action {
+            Action::Borrow { source, .. } => (Some(source.slot), None),
+            Action::Call { path, .. } => (None, Some(path)),
+            Action::Enter { .. } => (None, None),
+            _ => bail!("wrong origin at access"),
+        };
         let (object, links) = h.indirect.get(&id).context("missing pointer access")?;
         ensure!(
             object == p
@@ -80,6 +79,7 @@ impl Application<'_> {
         let binding = &self.f.bindings[root];
         ensure!(
             owner == matches!(binding.ty, Kind::Value(_)).then_some(root)
+                && target.call == call.map(|_| from)
                 && target == &h.shared.targets[&receipt].clone().select(field.as_ref()),
             "wrong pointer target"
         );
@@ -110,15 +110,18 @@ impl Application<'_> {
             ensure!(
                 p.owner.is_none()
                     && p.alternatives.len() >= 2
-                    && links.contains(&binding.token)
-                    && links.len() <= p.alternatives.len()
-                    && links.iter().map(|s| s.start).is_sorted(),
+                    && links.contains(&call.unwrap_or(binding.token))
+                    && links.len() <= p.alternatives.len(),
                 "wrong choice of objects"
             );
             let this = match (&binding.ty, target.call, part) {
                 (Kind::Value(_), None, _) => Referent::Local(label),
                 (_, call, Some(path)) => Referent::Projected {
-                    base: binding.label.clone(),
+                    base: if call.is_some() {
+                        self.name(from)?
+                    } else {
+                        binding.label.clone()
+                    },
                     field: path.clone(),
                     input: call.is_none(),
                 },
@@ -126,7 +129,7 @@ impl Application<'_> {
                     Referent::External(t.clone(), binding.label.clone())
                 }
                 (Kind::Shared(_) | Kind::Mutable(_), Some(_), None) => {
-                    Referent::Received(binding.label.clone())
+                    Referent::Result(self.name(from)?)
                 }
                 _ => bail!("wrong kind of alternative"),
             };

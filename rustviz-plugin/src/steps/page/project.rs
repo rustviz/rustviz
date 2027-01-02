@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 // from the ports, text links and dates of its finished composition.
 pub(super) struct Request {
     requested: Vec<Slot>,
-    heads: BTreeMap<usize, usize>,
+    heads: BTreeMap<(history::Op, usize), usize>,
     parent: Vec<usize>,
     weight: Vec<usize>,
     fixed: usize,
@@ -58,6 +58,7 @@ impl Request {
             | Gap(_, s)
             | Inline(_, s)
             | Between(s, _)
+            | Spelling(s)
             | Along(s, _)
             | Departure(s) => s,
             Event(i)
@@ -68,9 +69,9 @@ impl Request {
             | Direct(i, _) => self.events + i,
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
             ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
-            At(_) | Calculated(..) | StoreAt(_) | DirectAt(_) | ReleaseAt(..) | ReleaseOn(..)
-            | StorageAt(..) | StorageOn(..) | StorageAcross(..) | StorageFor(..) | OneEnd(..)
-            | Prior(_) | RemainingAt(_) | Way(..) => {
+            At(..) | StoreAt(_) | DirectAt(_) | ReleaseAt(..) | ReleaseOn(..) | StorageAt(..)
+            | StorageOn(..) | StorageAcross(..) | StorageFor(..) | OneEnd(..) | Prior(_)
+            | RemainingAt(_) | Way(..) => {
                 unreachable!("project from complete visits before common marks are folded")
             }
         }
@@ -123,7 +124,8 @@ impl Request {
             }
         }
         for (i, e) in h.events.iter().enumerate() {
-            // Resolution gives each of these heads just one role.
+            // Labels checked that each of these folded port keys
+            // maps back to just one full written head.
             let head = match &e.action {
                 history::Action::Call { path, .. } => Some(path.start),
                 history::Action::Build { shape, .. } => Some(shape.head.start),
@@ -131,7 +133,7 @@ impl Request {
             };
             if let Some(key) = head {
                 let event = self.events + i;
-                if let Some(other) = self.heads.insert(key, event) {
+                if let Some(other) = self.heads.insert((e.action.op(), key), event) {
                     self.join(event, other);
                 }
             }
@@ -250,7 +252,7 @@ impl Request {
             if let Some(other) = names.insert(&var.name, s) {
                 g.join(s, other);
             }
-            if let Some(other) = declarations.insert(var.declared.start, s) {
+            if let Some(other) = declarations.insert(var.declared.bounds(), s) {
                 g.join(s, other);
             }
         }
@@ -308,7 +310,8 @@ impl Request {
         let folded = b.branches.is_some();
         let keep = |port: Port| {
             !gone[match port {
-                Port::Function(byte) | Port::Build(byte, _) if folded => self.heads[&byte],
+                Port::Function(byte) if folded => self.heads[&(history::Op::Call, byte)],
+                Port::Build(byte, _) if folded => self.heads[&(history::Op::Build, byte)],
                 _ => self.port(port),
             }]
         };

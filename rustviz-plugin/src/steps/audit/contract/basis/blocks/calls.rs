@@ -20,15 +20,115 @@ impl Scan<'_> {
         Ok(())
     }
 
+    // Recover the type after adjustment at every reference destination.
+    // Save has its own type, so do this before replacing a supplier by
+    // a Save. An implicit &String -> &str changes neither the call's
+    // signature nor the type of the place that supplied the address.
+    pub(super) fn reference_input(&self, source: Option<Id>, expected: &Kind) -> Result<()> {
+        let Some(k) = source else {
+            ensure!(*expected == Kind::STR, "wrong reference literal");
+            return Ok(());
+        };
+        let f = self.basis.f;
+        // The listing check types the projection in its own context.
+        // Here follow that exact member to the delivered address.
+        let projected = |slot: Slot, field: &history::Selection| -> Result<Ground> {
+            let member = f
+                .bindings
+                .get(slot)
+                .and_then(|b| b.members.get(field.index))
+                .context("missing projected member")?;
+            let Kind::Value(ground) = &field.ty else {
+                bail!("reference stored in a field")
+            };
+            ensure!(
+                member.transfer.is_some()
+                    && member.path == field.path
+                    && member.definition == field.definition
+                    && member.visible,
+                "wrong projected address"
+            );
+            Ok(ground.clone())
+        };
+        let raw = match &self.basis.events[k].action {
+            Action::Read {
+                source,
+                mode: Mode::Share,
+                field: Some(field),
+                ..
+            } => {
+                ensure!(
+                    matches!(f.bindings[source.slot].ty, Kind::Shared(_)),
+                    "expected a shared pointer"
+                );
+                Kind::Shared(projected(source.slot, field)?)
+            }
+            Action::Read {
+                source,
+                field: None,
+                ..
+            } => f.bindings[source.slot].ty.clone(),
+            Action::Call { result, .. } => result.clone(),
+            Action::Borrow {
+                source,
+                access,
+                field,
+                ..
+            } => {
+                let place = if let Some(b) = f.bindings.get(source.slot) {
+                    &b.ty
+                } else {
+                    ensure!(self.temporary.is_some(), "missing borrowed temporary");
+                    &Kind::STRING
+                };
+                let base = match (place, access.through) {
+                    (Kind::Value(g), false) | (Kind::Mutable(g), true) => g,
+                    _ => bail!("wrong place for reference"),
+                };
+                let ground = match field {
+                    Some(s) => projected(source.slot, s)?,
+                    None => base.clone(),
+                };
+                let last = self
+                    .result
+                    .forwarded
+                    .get(&k)
+                    .and_then(|steps| steps.last())
+                    .map_or(access.kind, |s| s.kind);
+                if last == BorrowKind::Shared {
+                    Kind::Shared(ground)
+                } else {
+                    Kind::Mutable(ground)
+                }
+            }
+            _ => bail!("not a reference supplier"),
+        };
+        let given = if self.result.slices.contains(&k) {
+            ensure!(
+                raw == Kind::Shared(Ground::String),
+                "conversion of another type"
+            );
+            Kind::STR
+        } else {
+            raw
+        };
+        ensure!(given == *expected, "wrong delivered reference type");
+        Ok(())
+    }
+
     pub(super) fn deliver(&mut self, source: Option<Id>, user: Id) -> Result<()> {
-        let input = match &self.basis.events[user].action {
-            Action::Write { input, .. } | Action::Return { input } => input,
+        let (input, ty) = match &self.basis.events[user].action {
+            Action::Write { input, target, .. } => (input, &self.basis.f.bindings[target.slot].ty),
+            Action::Return { input } => (input, &self.basis.f.result),
             _ => bail!("not a reference destination"),
         };
         ensure!(
             *input == source.map_or(Input::Constant, Input::From),
             "different reference supplier"
         );
+        if reference(ty) {
+            self.reference_input(source, ty)?;
+        }
         self.recipient(source, Some(user))
     }
 
@@ -48,7 +148,7 @@ impl Scan<'_> {
         let site = self
             .program
             .calls
-            .get(&path.start)
+            .get(&path.bounds())
             .context("unresolved call occurrence")?;
         ensure!(
             site.path == *path && site.name == *definition,
@@ -147,6 +247,19 @@ impl Scan<'_> {
             self.need(At::Complete)?;
         }
         let k = self.need(At::Call(*path))?;
+        // The occurrence and operands are from the compiler. Only a
+        // dot call has a prefix operand before the name. Brackets
+        // have no written argument list. An associated function
+        // named by a path puts even self inside its parentheses.
+        if !matches!(site.target, Callee::Index(_))
+            && site.operands.first().is_some_and(|a| a.end <= path.start)
+        {
+            ensure!(
+                site.operands[1..].iter().all(|a| path.end <= a.start),
+                "argument before method"
+            );
+            self.result.method_arity.insert(k, site.operands.len() - 1);
+        }
         for input in &inputs {
             if let Input::From(i) = *input.address(self.basis.events) {
                 self.recipient(Some(i), Some(k))?;

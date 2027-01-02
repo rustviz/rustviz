@@ -263,6 +263,7 @@ impl Arrivals<'_> {
                 && a.invalid.is_none()
             {
                 if let State::Full(r) = a.state {
+                    let mut result_site = None;
                     let target = if let Some(root) = h.shared.targets.get(&r).map(|p| p.root) {
                         let owner = &f.bindings[root];
                         match line(w)? {
@@ -274,7 +275,26 @@ impl Arrivals<'_> {
                                     Referent::External(t.clone(), owner.label.clone())
                                 }
                                 Kind::Value(_) => Referent::Local(owner.label.clone()),
-                                _ => Referent::Received(owner.label.clone()),
+                                _ => {
+                                    let (k, through) = match h.shared.references[&r].origin {
+                                        history::Origin::Result(call) => (call, false),
+                                        history::Origin::Issue(i) => (
+                                            *h.returned_by
+                                                .get(&i)
+                                                .context("missing supplying call")?,
+                                            true,
+                                        ),
+                                        _ => bail!("missing address behind restriction"),
+                                    };
+                                    let (label, site) =
+                                        &visits[bit.trailing_zeros() as usize].1.calls[&k];
+                                    result_site = Some(*site);
+                                    if through {
+                                        Referent::Reborrow(label.clone())
+                                    } else {
+                                        Referent::Result(label.clone())
+                                    }
+                                }
                             },
                         }
                     } else {
@@ -288,14 +308,16 @@ impl Arrivals<'_> {
                     // Different calls can give their results to the same
                     // first binding. Retain the subject of each arrival.
                     ensure!(
-                        origins.insert((declaration, bit), target).is_none(),
+                        origins
+                            .insert((declaration, bit), (target, result_site))
+                            .is_none(),
                         "repeated reference target"
                     );
                     if let history::Origin::Issue(i) = h.shared.references[&r].origin {
                         let Action::Borrow { source, .. } = h.events[i].action else {
                             bail!("missing source")
                         };
-                        heads.insert(source.occurrence().start, source);
+                        heads.insert(source.occurrence().bounds(), source);
                     }
                 }
             }
@@ -314,7 +336,7 @@ impl Arrivals<'_> {
                         let Action::Borrow { source, .. } = h.events[d.issue].action else {
                             bail!("missing demand")
                         };
-                        issues.insert(source.token.start, source.token);
+                        issues.insert(source.token.bounds(), source.token);
                     }
                     for r in restrictions {
                         atoms.extend(r.holders.iter().map(|k| (r.access, k, bit)));
@@ -355,6 +377,10 @@ impl Arrivals<'_> {
                     if let Some(call) = via {
                         ensure!(prefix.len() > expected, "missing signature");
                         supplier.get_or_insert((call, prefix[expected]));
+                        let k = h.shared.references[&receipt]
+                            .obstacle()
+                            .context("missing issue")?;
+                        proof.inputs.insert(n, h.borrowed_label(f, k)?);
                     } else {
                         ensure!(prefix.len() == expected, "unexplained premise");
                     }
@@ -388,7 +414,7 @@ impl Arrivals<'_> {
                         let Action::Borrow { source, .. } = h.events[demand.issue].action else {
                             bail!("missing issue")
                         };
-                        issues.insert(source.token.start, source.token);
+                        issues.insert(source.token.bounds(), source.token);
                     }
                 }
                 _ => all_loans = false,
@@ -396,13 +422,14 @@ impl Arrivals<'_> {
         }
         if self.loss.empty | self.loss.moved == 0 && obstacles.is_empty() {
             let mut objects = vec![];
-            for ((slot, _), target) in origins {
+            for ((slot, _), (target, result_site)) in origins {
                 if !proof.targets.contains(&target) {
                     proof.targets.push(target);
                 }
                 if let Some(owner) = f.bindings.get(slot) {
                     objects.push(owner.token);
                 }
+                objects.extend(result_site);
             }
             if proof.targets.len() > 1 {
                 output = output.with_sites(&objects);
@@ -477,6 +504,7 @@ impl Arrivals<'_> {
                         bail!("missing required input");
                     };
                     required.push(source.token);
+                    required.extend(h.events[issue].action.selection().map(|(_, s)| s.token));
                 }
             }
             if sets.len() == self.reasons.len() {

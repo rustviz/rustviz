@@ -6,7 +6,7 @@
 use super::{Check, Error, Target};
 use crate::steps::{
     file::{File, Site},
-    history::{Arm, Fork, Label},
+    history::{Arm, BorrowKind, Fork, Label},
     lowered,
     paths::Choice,
     written::{Place, Slot, TargetPath},
@@ -58,30 +58,30 @@ pub(super) struct Between {
     pub next: Site,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct Receipt {
     pub point: usize,
     pub brace: Option<Site>,
     pub arm_value: Option<Site>,
+    /// From the last transfer back to the supplier.
+    pub transfers: Vec<Transfer>,
 }
 
-pub(super) struct Tail {
-    pub receipt: Receipt,
-    pub transfers: Vec<Transfer>,
+impl Receipt {
+    pub fn delay(&self) -> Option<Site> {
+        self.brace.filter(|_| !self.transfers.is_empty())
+    }
 }
 
 pub(super) struct Store {
     pub rhs: Site,
     pub target: Target,
     pub receipt: Receipt,
-    /// From the final store back to the address selected in the arm.
-    pub transfers: Vec<Transfer>,
 }
 
 pub(super) enum Transfer {
     Move(Site),
     Slice,
-    Reborrow { mutable: bool },
+    Reborrow(BorrowKind),
 }
 
 pub(super) enum Receiver {
@@ -133,8 +133,8 @@ impl Binding {
         Store {
             target: Target::direct(self.dest),
             rhs: self.base.arrival.unwrap_or(self.rhs),
-            transfers: vec![],
             receipt: Receipt {
+                transfers: vec![],
                 // Each implicit projection precedes any enclosing
                 // parentheses, even the first of many installations.
                 point: self.base.date().end,
@@ -165,7 +165,7 @@ pub(super) struct Outline {
     pub blocks: Vec<(Site, Vec<Site>)>,
     pub frames: Vec<Site>,
     pub intervals: Vec<Between>,
-    pub tail: Option<Tail>,
+    pub tail: Option<Receipt>,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub builds: VecDeque<super::construction::SiteOfBuild>,
@@ -617,130 +617,127 @@ impl<'tcx> Route<'tcx> {
     }
 }
 
-// A simple let and the return place can receive an inner tail
-// directly. A final unit expression permits an edit adding ';' before
-// the delivery, so use its enclosing close as the delivery boundary.
-fn receipt<'tcx>(
-    file: &File,
-    route: &Route<'tcx>,
-    mut e: &'tcx hir::Expr<'tcx>,
-    unit: bool,
-    mut brace: Option<Site>,
-) -> Check<Receipt> {
-    let mut chosen = false;
-    while !e.span.from_expansion() {
-        if let Some(selected) = route.selected.get(&e.hir_id) {
-            let Some(arm) = *selected else {
-                let extent = site(file, e.span)?;
-                return Ok(Receipt {
-                    point: extent.end - 1,
-                    brace: Some(extent),
-                    arm_value: None,
-                });
-            };
-            // An unbraced match arm has its own delivery point.
-            brace = None;
-            chosen = true;
-            e = arm;
-            continue;
-        }
-        let E::Block(b, _) = e.kind else { break };
-        let scope = site(file, b.span)?;
-        brace = Some(scope);
-        let Some(tail) = b.expr else {
-            return Ok(Receipt {
-                point: scope.end - 1,
-                brace,
-                arm_value: None,
-            });
-        };
-        e = tail;
-    }
-    let leaf = site(file, e.span.source_callsite())?;
-    Ok(Receipt {
-        point: if unit {
-            brace.map_or(leaf.end, |s| s.end - 1)
-        } else {
-            leaf.end
-        },
-        brace,
-        arm_value: (chosen && !unit).then_some(leaf),
-    })
+// The compiler can put the last transfer on any enclosing
+// block or choice. Walk one route from the receiving place to
+// its leaf. Keep the first delay and every intervening transfer.
+enum Destination {
+    Value,
+    // Unit permits a semicolon immediately before delivery.
+    Unit(Option<Site>),
+    // Replacement adds one final move beyond the whole RHS.
+    Replace(Site),
 }
 
-fn address<'tcx>(
+fn receipt<'tcx>(
     file: &File,
     types: &rustc_middle::ty::TypeckResults<'tcx>,
     route: &Route<'tcx>,
-    target: Target,
-    rhs: &'tcx hir::Expr<'tcx>,
-    assignment: Option<Site>,
-) -> Check<Store> {
-    // Following an address into one arm must preserve the outer operand.
-    let operand = site(file, rhs.span.source_callsite())?;
-    let mut receipt = receipt(file, route, rhs, false, None)?;
-    let transfers = transfers(file, types, route, rhs, assignment, &mut receipt)?;
-    Ok(Store {
-        target,
-        rhs: operand,
-        receipt,
+    mut e: &'tcx hir::Expr<'tcx>,
+    destination: Destination,
+) -> Check<Receipt> {
+    let mut transfers = Vec::new();
+    let mut delay = None;
+    let mut brace = None;
+    let unit = matches!(destination, Destination::Unit(_));
+    match destination {
+        Destination::Value => {}
+        Destination::Unit(scope) => brace = scope,
+        Destination::Replace(at) => {
+            delay = Some(site(file, e.span)?);
+            transfers.push(Transfer::Move(at));
+        }
+    }
+    let mut chosen = false;
+    while !e.span.from_expansion() {
+        let (next, extent) = if let Some(arm) = route.selected.get(&e.hir_id) {
+            // An unbraced match arm has its own delivery point.
+            chosen = true;
+            brace = None;
+            (*arm, site(file, e.span)?)
+        } else if let E::Block(b, _) = e.kind {
+            let scope = site(file, b.span)?;
+            brace = Some(scope);
+            (b.expr, scope)
+        } else {
+            break;
+        };
+        let Some(next) = next else {
+            if !unit || delay.is_some() {
+                return Err(Error::Destination);
+            }
+            return Ok(Receipt {
+                point: extent.end - 1,
+                brace: Some(extent),
+                arm_value: None,
+                transfers,
+            });
+        };
+        if !types.expr_adjustments(e).is_empty() && types.expr_ty_adjusted(e).is_ref() {
+            delay.get_or_insert(extent);
+            adjustment(types, e, &mut transfers)?;
+        }
+        e = next;
+    }
+    let leaf = site(file, e.span.source_callsite())?;
+    let point = if let Some(at) = delay {
+        brace = Some(at);
+        at.end
+    } else if unit {
+        brace.map_or(leaf.end, |s| s.end - 1)
+    } else {
+        leaf.end
+    };
+    Ok(Receipt {
+        point,
+        brace,
+        arm_value: (chosen && !unit).then_some(leaf),
         transfers,
     })
 }
 
-// Whether the reference goes to a local or to the caller,
-// the outermost adjustment determines when it gets there.
-// Its actual supplier stays at the selected expression.
-fn transfers<'tcx>(
-    file: &File,
+fn adjustment<'tcx>(
     types: &rustc_middle::ty::TypeckResults<'tcx>,
-    route: &Route<'tcx>,
-    mut rhs: &'tcx hir::Expr<'tcx>,
-    assignment: Option<Site>,
-    receipt: &mut Receipt,
-) -> Check<Vec<Transfer>> {
-    let mut transfers = Vec::new();
-    let mut delay = None;
-    if let Some(at) = assignment {
-        delay = Some(site(file, rhs.span)?);
-        transfers.push(Transfer::Move(at));
+    rhs: &'tcx hir::Expr<'tcx>,
+    transfers: &mut Vec<Transfer>,
+) -> Check<()> {
+    let rustc_middle::ty::Ref(_, _, m) = *types.expr_ty_adjusted(rhs).kind() else {
+        return Err(Error::Destination);
+    };
+    use rustc_middle::ty::adjustment::{
+        Adjust, AllowTwoPhase, AutoBorrow, AutoBorrowMutability as M, DerefAdjustKind,
+    };
+    let last = types
+        .expr_adjustments(rhs)
+        .last()
+        .ok_or(Error::Destination)?;
+    let Adjust::Borrow(AutoBorrow::Ref(mode)) = last.kind else {
+        return Err(Error::Destination);
+    };
+    let kind = match mode {
+        M::Not => BorrowKind::Shared,
+        M::Mut {
+            allow_two_phase_borrow: AllowTwoPhase::No,
+        } => BorrowKind::Mutable,
+        M::Mut {
+            allow_two_phase_borrow: AllowTwoPhase::Yes,
+        } => BorrowKind::Reserved,
+    };
+    if m.is_mut() != (kind != BorrowKind::Shared) {
+        return Err(Error::Destination);
     }
-    while !rhs.span.from_expansion() {
-        let (next, extent) = if let Some(arm) = route.selected.get(&rhs.hir_id) {
-            (arm.ok_or(Error::Choices)?, site(file, rhs.span)?)
-        } else if let E::Block(b, _) = rhs.kind {
-            (b.expr.ok_or(Error::Destination)?, site(file, b.span)?)
-        } else {
-            break;
-        };
-        if !types.expr_adjustments(rhs).is_empty() {
-            delay.get_or_insert(extent);
-            let rustc_middle::ty::Ref(_, _, m) = *types.expr_ty_adjusted(rhs).kind() else {
-                return Err(Error::Destination);
-            };
-            transfers.push(Transfer::Reborrow {
-                mutable: m.is_mut(),
-            });
-            // The private conversion has one more input reborrow
-            // before the overloaded Deref call. Both sides of it
-            // must be checked even if the arm ends in another choice.
-            use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
-            if types
-                .expr_adjustments(rhs)
-                .iter()
-                .any(|s| matches!(s.kind, Adjust::Deref(DerefAdjustKind::Overloaded(_))))
-            {
-                transfers.push(Transfer::Slice);
-                transfers.push(Transfer::Reborrow { mutable: false });
-            }
-        }
-        rhs = next;
+    transfers.push(Transfer::Reborrow(kind));
+    // The private conversion has one more input reborrow
+    // before the overloaded Deref call. Both sides of it
+    // must be checked even if the arm ends in another choice.
+    if types
+        .expr_adjustments(rhs)
+        .iter()
+        .any(|s| matches!(s.kind, Adjust::Deref(DerefAdjustKind::Overloaded(_))))
+    {
+        transfers.push(Transfer::Slice);
+        transfers.push(Transfer::Reborrow(BorrowKind::Shared));
     }
-    if let Some(boundary) = delay {
-        receipt.point = boundary.end;
-        receipt.brace = Some(boundary);
-    }
-    Ok(transfers)
+    Ok(())
 }
 
 #[derive(PartialEq)]
@@ -851,19 +848,23 @@ impl Outline {
         let tail = returned
             .or(block.expr)
             .map(|e| {
-                let mut receipt = receipt(
-                    file,
-                    &route,
-                    e,
-                    b.return_ty().is_unit(),
-                    returned.is_none().then_some(outer),
-                )?;
-                let transfers = if matches!(program.result, Kind::Shared(_)) {
-                    transfers(file, types, &route, e, None, &mut receipt)?
+                let destination = if b.return_ty().is_unit() {
+                    Destination::Unit(returned.is_none().then_some(outer))
                 } else {
-                    Vec::new()
+                    Destination::Value
                 };
-                Ok(Tail { receipt, transfers })
+                if program.result.is_mutable_reference() {
+                    // Include the outer body's final reborrow. This
+                    // delivery precedes the close of its own scope.
+                    let mut tail = receipt(file, types, &route, body.value, destination)?;
+                    if tail.delay() != Some(outer) || tail.point != outer.end {
+                        return Err(Error::Destination);
+                    }
+                    tail.point -= 1;
+                    Ok(tail)
+                } else {
+                    receipt(file, types, &route, e, destination)
+                }
             })
             .transpose()?;
 
@@ -1209,15 +1210,15 @@ impl Outline {
                         return Err(Error::Binding);
                     }
                 } else {
-                    stores.push(if kind.is_reference() {
-                        address(file, types, &route, target, rhs, None)?
+                    let destination = if kind == Kind::UNIT {
+                        Destination::Unit(None)
                     } else {
-                        Store {
-                            target,
-                            rhs: site(file, rhs.span.source_callsite())?,
-                            transfers: vec![],
-                            receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
-                        }
+                        Destination::Value
+                    };
+                    stores.push(Store {
+                        target,
+                        rhs: site(file, rhs.span.source_callsite())?,
+                        receipt: receipt(file, types, &route, rhs, destination)?,
                     });
                 }
             }
@@ -1378,14 +1379,17 @@ impl Outline {
                     // Even for a replacement the RHS crosses
                     // the join in its own private operand. Check
                     // its whole transfer chain at this store.
-                    stores.push(address(
-                        file,
-                        types,
-                        &route,
+                    stores.push(Store {
                         target,
-                        rhs,
-                        Some(site(file, e.span)?),
-                    )?);
+                        rhs: site(file, rhs.span.source_callsite())?,
+                        receipt: receipt(
+                            file,
+                            types,
+                            &route,
+                            rhs,
+                            Destination::Replace(site(file, e.span)?),
+                        )?,
+                    });
                     continue;
                 }
                 // A drop uses just the place span. Ask about the
@@ -1406,7 +1410,7 @@ impl Outline {
                         },
                     )?,
                     choice: site(file, rhs.span)?,
-                    supply: receipt(file, &route, rhs, false, None)?,
+                    supply: receipt(file, types, &route, rhs, Destination::Value)?,
                 });
             }
             let mut operand = rhs.span.source_callsite();
@@ -1431,8 +1435,8 @@ impl Outline {
             stores.push(Store {
                 target,
                 rhs: site(file, operand)?,
-                transfers: vec![],
                 receipt: Receipt {
+                    transfers: vec![],
                     point: site(file, e.span)?.end,
                     brace: None,
                     arm_value: None,
@@ -1587,7 +1591,7 @@ impl Outline {
                         call: path,
                         index,
                         choice: site(file, arg.span)?,
-                        supply: receipt(file, &route, arg, false, None)?,
+                        supply: receipt(file, types, &route, arg, Destination::Value)?,
                     });
                 }
             }
@@ -1742,7 +1746,8 @@ fn stages<'tcx>(
         return Ok(stages);
     }
     let mut sites = BTreeMap::new();
-    for assignment in &choices {
+    let count = choices.len() + arguments.len();
+    for assignment in choices {
         let s = assignment.install;
         let key = (assignment.local, s.start, s.end);
         if sites.insert(key, assignment).is_some() {
@@ -1750,7 +1755,7 @@ fn stages<'tcx>(
         }
     }
     let mut by_call = BTreeMap::new();
-    for a in &arguments {
+    for a in arguments {
         if by_call.insert((a.call.start, a.index), a).is_some() {
             return Err(Error::Operand);
         }
@@ -1771,7 +1776,7 @@ fn stages<'tcx>(
             let Some(at) = file.original_site(s.source_info.span) else {
                 continue;
             };
-            let Some(a) = sites.get(&(dst, at.start, at.end)) else {
+            let Some(a) = sites.remove(&(dst, at.start, at.end)) else {
                 continue;
             };
             let consume = Location {
@@ -1839,7 +1844,7 @@ fn stages<'tcx>(
             };
             let call = token(file, callee.span, true)?;
             for (index, arg) in args.iter().enumerate() {
-                let Some(a) = by_call.get(&(call.start, index)) else {
+                let Some(a) = by_call.remove(&(call.start, index)) else {
                     continue;
                 };
                 let Operand::Move(p) = arg.node else {
@@ -1866,7 +1871,7 @@ fn stages<'tcx>(
             }
         }
     }
-    if stages.len() != choices.len() + arguments.len() {
+    if stages.len() != count || !by_call.is_empty() || !sites.is_empty() {
         return Err(Error::Destination);
     }
     Ok(stages)

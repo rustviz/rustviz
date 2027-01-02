@@ -28,7 +28,7 @@ pub(super) struct Occurrence {
 }
 
 pub(in crate::steps::audit) struct Program {
-    pub(super) calls: BTreeMap<usize, Occurrence>,
+    pub(super) calls: BTreeMap<(usize, usize), Occurrence>,
     pub(super) selected: BTreeMap<u32, Vec<usize>>,
 }
 
@@ -242,7 +242,7 @@ impl Program {
             ensure!(
                 calls
                     .insert(
-                        path.start,
+                        path.bounds(),
                         Occurrence {
                             path,
                             target,

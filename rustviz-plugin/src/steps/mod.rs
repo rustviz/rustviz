@@ -573,6 +573,7 @@ mod tests {
         let f = Ok(written::Function {
             ways: 1,
             interfaces: Interfaces::new(),
+            dot_calls: Default::default(),
             body: written::Scope {
                 block: site,
                 statements: vec![],

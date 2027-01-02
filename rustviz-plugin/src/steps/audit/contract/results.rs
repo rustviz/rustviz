@@ -26,7 +26,7 @@ pub(in crate::steps::audit) fn results(
 ) -> Result<Vec<ResultPlace>> {
     let mut places = BTreeMap::new();
     let mut initial = BTreeSet::new();
-    let mut inside = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
+    let mut inside = BTreeMap::<_, BTreeMap<_, Site>>::new();
     for h in visits {
         let mut used = BTreeSet::new();
         for (i, e) in h.events.iter().enumerate() {
@@ -66,7 +66,7 @@ pub(in crate::steps::audit) fn results(
                     && target.token.end <= choice.start
                     && e.row == choice.last
                     && e.arm_value.is_none()
-                    && used.insert(choice.start),
+                    && used.insert(choice.bounds()),
                 "result outside assignment"
             );
             let through = h.indirect.contains_key(&i);
@@ -111,9 +111,9 @@ pub(in crate::steps::audit) fn results(
                                     "write outside choice"
                                 );
                                 inside
-                                    .entry(choice.start)
+                                    .entry(choice.bounds())
                                     .or_default()
-                                    .insert(p.token.start, p.token);
+                                    .insert(p.token.bounds(), p.token);
                             }
                         }
                         Action::Read {
@@ -127,7 +127,7 @@ pub(in crate::steps::audit) fn results(
                     }
                 }
                 if occupied {
-                    initial.insert(choice.start);
+                    initial.insert(choice.bounds());
                 }
             }
             let expected = ResultPlace {
@@ -141,24 +141,24 @@ pub(in crate::steps::audit) fn results(
                 through,
                 inner: vec![],
             };
-            if let Some(prior) = places.get(&choice.start) {
+            if let Some(prior) = places.get(&choice.bounds()) {
                 ensure!(prior == &expected, "different results on one occurrence");
             } else {
-                places.insert(choice.start, expected);
+                places.insert(choice.bounds(), expected);
             }
         }
     }
     let mut next = named;
     for place in places.values_mut() {
-        let start = place.choice.start;
-        if !initial.contains(&start) {
-            if let Some(writes) = inside.remove(&start) {
+        let key = place.choice.bounds();
+        if !initial.contains(&key) {
+            if let Some(writes) = inside.remove(&key) {
                 place.inner.extend(writes.into_values());
             }
         }
         if place.through
             || place.field.is_some()
-            || initial.contains(&start)
+            || initial.contains(&key)
             || !place.inner.is_empty()
         {
             place.slot = next;
@@ -170,7 +170,7 @@ pub(in crate::steps::audit) fn results(
 
 pub(super) fn find(places: &[ResultPlace], choice: Site) -> Option<&ResultPlace> {
     places
-        .binary_search_by_key(&choice.start, |r| r.choice.start)
+        .binary_search_by_key(&choice.bounds(), |r| r.choice.bounds())
         .ok()
         .map(|i| &places[i])
         .filter(|r| r.choice == choice)
@@ -234,13 +234,24 @@ impl ResultPlace {
             self.kind == *kind && self.anchor.end <= leaf.start && leaf.end <= self.choice.end,
             "wrong saved value"
         );
-        if let Some(k) = source {
-            c.use_input(h, k, Destination::Saving(i, self), seen)?;
+        let word = if let Some(k) = source {
+            // A read, call or finished product reaches this column
+            // on the very transfer that supplies it. A loan can end
+            // before the private Save. Date both tips at k and keep
+            // i as the identity of the value awaiting installation.
+            c.use_input(h, k, Destination::Saving(self), seen)?;
+            let t = c.transfers.get(&k).context("missing result transfer")?;
+            ensure!(
+                t.to == Subject::Slot(self.slot)
+                    && t.row == h.events[i].row
+                    && c.deliveries.insert(i, (k, usize::MAX)).is_none(),
+                "different supplier of a saved value"
+            );
+            t.word.clone()
         } else {
-            let word =
-                Sentence::event(i, Claim::Provides(kind.clone()), leaf).to(Some(self.anchor));
-            c.columns[self.slot].add(i, h.events[i].row, word, Access::Waiting);
-        }
+            Sentence::event(i, provides(h, leaf, kind, None)?, leaf).to(Some(self.anchor))
+        };
+        c.columns[self.slot].add(i, h.events[i].row, word, Access::Waiting);
         Ok(())
     }
 
@@ -275,14 +286,17 @@ impl ResultPlace {
                 && self.through == matches!(h.events[i].action, Action::Store { .. }),
             "different assignment"
         );
+        // The syntax walk matched this exact input to the store
+        // and checked the join. Check the last effect on this
+        // column. Other columns can close while the value waits.
         let col = &c.columns[self.slot];
         ensure!(
-            col.changes
-                .last()
-                .is_some_and(|change| change.marks(k) && change.after == Some(Access::Waiting))
-                && h.events[k + 1..i]
-                    .iter()
-                    .all(|e| matches!(e.action, Action::Drop { .. } | Action::DropThrough { .. })),
+            k < i
+                && matches!(h.events[k].action, Action::Save { choice, .. } if choice == self.choice)
+                && col
+                    .changes
+                    .last()
+                    .is_some_and(|change| change.marks(k) && change.after == Some(Access::Waiting)),
             "missing or interrupted result"
         );
         let row = h.events[i].row;
@@ -339,6 +353,35 @@ impl ResultPlace {
     }
 }
 
+// A match can enclose an if or conversely. Recover the smallest
+// enclosing choice from the supplier, then read its selected index.
+pub(super) fn provides(h: &Facts<'_>, at: Site, ty: &Kind, call: Option<&str>) -> Result<Claim> {
+    use crate::steps::words::BranchName;
+    let turn = h
+        .turns
+        .iter()
+        .filter(|t| {
+            t.fork.arms[t.arm]
+                .body
+                .is_some_and(|body| body.start <= at.start && at.end <= body.end)
+        })
+        .min_by_key(|t| t.fork.extent.end - t.fork.extent.start)
+        .context("supply without a selected block")?;
+    let branch = match (turn.fork.arms[0].label, turn.arm) {
+        (Label::Case { .. }, _) => BranchName::MatchArm,
+        (Label::Then | Label::Let { .. }, 0) => BranchName::IfBlock,
+        (Label::Then | Label::Let { .. }, 1) if matches!(turn.fork.arms[1].label, Label::Else) => {
+            BranchName::ElseBranch
+        }
+        _ => bail!("no result on this branch"),
+    };
+    Ok(Claim::Provides {
+        branch,
+        ty: ty.clone(),
+        call: call.map(str::to_owned),
+    })
+}
+
 // A Save has one of the terminal suppliers of 23. Check it before
 // deciding whether this visit owes an arrow or a scalar supply.
 fn supply<'h>(
@@ -368,22 +411,34 @@ fn supply<'h>(
                     || (reference(result) && c.deliveries.get(&i) == Some(&(k, usize::MAX)))),
             "wrong supplying row"
         );
-        let (kind, source) = match &h.events[k].action {
-            Action::Read { source, field, .. } => (
-                field
-                    .as_ref()
-                    .map_or(&c.columns[source.slot].kind, |s| &s.ty),
-                source.token,
-            ),
-            Action::Borrow { source, .. } if reference(result) => (result, source.token),
-            Action::Load { source, result, .. } => (result, source.token),
-            Action::Call { path, result, .. } => (result, *path),
-            Action::Build { shape, result, .. } => (result, shape.head),
-            _ => bail!("wrong supplier"),
+        // The syntax check has already followed the reference from
+        // this supplier through all adjustments to the precise Save.
+        // Ground values arrive unchanged.
+        let source = match &h.events[k].action {
+            Action::Read { source, field, .. }
+                if reference(result)
+                    || field
+                        .as_ref()
+                        .map_or(&c.columns[source.slot].kind, |s| &s.ty)
+                        == result =>
+            {
+                source.token
+            }
+            Action::Borrow { source, .. } if reference(result) => source.token,
+            Action::Load {
+                source, result: ty, ..
+            } if ty == result => source.token,
+            Action::Call {
+                path, result: ty, ..
+            } if reference(result) || ty == result => *path,
+            Action::Build {
+                shape, result: ty, ..
+            } if ty == result => shape.head,
+            _ => bail!("wrong supplier or type"),
         };
         ensure!(
-            kind == result && leaf.start <= source.start && source.end <= leaf.end,
-            "wrong supplier or type"
+            leaf.start <= source.start && source.end <= leaf.end,
+            "wrong supply token"
         );
         Ok((result, leaf, Some(k)))
     } else {
@@ -460,7 +515,18 @@ pub(super) fn argument(
             && (i < turn.end
                 || (i == turn.end
                     && reference(kind)
-                    && source.is_some_and(|k| turn.start <= k && k < turn.end)
+                    && match source {
+                        Some(k) => turn.start <= k && k < turn.end,
+                        None =>
+                            *kind == Kind::STR
+                                && matches!(
+                                    h.events[i].action,
+                                    Action::Save {
+                                        input: Input::Constant,
+                                        ..
+                                    }
+                                ),
+                    }
                     && h.positions[i] == choice.end))
             && turn.end <= call
             && seen.insert(i)
@@ -471,29 +537,24 @@ pub(super) fn argument(
     );
     if let Some(k) = source {
         c.use_input(h, k, Destination::Argument(call), seen)?;
-        // The receiving sign identifies the argument on this arm.
-        // A whole result has a second sign for its own supplier.
-        if !scalar(kind)
-            || matches!(
-                h.events[k].action,
-                Action::Read { .. } | Action::Build { .. }
-            )
-        {
-            ensure!(c.transfers.contains_key(&k), "missing argument transfer");
+        // Only a scalar forwarded straight from another call has
+        // no transfer. A copy through a pointer still has a sender.
+        // Its receiving sign explains that argument on this arm.
+        if matches!(&h.events[k].action, Action::Call { result, .. } if scalar(result)) {
+            ensure!(!c.transfers.contains_key(&k), "extra scalar transfer");
+        } else {
+            ensure!(
+                c.transfers
+                    .get(&k)
+                    .is_some_and(|t| t.to == Subject::Call(call)),
+                "missing argument transfer"
+            );
             c.explained.insert(k);
             return Ok(());
         }
     }
     let (name, path) = &c.calls[&call];
-    let word = Sentence::event(
-        i,
-        Claim::SuppliesArgument {
-            call: name.clone(),
-            ty: kind.clone(),
-        },
-        leaf,
-    )
-    .to(Some(*path));
+    let word = Sentence::event(i, provides(h, leaf, kind, Some(name))?, leaf).to(Some(*path));
     let sign = FreeSign {
         call,
         row: h.events[i].row,

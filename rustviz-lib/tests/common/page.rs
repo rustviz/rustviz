@@ -469,6 +469,35 @@ fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
     let mut used = BTreeSet::new();
     for item in &d.items {
         assert!(!item.text.is_empty() && item.fact.is_object());
+        if let Some(at) = item.fact.get("At") {
+            assert!(mark.has_attribute("data-rv-ways"));
+            let span = &d.pieces[item.pieces[0] - 1];
+            let mut key = source.bytes(span[0]).start..source.bytes(*span.last().unwrap()).end;
+            assert_eq!(at.as_array().unwrap().len(), 3);
+            if matches!(at[2].as_str(), Some("Read" | "Load" | "Borrow")) && span.len() == 1 {
+                let to = item.pieces.get(1).map(|&k| d.pieces[k - 1][0]);
+                key = source.bytes(source.occurrence(span[0], to));
+            }
+            assert_eq!(at[0], key.start);
+            assert_eq!(at[1], key.end);
+            assert!(matches!(
+                at[2].as_str().unwrap(),
+                "Enter"
+                    | "Empty"
+                    | "Mention"
+                    | "Read"
+                    | "Load"
+                    | "Borrow"
+                    | "Compute"
+                    | "Call"
+                    | "Build"
+                    | "Save"
+                    | "Write"
+                    | "WriteField"
+                    | "Drop"
+                    | "Return"
+            ));
+        }
         for &piece in &item.pieces {
             assert!((1..=d.pieces.len()).contains(&piece));
             used.insert(piece);
@@ -527,11 +556,11 @@ fn sign_endpoint(arrow: Node<'_, '_>, enter: bool) -> (usize, usize) {
     (u.parse().unwrap(), v.parse().unwrap())
 }
 
-// A choice gives the receiving function one sign for each
-// selected input. An unused result then stands on its own
-// track, after all those supplies. Match the other signs by
-// their endpoints and by the visits printed on each mark.
-fn after_selection<'a>(
+// On a branching page a result after a selected input has
+// a separate sign. An ordinary call can instead have several
+// returns on disjoint visits. Pair every other sign with one
+// endpoint using both its coordinates and its visit set.
+fn projected_signs<'a>(
     group: Node<'a, 'a>,
     result: Node<'a, 'a>,
     source: &Source<'_>,
@@ -542,7 +571,14 @@ fn after_selection<'a>(
     let d = caption(result, source);
     let path = &d.pieces[0];
     let start = source.bytes(path[0]).start as u64;
-    assert_eq!(d.items[0].fact["At"].as_u64(), Some(start));
+    let fact = &d.items[0].fact;
+    let separate = fact["At"].is_array();
+    let at = if separate {
+        &fact["At"][0]
+    } else {
+        &fact["Function"]
+    };
+    assert_eq!(at.as_u64(), Some(start));
     let position = |n: Node<'_, '_>| {
         let hit = n.first_element_child().unwrap();
         (number(hit, "x") + 10, number(hit, "y") + 13)
@@ -552,7 +588,7 @@ fn after_selection<'a>(
         .filter(|n| {
             n.attribute("data-rv-kind") == Some("fn")
                 && n.attribute("data-rv-var") == Some(key)
-                && n != &result
+                && (!separate || n != &result)
         })
         .collect();
     let mut visits = 0;
@@ -561,7 +597,7 @@ fn after_selection<'a>(
         assert_eq!(bits & support, bits);
         let input = caption(sign, source);
         assert!(input.pieces.contains(path));
-        if bits != support && input.pieces.get(1) == Some(path) {
+        if separate && bits != support && input.pieces.get(1) == Some(path) {
             assert!(position(sign).1 < position(result).1);
             visits |= bits;
         }
@@ -582,12 +618,15 @@ fn after_selection<'a>(
             .expect("own sign for the argument or return");
         signs.swap_remove(endpoint);
     }
+    if !separate {
+        assert!(signs.is_empty(), "extra attached function sign");
+        return;
+    }
     for sign in signs {
-        assert!(sign
-            .attribute("data-tooltip-text")
-            .unwrap()
-            .starts_with("This arm supplies "));
-        assert_eq!(&caption(sign, source).pieces[1], path);
+        let d = caption(sign, source);
+        let branch = dates::supply(source, d.pieces[0][0]);
+        assert!(d.items[0].text.starts_with(&format!("{branch} supplies ")));
+        assert_eq!(&d.pieces[1], path);
     }
     assert_eq!(visits, support);
 }
@@ -638,31 +677,73 @@ fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a st
         let x = number(hit, "x") + 10;
         let y = number(hit, "y") + 13;
         let d = caption(sign, source);
-        if d.items[0].fact["At"].is_number() {
-            after_selection(
-                group,
-                sign,
-                source,
-                &endpoints.remove(id).unwrap_or_default(),
-            );
-            continue;
+        let projected = sign.has_attribute("data-rv-ways");
+        let at_call = endpoints.remove(id).unwrap_or_default();
+        if projected {
+            projected_signs(group, sign, source, &at_call);
+            if d.items[0].fact["At"].is_array() {
+                continue;
+            }
         }
         let mut incoming = BTreeMap::new();
         let mut ends = BTreeMap::new();
-        for (input, arrow) in endpoints.remove(id).unwrap_or_default() {
+        let mut paid = BTreeMap::new();
+        for (input, arrow) in at_call {
             let at = sign_endpoint(arrow, input);
             // Disjoint arrows can share a height. Order the
             // operands by their own facts and check both axes.
-            let fact = &caption(arrow, source).items[0].fact;
+            let details = caption(arrow, source);
+            let fact = &details.items[0].fact;
             if input {
-                let k = fact["Event"]
-                    .as_u64()
-                    .or_else(|| fact["Direct"][0].as_u64())
-                    .unwrap();
+                let k = if projected {
+                    // Projected inputs are ordered by written occurrence.
+                    // A save on one arm would need a separate sign above.
+                    let start = source.bytes(details.pieces[0][0]).start as u64;
+                    assert_eq!(mask(sign, "data-rv-ways"), mask(arrow, "data-rv-ways"));
+                    assert_eq!(
+                        fact["At"][0].as_u64().or_else(|| fact["DirectAt"].as_u64()),
+                        Some(start)
+                    );
+                    start
+                } else {
+                    fact["Event"]
+                        .as_u64()
+                        .or_else(|| fact["Direct"][0].as_u64())
+                        .unwrap()
+                };
                 assert!(incoming.insert(k, (at, arrow)).is_none());
             } else {
                 assert_eq!(arrow.attribute("data-rv-event"), Some("end_borrow"));
-                assert!(ends.insert(fact["Release"].as_u64().unwrap(), at).is_none());
+                let key = if projected {
+                    // One issue can end at one call for two reasons.
+                    // Each visit must pay for it at most once.
+                    let return_at = fact
+                        .get("ReleaseAt")
+                        .or_else(|| fact.get("ReleaseOn"))
+                        .unwrap();
+                    let issue = return_at[0].as_u64().unwrap();
+                    assert_eq!(return_at[1], d.items[0].fact["Function"]);
+                    assert_eq!(details.pieces[0], d.pieces[0]);
+                    let bits = mask(arrow, "data-rv-ways");
+                    let mut record = |issue, visits| {
+                        let seen = paid.entry(issue).or_insert(0u64);
+                        assert_eq!(*seen & visits, 0);
+                        *seen |= visits;
+                    };
+                    if fact.get("ReleaseOn").is_some() {
+                        for (bit, links) in releases::split(arrow, &details) {
+                            assert_eq!(links[0], d.pieces[0]);
+                            record(source.bytes(links[1][0]).start as u64, bit);
+                        }
+                    } else {
+                        assert_eq!(source.bytes(details.pieces[1][0]).start as u64, issue);
+                        record(issue, bits);
+                    }
+                    (issue, bits)
+                } else {
+                    (fact["Release"].as_u64().unwrap(), 0)
+                };
+                assert!(ends.insert(key, at).is_none());
             }
         }
         assert_eq!(counts[id], (incoming.len() + ends.len()).max(1));
@@ -710,7 +791,8 @@ impl Tested {
             assert_eq!(self.split, leg.is_some());
             assert!(self.endings.insert(leg, (site, ways, y)).is_none());
         } else {
-            let site = fact["At"].as_u64().unwrap() as usize;
+            assert_eq!(fact["At"][2], "Call");
+            let site = fact["At"][0].as_u64().unwrap() as usize;
             assert!(self.receipt.replace((site, ways, y)).is_none());
         }
     }
@@ -764,12 +846,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // A transfer ending at a star delivers a value through
     // the pointer. Match the actual receiving dot by occurrence,
     // even on a row with several transfers to the same name.
-    let occurrence = |d: &Details| {
-        let fact = &d.items[0].fact;
-        ["Event", "At", "StoreAt"]
-            .into_iter()
-            .find_map(|kind| fact[kind].as_u64().map(|id| (kind, id)))
-    };
+    #[derive(serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+    enum Operation {
+        Event(usize),
+        At(usize, usize, String),
+        StoreAt(usize),
+    }
+    let occurrence =
+        |d: &Details| serde_json::from_value::<Operation>(d.items[0].fact.clone()).ok();
     let mut stars = BTreeSet::new();
     for dot in group.children().filter(|n| {
         n.attribute("data-rv-kind") == Some("dot") && n.children().any(|m| m.has_tag_name("path"))
@@ -841,6 +925,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // that delivered the result, including when a later name is a copy.
     let mut string_inputs = BTreeSet::new();
     let mut mutable_strings = BTreeSet::new();
+    let mut vectors_of_strings = BTreeSet::new();
     let mut slices = BTreeSet::new();
     let mut labels = BTreeSet::new();
     for mark in group
@@ -860,6 +945,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             mutable_strings.insert(slot);
         } else if d.items[0].text.starts_with(&format!("{name}: &str,")) {
             slices.insert(slot);
+        } else if ["Vec<String>", "&Vec<String>", "&mut Vec<String>"]
+            .iter()
+            .any(|ty| d.items[0].text.starts_with(&format!("{name}: {ty},")))
+        {
+            vectors_of_strings.insert(slot);
         }
     }
     let mut returns = loans::Results {
@@ -892,7 +982,20 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to-label").unwrap();
         let call = mark.attribute("data-rv-label").unwrap();
         let slot = mark.attribute("data-rv-to").unwrap();
-        let direct = if call.ends_with(']') && pointers.contains(slot) {
+        let indexed = call.ends_with(']');
+        let sliced = mark.attribute("data-rv-event") == Some("slice");
+        let (converted, passed, returned) = if indexed {
+            (
+                format!("{to} is assigned a slice of the String at {call}."),
+                format!("A slice of the String at {call} is passed to {to}."),
+                format!("The caller receives a slice of the String at {call}."),
+            )
+        } else {
+            (format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String."),
+             format!("{call} returns an immutable reference to a String. A slice of that String is passed to {to}."),
+             format!("{call} returns an immutable reference to a String. The caller receives a slice of that String."))
+        };
+        let direct = if indexed && (pointers.contains(slot) || sliced) {
             let base = loans::indexed(source, call, &d.pieces[0]);
             assert_eq!(d.pieces.len(), 3);
             let mut inputs = group.children().filter(|node| {
@@ -908,19 +1011,33 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             let input = inputs.next().expect("receiver of index");
             assert!(inputs.next().is_none());
             let from = input.attribute("data-rv-var").unwrap();
+            if sliced {
+                assert!(vectors_of_strings.contains(from));
+                if !pointers.contains(from) {
+                    assert_eq!(input.attribute("data-rv-event"), Some("borrow"));
+                    let text = caption(input, source);
+                    let sentence = &text.items[0].text;
+                    assert!(
+                        sentence.starts_with(&format!(
+                            "Rust borrows {base} immutably to take a slice of {call} for {to}."
+                        )),
+                        "{sentence}"
+                    );
+                }
+            }
             let expected = if pointers.contains(from) {
                 format!("{to} is assigned a reference to {call}.")
             } else {
                 assert_eq!(input.attribute("data-rv-event"), Some("borrow"));
                 format!("{to} is assigned a reference into {base}.")
             };
-            assert!(d.items[0].text.starts_with(&expected), "{expected}");
+            if !sliced {
+                assert!(d.items[0].text.starts_with(&expected), "{expected}");
+            }
             expected
         } else {
             format!("{to} is assigned the immutable reference that {call} returns.")
         };
-        let converted = format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String.");
-        let passed = format!("{call} returns an immutable reference to a String. A slice of that String is passed to {to}.");
         let mut text = d.items[0].text.as_str();
         let suffix = " The reference it returns isn’t used.";
         if unused.contains(mark.attribute("data-rv-id").unwrap()) {
@@ -944,51 +1061,71 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .strip_suffix(" borrowed.")
                     .expect("owner of mutable loan");
                 assert!(pointers.contains(slot));
-                let [origin, _, operand] = d.pieces.as_slice() else {
-                    panic!("missing mutable argument")
+                let [origin, _, operands @ ..] = d.pieces.as_slice() else {
+                    panic!("missing mutable result")
                 };
-                // A later use of the moved pointer can trigger both
-                // E0382 and a conflict on the loan passed to the call.
-                // Carry its site even across the result arrow.
+                assert!(!operands.is_empty(), "missing mutable argument");
+                // A later use can require every loan passed to the
+                // call. Pair the input arrows with the argument links
+                // by position, even when they share a line or track.
                 let function = mark.attribute("data-rv-var").unwrap();
-                let mut inputs = group.children().filter(|arrow| {
-                    arrow.attribute("data-rv-event") == Some("borrow")
-                        && arrow.attribute("data-rv-to") == Some(function)
-                });
-                let arrow = inputs.next().expect("missing mutable borrow");
-                assert!(inputs.next().is_none());
-                assert_eq!(arrow.attribute("data-rv-label"), Some(owner));
-                let base = arrow.attribute("data-rv-var").unwrap();
-                let input = caption(arrow, source);
-                let site = input.pieces[0][0];
-                let arg = source.bytes(operand[0]);
-                let used = source.bytes(site);
-                assert!(exclusive_issues.contains(&site));
-                assert_eq!(input.pieces.get(1), Some(origin));
-                assert!(arg.start <= used.start && used.end <= arg.end);
-                assert!(visits(mark).eq(visits(arrow)));
-                let at = supply_track(arrow);
-                for visit in visits(mark) {
-                    assert!(suppliers
-                        .entry((function, visit))
-                        .or_default()
-                        .insert(
-                            at,
-                            loans::Supply {
-                                at,
-                                from: base,
-                                issue: Some(site)
-                            }
-                        )
-                        .is_none());
+                let mut inputs = group
+                    .children()
+                    .filter(|arrow| {
+                        arrow.attribute("data-rv-event") == Some("borrow")
+                            && arrow.attribute("data-rv-to") == Some(function)
+                    })
+                    .collect::<Vec<_>>();
+                let mut sites = BTreeMap::new();
+                let mut names = Vec::new();
+                let mut previous = 0;
+                for operand in operands {
+                    let start = source.bytes(operand[0]).start;
+                    assert!(previous <= start);
+                    previous = source.bytes(*operand.last().unwrap()).end;
+                    let mut within = inputs.iter().enumerate().filter(|(_, arrow)| {
+                        let [row, a, b] = caption(**arrow, source).pieces[0][0];
+                        operand
+                            .iter()
+                            .any(|&[n, x, y]| row == n && x <= a && b <= y)
+                    });
+                    let (index, _) = within.next().expect("missing mutable borrow");
+                    assert!(within.next().is_none());
+                    let arrow = inputs.remove(index);
+                    let base = arrow.attribute("data-rv-var").unwrap();
+                    let input = caption(arrow, source);
+                    let site = input.pieces[0][0];
+                    assert!(exclusive_issues.contains(&site));
+                    let selector = places.selected.get(&site);
+                    names.push(match selector {
+                        Some((path, name)) => {
+                            assert_eq!(input.pieces.get(1), Some(path));
+                            assert!(source.bytes(*path.last().unwrap()).end <= previous);
+                            name.as_str()
+                        }
+                        None => arrow.attribute("data-rv-label").unwrap(),
+                    });
+                    assert_eq!(
+                        input.pieces.get(1 + usize::from(selector.is_some())),
+                        Some(origin)
+                    );
+                    assert!(visits(mark).eq(visits(arrow)));
+                    assert!(sites.insert(site, places.base(base)).is_none());
                 }
-                returns.link(function, origin[0], call, Some(owner.to_owned()));
-                assert!(returns.mutable.insert(origin[0], site).is_none());
+                assert!(inputs.is_empty());
+                let expected = match names.as_slice() {
+                    [x] => (*x).to_owned(),
+                    [a, b] => format!("{a} and {b}"),
+                    [xs @ .., last] => format!("{}, and {last}", xs.join(", ")),
+                    [] => unreachable!(),
+                };
+                assert_eq!(owner, expected);
+                returns.link(function, origin[0], call, Some(expected));
+                assert!(returns.mutable.insert(origin[0], sites).is_none());
             }
             continue;
         }
-        let sliced = mark.attribute("data-rv-event") == Some("slice");
-        let returned = format!("{call} returns an immutable reference to a String. The caller receives a slice of that String.");
+
         let target = if slot == "caller" {
             "to the caller".to_owned()
         } else {
@@ -1169,7 +1306,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         returns,
         types: BTreeMap::new(),
     };
-    let mut headers = BTreeMap::new();
+    let mut headers = loans::Headers::new();
     let mut copies = BTreeSet::new();
     // A named local asks rustc to supply the value. A wildcard
     // could inspect the place without ever copying its contents.
@@ -1307,8 +1444,28 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .any(|c| c == "tooltip-trigger"));
         assert!(ids.insert(mark.attribute("data-rv-id").unwrap()));
         r.marks += 1;
-        let details = caption(mark, source);
+        let mut details = caption(mark, source);
         let transfer = dates::inspect(mark, source, &details, &transfers, &places);
+        if matches!(kind, "connector" | "rail")
+            && mark
+                .children()
+                .any(|p| p.attribute("stroke-dasharray") == Some("0 7"))
+        {
+            // The spelling belongs to the whole piece. Check it
+            // separately from the alternatives for its occupant.
+            let note = details.items.pop().unwrap();
+            let id = note.fact["Spelling"].as_u64().unwrap();
+            let root = places.fields.get(slot).map_or(slot, |field| field.root);
+            assert_eq!(root, format!("v{}-{id}", f.owner));
+            let &[p] = note.pieces.as_slice() else {
+                panic!("missing name")
+            };
+            let &(_, label, token, _, _, _) = headers.get(root).expect("no header for dotted line");
+            assert_eq!(details.pieces[p - 1], [token]);
+            assert_eq!(label, name.split('.').next().unwrap());
+            let base = label.trim_end_matches(|c| ('₀'..='₉').contains(&c));
+            assert_eq!(note.text, format!("Here {base} means another variable."));
+        }
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
         assert!(a <= b && source.tracks.contains_key(&a) && source.tracks.contains_key(&b));

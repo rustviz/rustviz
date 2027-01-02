@@ -232,8 +232,8 @@ impl Basis<'_> {
     }
 
     // Stop at the death of each local pointer. Work from the
-    // last installation and independent coverage, including the
-    // first issue even if no reborrow expires at that position.
+    // last installation and independent coverage, including
+    // each root even if no reborrow expires at that position.
     pub(super) fn retirements(
         &self,
         s: &Sources,
@@ -250,13 +250,17 @@ impl Basis<'_> {
                     None
                 }
             });
-            let object = head.and_then(|id| s.obligations(&s.references[&id]).first().copied());
+            let bases = head
+                .into_iter()
+                .flat_map(|id| s.obligations(&s.references[&id]))
+                .filter(|k| s.loans[k].parents.is_empty())
+                .collect::<BTreeSet<_>>();
             let mut on = history::AcrossStorage::new();
             for end in ends {
                 let issue = end.issue;
                 if issue < at
                     && end.at(turns) >= family::operation(at)
-                    && (s.loans[&issue].owner == slot || Some(issue) == object)
+                    && (s.loans[&issue].owner == slot || bases.contains(&issue))
                 {
                     on.insert(issue, Vec::new());
                 }
@@ -295,7 +299,7 @@ impl Basis<'_> {
 
     // Two backwards questions. Which *loans* still have an end
     // after the reservation? Which earlier *receipts* still have
-    // a use? A copied address can change only the second answer.
+    // a reachable use? A copy can change only the second answer.
     pub(super) fn reservations(
         &self,
         s: &Sources,
@@ -351,14 +355,12 @@ impl Basis<'_> {
                     Action::Borrow{access:a,..} if a.through == access.through && a.kind==BorrowKind::Shared),
                     "wrong loan at reservation"
                 );
+                let at = end.at(turns);
                 ensure!(
-                    end.last().is_some_and(|u| id < u.after && u.after < use_at),
+                    family::operation(id) < at && at < family::operation(use_at),
                     "reservation must outlast the shared borrow"
                 );
-                earlier.insert(
-                    end.issue,
-                    end.last().context("choice inside reservation")?.after,
-                );
+                earlier.insert(end.issue, at);
             }
             let mut seen = BTreeSet::new();
             let mut readers = vec![];
@@ -387,9 +389,18 @@ impl Basis<'_> {
                     } => (slot, r),
                     _ => bail!("missing holder at reservation"),
                 };
-                let at = s.last.get(&receipt).context("no read after reservation")?;
+                // For a receipt installed before the reservation,
+                // coverage ran to its last read or the last dispatch
+                // from which that read was reachable. An installation
+                // still pending cannot supply such a reader.
                 ensure!(
-                    earlier.get(&issue).is_some_and(|end| id < *at && at <= end)
+                    receipt < id
+                        && earlier
+                            .get(&issue)
+                            .is_some_and(|&end| family::operation(id) < n.until && n.until <= end)
+                        && s.last
+                            .get(&receipt)
+                            .is_none_or(|&k| family::operation(k) <= n.until)
                         && matches!(f.bindings[slot].ty, Kind::Shared(_)),
                     "wrong reader at reservation"
                 );

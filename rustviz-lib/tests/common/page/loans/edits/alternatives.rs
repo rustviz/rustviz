@@ -297,7 +297,7 @@ impl Original<'_> {
                 // Preserve this visit's first issue in the printed reason.
                 // Isolate every contributing input at the same obstacle.
                 let printed: Vec<_> = issues.iter().map(|p| &p.issue).collect();
-                let possible = alternatives(&q.actual, &c.inputs, &printed, start).unwrap();
+                let possible = alternatives(&q.actual, &c.inputs[&start], &printed, start).unwrap();
                 let all: Vec<_> = possible
                     .iter()
                     .map(|s| Pair {

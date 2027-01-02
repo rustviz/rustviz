@@ -331,6 +331,13 @@ impl Checked {
             }
             ensure!(n.until <= run.right.0, "partial lifetime overlap");
             n.from = n.from.max(issue);
+            // At generation all the requirements already in force
+            // meet. Even the issuing operand can continue through
+            // a lifetime whose current receipt is older than the
+            // issue. The reverse sweep saw those starts last.
+            if n.from == issue {
+                self.through.insert((issue, n.demand.by), run.right.0);
+            }
             self.keepers.push(n);
         }
         Ok(run.right)
@@ -344,6 +351,7 @@ impl Basis<'_> {
         turns: &[history::Turn],
         later: &family::Later,
         all: &family::Ancestors,
+        recipients: &BTreeMap<Id, Option<Id>>,
     ) -> Result<Coverage> {
         let mut reasons = Reasons::default();
         reasons.names(self, s, later, all)?;
@@ -379,8 +387,9 @@ impl Basis<'_> {
                 ensure!(
                     operand == issue
                         && when == operation(call - 1)
-                        && matches!(Action::last_operation(self.events),
-                            Some(Return { input: Input::From(k) }) if *k == call),
+                        && matches!(recipients.get(&call), Some(Some(id))
+                            if matches!(self.events[*id].action,
+                                Return { input: Input::From(k) } if k == call)),
                     "wrong last local demand on a returned borrow"
                 );
                 continue;

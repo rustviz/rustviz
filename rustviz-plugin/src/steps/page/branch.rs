@@ -16,12 +16,12 @@ use std::collections::BTreeSet;
 pub(super) type Ways = u64;
 
 /// Distinguish the places that can be named at one written access.
-/// A call is opaque. Two calls into the same slot give one description,
-/// even though the history of each result keeps its own identity.
+/// A call is opaque. Keep its full written identity, even when
+/// two calls into the same slot have the same display name.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Address {
     pub root: Slot,
-    pub returned: bool,
+    pub call: Option<(usize, usize)>,
     pub path: Vec<usize>,
 }
 
@@ -81,7 +81,7 @@ impl Trail {
                 continue;
             };
             // A tested temporary can end on *both* outgoing legs.
-            let spent = plan.tested.get(&fork.extent.start).and_then(|t| t.slot);
+            let spent = plan.tested.get(&fork.extent.bounds()).and_then(|t| t.slot);
             let bare = slots.iter().all(|&s| Some(s) == spent);
             let mut parallel = 0;
             let mut widest = 0;

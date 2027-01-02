@@ -98,7 +98,12 @@ pub(super) fn survivors(
         let mut alternatives = BTreeSet::new();
         let mut sites = Vec::new();
         for a in contracts {
-            alternatives.insert((f.bindings[a.root].token.start, a.subject().clone()));
+            let positions = a
+                .roots
+                .iter()
+                .map(|&(s, _)| f.bindings[s].token.start)
+                .collect::<Vec<_>>();
+            alternatives.insert((positions, a.subject().clone()));
             for site in a.sites(f, &users, ordinal == 0) {
                 if !sites.contains(&site) {
                     sites.push(site);

@@ -42,6 +42,8 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
     pub f: &'a Function,
+    /// Number of operands written after the method name at a dot call.
+    pub method_arity: BTreeMap<Id, usize>,
     pub events: &'a [Event],
     pub positions: &'a [usize],
     pub literal: Option<Site>,
@@ -185,7 +187,7 @@ impl<'a> Facts<'a> {
                 bail!("wrong dispatch, selected body or control cut");
             }
             for pair in &facts.discards {
-                if let Some(previous) = discarded.insert(pair.0.end, pair) {
+                if let Some(previous) = discarded.insert((pair.0.end, pair.0.start), pair) {
                     ensure!(previous == pair, "different results at one semicolon");
                 }
             }
@@ -276,7 +278,7 @@ impl<'a> Facts<'a> {
             discarded.values().copied().eq(&f.discards),
             "wrong discard statements"
         );
-        contents::joint(f, &mut visits)?;
+        contents::joint(file, f, &mut visits)?;
         Ok(visits)
     }
 
@@ -374,6 +376,7 @@ impl<'a> Basis<'a> {
         program: &declarations::Program,
     ) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
+            method_arity,
             turns,
             closes,
             breaks,
@@ -426,7 +429,7 @@ impl<'a> Basis<'a> {
             keepers,
             through: through_use,
             spans,
-        } = self.coverage(&sources, &turns, &later, &all)?;
+        } = self.coverage(&sources, &turns, &later, &all, &recipients)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers, &children)?;
         let at_reservation =
             self.reservations(&sources, &turns, &ends, &arguments, &keepers, &children)?;
@@ -455,6 +458,7 @@ impl<'a> Basis<'a> {
         Ok((
             Facts {
                 f: self.f,
+                method_arity,
                 events: self.events,
                 positions: self.positions,
                 turns,

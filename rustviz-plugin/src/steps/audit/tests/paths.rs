@@ -6,6 +6,21 @@ use history::{Action, End, History, State};
 type Change = fn(usize, &mut History) -> Option<usize>;
 
 fn refused(source: &str, function: &'static str, change: Change, message: &'static str) {
+    refused_at(source, function, change, message, None);
+}
+
+enum Additional {
+    Member(&'static str),
+    Listing(&'static str),
+}
+
+fn refused_at(
+    source: &str,
+    function: &'static str,
+    change: impl Fn(usize, &mut History) -> Option<usize> + Send,
+    message: &'static str,
+    additional: Option<Additional>,
+) {
     with_compiler(source, move |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
@@ -49,11 +64,23 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
         )
         .err()
         .expect("accepted shared mistake");
-        assert!(Member::derive(tcx, &file, &grid, record).is_err());
+        let page = Member::derive(tcx, &file, &grid, record)
+            .err()
+            .expect("accepted by the page check");
+        if let Some(Additional::Member(reason)) = additional {
+            assert!(format!("{page:#}").contains(reason), "{function}: {page:#}");
+        }
         assert!(
             format!("{error:#}").contains(message),
             "{function}: {error:#}"
         );
+        if let Some(Additional::Listing(reason)) = additional {
+            let error = listing::inspect(tcx, &file, &records).unwrap_err();
+            assert!(
+                format!("{error:#}").contains(reason),
+                "{function}: {error:#}"
+            );
+        }
     });
 }
 
@@ -334,6 +361,86 @@ fn a_result_needs_each_input_at_the_choice_and_on_every_arm() {
 const SAMPLE: &str = "43/one_visit";
 
 #[test]
+fn a_joined_private_operand_can_witness_only_its_selected_supplier() {
+    refused_at(
+        "109/already_saved",
+        "choose",
+        |visit, h| {
+            // The first argument always receives p. Only the second
+            // visit also sends p in the argument with the choice.
+            let last = h.shared.ends[0].last_mut();
+            let history::Holder::Argument { operand, .. } = &mut last.by else {
+                panic!()
+            };
+            assert_eq!(*operand, [6, 8][visit]);
+            *operand = [8, 6][visit];
+            None
+        },
+        "wrong last demand",
+        Some(Additional::Member("wrong last use of a loan")),
+    );
+    refused_at(
+        "109/already_saved",
+        "wait",
+        |visit, h| {
+            if visit == 1 {
+                let gap = h.gaps.iter_mut().find(|g| g.first == 15).unwrap();
+                let saved = &mut gap.slots[2].demands;
+                assert_eq!(saved.len(), 2);
+                let first = saved.remove(0);
+                assert_eq!(first.issue, saved[0].issue);
+                assert_ne!(first.by, saved[0].by);
+            }
+            None
+        },
+        "wrong permissions at break",
+        Some(Additional::Member("wrong holders at gap")),
+    );
+}
+
+#[test]
+fn a_bypass_can_finish_before_an_edit_with_the_same_event_count() {
+    refused_at(
+        "108/after_skip",
+        "nested",
+        |_, h| {
+            if h.turns.len() == 2 && h.turns[1].arm == 1 {
+                let mut inline = h.gaps.iter_mut().filter(|g| g.inline.is_some());
+                let before = inline.next().unwrap();
+                let after = inline.next().unwrap();
+                assert_eq!(before.first, after.first);
+                assert_eq!(after.cut, h.turns[1].start);
+                assert_eq!(after.cut, h.turns[1].end);
+                assert!(after.slots[2].demands.is_empty());
+                after.slots[2].demands.push(before.slots[2].demands[0]);
+            }
+            None
+        },
+        "wrong permissions at break",
+        Some(Additional::Member("wrong holders at gap")),
+    );
+    refused_at(
+        "108/after_skip",
+        "still_needed",
+        |_, h| {
+            if h.turns[0].arm == 1 {
+                let after = h
+                    .gaps
+                    .iter_mut()
+                    .filter(|g| g.inline.is_some())
+                    .nth(1)
+                    .unwrap();
+                assert_eq!(after.cut, h.turns[0].end);
+                after.slots[1].demands.pop().unwrap();
+            }
+            None
+        },
+        "wrong permissions at break",
+        Some(Additional::Member("wrong holders at gap")),
+    );
+}
+
+#[test]
 fn recover_which_visits_enter_a_scope_and_where_the_questions_fall() {
     refused(
         SAMPLE,
@@ -591,6 +698,187 @@ fn a_close_owes_the_order_as_well_as_every_receipt() {
 }
 
 #[test]
+fn a_waiting_result_survives_the_retirements_of_arm_locals() {
+    const CASE: &str = "116/after_the_supply";
+    with_compiler(CASE, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let mut intervals = vec![];
+        for r in &records {
+            let m = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
+            for v in m.visits {
+                for (i, e) in v.events.iter().enumerate() {
+                    let (Action::Write {
+                        input: history::Input::From(k),
+                        ..
+                    }
+                    | Action::Store {
+                        input: history::Input::From(k),
+                        ..
+                    }) = e.action
+                    else {
+                        continue;
+                    };
+                    if matches!(v.events[k].action, Action::Save { .. }) {
+                        assert!(v.events[k + 1..i]
+                            .iter()
+                            .all(|x| matches!(x.action, Action::Retire { .. })));
+                        intervals.push(i - k - 1);
+                    }
+                }
+            }
+        }
+        intervals.sort();
+        assert_eq!(intervals, [0, 0, 1, 2]);
+    });
+    // The row of the store is unchanged. Substituting a constant
+    // loses the actual selected operand even on the literal arm.
+    refused(
+        CASE,
+        "assign",
+        |_, h| {
+            let save = h
+                .events
+                .iter()
+                .position(|e| matches!(e.action, Action::Save { .. }))
+                .unwrap();
+            let store = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Write { input, .. } if *input == history::Input::From(save) => {
+                        Some(input)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            *store = history::Input::Constant;
+            None
+        },
+        "wrong assignment supplier",
+    );
+    refused(
+        CASE,
+        "through",
+        |v, h| {
+            if v == 0 {
+                let i = h
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, Action::Retire { .. }))
+                    .unwrap();
+                h.events.swap(i, i + 1);
+            }
+            None
+        },
+        "wrong operation or order at close",
+    );
+}
+
+#[test]
+fn the_return_place_has_a_supplier_even_when_owners_die_afterwards() {
+    const CASE: &str = "116/return_then_drop";
+    with_compiler(CASE, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let mut visits = 0;
+        for r in &records {
+            let m = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
+            for v in m.visits {
+                let ret = v
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, Action::Return { .. }))
+                    .unwrap();
+                assert!(v.events[ret + 1..]
+                    .iter()
+                    .any(|e| matches!(e.action, Action::Drop { .. })));
+                visits += 1;
+            }
+        }
+        assert_eq!(visits, 8);
+    });
+    refused_at(
+        CASE,
+        "either",
+        |_, h| {
+            let k = h
+                .events
+                .iter()
+                .position(|e| matches!(e.action, Action::Read { .. }))
+                .unwrap();
+            let out = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Return { input } => Some(input),
+                    _ => None,
+                })
+                .unwrap();
+            assert_ne!(*out, history::Input::From(k));
+            *out = history::Input::From(k);
+            None
+        },
+        "wrong receiver of chosen reference",
+        Some(Additional::Member("wrong supplier of returned reference")),
+    );
+    refused(
+        CASE,
+        "maybe",
+        |_, h| {
+            let n = h.events.len();
+            assert!(h.events[n - 2..]
+                .iter()
+                .all(|e| matches!(e.action, Action::Drop { .. })));
+            h.events.swap(n - 2, n - 1);
+            None
+        },
+        "wrong operation or order at close",
+    );
+}
+
+#[test]
+fn the_return_instruction_and_the_exit_are_two_different_dates() {
+    with_compiler("116/return_then_drop", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        // Use a literal so that a read of a named operand cannot
+        // already disprove the proposed date.
+        let r = records.iter_mut().find(|r| r.name == "check").unwrap();
+        let Ok(f) = &r.written else { panic!() };
+        let paths = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let future = witnesses::Continuations::collect(paths.iter().map(|p| &p.value)).unwrap();
+        let p = paths.values_mut().next().unwrap();
+        witnesses::verify(&file, f, p, &future).unwrap();
+        let d = &mut p.loans.instructions;
+        let exit = d.path.len();
+        let pos = d.pointers.iter().position(|p| p.local == 0).unwrap();
+        assert!(d.pointers[pos].defined + 1 < exit);
+        d.pointers[pos].defined += 1;
+        let e = witnesses::verify(&file, f, p, &future).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("missing reference operation"),
+            "{e:#}"
+        );
+
+        // Agree on an earlier last use in both the table of uses
+        // and the pointer summary. The caller still needs the value.
+        let d = &mut p.loans.instructions;
+        d.pointers[pos].defined -= 1;
+        assert_eq!(d.uses[&0], [exit]);
+        d.uses.get_mut(&0).unwrap()[0] = exit - 1;
+        d.pointers[pos].used = Some(exit - 1);
+        let e = witnesses::verify(&file, f, p, &future).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("wrong lifetime of the return place"),
+            "{e:#}"
+        );
+    });
+}
+
+#[test]
 fn two_temporary_strings_on_one_row_must_end_in_the_written_order() {
     refused(
         "45/the_semicolon",
@@ -785,28 +1073,63 @@ fn a_qualified_activation_does_not_qualify_the_next_conflict() {
     });
 }
 
-#[test]
-fn the_result_cannot_use_the_first_operands_key() {
-    with_compiler("57/first_operand", |tcx, mut file| {
+fn check_occurrences(path: &'static str, cases: &'static [(&str, &str, &str)]) {
+    with_compiler(path, move |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let render = || page::render(&file, &records);
         publish(tcx, &file, &records, render()).unwrap();
-        for (at, s) in ["s.len() < 8", "s.len() + 1", "s.len() + 2"]
-            .into_iter()
-            .flat_map(|expression| file.text.match_indices(expression))
-        {
-            let mut p = render();
-            let end = at + s.len();
-            let result = format!("Calculated&quot;:[{at},{end}]");
-            let operand = format!("At&quot;:{at}}}");
-            assert!(p.timeline_panel.contains(&result));
-            assert!(p.timeline_panel.contains(&operand));
-            p.timeline_panel = p.timeline_panel.replace(&result, &format!("At&quot;:{at}"));
-            Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(tcx, &file, &records, p).is_err());
+        for &(expression, name, role) in cases {
+            let size = name.len();
+            assert!(expression.starts_with(name));
+            assert!(file.text.contains(expression));
+            for (at, _) in file.text.match_indices(expression) {
+                let key =
+                    |len: usize, op: &str| format!("At&quot;:[{at},{},&quot;{op}&quot;]", at + len);
+                let value = key(expression.len(), role);
+                let operand = key(size, "Read");
+                assert!(render().timeline_panel.contains(&operand));
+                // All four replacements parse. Having the right links
+                // or the right starting byte cannot pay for either event.
+                for (before, after) in [
+                    (&value, operand.clone()),
+                    (&value, key(size, role)),
+                    (&value, key(expression.len(), "Read")),
+                    (&operand, value.clone()),
+                ] {
+                    let mut p = render();
+                    assert!(p.timeline_panel.contains(before));
+                    p.timeline_panel = p.timeline_panel.replace(before, &after);
+                    Document::parse(&p.timeline_panel).unwrap();
+                    assert!(publish(tcx, &file, &records, p).is_err());
+                }
+            }
         }
     });
+}
+
+#[test]
+fn the_result_cannot_use_the_first_operands_key() {
+    check_occurrences(
+        "57/first_operand",
+        &[
+            ("s.len() < 8", "s", "Return"),
+            ("s.len() + 1", "s", "Save"),
+            ("s.len() + 2", "s", "Write"),
+        ],
+    );
+}
+
+#[test]
+fn the_receiver_and_the_delivered_call_have_different_evidence() {
+    check_occurrences(
+        "115/receiver",
+        &[
+            ("text.len()", "text", "Save"),
+            ("word.len()", "word", "Save"),
+            ("piece\n            .len()", "piece", "Save"),
+        ],
+    );
 }
 
 #[test]
@@ -1021,6 +1344,75 @@ fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
             assert_eq!(err.to_string(), "timeline panel", "{from}: {err:#}");
         }
     });
+}
+
+#[test]
+fn check_the_source_of_a_slice_before_its_destination() {
+    refused(
+        "95/say_name",
+        "x",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let k = h.shared.slices.pop_first().unwrap();
+                assert!(matches!(h.events[k].action, Action::Read { .. }));
+                assert!(matches!(h.events[k + 1].action, Action::Save { .. }));
+                assert!(h.shared.slices.insert(k + 1));
+            }
+            None
+        },
+        "wrong slice adjustments",
+    );
+    refused(
+        "95/say_word",
+        "choose",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let k = h.shared.slices.pop_first().unwrap();
+                assert!(matches!(h.events[k].action, Action::Call { .. }));
+                let input = h.shared.results[&k][0];
+                assert!(h.shared.slices.insert(input));
+            }
+            None
+        },
+        "wrong slice adjustments",
+    );
+    refused(
+        "95/say_page",
+        "choose",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let saved = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        Action::Save { result, .. } => Some(result),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(*saved, Kind::STR);
+                *saved = Kind::Shared(crate::steps::words::Ground::String);
+            }
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+    refuse_phrases(
+        "95/first_word",
+        &[
+            ("a slice of the String at v[0]", "a reference into v"),
+            (
+                "to take a slice of v[0] for say",
+                "to take a slice of v for say",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "95/say_word",
+        &[(
+            "A slice of the String at v[0] is passed",
+            "An immutable reference to v[0] is passed",
+        )],
+    );
 }
 
 #[test]
@@ -1351,6 +1743,258 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
 }
 
 #[test]
+fn a_key_or_bound_uses_the_tail_of_its_own_block() {
+    use history::Input;
+    const INPUT: &str = "wrong call or operand producer";
+    for (file, name, index) in [
+        ("99/last_index", "variable", 1),
+        ("99/last_bound", "prefix", 2),
+    ] {
+        refused_at(
+            file,
+            name,
+            move |_, h| {
+                // Both reads of i are after the receiver and in the
+                // same braces. The earlier read belongs to let j.
+                let Action::Call { args, .. } = &mut h.events[7].action else {
+                    unreachable!()
+                };
+                assert_eq!(args[index], Input::From(5));
+                args[index] = Input::From(3);
+                None
+            },
+            INPUT,
+            Some(Additional::Listing("wrong index source")),
+        );
+    }
+    refused_at(
+        "99/last_index",
+        "variable",
+        |_, h| {
+            let Action::Call { args, .. } = &mut h.events[7].action else {
+                unreachable!()
+            };
+            args[1] = Input::Constant;
+            None
+        },
+        INPUT,
+        Some(Additional::Listing("expected literal index")),
+    );
+    refused_at(
+        "99/last_bound",
+        "empty",
+        |_, h| {
+            let Action::Call { args, .. } = &mut h.events[6].action else {
+                unreachable!()
+            };
+            args.swap(1, 2);
+            None
+        },
+        INPUT,
+        Some(Additional::Listing("wrong index source")),
+    );
+}
+
+#[test]
+fn the_key_is_evaluated_while_the_original_receiver_is_pending() {
+    with_compiler("99/same_receiver", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        let [replaced, shadow] = page.inventory.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(replaced.notice, Some(Notice::ReassignedReference));
+        assert!(!replaced.drawn);
+        assert!(shadow.drawn && shadow.notice.is_none());
+        publish(tcx, &file, &records, page).unwrap();
+    });
+}
+
+#[test]
+fn numbering_cannot_trust_the_proposed_method_set() {
+    with_compiler("106/method_inputs", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for name in ["methods", "at_return", "one_argument", "choose"] {
+            let i = records.iter().position(|r| r.name == name).unwrap();
+            let dots = std::mem::take(&mut records[i].written.as_mut().ok().unwrap().dot_calls);
+            assert!(!dots.is_empty());
+            let altered = page::render(&file, &records);
+            let error = publish(tcx, &file, &records, altered).unwrap_err();
+            assert_eq!(error.to_string(), "timeline panel", "{name}: {error:#}");
+            records[i].written.as_mut().ok().unwrap().dot_calls = dots;
+        }
+    });
+}
+
+#[test]
+fn a_direct_end_follows_its_argument_even_when_the_other_owner_varies() {
+    for (file, name) in [("97/choice_first", "first"), ("97/choice_last", "last")] {
+        refused(
+            file,
+            name,
+            |visit, h| {
+                if visit == 0 {
+                    // Both borrows of a end at the same call. Leave both
+                    // issues and their date alone, exchange the suppliers.
+                    let [a, b] = h.shared.ends.as_mut_slice() else {
+                        unreachable!()
+                    };
+                    assert_ne!(a.point, b.point);
+                    std::mem::swap(&mut a.point, &mut b.point);
+                }
+                None
+            },
+            "wrong last demand",
+        );
+    }
+    refuse_phrases(
+        "97/choice_first",
+        &[
+            ("used for argument 1", "used for argument 2"),
+            ("for argument 1 until", "for argument 2 until"),
+            ("[[6,34,35]]", "[[6,16,17]]"),
+        ],
+    );
+    refuse_phrases(
+        "97/choice_last",
+        &[
+            ("used for argument 2", "used for argument 1"),
+            ("for argument 2 until", "for argument 1 until"),
+            ("[[6,9,10]]", "[[6,20,21]]"),
+        ],
+    );
+}
+
+#[test]
+fn only_a_required_input_ends_because_a_result_is_unused() {
+    refused(
+        "98/first_input",
+        "read",
+        |visit, h| {
+            if visit == 1 {
+                // Both saved inputs keep a borrowed until return. Only
+                // the one selected for x can supply the returned address.
+                let issues = h.shared.results.get_mut(&15).unwrap();
+                assert_eq!(&issues[..], &[5]);
+                issues[0] = 2;
+            }
+            None
+        },
+        "wrong issues required by a result",
+    );
+    refused(
+        "98/first_input",
+        "read",
+        |visit, h| {
+            if visit == 0 {
+                // Changing the required position leaves the issue set
+                // unchanged on this visit. The signature still rules it out.
+                let Action::Call { requires, .. } = &mut h.events[15].action else {
+                    unreachable!()
+                };
+                assert_eq!(requires[0].position, 0);
+                requires[0].position = 1;
+            }
+            None
+        },
+        "wrong required input, occurrence",
+    );
+    refused(
+        "98/unused_view",
+        "part",
+        |_, h| {
+            // A parent of an indirect input is kept until return too.
+            let issues = h.shared.results.get_mut(&6).unwrap();
+            assert_eq!(&issues[..], &[4]);
+            issues[0] = 1;
+            None
+        },
+        "wrong issues required by a result",
+    );
+    refused(
+        "98/unused_view",
+        "whole",
+        |_, h| {
+            let Action::Call { result, .. } = &mut h.events[3].action else {
+                unreachable!()
+            };
+            assert!(result.is_mutable_reference());
+            *result = Kind::Shared(crate::steps::words::Ground::String);
+            None
+        },
+        "wrong contents delivered by call",
+    );
+    refuse_phrases(
+        "98/first_input",
+        &[
+            (
+                "first has returned, so",
+                "The result of first isn’t used, so",
+            ),
+            (
+                "The result of first isn’t used, so",
+                "first has returned, so",
+            ),
+            ("used for argument 2", "used for argument 1"),
+            ("[[11,10,11]]", "[[11,13,14]]"),
+        ],
+    );
+    refuse_phrases(
+        "98/unused_view",
+        &[
+            ("The result of trim isn’t used, so", "trim has returned, so"),
+            ("trim has returned, so", "The result of trim isn’t used, so"),
+            (
+                "immutable borrow of what p points to ends",
+                "immutable borrow of p ends",
+            ),
+            (
+                "this mutable borrow of a ends",
+                "this immutable borrow of a ends",
+            ),
+            (
+                "The mutable reference that identity",
+                "The immutable reference that identity",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_selected_body_names_its_own_supply() {
+    refuse_phrases(
+        "100/which_word",
+        &[
+            ("The if block supplies", "This arm supplies"),
+            ("The else branch supplies", "The if block supplies"),
+            (
+                "a string literal of type &amp;str to push_str",
+                "a String to push_str",
+            ),
+            ("[[4,22,27]]", "[[4,37,41]]"),
+        ],
+    );
+    refuse_phrases(
+        "100/nested_number",
+        &[
+            ("The if block supplies", "The else branch supplies"),
+            ("The else branch supplies", "This arm supplies"),
+            ("This arm supplies", "The if block supplies"),
+        ],
+    );
+    refuse_phrases(
+        "29/replace_number",
+        &[
+            ("The if block supplies an i32", "This arm supplies an i32"),
+            ("This arm supplies an i8", "The else branch supplies an i8"),
+        ],
+    );
+}
+
+#[test]
 fn the_argument_number_belongs_to_the_address() {
     refuse_phrases(
         "69/same_return",
@@ -1574,6 +2218,29 @@ fn a_store_uses_the_address_after_evaluating_the_right_operand() {
             ),
         ],
     );
+}
+
+#[test]
+fn the_reservation_counts_readers_before_the_test() {
+    // Each visit sees both names when push reserves c, even though
+    // the argument on that visit will read only one of them. The
+    // two names can carry either one loan or two distinct loans.
+    for function in ["copied", "two"] {
+        refused_at(
+            "111/push_after_choice",
+            function,
+            |v, h| {
+                let earlier = h.shared.at_reservation.values_mut().next().unwrap();
+                assert_eq!(earlier.len(), 2);
+                earlier.remove(1 - v);
+                None
+            },
+            "incomplete group of readers at reservation",
+            Some(Additional::Member(
+                "incomplete group of readers at reservation",
+            )),
+        );
+    }
 }
 
 #[test]
@@ -2013,6 +2680,75 @@ fn a_shared_borrow_cannot_explain_a_refused_read() {
 }
 
 #[test]
+fn a_saved_literal_has_a_source_even_when_the_arm_has_no_read() {
+    refused(
+        "96/say_number",
+        "x",
+        |_, h| {
+            let t = &mut h.turns[0];
+            if t.arm == 0 {
+                assert!(matches!(
+                    h.events[t.end].action,
+                    Action::Save {
+                        input: history::Input::Constant,
+                        ..
+                    }
+                ));
+                t.end += 1;
+            }
+            None
+        },
+        "wrong dispatch, selected body or control cut",
+    );
+    refused(
+        "96/say_number",
+        "braced",
+        |_, h| {
+            let t = &mut h.turns[0];
+            if t.arm == 0 {
+                assert!(matches!(
+                    h.events[t.end - 1].action,
+                    Action::Save {
+                        input: history::Input::Constant,
+                        ..
+                    }
+                ));
+                t.end -= 1;
+            }
+            None
+        },
+        "wrong dispatch, selected body or control cut",
+    );
+    refused(
+        "96/say_part",
+        "part",
+        |_, h| {
+            let t = &h.turns[0];
+            if t.arm == 0 {
+                let save = &mut h.events[t.end];
+                assert_ne!(save.row, t.fork.join);
+                save.row = t.fork.join;
+            }
+            None
+        },
+        "wrong deferred installation",
+    );
+    refused(
+        "96/add_name",
+        "append",
+        |_, h| {
+            let t = &h.turns[0];
+            if t.arm == 0 {
+                let save = &mut h.events[t.end];
+                save.arm_value = t.fork.arms[1].body;
+            }
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+}
+
+#[test]
 fn an_address_argument_keeps_its_saved_value_and_its_actual_supplier() {
     use history::Input;
 
@@ -2273,6 +3009,70 @@ fn a_result_alternative_names_its_supplier_and_preserves_a_reborrow() {
 }
 
 #[test]
+fn required_together_is_different_from_either_or() {
+    refuse_phrases(
+        "89/the_last_point",
+        &[(
+            "keeps home and away borrowed",
+            "keeps home or away borrowed",
+        )],
+    );
+    refuse_phrases(
+        "89/overtime",
+        &[("home and away stay borrowed", "home stays borrowed")],
+    );
+    refuse_phrases(
+        "89/third_player",
+        &[
+            (
+                "Rust keeps either a and b, or c borrowed",
+                "Rust keeps a and b or c borrowed",
+            ),
+            (
+                "Rust keeps either a and b, or c borrowed",
+                "Rust keeps either a, or b and c borrowed",
+            ),
+            ("what lead’s result points to", "a"),
+            (
+                "the mutable reference that lead returned, or one to c. What p points to",
+                "a mutable reference to a or c. What p points to",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_mutable_return_keeps_the_chosen_parameter_and_every_adjustment() {
+    refused(
+        "88/select_score",
+        "select",
+        |_, h| {
+            let other = 1 - h.turns[0].arm;
+            h.events.last_mut().unwrap().arm_value = h.turns[0].fork.arms[other].body;
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+    refused(
+        "88/higher_score",
+        "bigger",
+        |_, h| {
+            let k = h.shared.returned.unwrap();
+            h.shared.forwarded.get_mut(&k).unwrap().pop().unwrap();
+            None
+        },
+        "wrong or missing final reborrow",
+    );
+    refuse_phrases(
+        "88/higher_score",
+        &[(
+            "Rust reborrows what a points to",
+            "Rust reborrows what b points to",
+        )],
+    );
+}
+
+#[test]
 fn a_return_has_both_a_supplier_and_a_physical_transfer() {
     // Both suppliers reach the caller through the same join.
     refused(
@@ -2320,6 +3120,31 @@ fn a_return_has_both_a_supplier_and_a_physical_transfer() {
             None
         },
         "wrong deferred installation",
+    );
+}
+
+#[test]
+fn an_inside_line_needs_each_action_and_its_own_degree_of_certainty() {
+    let both = "b was borrowed mutably on L15, and a may have been borrowed mutably on L13. A borrow needed";
+    refuse_phrases("101/after_push", &[
+        (both, "b may have been borrowed mutably on L15, and a may have been borrowed mutably on L13. A borrow needed"),
+        (both, "b was borrowed mutably on L15, and a was borrowed mutably on L13. A borrow needed"),
+        (both, "b was borrowed mutably on L15. A borrow needed"),
+        (both, "b was borrowed mutably on L13, and a may have been borrowed mutably on L15. A borrow needed"),
+        (". A borrow needed to use r can’t extend this far.", ", so r may no longer be usable."),
+    ]);
+    refuse_phrases(
+        "101/before_print",
+        &[
+            (
+                "on L6, so r may no longer be usable.",
+                "on L6. A borrow needed to use r can’t extend this far.",
+            ),
+            (
+                "or was reassigned on L16. A borrow needed",
+                "or moved on L16. A borrow needed",
+            ),
+        ],
     );
 }
 

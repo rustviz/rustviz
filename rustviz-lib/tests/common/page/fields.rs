@@ -13,6 +13,10 @@ pub(super) fn split(label: &str) -> (&str, &str) {
         _ => label.split_once('.').unwrap(),
     }
 }
+fn overlap(a: &str, b: &str) -> bool {
+    a.split('.').zip(b.split('.')).all(|(x, y)| x == y)
+}
+
 fn append(root: &str, field: &str) -> String {
     let sep = if field.starts_with('(') { " " } else { "." };
     format!("{root}{sep}{field}")
@@ -117,9 +121,22 @@ impl<'a> Places<'a> {
         // drop at that dot can have claimed the first two numbers.
         let mut arrivals = BTreeMap::new();
         let occurrence = |item: &Item| {
-            ["Event", "At", "StoreAt"]
-                .into_iter()
-                .find_map(|key| item.fact[key].as_u64().map(|id| (key, id)))
+            if let Some(a) = item.fact["At"].as_array() {
+                assert_eq!(a.len(), 3);
+                let (left, right, k) = (
+                    a[0].as_u64().unwrap(),
+                    a[1].as_u64().unwrap(),
+                    a[2].as_str().unwrap(),
+                );
+                assert!(left < right && !k.is_empty());
+                Some(("At", left, right, k.to_string()))
+            } else {
+                ["Event", "StoreAt"].into_iter().find_map(|key| {
+                    item.fact[key]
+                        .as_u64()
+                        .map(|id| (key, id, id, String::new()))
+                })
+            }
         };
         for mark in group
             .children()
@@ -254,7 +271,7 @@ impl<'a> Places<'a> {
                 let (base, field) = selection(source, &evidence, item, receiving);
                 if side == 1 {
                     assert!(arrivals
-                        .insert((slot, event.unwrap()), (base, field.clone()))
+                        .insert((slot, event.clone().unwrap()), (base, field.clone()))
                         .is_none());
                 }
                 same(&source.token(base), &source.token(decl));
@@ -282,6 +299,7 @@ impl<'a> Places<'a> {
                         Some("4") => assert!(
                             item.text.contains(&format!(" borrows {written} mutably"))
                             || item.text.contains(&format!(" reserves a mutable borrow of {written}."))
+                            || item.text.starts_with(&format!("{written} is borrowed mutably by {}.", ends[1].1.unwrap()))
                             || item.text.contains(&format!("{written} is borrowed mutably, and "))
                             || item.text.contains(&format!(" receives an immutable reference. {written} is borrowed mutably")),
                             "{}", item.text),
@@ -422,18 +440,25 @@ impl<'a> Places<'a> {
         let mut result = vec![root];
         for (&key, other) in &self.fields {
             if other.root == root
-                && self.fields.get(from).is_none_or(|field| {
-                    field
-                        .name
-                        .split('.')
-                        .zip(other.name.split('.'))
-                        .all(|(x, y)| x == y)
-                })
+                && self
+                    .fields
+                    .get(from)
+                    .is_none_or(|field| overlap(field.name, other.name))
             {
                 result.push(key);
             }
         }
         result
+    }
+
+    // The caller has already identified the common binding. A
+    // conflict on its whole meets every input. Two selections
+    // can meet only if one is a prefix of the other.
+    pub fn meet(&self, a: Token, b: Token) -> bool {
+        match (self.selected.get(&a), self.selected.get(&b)) {
+            (Some((_, x)), Some((_, y))) => overlap(split(x).1, split(y).1),
+            _ => true,
+        }
     }
 
     // Each operation has a base and an optional selection.
@@ -615,7 +640,7 @@ fn selection(
         assert!(base < piece(2)[0] && piece(2).last().unwrap() < &piece(1)[0]);
         assert_eq!(
             source.bytes(base).start as u64,
-            item.fact["At"]
+            item.fact["At"][0]
                 .as_u64()
                 .or_else(|| item.fact["StoreAt"].as_u64())
                 .unwrap()

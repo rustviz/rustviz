@@ -328,8 +328,6 @@ pub enum Referent {
     Reborrow(String),
     Result(String),
     ResultSlice(String),
-    /// A result reached through the first binding that received it.
-    Received(String),
     Projected {
         base: String,
         field: String,
@@ -344,24 +342,33 @@ pub enum Referent {
 
 impl Referent {
     fn alternatives(roots: &[Self]) -> String {
+        let mut seen = Vec::new();
         disjunction(
             &roots
                 .iter()
+                .filter(|r| {
+                    if seen.contains(r) {
+                        return false;
+                    }
+                    seen.push(*r);
+                    true
+                })
                 .map(|x| match x {
                     Self::Local(name) => name.clone(),
                     Self::Projected { base, field, input } => {
                         if *input {
                             format!("{field} of what {base} pointed to on entry")
                         } else {
-                            format!("{field} of what {base} received a reference to")
+                            format!("{field} of what {base} returns a reference to")
                         }
                     }
                     Self::External(_, parameter) => format!("what {parameter} pointed to on entry"),
-                    Self::Received(name) => format!("what {name} received a reference to"),
+
                     Self::Result(name) if name.ends_with(']') => name.clone(),
                     Self::Result(name) | Self::Reborrow(name) => {
-                        format!("what {name} returned a reference to")
+                        format!("what {name}’s result points to")
                     }
+                    Self::ResultSlice(name) if name.ends_with(']') => format!("a slice of {name}"),
                     Self::ResultSlice(name) => {
                         format!("a slice of what {name} returned a reference to")
                     }
@@ -908,6 +915,9 @@ pub enum Stretch {
     },
     Conflict(Conflicts),
     Temporary(usize),
+    ForCaller {
+        mutable: bool,
+    },
     Returning,
 }
 
@@ -918,6 +928,10 @@ fn holding(x: &str, ty: &Kind) -> String {
 impl Stretch {
     fn possible(&self, x: &str) -> String {
         match self {
+            Self::ForCaller { mutable } => {
+                let mode = if *mutable { "mutably" } else { "immutably" };
+                format!("On some paths, what {x} points to is borrowed {mode} for the caller.")
+            }
             Self::Moved { moves, .. } => format!("{}.", moves.explain(x, false)),
             Self::Partial => format!("{x} may be partially moved."),
             Self::Empty => format!("{x} may have no value yet."),
@@ -997,41 +1011,15 @@ impl Stretch {
                 };
                 format!("{call} reserves a mutable borrow of {what}. That borrow ends when {call} returns.")
             }
-            Self::Conflict(facts) => {
-                let first = &facts.acts[0];
-                let cause = &first.change;
-                let line = first.line;
-                if facts
-                    .acts
-                    .iter()
-                    .any(|a| a.change != *cause || a.line != line)
-                {
-                    let mut lines: Vec<_> = facts.acts.iter().map(|a| a.line).collect();
-                    lines.sort_unstable();
-                    lines.dedup();
-                    return format!(
-                        "The borrow behind {x} can’t extend past an action {}.",
-                        dates(&lines)
-                    );
-                }
-                let what = match cause {
-                    Change::Move(_) => "move",
-                    Change::Assignment(_) => "assignment",
-                    Change::End => "closing brace",
-                    Change::Borrow(_) => "mutable borrow",
-                    Change::Activation{call:Some(call),..} => return format!(
-                        "Once {call}’s arguments are ready on L{line}, the borrow behind {x} can’t continue."
-                    ),
-                    Change::Activation{call:None,..} => "call",
-                    Change::Read(_) => "read",
-                    Change::Update(_) => "update",
-                    Change::SharedBorrow(_) => "immutable borrow",
-                    Change::Formatting(_) => "call, which ends",
-                    Change::Reservation(_) => "reservation",
-                };
-                format!("The borrow behind {x} can’t extend past this {what} on L{line}.")
-            }
+            Self::Conflict(facts) => format!(
+                "{}. A borrow needed to use {x} can’t extend this far.",
+                facts.explain(true)
+            ),
             Self::Temporary(end) => format!("The value in {x} is dropped on L{end}."),
+            Self::ForCaller { mutable } => {
+                let mode = if *mutable { "mutably" } else { "immutably" };
+                format!("What {x} points to is borrowed {mode} for the caller.")
+            }
             Self::Returning => format!("{x} goes out of scope as the function returns."),
         }
     }
@@ -1170,6 +1158,14 @@ fn final_use(
     }
 }
 
+/// The body that supplies a selected result, including a literal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum BranchName {
+    IfBlock,
+    ElseBranch,
+    MatchArm,
+}
+
 /// A competing use can be written farther down in a different arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Alternative {
@@ -1185,11 +1181,20 @@ fn qualifier(here: Option<Alternative>) -> &'static str {
     }
 }
 
+/// The role of an input in the call as written. Argument numbers
+/// start at one and count everything inside the parentheses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum CallInput {
+    Receiver,
+    OnlyArgument,
+    Number(usize),
+}
+
 /// A format string can refer to the same input repeatedly
 /// and can interleave captures with explicit arguments.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum CallInputs {
-    Positions(Vec<usize>),
+    Positions(Vec<CallInput>),
     Formatted(Vec<String>),
 }
 
@@ -1210,19 +1215,16 @@ pub enum EndCause {
     Lifetime,
 }
 
-/// A group of simultaneous obligations. Only a lone incoming
-/// referent has no need for a name of its own.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub enum Lent {
-    Pointee,
-    Places(Vec<String>),
-}
+/// One arrival, in owner and field order. None stands for
+/// a value supplied by a mutable reference parameter.
+pub type Lent = Vec<Option<String>>;
 
 /// On leaving an intermediate pointer, distinguish a statement
 /// about its object from an extra reason on fewer arrivals.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Survival {
     Certain {
+        /// Every group is one possibility. Every name in it stays borrowed.
         owners: Vec<Lent>,
         used: bool,
     },
@@ -1237,34 +1239,31 @@ impl Survival {
         let mut parts = Vec::new();
         let subject = match self {
             Self::Certain { owners, .. } => {
-                // A conjunction on one arrival and a disjunction
-                // across arrivals have different scopes.
-                let clauses = owners
+                let groups: Vec<Vec<_>> = owners
                     .iter()
-                    .any(|l| matches!(l,Lent::Places(v) if v.len() > 1));
-                let alternatives = owners
-                    .iter()
-                    .map(|target| {
-                        let (name, singular) = match target {
-                            Lent::Pointee if owners.len() == 1 => {
-                                ("What it pointed to".to_owned(), true)
-                            }
-                            Lent::Pointee => ("a value borrowed from the caller".to_owned(), true),
-                            Lent::Places(names) => (conjunction(names), names.len() == 1),
-                        };
-                        if clauses {
-                            let verb = if singular { "stays" } else { "stay" };
-                            format!("{name} {verb} borrowed")
-                        } else {
-                            name
-                        }
+                    .map(|group| {
+                        group
+                            .iter()
+                            .map(|name| {
+                                name.clone()
+                                    .unwrap_or_else(|| "a value borrowed from the caller".into())
+                            })
+                            .collect()
                     })
-                    .collect::<Vec<_>>();
-                let what = disjunction(&alternatives);
-                if clauses {
-                    what
+                    .collect();
+                if groups.iter().any(|g| g.len() > 1) {
+                    if let [group] = &groups[..] {
+                        format!("{} stay borrowed", conjunction(group))
+                    } else {
+                        format!("Rust{}", requirements(&[], &groups, false))
+                    }
+                } else if owners.len() == 1 && owners[0] == [None] {
+                    "What it pointed to stays borrowed".to_owned()
                 } else {
-                    format!("{what} stays borrowed")
+                    format!(
+                        "{} stays borrowed",
+                        disjunction(&groups.into_iter().flatten().collect::<Vec<_>>())
+                    )
                 }
             }
             Self::Possible(p) => format!("{p} may have pointed to a value still borrowed"),
@@ -1297,6 +1296,7 @@ impl Survival {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    OtherBinding(String),
     Between(String, Stretch),
     Possible(String, Stretch),
     AtBreak(Line, Permissions),
@@ -1346,7 +1346,7 @@ pub enum Claim {
         /// The caller passes a string slice of the borrowed owner.
         as_slice: bool,
         result: Option<Continuation>,
-        argument: Option<usize>,
+        argument: Option<CallInput>,
         /// The qualified subject of this particular address.
         field: Option<String>,
         access: Borrowing,
@@ -1408,7 +1408,11 @@ pub enum Claim {
     Skip,
     Arm(usize),
     Assigned(String, Kind),
-    Provides(Kind),
+    Provides {
+        branch: BranchName,
+        ty: Kind,
+        call: Option<String>,
+    },
     TestColumn {
         call: String,
         keyword: &'static str,
@@ -1434,10 +1438,7 @@ pub enum Claim {
     },
     OldValue(String, Kind),
     AfterDrop(String),
-    SuppliesArgument {
-        call: String,
-        ty: Kind,
-    },
+
     Install {
         name: String,
         keyword: &'static str,
@@ -1648,15 +1649,33 @@ fn borrow_end(
     }
     match arguments {
         None => {}
-        Some(CallInputs::Positions(numbers)) => {
-            end.push_str(if numbers.len() == 1 {
-                " used for argument "
-            } else {
-                " used for arguments "
-            });
-            end.push_str(&conjunction(
-                &numbers.iter().map(usize::to_string).collect::<Vec<_>>(),
-            ));
+        Some(CallInputs::Positions(positions)) => {
+            end.push_str(" used for ");
+            let mut rest = positions.as_slice();
+            if let [CallInput::Receiver, after @ ..] = rest {
+                end.push_str("the receiver");
+                rest = after;
+                if !rest.is_empty() {
+                    end.push_str(" and ");
+                }
+            }
+            if rest == [CallInput::OnlyArgument] {
+                end.push_str("the argument");
+            } else if !rest.is_empty() {
+                end.push_str(if rest.len() == 1 {
+                    "argument "
+                } else {
+                    "arguments "
+                });
+                let numbers = rest
+                    .iter()
+                    .map(|p| match p {
+                        CallInput::Number(n) => n.to_string(),
+                        _ => unreachable!("non-numbered argument in list"),
+                    })
+                    .collect::<Vec<_>>();
+                end.push_str(&conjunction(&numbers));
+            }
         }
         Some(CallInputs::Formatted(names)) => {
             end.push_str(" used to format ");
@@ -2207,6 +2226,9 @@ impl Line {
             Reference(name, Referent::Result(call)) => {
                 format!("{name} holds the immutable reference returned by {call}.")
             }
+            Reference(name, Referent::ResultSlice(call)) if call.ends_with(']') => {
+                format!("{name} holds a slice of the String at {call}.")
+            }
             Reference(name, Referent::ResultSlice(call)) => {
                 format!("{name} holds a slice of the String that {call}’s result refers to.")
             }
@@ -2219,7 +2241,6 @@ impl Line {
                     Referent::External(ty, _) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
                     Referent::Projected { .. }
-                    | Referent::Received(_)
                     | Referent::Reborrow(_)
                     | Referent::Result(_)
                     | Referent::ResultSlice(_)
@@ -2341,6 +2362,7 @@ impl Claim {
         use Claim::*;
         match self {
             AtBreak(line, allowed) => line.say(*allowed),
+            OtherBinding(x) => format!("Here {x} means another variable."),
             Between(x, fact) => fact.say(x),
             Possible(x, fact) => fact.possible(x),
             IndirectCopy(purpose, use_of_copy) => match use_of_copy {
@@ -2493,7 +2515,12 @@ impl Claim {
             } => {
                 let borrowed=field.as_deref().unwrap_or(owner);
                 let how = if *as_slice { " as a string slice" } else { "" };
-                let position = argument.map(|n| format!(" for argument {n}")).unwrap_or_default();
+                let position = match argument {
+                    None => String::new(),
+                    Some(CallInput::Receiver) => " as its receiver".into(),
+                    Some(CallInput::OnlyArgument) => " for its argument".into(),
+                    Some(CallInput::Number(n)) => format!(" for argument {n}"),
+                };
                 if let Some(Continuation {
                     to,
                     until,
@@ -2503,6 +2530,9 @@ impl Claim {
                     if call.ends_with(']') {
                         let target = access.target(borrowed);
                         let action = match to {
+                        Receipt::Binding(name) | Receipt::Argument(name) if *slice_result => {
+                            format!("Rust borrows {target} immutably to take a slice of {call} for {name}")
+                        }
                             Receipt::Binding(name) => format!("{name} borrows {target} immutably through {call}"),
                             Receipt::Argument(outer) => format!("Rust borrows {target} immutably through {call} for {outer}"),
                             Receipt::Element(name) => {
@@ -2596,6 +2626,13 @@ impl Claim {
                     (to, form)
                 {
                     format!("{name} is assigned a slice of the String that {receiver} refers to.")
+                } else if *brackets && matches!(form, ResultForm::Converted) {
+                    match to {
+                        Receipt::Binding(x) => format!("{x} is assigned a slice of the String at {call}."),
+                        Receipt::Argument(f) => format!("A slice of the String at {call} is passed to {f}."),
+                        Receipt::Caller => format!("The caller receives a slice of the String at {call}."),
+                        Receipt::Unused | Receipt::Element(_) => unreachable!("unexpected conversion"),
+                    }
                 } else if matches!(form, ResultForm::Converted) {
                     let destination = match to {
                         Receipt::Binding(name) => {
@@ -2682,7 +2719,20 @@ impl Claim {
                 format!("{x} is assigned an immutable reference to a string literal.")
             }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
-            Provides(ty) => format!("This arm supplies {}.", ty.noun()),
+            Provides {branch,ty,call}=>{
+                let who=match branch {
+                    BranchName::IfBlock=>"The if block",
+                    BranchName::ElseBranch=>"The else branch",
+                    BranchName::MatchArm=>"This arm",
+                };
+                let value=if *ty==Kind::STR {
+                    "a string literal of type &str".to_owned()
+                }else{ty.noun()};
+                match call {
+                    Some(call)=>format!("{who} supplies {value} to {call}."),
+                    None=>format!("{who} supplies {value}."),
+                }
+            }
             TestColumn { call, keyword } => {
                 format!("The result of {call} is a temporary. The {keyword} tests this value.")
             }
@@ -2714,10 +2764,7 @@ impl Claim {
                 format!("The old {noun} of {name} is dropped.")
             }
             AfterDrop(name) => format!("Then the result moves into {name}."),
-            SuppliesArgument { call, ty: Kind::STR } => {
-                format!("This arm supplies a string literal of type &str to {call}.")
-            }
-            SuppliesArgument { call, ty } => format!("This arm supplies {} to {call}.", ty.noun()),
+
             Install {
                 name,
                 keyword,
@@ -3402,9 +3449,10 @@ mod tests {
             (Move(x(), into_y()), "x moves into y."),
             (Move(x(), To::Caller), "x moves to the caller."),
             (
-                SuppliesArgument {
-                    call: "number".into(),
-                    ty: Kind::Value(Ground::I32),
+                Provides {
+                    branch:BranchName::MatchArm,
+                    call:Some("number".into()),
+                    ty:Kind::Value(Ground::I32),
                 },
                 "This arm supplies an i32 to number.",
             ),

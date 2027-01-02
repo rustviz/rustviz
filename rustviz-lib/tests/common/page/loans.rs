@@ -9,7 +9,7 @@ pub(super) use extension::Arms;
 pub(super) mod paired;
 
 type Token = [usize; 3];
-type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
+pub(super) type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
 
 pub(super) type Suppliers<'a> = BTreeMap<(&'a str, u32), BTreeMap<usize, Supply<'a>>>;
 
@@ -40,13 +40,15 @@ impl Argument {
 
 #[derive(Default)]
 pub(super) struct Results<'a> {
-    pub mutable: BTreeMap<Token, Token>,
+    // The operands of one result can be disjoint parts of a
+    // single binding. Each issue still has exactly one base.
+    pub mutable: BTreeMap<Token, BTreeMap<Token, &'a str>>,
     pub slices: BTreeSet<&'a str>,
     pub via_string: BTreeSet<Token>,
     pub optional: BTreeSet<Token>,
     pub origins: BTreeMap<&'a str, Token>,
     pub calls: BTreeMap<Token, (&'a str, Option<String>)>,
-    // A shared result can keep more than one argument alive.
+    // A result can keep more than one argument alive.
     pub(super) required: BTreeSet<(&'a str, u32, &'a str, Argument)>,
 }
 
@@ -98,15 +100,15 @@ impl<'a> Results<'a> {
         let mut given = BTreeMap::<(Token, u32), Vec<_>>::new();
         let mut results = Vec::new();
         for mark in group.children() {
-            if mark.attribute("data-rv-kind") != Some("arrow")
-                || !matches!(
-                    mark.attribute("data-rv-event"),
-                    Some("borrow" | "copy" | "slice")
-                )
-            {
+            if mark.attribute("data-rv-kind") != Some("arrow") {
                 continue;
             }
             let from = mark.attribute("data-rv-var").unwrap();
+            match mark.attribute("data-rv-event") {
+                Some("borrow" | "copy" | "slice") => {}
+                Some("move") if self.origins.contains_key(from) => {}
+                _ => continue,
+            }
             let borrow = mark.attribute("data-rv-event") == Some("borrow");
             let nested = from.starts_with('f')
                 && mark
@@ -178,6 +180,13 @@ impl<'a> Results<'a> {
                         self.required.insert((function, visit, from, input));
                     }
                 }
+                if let Some(inputs) = self.mutable.get(&d.pieces[0][0]) {
+                    let actual = self.borrowed_inputs(d.pieces[0][0], visit);
+                    assert_eq!(actual.len(), inputs.len());
+                    for (base, site, _) in actual {
+                        assert_eq!(inputs[&site], base);
+                    }
+                }
             }
         }
     }
@@ -233,7 +242,7 @@ struct Conflict {
     line: Option<usize>,
     // A call can borrow the same place twice on a single visit.
     // Its first obstruction can cite just one of those occurrences.
-    inputs: Vec<Bytes>,
+    inputs: BTreeMap<usize, Vec<Bytes>>,
     exclusive_inputs: BTreeSet<usize>,
 }
 
@@ -711,8 +720,17 @@ impl<'a> Loans<'a> {
         if requires_result {
             let via = details.pieces[prefix + 1 + usize::from(other.is_some())][0];
             let (call, owner) = &self.returns.calls[&via];
-            if let Some(issue) = self.returns.mutable.get(&via) {
-                assert_eq!(owner.as_deref(), Some(name));
+            if let Some(inputs) = self.returns.mutable.get(&via) {
+                let mut matching = inputs.keys().filter(|s| {
+                    inputs[*s] == root
+                        && places
+                            .selected
+                            .get(*s)
+                            .map_or(slot == root, |(_, p)| p == name)
+                });
+                let issue = matching.next().expect("missing required input");
+                assert!(matching.next().is_none());
+                assert_eq!(headers[slot].1, name);
                 assert!(self.exclusive.contains(issue) && self.issues[slot].contains(issue));
                 // A mutable result moves the address into the receiver.
                 // Follow the particular receipt still there at this gap.
@@ -726,7 +744,8 @@ impl<'a> Loans<'a> {
                     .iter()
                     .filter(|&&v| {
                         let current = self.actual(source, binding, std::iter::once(v), headers, at);
-                        current.calls.contains(&via) && current.path.contains(&source.bytes(*issue))
+                        current.calls.contains(&via)
+                            && current.path.contains(&source.issue_span(*issue))
                     })
                     .count();
                 assert_ne!(visits_with_input, 0, "{sentence}");
@@ -734,8 +753,7 @@ impl<'a> Loans<'a> {
                     !possible_result || visits_with_input < visits.len(),
                     "{sentence}"
                 );
-            }
-            if via_pointer || owner.as_deref() != Some(name) {
+            } else if via_pointer || owner.as_deref() != Some(name) {
                 // The result can be a view through a mutable reference.
                 // Follow the required input and its own borrowing arrows
                 // on this visit all the way to the protected owner.
@@ -844,12 +862,44 @@ impl<'a> Loans<'a> {
             .iter()
             .map(|&n| {
                 let pieces = &details.pieces[n - 1];
-                assert!(
-                    pieces.len() == 1
-                        || self.returns.calls.contains_key(&pieces[0])
-                        || places.selected.values().any(|(key, _)| key == pieces),
-                    "long link in {sentence}"
-                );
+                if pieces.len() > 1
+                    && !places.selected.values().any(|(k, _)| k == pieces)
+                    && !self.returns.calls.contains_key(&pieces[0])
+                {
+                    let base = dates::indexed_base(source, pieces);
+                    let mut inputs = self.issues.iter().filter_map(|(&binding, issues)| {
+                        issues
+                            .iter()
+                            .find(|&&site| {
+                                let b = source.bytes(site);
+                                base.start <= b.start
+                                    && b.end <= base.end
+                                    && !self.exclusive.contains(&site)
+                                    && details.pieces.iter().any(|p| p.as_slice() == [site])
+                            })
+                            .map(|&site| (binding, site))
+                    });
+                    let (input, site) = inputs.next().expect("missing subscript receiver");
+                    assert!(inputs.next().is_none());
+                    if input == slot {
+                        assert!(active_shared && active.contains(&(source.bytes(site), false)));
+                    } else {
+                        // On the owner's line the cited index still
+                        // depends on a pointer to this earlier loan.
+                        assert!(active_mut && headers[input].4);
+                        let reaches = |&v| {
+                            let origin =
+                                self.actual(source, input, std::iter::once(v), headers, at);
+                            active
+                                .iter()
+                                .any(|(issue, mutable)| *mutable && origin.path.contains(issue))
+                        };
+                        assert!(
+                            visits.iter().any(reaches),
+                            "no loan through receiver in {sentence}"
+                        );
+                    }
+                }
                 pieces[0]
             })
             .collect();
@@ -871,7 +921,7 @@ impl<'a> Loans<'a> {
                 (*declaration == owner
                     && !places.fields.contains_key(s)
                     && self.issues.get(s).is_some_and(|u| u.contains(&site)))
-                .then_some(*label)
+                .then_some((*s, *label))
             })
         };
         if extension {
@@ -883,7 +933,7 @@ impl<'a> Loans<'a> {
                 panic!("missing extension links")
             };
             let site = &source.occurrence(*site, rest.first().copied());
-            let place = issuer(*owner, *site).expect("extension without a loan");
+            let (_, place) = issuer(*owner, *site).expect("extension without a loan");
             let mutable = self.exclusive.contains(site);
             self.possible(source, root, headers, &mut path);
             let issued = source.issue_span(*site);
@@ -909,7 +959,7 @@ impl<'a> Loans<'a> {
             // the declaration, issue and first loss, each with any selectors.
             let mut proof = premises;
             let mut call_site = None;
-            let mut required = BTreeSet::new();
+            let mut other_inputs = BTreeSet::new();
             // Replacing the pointer itself may reopen it. Writing
             // through that invalid pointer cannot do so.
             let old = !indirect && !fixed && other.is_none();
@@ -953,21 +1003,22 @@ impl<'a> Loans<'a> {
                         self.issues.values().any(|all| all.contains(issue)),
                         "missing required input of {call}"
                     );
-                    assert!(required.insert(*issue));
+                    assert!(other_inputs.insert(*issue));
                     assert!(
-                        path.contains(&source.bytes(*issue)),
+                        path.contains(&source.issue_span(*issue)),
                         "unrelated required input: {sentence}"
                     );
-                    proof = &proof[1..];
+                    let selected = places.leg(source, proof);
+                    proof = &proof[1 + usize::from(selected.is_some())..];
                 }
             } else {
                 assert!(!sentence.contains(" would keep "), "{sentence}");
             }
-            let mut charged = false;
+            let mut obstructed = BTreeSet::new();
             let mut tail = proof;
             while let [owner, site, _, ..] = tail {
                 let site = &source.occurrence(*site, tail.get(2).copied());
-                let Some(label) = issuer(*owner, *site) else {
+                let Some((id, label)) = issuer(*owner, *site) else {
                     break;
                 };
                 let mutable = self.exclusive.contains(site);
@@ -1019,14 +1070,7 @@ impl<'a> Loans<'a> {
                     break;
                 }
                 tail = &act[count..];
-                if let Some(call) = call_site {
-                    if let Some(&input) = self.returns.mutable.get(&call) {
-                        assert!(required.is_empty());
-                        charged |= input == *site;
-                    } else {
-                        charged = true;
-                    }
-                }
+                obstructed.insert(*site);
                 if !branching {
                     if let Some((start, tail)) =
                         sentence.split_once(" mutably once its arguments were ready, on L")
@@ -1054,6 +1098,22 @@ impl<'a> Loans<'a> {
                 assert!(path.contains(&issued), "unrelated issue: {sentence}");
                 let c = invalid.entry(*owner).or_default();
                 c.actions.extend(claims.actions);
+                // Only the loans overlapping this access compete
+                // for its first diagnostic, even at a single call.
+                let inputs = c.inputs.entry(obstacle.start).or_default();
+                for &candidate in &self.issues[id] {
+                    if !places.meet(candidate, *obstruction) {
+                        continue;
+                    }
+                    let input = source.issue_span(candidate);
+                    if origins.actual.contains_key(&input.start) && !inputs.contains(&input) {
+                        if self.exclusive.contains(&candidate) {
+                            c.exclusive_inputs.insert(input.start);
+                        }
+                        inputs.push(input);
+                    }
+                }
+                assert!(inputs.contains(&issued), "{sentence}");
                 let pair = Pair {
                     issue: issued,
                     exclusive: mutable,
@@ -1065,7 +1125,17 @@ impl<'a> Loans<'a> {
                 }
                 c.pairs.push(pair);
             }
-            assert_eq!(charged, call_site.is_some(), "{sentence}");
+            if let Some(call) = call_site {
+                assert!(!obstructed.is_empty(), "{sentence}");
+                if let Some(inputs) = self.returns.mutable.get(&call) {
+                    // The same input can have different first conflicts
+                    // on different visits. Each pair above must be unique.
+                    // Only inputs without such a pair precede the triples.
+                    let expected: BTreeSet<_> = inputs.keys().copied().collect();
+                    assert!(!expected.is_disjoint(&obstructed), "{sentence}");
+                    assert_eq!(other_inputs, &expected - &obstructed, "{sentence}");
+                }
+            }
             if !invalid.is_empty() {
                 let suffix = match (old, call_site) {
                     (false, _) => "",
@@ -1083,8 +1153,11 @@ impl<'a> Loans<'a> {
                     assert!(tail.is_empty(), "{sentence} {tail:?}");
                 }
             }
-            if !branching {
-                for c in invalid.values() {
+            for c in invalid.values() {
+                // A pair identifies one action. Several pairs may
+                // contribute the same verb to a joined sentence.
+                assert!(c.actions.len() <= c.pairs.len(), "{sentence}");
+                if !branching {
                     assert_eq!((c.pairs.len(), c.actions.len()), (1, 1));
                 }
             }
@@ -1175,7 +1248,8 @@ impl<'a> Loans<'a> {
         let received = sentence.contains(" holds an immutable reference to ")
             || sentence.contains(" holds the immutable reference returned by ")
             || sentence.contains(" holds the mutable reference returned by ")
-            || sentence.contains(" holds a slice of the String that ");
+            || sentence.contains(" holds a slice of the String that ")
+            || sentence.contains(" holds a slice of the String at ");
         if reborrow || received {
             assert!(reference && other.is_none() && !premises.is_empty());
             assert_eq!(
@@ -1186,26 +1260,43 @@ impl<'a> Loans<'a> {
             for origin in premises {
                 let call = self.returns.calls[origin].0;
                 let expected = if reborrow {
-                    let issue = self.returns.mutable[origin];
-                    assert!(path.len() >= 2 && path.contains(&source.issue_span(issue)));
+                    let inputs = &self.returns.mutable[origin];
+                    assert!(path.len() > inputs.len());
+                    assert!(inputs
+                        .keys()
+                        .all(|&site| path.contains(&source.issue_span(site))));
                     if !branching {
-                        assert_eq!(path.last(), Some(&source.issue_span(issue)));
+                        let base = &path[path.len() - inputs.len()..];
+                        assert!(inputs
+                            .keys()
+                            .all(|&site| base.contains(&source.issue_span(site))));
                     }
                     if pointer {
                         format!("{name} holds a mutable reborrow of the reference returned by {call}. You can read or write through {name}.")
                     } else {
                         format!("{name} holds an immutable reborrow of the reference returned by {call}.")
                     }
-                } else if let Some(&issue) = self.returns.mutable.get(origin) {
-                    assert!(pointer && path.contains(&source.issue_span(issue)));
+                } else if let Some(inputs) = self.returns.mutable.get(origin) {
+                    assert!(
+                        pointer
+                            && inputs
+                                .keys()
+                                .all(|&site| path.contains(&source.issue_span(site)))
+                    );
                     if !branching {
-                        assert_eq!(path, [source.issue_span(issue)]);
+                        assert_eq!(path.len(), inputs.len());
                     }
                     format!("{name} holds the mutable reference returned by {call}. You can read or write through {name}.")
                 } else if self.returns.slices.contains(slot)
                     && self.returns.via_string.contains(origin)
                 {
-                    format!("{name} holds a slice of the String that {call}’s result refers to.")
+                    if source.token(*origin).starts_with('[') {
+                        format!("{name} holds a slice of the String at {call}.")
+                    } else {
+                        format!(
+                            "{name} holds a slice of the String that {call}’s result refers to."
+                        )
+                    }
                 } else if source.token(*origin).starts_with('[') {
                     format!("{name} holds an immutable reference to {call}.")
                 } else {
@@ -1257,8 +1348,13 @@ impl<'a> Loans<'a> {
                         "{sentence}"
                     );
                 }
-                if let Some(issue) = self.returns.mutable.get(&site) {
-                    assert!(path.contains(&source.bytes(*issue)), "{sentence}");
+                if let Some(inputs) = self.returns.mutable.get(&site) {
+                    assert!(
+                        inputs
+                            .keys()
+                            .all(|&site| path.contains(&source.issue_span(site))),
+                        "{sentence}"
+                    );
                 }
             }
             for s in origins.owners {
@@ -1315,21 +1411,6 @@ impl<'a> Loans<'a> {
             );
         }
         demanded.retain(|p| !path.contains(p));
-        for (declaration, conflict) in &mut invalid {
-            let (&id, _) = headers
-                .iter()
-                .find(|(s, h)| h.2 == *declaration && !places.fields.contains_key(*s))
-                .unwrap();
-            for &site in &self.issues[id] {
-                let input = source.issue_span(site);
-                if origins.actual.contains_key(&input.start) && !conflict.inputs.contains(&input) {
-                    if self.exclusive.contains(&site) {
-                        conflict.exclusive_inputs.insert(input.start);
-                    }
-                    conflict.inputs.push(input);
-                }
-            }
-        }
         Question {
             loans: self,
             headers,

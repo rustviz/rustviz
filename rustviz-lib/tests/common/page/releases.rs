@@ -17,7 +17,7 @@ fn visits(m: Node<'_, '_>) -> u64 {
     set
 }
 
-fn split(mark: Node<'_, '_>, d: &Details) -> Links {
+pub(super) fn split(mark: Node<'_, '_>, d: &Details) -> Links {
     let [item] = d.items.as_slice() else {
         panic!("combined release")
     };
@@ -39,7 +39,88 @@ fn split(mark: Node<'_, '_>, d: &Details) -> Links {
     links
 }
 
+// The public links distinguish an address supplied directly
+// (anchor, issue) from a borrow kept alive through another
+// operand (also the read, and possibly a lifetime witness).
+// The second may end even where no such address reached the call.
+fn direct_returns(group: Node<'_, '_>, source: &Source<'_>) {
+    let mut ends = BTreeMap::new();
+    let mut signs = BTreeMap::new();
+    let mut owners = vec![];
+    for mark in group.children().filter(|n| n.has_tag_name("g")) {
+        let name = || mark.attribute("data-rv-var").unwrap();
+        match mark.attribute("data-rv-kind").unwrap() {
+            "fn" => {
+                let rect = mark.first_element_child().unwrap();
+                let y = number(rect, "y") + number(rect, "height") / 2;
+                let x = number(rect, "x") + number(rect, "width") / 2;
+                assert!(signs.insert((name(), x, y), mark).is_none());
+            }
+            "arrow"
+                if mark.attribute("data-rv-event") == Some("end_borrow")
+                    && name().starts_with('f') =>
+            {
+                let to = mark.attribute("data-rv-to").unwrap();
+                let (_, y) = sign_endpoint(mark, true);
+                assert!(ends.insert((to, y), mark).is_none());
+            }
+            "dot"
+                if mark
+                    .attribute("data-rv-details")
+                    .unwrap()
+                    .contains("Release") =>
+            {
+                let d = caption(mark, source);
+                let item = &d.items[0];
+                let witness = &item.pieces;
+                if item.text.starts_with("Rust has copied the element, so ")
+                    || item.text.starts_with("The result of ")
+                        && item.text.contains(" isn’t used, so ")
+                    || item.text.contains(" has returned, so ")
+                        && witness.len().is_multiple_of(2)
+                        && witness.chunks_exact(2).all(|pair| pair[0] == witness[0])
+                {
+                    owners.push((name(), mark));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (name, dot) in owners {
+        let y = number(dot.first_element_child().unwrap(), "cy");
+        let arrow = ends[&(name, y)];
+        assert_eq!(
+            dot.attribute("data-rv-details"),
+            arrow.attribute("data-rv-details")
+        );
+        let call = arrow.attribute("data-rv-var").unwrap();
+        let (x, at) = sign_endpoint(arrow, false);
+        assert_eq!(at, y);
+        let (end, _) = sign_endpoint(arrow, true);
+        let centre = if end < x { x + 10 } else { x - 10 };
+        let sign = signs[&(call, centre, y)];
+        assert_eq!(
+            arrow.attribute("data-rv-label"),
+            sign.attribute("data-rv-label")
+        );
+        assert!(arrow
+            .children()
+            .any(|n| n.attribute("stroke-dasharray") == Some("5 3")));
+        for part in [arrow, sign] {
+            assert_eq!(
+                part.attribute("data-rv-line"),
+                dot.attribute("data-rv-line")
+            );
+            assert_eq!(
+                part.attribute("data-rv-ways"),
+                dot.attribute("data-rv-ways")
+            );
+        }
+    }
+}
+
 pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
+    direct_returns(group, source);
     let mut returns = BTreeMap::<_, Return<'_>>::new();
     let mut signs = BTreeMap::new();
     for m in group.children().filter(|n| n.has_tag_name("g")) {

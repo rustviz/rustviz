@@ -73,8 +73,8 @@ impl Book<'_> {
     fn object_name(&self, object: &super::super::branch::Address) -> Referent {
         let root = &self.f.bindings[object.root];
         if object.path.is_empty() {
-            if object.returned {
-                return Referent::Received(root.label.clone());
+            if let Some((lo, _)) = object.call {
+                return Referent::Result(self.view.names().calls[&lo].clone());
             }
             return referent(root);
         }
@@ -86,8 +86,11 @@ impl Book<'_> {
             .name;
         if root.ty.is_reference() {
             Referent::Projected {
-                base: root.label.clone(),
-                input: !object.returned,
+                base: object.call.map_or_else(
+                    || root.label.clone(),
+                    |(lo, _)| self.view.names().calls[&lo].clone(),
+                ),
+                input: object.call.is_none(),
                 field: name.clone(),
             }
         } else {
@@ -129,13 +132,16 @@ impl Book<'_> {
         let several = self.view.objects(id).nth(1).is_some();
         self.view
             .objects(id)
-            .map(|p| &self.f.bindings[p.root])
-            .filter(|b| several || !b.ty.is_reference())
-            .fold(word, |w, b| {
-                if w.pieces.contains(&b.token) {
+            .filter(|p| several || !self.f.bindings[p.root].ty.is_reference())
+            .fold(word, |w, p| {
+                let site = p.call.map_or_else(
+                    || self.f.bindings[p.root].token,
+                    |(lo, hi)| self.file.range(lo, hi).unwrap(),
+                );
+                if w.pieces.contains(&site) {
                     w
                 } else {
-                    w.also(b.token)
+                    w.also(site)
                 }
             })
     }

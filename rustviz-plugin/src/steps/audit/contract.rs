@@ -243,8 +243,9 @@ pub(super) struct Contract {
     unused: BTreeSet<Id>,
     // Exact exceptions derived from the field text and its operand.
     pub direct_literals: BTreeSet<(Id, usize)>,
-    // Selected addresses are paid at their operand. The observation
-    // retains the (possibly later) instruction of the installation.
+    // An arm can supply an address or a result column before the
+    // instruction that records it. Keep both the receipt and the
+    // position of the transfer that fills it.
     pub deliveries: BTreeMap<Id, (Id, usize)>,
 }
 
@@ -276,6 +277,20 @@ pub(super) fn reference(ty: &Kind) -> bool {
 // a joined sign, or a separate end.
 fn whole(ty: &Kind) -> bool {
     matches!(ty, Kind::Value(Ground::String | Ground::Whole(_)))
+}
+
+// A return and the sign of a saved literal have no named
+// binding at a join. Both mark their supplying expression,
+// including when the actual transfer follows an adjustment.
+fn marks_supplier(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Return { .. }
+            | Action::Save {
+                input: Input::Constant,
+                ..
+            }
+    )
 }
 
 fn supply<'a>(f: &'a Function, events: &'a [history::Event], id: Id) -> Result<&'a Kind> {
@@ -427,7 +442,7 @@ pub(super) fn scalar(ty: &Kind) -> bool {
 // in one call have different source event numbers.
 enum Destination<'a> {
     Argument(Id),
-    Saving(Id, &'a ResultPlace),
+    Saving(&'a ResultPlace),
     Discard(Slot),
     Binding(Id, written::Place, Option<Id>),
     Return,
@@ -780,7 +795,7 @@ impl Contract {
         let (dest, token) = match to {
             Destination::Argument(i) => (Call(i), Some(self.calls[&i].1)),
             Destination::Discard(s) => (Slot(s), None),
-            Destination::Saving(_, r) => (Slot(r.slot), Some(r.anchor)),
+            Destination::Saving(r) => (Slot(r.slot), Some(r.anchor)),
             Destination::Binding(_, p, _) => {
                 (Slot(self.places.column(p.subject(written))), Some(p.token))
             }
@@ -790,7 +805,7 @@ impl Contract {
             Destination::Binding(_, p, _) => self.operand(p, written).1,
             _ => self.name(dest).to_owned(),
         };
-        let target = if let Destination::Saving(_, r) = to {
+        let target = if let Destination::Saving(r) = to {
             To::Named(format!("the result of the {} expression", r.keyword))
         } else if dest == Caller {
             To::Caller
@@ -891,7 +906,7 @@ impl Contract {
                                 bail!("missing loan")
                             };
                             Claim::CallBorrow {
-                                argument: Self::argument_number(h, i, id)?,
+                                argument: Self::borrow_input(h, i, id)?,
                                 as_slice: h.shared.slices.contains(&id),
                                 result: None,
                                 readers: None,
@@ -962,7 +977,7 @@ impl Contract {
                                     "wrong field argument"
                                 );
                                 Claim::CallBorrow {
-                                    argument: Self::argument_number(h, i, id)?,
+                                    argument: Self::borrow_input(h, i, id)?,
                                     as_slice: slice,
                                     result: None,
                                     access: history::Access::SHARED,
@@ -1046,7 +1061,7 @@ impl Contract {
                                 Caller if *result == Kind::Value(Ground::Unit) => return Ok(()),
                                 Caller => Claim::Return(result.clone()),
                                 Slot(_) if matches!(to, Destination::Saving(..)) => {
-                                    Claim::Provides(result.clone())
+                                    results::provides(h, origin, result, None)?
                                 }
                                 _ => Claim::Assigned(name, result.clone()),
                             }
@@ -1101,9 +1116,6 @@ impl Contract {
                 self.accept(h, write, p, drop, word.clone());
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
-            Destination::Saving(i, r) => {
-                self.columns[r.slot].add(i, row, word.clone(), Access::Waiting)
-            }
             _ => {}
         }
         self.transfers.insert(
@@ -1120,7 +1132,18 @@ impl Contract {
         Ok(())
     }
 
-    fn declarations(&mut self, file: &File, f: &Function) -> Result<()> {
+    fn declarations(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
+        // A lexical interval can affect this visit only if the
+        // declaration actually took place. A first receipt and a
+        // declaration without an initializer both introduce a name.
+        let mut present = vec![false; f.bindings.len()];
+        for event in h.events {
+            match event.action {
+                Action::Enter { slot } | Action::Empty { slot } => present[slot] = true,
+                Action::Write { target, .. } => present[target.slot] = true,
+                _ => {}
+            }
+        }
         for (slot, b) in f.bindings.iter().enumerate() {
             // Count earlier declaration tokens of this symbol. Using
             // the proposed label throughout would also accept a page
@@ -1156,12 +1179,14 @@ impl Contract {
             let shadows = f
                 .bindings
                 .iter()
-                .filter(|v| {
-                    v.name == b.name
+                .zip(&present)
+                .filter(|(v, here)| {
+                    **here
+                        && v.name == b.name
                         && b.declared.end <= v.declared.start
                         && v.declared.end < b.scope.end
                 })
-                .map(|v| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
+                .map(|(v, _)| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
                 .collect();
             // The two compiler walks have agreed on the end of this
             // declaration. Require the actual terminator on the page.
@@ -1451,7 +1476,7 @@ impl Contract {
         let mut literal = h.literal;
         let mut c = self;
         let f = member.f;
-        c.declarations(file, f)?;
+        c.declarations(file, f, h)?;
         c.field_headings(f)?;
         c.replacements(f, h)?;
         c.columns.extend(
@@ -1479,7 +1504,7 @@ impl Contract {
                 continue;
             }
             let n = temporary.len() + 1;
-            temporary.insert(at.end, (n, c.columns.len()));
+            temporary.insert(at.bounds(), (n, c.columns.len()));
             c.columns.push(Column {
                 kind: kind.clone(),
                 label: speech::temporary(kind, n),
@@ -1527,9 +1552,7 @@ impl Contract {
                         stamp.0 <= i && h.positions[i] >= leaf.end,
                         "address delivered before its supplier"
                     );
-                    // A return has no binding at the join. Its public mark
-                    // names the arm's producer, including a string literal.
-                    if h.positions[i] == leaf.end || matches!(e.action, Return { .. }) {
+                    if h.positions[i] == leaf.end || marks_supplier(&e.action) {
                         ensure!(date == row, "wrong arm value date");
                     } else {
                         let end = h.positions[i];
@@ -1702,7 +1725,7 @@ impl Contract {
                     field: None,
                 } if source.slot >= f.bindings.len() => {
                     let (stmt, ty) = discards.peek().context("missing temporary statement")?;
-                    let &(_, s) = temporary.get(&stmt.end).context("missing temporary")?;
+                    let &(_, s) = temporary.get(&stmt.bounds()).context("missing temporary")?;
                     ensure!(
                         *ty == Kind::STRING && supply(f, h.events, *receipt)? == ty,
                         "wrong temporary type"
@@ -1991,7 +2014,7 @@ impl Contract {
                     }
                     Cause::Discard => {
                         let (stmt, ty) = discards.next().context("missing statement")?;
-                        let &(n, s) = temporary.get(&stmt.end).context("missing temporary")?;
+                        let &(n, s) = temporary.get(&stmt.bounds()).context("missing temporary")?;
                         let kind = supply(f, h.events, *value)?;
                         ensure!(kind == ty && drops(kind), "wrong temporary type");
                         if let Some(prior) = borrowed.take() {

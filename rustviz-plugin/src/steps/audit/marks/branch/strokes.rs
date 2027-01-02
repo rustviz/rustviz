@@ -30,11 +30,17 @@ impl<'a> Readings<'a> {
         ways: Ways,
         a: Px,
         b: Px,
+        prior: lane::Paint,
     ) -> Result<Vec<Sentence>> {
         if slot == self.visits[0].c.columns.len() {
+            ensure!(
+                prior.access == Some(Access::Control),
+                "value on bare control"
+            );
             return Ok(vec![]); // Bare control has only an arm label.
         }
         let mut expected = vec![];
+        let mut account = lane::Paint::default();
         for (i, v) in self.visits.iter().enumerate() {
             let bit = 1 << i;
             if ways & bit == 0 {
@@ -46,8 +52,14 @@ impl<'a> Readings<'a> {
                 }
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             };
-            expected.push((bit, inside.fact(grid, a, b, v.losses.get(&slot))?));
+            let (word, access) = inside.fact(grid, a, b, v.losses.get(&slot))?;
+            account.add(bit, access)?;
+            expected.push((bit, word));
         }
+        ensure!(
+            account == prior,
+            "leg ink contradicts its account on column {slot} at {a}..{b}"
+        );
         let mut missing = ways;
         let mut facts = vec![];
         for (bit, w) in &expected {

@@ -139,7 +139,9 @@ impl Deliveries {
         }
     }
 
-    pub fn collect(file: &File, f: &Function, t: &Table<'_>) -> Result<Self> {
+    // References can end for different reasons at the same call.
+    // Record their destinations before collecting those payments.
+    pub fn trace(t: &Table<'_>) -> Result<Self> {
         use Action::*;
         let mut d = Self::default();
         for (row, a) in t.rows() {
@@ -151,13 +153,31 @@ impl Deliveries {
                 }
             }
             for (i, e) in h.events.iter().enumerate().skip(a.first) {
-                if matches!(e.action, Load { .. } | Store { .. }) {
+                if let Load { receipt, .. } | Store { receipt, .. } = e.action {
                     let at = t.date(row, Local::Event(i))?;
                     let contents = &h.shared.contents[&i];
                     let p = &contents.object;
+                    let base = h
+                        .shared
+                        .targets
+                        .get(&receipt)
+                        .context("missing address at access")?;
+                    ensure!(
+                        base.base() == p.base() && p.path.starts_with(&base.path),
+                        "different target at access"
+                    );
+                    let call = match p.call {
+                        None => None,
+                        Some(k) => {
+                            let Call { path, .. } = h.events[k].action else {
+                                bail!("missing supplying call")
+                            };
+                            Some(path.bounds())
+                        }
+                    };
                     let object = Address {
                         root: p.root,
-                        returned: p.call.is_some(),
+                        call,
                         path: p.path.clone(),
                     };
                     d.objects
@@ -258,14 +278,19 @@ impl Deliveries {
             }
             d.consumers.push(to);
         }
+        Ok(d)
+    }
 
+    // Placement can now see which ends intervene at the supplier.
+    pub fn place(mut self, file: &File, f: &Function, t: &Table<'_>) -> Result<Self> {
+        use Action::*;
         for (date, c) in t.columns.iter().enumerate() {
             match c.position.role {
                 Operation::Load(_) | Operation::Borrow(_) | Operation::Read(_) => {
                     for (r, &l) in c.visits.iter() {
                         let Local::Event(k) = l else { unreachable!() };
                         let h = t.history(r);
-                        let Use::Write(write, target) = d.consumers[r.0][k] else {
+                        let Use::Write(write, target) = self.consumers[r.0][k] else {
                             continue;
                         };
                         let dest = &f.bindings[target.slot];
@@ -290,7 +315,7 @@ impl Deliveries {
                             } => {
                                 let same = match receipt.action {
                                     Store { .. } => source.slot == target.slot,
-                                    _ => d.objects[&date].keys().any(|p| p.root == target.slot),
+                                    _ => self.objects[&date].keys().any(|p| p.root == target.slot),
                                 };
                                 if !same && !t.payments.ends.contains_key(&date) {
                                     continue;
@@ -300,7 +325,7 @@ impl Deliveries {
                             _ => continue,
                         };
                         ensure!(
-                            *d.apart.entry(date).or_insert(separate) == separate,
+                            *self.apart.entry(date).or_insert(separate) == separate,
                             "two kinds of delayed transfer at one supply"
                         );
                     }
@@ -342,12 +367,12 @@ impl Deliveries {
                             && !h.shared.ends.iter().any(|e| open.contains(&e.at(&h.turns)));
                         clear.then_some(target.slot)
                     }) {
-                        d.fresh.insert(date, slot);
+                        self.fresh.insert(date, slot);
                     }
                 }
                 _ => {}
             }
         }
-        Ok(d)
+        Ok(self)
     }
 }

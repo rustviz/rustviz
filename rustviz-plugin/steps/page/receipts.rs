@@ -39,6 +39,54 @@ fn a_change_to_best_is_neither_a_last_use_of_the_name_nor_a_determinate_new_addr
 }
 
 #[test]
+fn the_same_method_can_have_two_or_three_written_inputs() {
+    let page = draw("106/method_inputs");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, owner, columns) in [
+        ("11", "a", [(11, "for argument 1"), (15, "for argument 2")]),
+        ("12", "a", [(16, "for argument 2"), (20, "for argument 3")]),
+        (
+            "13",
+            "g",
+            [(4, "as its receiver"), (11, "for its argument")],
+        ),
+        ("14", "g", [(12, "for argument 1"), (16, "for argument 2")]),
+    ] {
+        let mut seen = BTreeSet::new();
+        for n in marks(&d, "arrow").filter(|&n| at(n, row, owner)) {
+            let start = details(n)["pieces"][0][0][1].as_u64().unwrap();
+            let (_, phrase) = columns.iter().find(|p| p.0 == start).unwrap();
+            let text = n.attribute("data-tooltip-text").unwrap();
+            assert!(
+                text.ends_with(&format!(" {phrase} until it returns.")),
+                "{text}"
+            );
+            assert!(seen.insert(start));
+        }
+        assert_eq!(seen.len(), 2);
+    }
+    for (row, positions) in [
+        ("20", [(10, "argument 1"), (13, "argument 2")]),
+        ("27", [(15, "the argument"), (15, "the argument")]),
+    ] {
+        let mut ends = vec![];
+        for dot in marks(&d, "dot").filter(|&n| at(n, row, "a")) {
+            let d = details(dot);
+            let text = dot.attribute("data-tooltip-text").unwrap();
+            let phrase = text
+                .split_once(" used for ")
+                .unwrap()
+                .1
+                .strip_suffix(" ends here.")
+                .unwrap();
+            ends.push((d["pieces"][2][0][1].as_u64().unwrap(), phrase));
+        }
+        ends.sort_unstable();
+        assert_eq!(ends, positions);
+    }
+}
+
+#[test]
 fn two_borrows_on_one_line_can_supply_different_arguments() {
     let page = draw("69/two_inputs");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
@@ -320,6 +368,52 @@ fn one_certain_date_can_cover_several_names_and_still_owes_all_the_links() {
 }
 
 #[test]
+fn one_reservation_links_every_entrance_and_read_inside_the_argument() {
+    let page = draw("111/push_after_choice");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, ends) in [
+        ("5", json!([[[5, 16, 17]], [[8, 9, 10]]])),
+        ("15", json!([[[15, 19, 20]], [[15, 31, 32]]])),
+        ("20", json!([[[21, 19, 20]], [[22, 8, 9]]])),
+        ("28", json!([[[29, 13, 14]], [[29, 27, 28]], [[30, 6, 10]]])),
+        (
+            "38",
+            json!([
+                [[38, 31, 32]],
+                [[38, 21, 26]],
+                [[38, 34, 38]],
+                [[38, 43, 44]]
+            ]),
+        ),
+        ("44", json!([[[44, 16, 17]], [[44, 30, 31]]])),
+        ("49", json!([[[50, 14, 15]], [[52, 6, 10]]])),
+    ] {
+        let mut reservations = marks(&d, "arrow")
+            .filter(|&m| at(m, line, "c") && m.attribute("data-rv-event") == Some("borrow"));
+        let arrow = reservations.next().unwrap();
+        assert!(reservations.next().is_none());
+        let text = arrow.attribute("data-tooltip-text").unwrap();
+        let readers = match line {
+            "15" => "p and q borrow c, because this immutable borrow ends",
+            "38" => "p and q borrow c, because both immutable borrows end",
+            _ => "p borrows c, because this immutable borrow ends",
+        };
+        assert!(text.contains(readers), "{text}");
+        let dot = marks(&d, "dot")
+            .find(|&m| at(m, line, "c") && m.attribute("data-tooltip-text") == Some(text))
+            .unwrap();
+        let info = details(arrow);
+        assert_eq!(details(dot), info);
+        let pieces = info["pieces"].as_array().unwrap();
+        for end in ends.as_array().unwrap() {
+            assert!(pieces.contains(end), "{line} {end}");
+        }
+        // The earlier load on L43 cannot delay activation.
+        assert!(!pieces.contains(&json!([[43, 13, 14]])));
+    }
+}
+
+#[test]
 fn reservation_readers_are_conjoined_exactly_on_equal_supports() {
     let page = draw("68/reserving");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
@@ -552,6 +646,33 @@ fn inspection_can_need_an_installation_at_the_close_without_a_later_written_use(
             info["pieces"].as_array().unwrap().len(),
             if row == "115" { 4 } else { 3 }
         );
+    }
+}
+
+#[test]
+fn an_entrance_can_need_the_outer_choice() {
+    let page = draw("105/at_entry");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, keyword, local) in [
+        (8, [10, 14], "In this branch, "),
+        (22, [14, 18], "In this arm, "),
+        (39, [12, 13], "In this branch, "),
+        (48, [37, 41], ""),
+    ] {
+        let text =
+            format!("{local}q isn’t used any more, so this immutable borrow of e ends here.");
+        for (kind, label) in [("arrow", "q"), ("dot", "q"), ("dot", "e")] {
+            let mut ends = marks(&d, kind).filter(|&m| {
+                at(m, &line.to_string(), label) && m.attribute("data-rv-ways") == Some("2")
+            });
+            let end = ends.next().unwrap();
+            assert!(ends.next().is_none());
+            assert_eq!(end.attribute("data-tooltip-text"), Some(text.as_str()));
+            assert_eq!(
+                details(end)["pieces"][0],
+                json!([[line, keyword[0], keyword[1]]])
+            );
+        }
     }
 }
 

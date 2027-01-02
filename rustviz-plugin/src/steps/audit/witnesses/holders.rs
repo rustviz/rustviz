@@ -35,52 +35,48 @@ impl Holding {
 // checking descent independently of the stored parent links.
 pub(super) fn chain(h: &History, heads: &[Id]) -> Result<Vec<Id>> {
     let mut all = vec![];
-    for &head in heads {
-        let mut k = head;
-        loop {
-            let loan = h.shared.loans.get(&k).context("missing ancestor")?;
-            all.push(k);
-            let Borrow {
-                access,
-                receipt,
-                source,
-                ..
-            } = h.events[k].action
-            else {
-                bail!("missing issue")
-            };
-            let previous = if access.through {
-                let r = h.shared.references.get(&receipt).context("missing base")?;
-                ensure!(receipt < k && r.slot == source.slot, "wrong pointer base");
-                match r.origin {
-                    Origin::Parameter(_) => None,
-                    Origin::Issue(i) if i < receipt => Some(i),
-                    Origin::Result(call) if call < receipt => {
-                        let [i] = issues(h, &r.origin)? else {
-                            bail!("wrong mutable supplier")
-                        };
-                        ensure!(
-                            *i < call
-                                && matches!(
-                                    &h.events[call].action,
-                                    Call {
-                                        result: Kind::Mutable(_),
-                                        ..
-                                    }
-                                ),
-                            "missing mutable result"
-                        );
-                        Some(*i)
-                    }
-                    _ => bail!("not an earlier mutable pointer"),
+    let mut todo = heads.iter().copied().rev().collect::<Vec<_>>();
+    while let Some(k) = todo.pop() {
+        let loan = h.shared.loans.get(&k).context("missing ancestor")?;
+        all.push(k);
+        let Borrow {
+            access,
+            receipt,
+            source,
+            ..
+        } = h.events[k].action
+        else {
+            bail!("missing issue")
+        };
+        let previous = if access.through {
+            let r = h.shared.references.get(&receipt).context("missing base")?;
+            ensure!(receipt < k && r.slot == source.slot, "wrong pointer base");
+            match r.origin {
+                Origin::Parameter(_) => vec![],
+                Origin::Issue(i) if i < receipt => vec![i],
+                Origin::Result(call) if call < receipt => {
+                    let inputs = issues(h, &r.origin)?;
+                    ensure!(
+                        !inputs.is_empty()
+                            && inputs.iter().all(|&i| i < call)
+                            && matches!(
+                                &h.events[call].action,
+                                Call {
+                                    result: Kind::Mutable(_),
+                                    ..
+                                }
+                            ),
+                        "missing mutable result"
+                    );
+                    inputs.to_vec()
                 }
-            } else {
-                None
-            };
-            ensure!(loan.parent == previous, "wrong parent of a reborrow");
-            let Some(prior) = previous else { break };
-            k = prior;
-        }
+                _ => bail!("not an earlier mutable pointer"),
+            }
+        } else {
+            vec![]
+        };
+        ensure!(loan.parents == previous, "wrong parents of a reborrow");
+        todo.extend(previous);
     }
     Ok(all)
 }
@@ -415,6 +411,22 @@ fn names(
                 });
             }
         }
+        if ptr.local == 0 {
+            // The instruction defining the MIR return place supplies
+            // the result. Its final use is the return terminator.
+            // Closing locals can have effects between those points.
+            let id = event(proof, at, |a| matches!(a, Return { .. }))?;
+            let input = operand.map_or(Input::Constant, Input::From);
+            ensure!(
+                value.name.is_none() && next.is_none() && ptr.used == Some(dates.path.len()),
+                "wrong lifetime of the return place"
+            );
+            ensure!(
+                operand.is_none_or(|k| k < id)
+                    && matches!(&h.events[id].action, Return { input: given } if *given == input),
+                "wrong supplier of returned reference"
+            );
+        }
         if let Some(previous) = locals.insert(ptr.local, value) {
             let (slot, before) = previous.name.context("repeated anonymous pointer")?;
             ensure!(
@@ -659,6 +671,7 @@ fn retirements(
 // repeated occurrences. Clip each public link separately, including
 // when its pointer disappears before a child receives the address.
 fn gaps(
+    file: &File,
     h: &History,
     held: &[Holding],
     last: &BTreeMap<Id, &Holding>,
@@ -667,23 +680,21 @@ fn gaps(
 ) -> Result<()> {
     for g in &h.gaps {
         ensure!(g.active.len() == g.slots.len(), "wrong holder columns");
+        // Taking a bypass can advance past the test and the
+        // entire choice without another event. Use the insertion
+        // byte to break ties, just as we date an entrance in until.
+        let byte = g
+            .inline
+            .or_else(|| file.lines.get(g.first.checked_sub(1)?).copied())
+            .context("missing insertion row")?;
+        let at = (g.cut, byte);
         let mut due = BTreeMap::<Slot, Vec<Demand>>::new();
         for v in held {
-            if g.cut <= v.start {
-                continue;
-            }
-            let live = match v.departure {
-                Some(n) => {
-                    let t = &h.turns[n];
-                    g.cut < t.start || g.cut == t.start && g.first <= t.fork.test.last
-                }
-                None => g.cut <= v.end,
-            };
-            if !live {
+            if g.cut <= v.start || at > v.until(h) {
                 continue;
             }
             for &issue in &v.issues {
-                if issue >= g.cut || last.get(&issue).is_none_or(|v| v.until(h).0 < g.cut) {
+                if issue >= g.cut || last.get(&issue).is_none_or(|v| v.until(h) < at) {
                     continue;
                 }
                 let owner = h.shared.loans[&issue].owner;
@@ -1057,14 +1068,9 @@ pub(super) fn verify(
             }
         }
     }
-    let delivery = Action::last_operation(&h.events);
     ensure!(
-        h.events
-            .iter()
-            .filter(|e| matches!(e.action, Return { .. }))
-            .count()
-            == usize::from(matches!(delivery, Some(Return { .. }))),
-        "return before final operation"
+        locals.contains_key(&0) == f.result.is_reference(),
+        "wrong return place"
     );
     // The return local supplies one more possible holder. A
     // reborrow delivered to the caller must never get a local end.
@@ -1091,7 +1097,6 @@ pub(super) fn verify(
                 && source.slot < f.parameters
                 && f.bindings[source.slot].ty == f.result
                 && matches!(h.events[receipt].action, Enter{slot} if slot==source.slot)
-                && matches!(delivery,Some(Return{input:Input::From(id)}) if *id==k)
                 && h.gaps.iter().all(|g| g.cut <= k)
                 && raw.returned_parameter(source.slot, k),
             "wrong mutable return"
@@ -1126,7 +1131,6 @@ pub(super) fn verify(
                 && output.operand == Some(call)
                 && output.name.is_none()
                 && !output.slice
-                && matches!(delivery, Some(Return { input: Input::From(i) }) if *i == call)
                 && h.gaps.iter().all(|g| g.cut <= k)
                 && issues(h, &output.origin)? == [k]
                 && raw.returned_view(source.slot, k, call),
@@ -1146,11 +1150,6 @@ pub(super) fn verify(
     // and follow the region edges independently to the same source.
     if matches!(f.result, Kind::Shared(_)) && !h.turns.is_empty() {
         let output = locals.get(&0).context("missing return place")?;
-        let input = output.operand.map_or(Input::Constant, Input::From);
-        ensure!(
-            matches!(delivery, Some(Return { input: v }) if *v == input),
-            "wrong supplier of returned reference"
-        );
         if let Origin::Result(_) | Origin::Literal = output.origin {
             let (origin, _, _) = raw.returned_regions().context("wrong region at return")?;
             ensure!(
@@ -1175,10 +1174,6 @@ pub(super) fn verify(
                     }
                 )
             {
-                ensure!(
-                    matches!(delivery,Some(Return{input:Input::From(id)}) if *id==k),
-                    "wrong final reference copy"
-                );
                 let (from, to) = raw
                     .copied_regions(slot)
                     .context("wrong region of a returned copy")?;
@@ -1193,33 +1188,30 @@ pub(super) fn verify(
     // Only a projected address actually delivered to the caller
     // must reach _0. The same address expression can instead install
     // a local pointer. Its base may itself have a local name.
-    if let Some(Return {
-        input: Input::From(id),
-    }) = delivery
-    {
-        if let Read {
-            source,
-            mode: Mode::Share,
-            field: Some(_),
-            ..
-        } = &h.events[*id].action
-        {
-            let result = locals.get(&0).context("missing field reference")?;
-            ensure!(
-                result.origin == Origin::Parameter(source.slot)
-                    && result.operand == Some(*id)
-                    && result.name.is_none()
-                    && result.slice == h.shared.slices.contains(id),
-                "wrong field reference in the return place"
-            );
-            let (from, to) = raw
-                .copied_regions(source.slot)
-                .context("wrong region of returned address")?;
-            ensure!(
-                sources(&raw.assumptions, to).contains(&from)
-                    || sources(&raw.assumptions, 0).contains(&from),
-                "input lifetime too short for field return"
-            );
+    if let Some(result) = locals.get(&0) {
+        if let Some(id) = result.operand {
+            if let Read {
+                source,
+                mode: Mode::Share,
+                field: Some(_),
+                ..
+            } = &h.events[id].action
+            {
+                ensure!(
+                    result.origin == Origin::Parameter(source.slot)
+                        && result.name.is_none()
+                        && result.slice == h.shared.slices.contains(&id),
+                    "wrong field reference in the return place"
+                );
+                let (from, to) = raw
+                    .copied_regions(source.slot)
+                    .context("wrong region of returned address")?;
+                ensure!(
+                    sources(&raw.assumptions, to).contains(&from)
+                        || sources(&raw.assumptions, 0).contains(&from),
+                    "input lifetime too short for field return"
+                );
+            }
         }
     }
     operands(proof, &locals, &required, &mut held)?;
@@ -1228,5 +1220,5 @@ pub(super) fn verify(
     let replaced = replacements(h)?;
     let last = connected(h, &held)?;
     ends(file, proof, &last, &retired, &replaced)?;
-    gaps(h, &held, &last, &retired, &replaced)
+    gaps(file, h, &held, &last, &retired, &replaced)
 }

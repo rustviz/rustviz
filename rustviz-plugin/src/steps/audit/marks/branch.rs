@@ -811,7 +811,7 @@ pub(super) fn read(
     }
     ink.arm_order(grid, &family)?;
     ink.effects(&mut family.visits)?;
-    let mut lines = Lines::new(grid, &edits, &family.visits[0].c.columns)?;
+    let mut lines = Lines::new(grid, &edits, &family)?;
     for (i, v) in family.visits.iter_mut().enumerate() {
         lines.follow(1 << i, v, &centers)?;
     }

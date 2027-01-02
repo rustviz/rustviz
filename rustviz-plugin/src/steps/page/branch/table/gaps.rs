@@ -421,7 +421,25 @@ impl Table<'_> {
                                     _,
                                 ) => address.clone(),
                                 _ if owner.ty.is_reference() && *slot >= f.parameters => {
-                                    Referent::Received(owner.label.clone())
+                                    // A restriction can supply this line's local
+                                    // sentence. The address still came from a call.
+                                    let h = self.history(r);
+                                    let direct = h.shared.references[&id].origin;
+                                    let history::Origin::Result(call) =
+                                        describe::supplier(h, direct)
+                                    else {
+                                        bail!("missing result behind restricted address")
+                                    };
+                                    let Action::Call { path, .. } = h.events[call].action else {
+                                        bail!("missing supplying call")
+                                    };
+                                    let label = self.labels.calls[&path.start].clone();
+                                    origins.push(path);
+                                    if matches!(direct, history::Origin::Issue(_)) {
+                                        Referent::Reborrow(label)
+                                    } else {
+                                        Referent::Result(label)
+                                    }
                                 }
                                 _ => describe::referent(owner),
                             }
@@ -436,7 +454,7 @@ impl Table<'_> {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             unreachable!()
                         };
-                        sources.insert(source.occurrence().start, source);
+                        sources.insert(source.occurrence().bounds(), source);
                     }
                 }
             }
@@ -486,8 +504,7 @@ impl Table<'_> {
                             return None;
                         }
                         for &id in &h.shared.results[&call] {
-                            let Action::Borrow { source, .. } = h.events[id].action else { unreachable!() };
-                            inputs.push(source.token);
+                            inputs.extend(describe::input_sites(h, id));
                         }
                         Some(describe::result_owners(f, h, call))
                     }).collect();
@@ -507,7 +524,7 @@ impl Table<'_> {
                 }
                 let mut seen = BTreeSet::new();
                 for (_, links) in &losses {
-                    if seen.insert(links.iter().map(|s| s.start).collect::<Vec<_>>()) {
+                    if seen.insert(links.iter().map(|s| s.bounds()).collect::<Vec<_>>()) {
                         word.pieces.extend(links);
                     }
                 }
@@ -544,7 +561,7 @@ impl Table<'_> {
                         else {
                             unreachable!()
                         };
-                        sites.insert(source.token.start, source.token);
+                        sites.insert(source.token.bounds(), source.token);
                     }
                 }
             }

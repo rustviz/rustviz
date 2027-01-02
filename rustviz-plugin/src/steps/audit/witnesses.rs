@@ -56,7 +56,7 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
             ensure!(
                 a.result.is_some()
                     && a.definition.is_local()
-                    && requires.len() == 1
+                    && !requires.is_empty()
                     && slice_of.is_none(),
                 "mutable result without its signature"
             );
@@ -75,6 +75,12 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
             set
         });
         while let Some(input) = inputs.next_if(|v| v.call == a.call) {
+            if result.is_mutable_reference() {
+                ensure!(
+                    Some(input.region) == a.result,
+                    "different mutable input lifetime"
+                );
+            }
             if needed.as_ref().is_some_and(|s| s.contains(&input.region)) {
                 let link = expected.next().context("missing required argument")?;
                 ensure!(

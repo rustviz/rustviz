@@ -135,16 +135,26 @@ fn the_print_links_to_the_pointer_and_its_older_loan() {
             .any(|r| r["name"] == name && r["drawn"] == true));
     }
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    for (row, uses) in [
-        ("88", vec![88, 86, 86, 88]),
-        ("95", vec![95, 93, 93, 95]),
-        ("105", vec![102, 100, 100, 102, 105]),
-    ] {
-        let end = at_mark(&doc, "arrow", row, "println!");
-        assert_eq!(end.attribute("data-rv-to-label"), Some("p.name"));
+    for (row, expected) in [("88", 1), ("95", 1), ("105", 2)] {
         assert_eq!(
-            end.attribute("data-tooltip-text"),
-            Some("println! has returned, so this immutable borrow of p.name ends here.")
+            marks(&doc, "arrow")
+                .filter(|&m| at(m, row, "println!"))
+                .count(),
+            expected,
+        );
+    }
+    for (row, name, uses) in [
+        ("88", "p.name", vec![88, 86, 86, 88]),
+        ("95", "p.name", vec![95, 93, 93, 95]),
+        ("105", "s", vec![102, 102]),
+        ("105", "p.name", vec![102, 100, 100, 102, 105]),
+    ] {
+        let end = marks(&doc, "arrow")
+            .find(|&m| at(m, row, "println!") && m.attribute("data-rv-to-label") == Some(name))
+            .unwrap();
+        assert_eq!(
+            end.attribute("data-tooltip-text").unwrap(),
+            format!("println! has returned, so this immutable borrow of {name} ends here.")
         );
         let lines = details(end)["pieces"]
             .as_array()

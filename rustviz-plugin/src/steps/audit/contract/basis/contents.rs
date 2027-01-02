@@ -421,13 +421,13 @@ impl Basis<'_> {
 // A written dereference has one set of possible objects, even when
 // the address received depends on the route. Retain the individual
 // objects up to the point where their evidence has been checked.
-pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
+pub(super) fn joint(file: &File, f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
     use Action::*;
     let key = |p: Place| {
         let site = p.occurrence();
         (site.start, site.end, p.slot)
     };
-    let mut owners = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut owners = BTreeMap::<_, BTreeMap<_, _>>::new();
     let mut intervening = BTreeSet::new();
     let mut separate = BTreeSet::new();
     for v in &*visits {
@@ -470,20 +470,28 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
                     v.shared.contents[&i].object == root,
                     "different object on this visit"
                 );
-                // Check the exact result on this visit before identifying
-                // descriptions. A name can refer to its input, or to
-                // something returned into that slot, or both.
-                if let Some(k) = root.call {
-                    ensure!(
-                        matches!(v.events[k].action, Call { .. }),
-                        "unknown returned place"
-                    );
-                }
-                owners.entry(key(source)).or_default().insert((
-                    root.root,
-                    root.call.is_some(),
-                    root.path,
-                ));
+                let call = match v.shared.references[&receipt].origin {
+                    Origin::Result(k) => Some(k),
+                    Origin::Issue(k) => v.returned_by.get(&k).copied(),
+                    _ => None,
+                };
+                ensure!(root.call == call, "different result on this visit");
+                let result = if let Some(k) = call {
+                    let Call { path, .. } = v.events[k].action else {
+                        bail!("missing result origin")
+                    };
+                    Some((path, callee(file, f, v, k)?))
+                } else {
+                    None
+                };
+                owners.entry(key(source)).or_default().insert(
+                    (
+                        root.root,
+                        result.as_ref().map(|(path, _)| path.bounds()),
+                        root.path,
+                    ),
+                    result,
+                );
             }
             if let Store {
                 target,
@@ -557,7 +565,7 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
                 owner: None,
                 alternatives: vec![],
             };
-            for &(root, returned, ref path) in roots {
+            for (&(root, _, ref path), result) in roots {
                 use crate::steps::words::Referent;
                 let b = &f.bindings[root];
                 let part = if path.is_empty() {
@@ -578,20 +586,24 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
                     )
                 };
                 if roots.len() > 1 {
-                    if !links.contains(&b.token) {
-                        links.push(b.token);
+                    let at = result.as_ref().map_or(b.token, |(p, _)| *p);
+                    if !links.contains(&at) {
+                        links.push(at);
                     }
-                    object.alternatives.push(match (&b.ty, returned, part) {
-                        (Kind::Value(_), _, _) => Referent::Local(local()),
+                    object.alternatives.push(match (&b.ty, result, part) {
+                        (Kind::Value(_), None, _) => Referent::Local(local()),
                         (_, _, Some(part)) => Referent::Projected {
-                            base: b.label.clone(),
+                            base: result
+                                .as_ref()
+                                .map_or_else(|| b.label.clone(), |(_, n)| n.clone()),
                             field: part.clone(),
-                            input: !returned,
+                            input: result.is_none(),
                         },
-                        (Kind::Shared(t) | Kind::Mutable(t), false, _) => {
+                        (Kind::Shared(t) | Kind::Mutable(t), None, _) if root < f.parameters => {
                             Referent::External(t.clone(), b.label.clone())
                         }
-                        _ => Referent::Received(b.label.clone()),
+                        (_, Some((_, name)), _) => Referent::Result(name.clone()),
+                        _ => bail!("missing call at an indirect access"),
                     });
                 } else if !reference(&b.ty) {
                     links.push(b.token);

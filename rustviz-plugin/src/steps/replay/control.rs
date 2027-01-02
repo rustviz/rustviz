@@ -371,18 +371,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 {
                     p.as_local().ok_or(Error::Destination)?
                 }
-                (Transfer::Reborrow { mutable }, Rvalue::Ref(_, kind, p))
-                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
-                        && matches!(
-                            (mutable, kind),
-                            (
-                                true,
-                                mir::BorrowKind::Mut {
-                                    kind: mir::MutBorrowKind::Default
-                                }
-                            ) | (false, mir::BorrowKind::Shared)
-                        ) =>
-                {
+                (Transfer::Reborrow(expected), Rvalue::Ref(_, kind, p)) => {
+                    let actual =
+                        lowered::access(*kind, *p, span).map_err(|_| Error::Destination)?;
+                    if !actual.through || actual.kind != *expected {
+                        return Err(Error::Destination);
+                    }
                     p.local
                 }
                 _ => return Err(Error::Destination),

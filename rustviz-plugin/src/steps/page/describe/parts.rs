@@ -203,6 +203,7 @@ impl Body {
                 inside: Inside::default(),
                 invalid: parent.invalid.clone(),
                 hidden: parent.hidden.clone(),
+                spelling: parent.spelling.clone(),
                 unsettled: parent.unsettled.clone(),
             });
             self.intervals.push(vec![]);

@@ -4,10 +4,10 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, CallInputs, Change,
-    Continuation, Coverage, Delivery, EndCause, Exit, FieldLimit, Ground, Hidden, Join, KeptBy,
-    Line, Movement, Need, NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining,
-    Restriction, ResultForm, Supply, Survival, To, WriteFrom,
+    Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, BranchName, CallInput,
+    CallInputs, Change, Continuation, Coverage, Delivery, EndCause, Exit, FieldLimit, Ground,
+    Hidden, Join, KeptBy, Line, Movement, Need, NextValue, Pointee, Product, ReadFor, Receipt,
+    Referent, Remaining, Restriction, ResultForm, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -336,7 +336,11 @@ impl Reader<'_> {
         match why {
             EndCause::AfterCopy => self.take("Rust has copied the element, so ")?,
             EndCause::Unused(call) => {
-                ensure!(access.direct_shared(), "wrong discarded result");
+                ensure!(
+                    access.kind == BorrowKind::Shared
+                        || access.kind == BorrowKind::Mutable && !access.through,
+                    "wrong discarded result"
+                );
                 self.take("The result of ")?;
                 self.take(call)?;
                 self.take(" isn’t used, so ")?;
@@ -408,15 +412,36 @@ impl Reader<'_> {
         }
         match arguments {
             None => {}
-            Some(CallInputs::Positions(numbers)) => {
-                ensure!(
-                    numbers.first().is_some_and(|&n| n > 0)
-                        && numbers.windows(2).all(|a| a[0] < a[1]),
-                    "unknown position"
-                );
-                self.take(" used for argument")?;
-                self.take(if numbers.len() == 1 { " " } else { "s " })?;
-                self.list(&numbers.iter().map(usize::to_string).collect::<Vec<_>>())?;
+            Some(CallInputs::Positions(inputs)) => {
+                ensure!(!inputs.is_empty(), "no carrying input");
+                self.take(" used for ")?;
+                let receiver = inputs[0] == CallInput::Receiver;
+                if receiver {
+                    self.take("the receiver")?;
+                    if inputs.len() > 1 {
+                        self.take(" and ")?;
+                    }
+                }
+                let args = &inputs[usize::from(receiver)..];
+                match args {
+                    [] => {}
+                    [CallInput::OnlyArgument] => self.take("the argument")?,
+                    _ => {
+                        let mut last = 0;
+                        let mut numbers = vec![];
+                        for input in args {
+                            let CallInput::Number(n) = *input else {
+                                bail!("unexpected receiver or sole argument")
+                            };
+                            ensure!(n > last, "wrong argument order");
+                            numbers.push(n.to_string());
+                            last = n;
+                        }
+                        self.take("argument")?;
+                        self.take(if args.len() == 1 { " " } else { "s " })?;
+                        self.list(&numbers)?;
+                    }
+                }
             }
             Some(CallInputs::Formatted(names)) => {
                 self.take(" used to format ")?;
@@ -657,6 +682,14 @@ impl Reader<'_> {
     }
 
     fn list(&mut self, names: &[String]) -> Result<()> {
+        self.enumerate(names, " and")
+    }
+
+    fn alternatives(&mut self, names: &[String]) -> Result<()> {
+        self.enumerate(names, " or")
+    }
+
+    fn enumerate(&mut self, names: &[String], word: &str) -> Result<()> {
         ensure!(!names.is_empty(), "missing holder");
         for (index, name) in names.iter().enumerate() {
             if index > 0 {
@@ -664,7 +697,7 @@ impl Reader<'_> {
                     self.take(",")?;
                 }
                 if index + 1 == names.len() {
-                    self.take(" and")?;
+                    self.take(word)?;
                 }
                 self.take(" ")?;
             }
@@ -675,6 +708,12 @@ impl Reader<'_> {
 
     fn objects(&mut self, alternatives: &[Referent]) -> Result<()> {
         ensure!(alternatives.len() >= 2, "single alternative");
+        let alternatives: Vec<_> = alternatives
+            .iter()
+            .enumerate()
+            .filter(|(i, value)| !alternatives[..*i].contains(value))
+            .map(|(_, r)| r)
+            .collect();
         for (i, r) in alternatives.iter().enumerate() {
             if i > 0 {
                 if alternatives.len() > 2 {
@@ -704,23 +743,27 @@ impl Reader<'_> {
                 self.take(if *input {
                     " pointed to on entry"
                 } else {
-                    " received a reference to"
+                    " returns a reference to"
                 })?;
             }
             Referent::Literal => self.take("a string literal")?,
-            Referent::Received(name) => {
-                self.take("what ")?;
-                self.take(name)?;
-                self.take(" received a reference to")?;
-            }
+
             Referent::Result(name) if name.ends_with(']') => self.take(name)?,
+            Referent::ResultSlice(name) if name.ends_with(']') => {
+                self.take("a slice of ")?;
+                self.take(name)?;
+            }
             Referent::Result(name) | Referent::Reborrow(name) | Referent::ResultSlice(name) => {
                 if matches!(r, Referent::ResultSlice(_)) {
                     self.take("a slice of ")?;
                 }
                 self.take("what ")?;
                 self.take(name)?;
-                self.take(" returned a reference to")?;
+                self.take(if matches!(r, Referent::ResultSlice(_)) {
+                    " returned a reference to"
+                } else {
+                    "’s result points to"
+                })?;
             }
             Referent::LocalSlice(name) => {
                 self.take("a slice of ")?;
@@ -1235,6 +1278,23 @@ impl Reader<'_> {
                 self.take(" refers to")?;
             }
             (_, ResultForm::Into(_) | ResultForm::Through(_)) => bail!("no receiver of the slice"),
+            (_, ResultForm::Converted) if brackets => {
+                ensure!(call.ends_with(']'), "missing closing bracket");
+                match to {
+                    Receipt::Binding(name) => self.take(format!(
+                        "{name} is assigned a slice of the String at {call}"
+                    ))?,
+                    Receipt::Argument(name) => self.take(format!(
+                        "A slice of the String at {call} is passed to {name}"
+                    ))?,
+                    Receipt::Caller => self.take(format!(
+                        "The caller receives a slice of the String at {call}"
+                    ))?,
+                    Receipt::Element(_) | Receipt::Unused => {
+                        bail!("no destination of indexed slice")
+                    }
+                }
+            }
             (_, ResultForm::Converted) => {
                 self.take(call)?;
                 self.take(" returns an immutable reference to a String. ")?;
@@ -1448,11 +1508,13 @@ impl Reader<'_> {
         self.take(line.to_string())
     }
 
-    fn position(&mut self, argument: Option<usize>) -> Result<()> {
-        if let Some(n) = argument {
-            self.take(format!(" for argument {n}"))?;
+    fn position(&mut self, argument: Option<CallInput>) -> Result<()> {
+        match argument {
+            None => Ok(()),
+            Some(CallInput::Receiver) => self.take(" as its receiver"),
+            Some(CallInput::OnlyArgument) => self.take(" for its argument"),
+            Some(CallInput::Number(n)) => self.take(format!(" for argument {n}")),
         }
-        Ok(())
     }
 
     fn continuing(
@@ -1462,7 +1524,7 @@ impl Reader<'_> {
         access: Borrowing,
         call: &str,
         slice: bool,
-        argument: Option<usize>,
+        argument: Option<CallInput>,
         joined: bool,
         still: &Option<Remaining>,
     ) -> Result<()> {
@@ -1483,17 +1545,20 @@ impl Reader<'_> {
                 !joined
                     && argument.is_none()
                     && !slice
-                    && !c.slice_result
+                    && (!c.slice_result
+                        || matches!(c.to, Receipt::Binding(_) | Receipt::Argument(_)))
                     && still.is_none()
                     && access.kind == BorrowKind::Shared
                     && call.strip_prefix(owner).is_some_and(|s| s.starts_with('[')),
                 "unexpected loan for index"
             );
             match &c.to {
-                Receipt::Binding(x) => self.take(format!("{x} borrows "))?,
-                Receipt::Element(_) | Receipt::Argument(_) | Receipt::Unused | Receipt::Caller => {
-                    self.take("Rust borrows ")?
-                }
+                Receipt::Binding(x) if !c.slice_result => self.take(format!("{x} borrows "))?,
+                Receipt::Binding(_)
+                | Receipt::Element(_)
+                | Receipt::Argument(_)
+                | Receipt::Unused
+                | Receipt::Caller => self.take("Rust borrows ")?,
             }
             self.target(owner, access.through)?;
             self.take(" immutably")?;
@@ -1508,10 +1573,17 @@ impl Reader<'_> {
             if matches!(c.to, Receipt::Unused) {
                 return self.take(format!(" for {call}. The reference isn’t used"));
             }
-            self.take(" through ")?;
-            self.take(call)?;
-            if let Receipt::Argument(f) = &c.to {
-                self.take(format!(" for {f}"))?;
+            if c.slice_result {
+                let (Receipt::Binding(x) | Receipt::Argument(x)) = &c.to else {
+                    bail!("missing recipient of the slice")
+                };
+                self.take(format!(" to take a slice of {call} for {x}"))?;
+            } else {
+                self.take(" through ")?;
+                self.take(call)?;
+                if let Receipt::Argument(f) = &c.to {
+                    self.take(format!(" for {f}"))?;
+                }
             }
             return match c.until {
                 BorrowDate::End(n) => self.take(format!(". This borrow ends on L{n}")),
@@ -1783,6 +1855,9 @@ impl Reader<'_> {
                 })?;
                 self.take(f)?;
             }
+            Reference(x, Referent::ResultSlice(f)) if f.ends_with(']') => {
+                self.take(format!("{x} holds a slice of the String at {f}"))?;
+            }
             Reference(x, Referent::ResultSlice(f)) => {
                 self.take(x)?;
                 self.take(" holds a slice of the String that ")?;
@@ -1901,11 +1976,9 @@ impl Reader<'_> {
                     self.take(format!(", and here {spelling} means {by}"))?;
                 }
                 if let Some(why) = via {
-                    ensure!(
-                        why.owners
-                            .contains(&crate::steps::audit::borrowed_name(owner, *through)),
-                        "result does not require this place"
-                    );
+                    // The input can be a field and the conflict on the
+                    // enclosing place, or vice versa. Statements checks
+                    // membership against the issue that was crossed.
                     self.would_keep(why, name, old)?;
                 }
             }
@@ -1967,36 +2040,17 @@ impl Reader<'_> {
                 self.take(format!(". That borrow ends when {call} returns"))
             }
             Conflict(facts) => {
-                let causes: BTreeSet<_> = facts.acts.iter().map(|a| (&a.change, a.line)).collect();
-                if causes.len() != 1 {
-                    let dates: BTreeSet<_> = causes.iter().map(|&(_, line)| line).collect();
-                    self.take(format!("The borrow behind {x} can’t extend past an action"))?;
-                    return self.dates(&dates.into_iter().collect::<Vec<_>>());
-                }
-                let (cause, line) = *causes.first().unwrap();
-                if let Change::Activation {
-                    call: Some(call), ..
-                } = cause
-                {
-                    self.take(format!("Once {call}’s arguments are ready on L{line}, "))?;
-                    return self.take(format!("the borrow behind {x} can’t continue"));
-                }
-                self.take(format!("The borrow behind {x} can’t extend past this "))?;
-                self.take(match cause {
-                    Change::End => "closing brace",
-                    Change::Activation { .. } => "call",
-                    Change::Reservation(_) => "reservation",
-                    Change::Borrow(_) => "mutable borrow",
-                    Change::SharedBorrow(_) => "immutable borrow",
-                    Change::Formatting(_) => "call, which ends",
-                    Change::Move(_) => "move",
-                    Change::Update(_) => "update",
-                    Change::Read(_) => "read",
-                    Change::Assignment(_) => "assignment",
-                })?;
-                self.take(format!(" on L{line}"))
+                self.conflicts(facts, false)?;
+                self.take(format!(
+                    ". A borrow needed to use {x} can’t extend this far"
+                ))
             }
             Temporary(row) => self.take(format!("The value in {x} is dropped on L{row}")),
+            ForCaller { mutable } => {
+                self.take(format!("What {x} points to is borrowed "))?;
+                self.take(if *mutable { "mutably" } else { "immutably" })?;
+                self.take(" for the caller")
+            }
             Returning => self.take(format!("{x} goes out of scope as the function returns")),
         }
     }
@@ -2005,6 +2059,9 @@ impl Reader<'_> {
         use Claim::*;
         match claim {
             AtBreak(line, allowed) => self.line(line, *allowed)?,
+            OtherBinding(spelling) => {
+                self.take(format!("Here {spelling} means another variable"))?
+            }
             Between(name, fact) => self.stretch(name, fact)?,
             Possible(name, fact) => {
                 use crate::steps::words::Stretch;
@@ -2018,6 +2075,11 @@ impl Reader<'_> {
                         self.movement(moves, false)?;
                     }
                     Stretch::Partial => self.take(format!("{name} may be partially moved"))?,
+                    Stretch::ForCaller { mutable } => {
+                        self.take(format!("On some paths, what {name} points to is borrowed "))?;
+                        self.take(if *mutable { "mutably" } else { "immutably" })?;
+                        self.take(" for the caller")?;
+                    }
                     Stretch::Empty => self.take(format!("{name} may have no value yet"))?,
                     Stretch::Borrow { access, until } => {
                         self.take("On some paths ")?;
@@ -2194,19 +2256,21 @@ impl Reader<'_> {
                 ensure!(*index > 0, "zero arm number");
                 self.take(format!("Arm {index}"))?;
             }
-            SuppliesArgument {
-                call,
-                ty: Kind::STR,
-            } => {
-                self.take("This arm supplies a string literal of type &str to ")?;
-                self.take(call)?;
-            }
-            Provides(t) | SuppliesArgument { ty: t, .. } => {
-                ensure!(!reference(t), "expected a value");
-                self.take("This arm supplies ")?;
-                self.noun(t, false, false)?;
-                if let SuppliesArgument { call, .. } = claim {
-                    self.take(format!(" to {call}"))?;
+            Provides { branch, call, ty } => {
+                self.take(match branch {
+                    BranchName::IfBlock => "The if block supplies ",
+                    BranchName::ElseBranch => "The else branch supplies ",
+                    BranchName::MatchArm => "This arm supplies ",
+                })?;
+                if *ty == Kind::STR && call.is_some() {
+                    self.take("a string literal of type &str")?;
+                } else {
+                    ensure!(!reference(ty), "expected a value");
+                    self.noun(ty, false, false)?;
+                }
+                if let Some(name) = call {
+                    self.take(" to ")?;
+                    self.take(name)?;
                 }
             }
             TestColumn { call, keyword } => {
@@ -2486,7 +2550,10 @@ impl Reader<'_> {
                 ensure!(*joined || still.is_none(), "missing possible restriction");
                 if let Some(n) = argument {
                     ensure!(
-                        *n > 0 && !closes && !weakened && access.kind == BorrowKind::Shared,
+                        !matches!(n, CallInput::Number(0))
+                            && !closes
+                            && !weakened
+                            && access.kind == BorrowKind::Shared,
                         "not a direct shared argument"
                     );
                 }
@@ -2650,12 +2717,10 @@ impl Reader<'_> {
                             self.target(target, access.through)?;
                             self.take(", because ")?;
                         }
-                        ensure!(
-                            !holders.is_empty()
-                                && *loans > 0
-                                && (*lifetime || *loans <= holders.len()),
-                            "loan count"
-                        );
+                        // Application::readers counts the intervals covering
+                        // this reservation. Copies can share one loan, and
+                        // one result can require several loans.
+                        ensure!(!holders.is_empty() && *loans > 0, "loan count");
                         match *loans {
                             1 => self.take("this immutable borrow ends")?,
                             2 => self.take("both immutable borrows end")?,
@@ -2700,41 +2765,38 @@ impl Reader<'_> {
                 ensure!(object || !waiting.is_empty(), "empty survival");
                 match how {
                     Survival::Certain { owners, .. } => {
-                        use crate::steps::words::Lent;
-                        ensure!(!owners.is_empty(), "no subject");
-                        let compound = owners
-                            .iter()
-                            .any(|a| matches!(a,Lent::Places(v) if v.len()>1));
-                        for (i, terms) in owners.iter().enumerate() {
-                            if i != 0 {
-                                if owners.len() > 2 {
-                                    self.take(",")?;
-                                }
-                                if i + 1 == owners.len() {
-                                    self.take(" or")?;
-                                }
-                                self.take(" ")?;
+                        ensure!(
+                            !owners.is_empty() && owners.iter().all(|g| !g.is_empty()),
+                            "no subject"
+                        );
+                        let mut groups = Vec::new();
+                        for group in owners {
+                            let mut names = Vec::new();
+                            for name in group {
+                                names.push(match name {
+                                    Some(n) => n.clone(),
+                                    None => "a value borrowed from the caller".to_owned(),
+                                });
                             }
-                            let count = match terms {
-                                Lent::Pointee => {
-                                    self.take(if owners.len() == 1 {
-                                        "What it pointed to"
-                                    } else {
-                                        "a value borrowed from the caller"
-                                    })?;
-                                    1
-                                }
-                                Lent::Places(v) => {
-                                    self.list(v)?;
-                                    v.len()
-                                }
-                            };
-                            if compound || i + 1 == owners.len() {
-                                self.take(if count == 1 {
-                                    " stays borrowed"
-                                } else {
-                                    " stay borrowed"
-                                })?;
+                            groups.push(names);
+                        }
+                        match &groups[..] {
+                            [both] if both.len() > 1 => {
+                                self.list(both)?;
+                                self.take(" stay borrowed")?;
+                            }
+                            _ if groups.iter().any(|g| g.len() > 1) => {
+                                self.take("Rust")?;
+                                self.requirements(&[], &groups, false)?;
+                            }
+                            [_] if owners[0] == [None] => {
+                                self.take("What it pointed to stays borrowed")?
+                            }
+                            _ => {
+                                self.alternatives(
+                                    &groups.into_iter().flatten().collect::<Vec<_>>(),
+                                )?;
+                                self.take(" stays borrowed")?;
                             }
                         }
                     }

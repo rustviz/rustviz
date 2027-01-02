@@ -20,6 +20,7 @@ pub(super) struct Break {
 
 #[derive(Default)]
 pub(super) struct Syntax {
+    pub method_arity: BTreeMap<Id, usize>,
     pub turns: Vec<history::Turn>,
     pub closes: Vec<Close>,
     pub discards: Vec<(Site, Kind)>,

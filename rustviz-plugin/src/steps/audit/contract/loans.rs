@@ -81,10 +81,12 @@ impl Contract {
                 saved
                     .iter()
                     .map(|(id, _)| {
-                        args.iter()
+                        let position = args
+                            .iter()
                             .position(|a| *a.address(h.events) == Input::From(*id))
                             .unwrap()
-                            + 1
+                            + 1;
+                        Self::written_input(h, call, position)
                     })
                     .collect(),
             ))
@@ -486,20 +488,25 @@ impl Loans<'_> {
                     crate::steps::words::ReaderTarget { place, indirect },
                 ));
                 let slot = r.slot;
-                let at = *h.last.get(&receipt).context("missing last read")?;
-                let (Action::Read { source, .. }
-                | Action::Load { source, .. }
-                | Action::Borrow { source, .. }) = h.events[at].action
-                else {
-                    bail!("missing read at reservation")
-                };
-                ensure!(source.slot == slot, "wrong reader");
+                // The final read on this visit may precede the
+                // reservation. Only the reachable use in a sibling
+                // then accounts for this holder at the call site.
+                if let Some(&at) = h.last.get(&receipt).filter(|&&at| at > id) {
+                    let (Action::Read { source, .. }
+                    | Action::Load { source, .. }
+                    | Action::Borrow { source, .. }
+                    | Action::Mention { source, .. }) = h.events[at].action
+                    else {
+                        bail!("missing read at reservation")
+                    };
+                    ensure!(source.slot == slot, "wrong reader");
+                    links.push(source.token);
+                }
                 let end = h
                     .shared
                     .ends
                     .iter()
                     .find(|e| e.issue == issue)
-                    .and_then(|e| e.last())
                     .context("missing reader end")?;
                 ensure!(
                     h.shared.loans[&issue]
@@ -507,9 +514,17 @@ impl Loans<'_> {
                         .overlaps(loan.place(), &f.bindings[loan.owner].members),
                     "shared reader of another receiver"
                 );
-                let (at, finish) = self.last_tokens(end.after)?;
-                links.extend([source.token, at]);
-                links.extend(finish);
+                match &end.point {
+                    history::End::Entry { turn, .. } => {
+                        let t = &h.turns[*turn];
+                        links.push(arm_label(self.file, self.grid, &t.fork, t.arm)?.1);
+                    }
+                    history::End::Use(u) => {
+                        let (at, finish) = self.last_tokens(u.after)?;
+                        links.push(at);
+                        links.extend(finish);
+                    }
+                }
                 demands.push(d);
             }
             let names = if loan.field.is_some() || issues.iter().any(|k|h.shared.loans[k].field.is_some()) || receipts.iter().any(|d|matches!(d.by,Holder::Named{receipt,..} if self.projected.contains(&receipt))){
@@ -648,10 +663,14 @@ impl Loans<'_> {
                 // can need another independent input here.
                 for &input in h.issues(&origin)? {
                     if input != o.issue {
-                        let Action::Borrow { source, .. } = h.events[input].action else {
+                        let Action::Borrow {
+                            source, ref field, ..
+                        } = h.events[input].action
+                        else {
                             bail!("not a required loan")
                         };
                         links.push(source.token);
+                        links.extend(field.as_ref().map(|s| s.token));
                     }
                 }
                 Some(crate::steps::words::WouldKeep {
@@ -1362,7 +1381,7 @@ impl Loans<'_> {
                                 "wrong end after element copy"
                             );
                             let claim = payment(EndCause::AfterCopy);
-                            (release(claim), None)
+                            (release(claim), Some(Subject::Call(call)))
                         }
                         Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
                             let reset = matches!(l.by, Holder::Replaced { .. });
@@ -1567,11 +1586,7 @@ impl Loans<'_> {
                                     continue;
                                 }
                             }
-                            if k == operand && access.kind == BorrowKind::Shared {
-                                (word, None)
-                            } else {
-                                (word, Some(Subject::Call(call)))
-                            }
+                            (word, Some(Subject::Call(call)))
                         }
                     };
                     (row, word, from)

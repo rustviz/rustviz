@@ -181,8 +181,8 @@ The meaning of new English still needs a proof.
 Consider [two_inputs](69/two_inputs.rs). Both immutable
 loans on L4 end at the same call. Their issue tokens are
 distinct. The line numbers alone do not distinguish them.
-Number the inputs of the written call from one, including
-the positions of constants. There are two questions.
+Number the arguments inside the parentheses from one,
+including constants. There are two questions.
 
 * Which input borrows the place here? If two direct shared
   borrows of the same place supply this call, name each by
@@ -198,7 +198,38 @@ the positions of constants. There are two questions.
   operands disallows the list even if the last operand is
   always the same.
 
-The specialized methods have at most one shared input.
+### The receiver and the written list
+
+In [methods](106/method_inputs.rs), `g.two(&a, &a)` and
+`P::two(&g, &a, &a)` have the same definition and three
+operands each. The two uses of a belong to arguments 1 and
+2 on L11, 2 and 3 on L12. In `g.one(&g)` only the latter
+use of g is an argument. Say “as its receiver” and “for
+its argument”. In `s.push_str(p)` both ending loans arrive
+in the sole argument. Neither is argument 2.
+
+Leave evaluation, lifetime requirements and the order of
+returns in operand coordinates. In the [written program](../src/steps/written.rs)
+a dot call has one receiver followed by exactly the written
+arguments. The [page](../src/steps/page/branch/table/packing.rs)
+applies this rule to both questions above. The receiver,
+the sole argument and the numbered arguments have distinct
+names. The map from operands to these roles is injective
+within an invocation. Thus it commutes with taking the
+ordered set of inputs carrying one loan. Apply it to each
+visit before testing agreement.
+
+The [page check](../src/steps/audit/contract/basis/blocks/calls.rs)
+uses the compiler's source spans. In a path call all operands
+follow the path. In a method call only the receiver precedes
+the name. Both have checked operand lists including the
+receiver when present. A subscript has its own operation.
+The [installed check](../../rustviz-lib/tests/common/page/dates.rs)
+parses the program again, locating the linked token in
+either the receiver or one of the parenthesized expressions.
+
+### Names in a format string
+
 A format string has its own numbering conventions. Two
 earlier loans can be needed even for `println!("{p}{q}")`.
 Describe these [returns](69/same_return.rs) by the names
