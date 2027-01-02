@@ -88,6 +88,17 @@ pub(in crate::steps::audit) fn check_conclusion(
         );
         arrivals.push(local);
     }
+    // Drawing key, end arrow. No other reason on another visit
+    // may displace the borrow. Check the individual keepers below.
+    let ongoing = match line {
+        Line::Borrowed { restrictions, .. } => !restrictions.is_empty(),
+        Line::Joined(Join::Across(a), _) => !a.restrictions.is_empty(),
+        _ => false,
+    };
+    ensure!(
+        ongoing == arrivals.iter().any(|a| matches!(a, Line::Borrowed { .. })),
+        "key: borrowing clause across visits"
+    );
     let actual = arrivals.iter().all(|a| readable(a));
     let extended = evidence.extension.is_some();
     ensure!(

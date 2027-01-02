@@ -798,6 +798,22 @@ fn signs(
                 _ => bail!("no evidence for free sign"),
             };
             let sign = c.free.get(&event).context("extra sign")?;
+            // Drawing key, ƒ. A sign for an argument says nothing
+            // about the fate of this call's result.
+            use crate::steps::words::Receipt;
+            ensure!(
+                matches!(
+                    sign.word.claim,
+                    Claim::Provides { call: Some(_), .. }
+                        | Claim::Tested { .. }
+                        | Claim::UnusedResult(..)
+                        | Claim::ReferenceResult {
+                            to: Receipt::Unused,
+                            ..
+                        }
+                ),
+                "key: unexplained ƒ without an arrow"
+            );
             ensure!(
                 sign.call == id && seen.insert(event),
                 "wrong or repeated free sign"
