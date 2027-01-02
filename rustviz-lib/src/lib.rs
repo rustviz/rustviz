@@ -567,6 +567,7 @@ pub enum Notice {
     DropHint,
     Crowded,
     TooLong,
+    TooManyBranches,
     PageLimit,
     Unchecked,
     InternalError,

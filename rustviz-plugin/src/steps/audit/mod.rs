@@ -302,6 +302,9 @@ fn members<'a>(
                 dimension: "marks" | "page",
                 ..
             } => (false, Some(Notice::PageLimit)),
+            Decision::TooLarge {
+                dimension: "ways", ..
+            } => (false, Some(Notice::TooManyBranches)),
             Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),

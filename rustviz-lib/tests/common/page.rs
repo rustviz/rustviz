@@ -1949,6 +1949,7 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                 assert!(measured > limit);
                 Some(match dimension.as_str() {
                     "page" | "marks" => Notice::PageLimit,
+                    "ways" => Notice::TooManyBranches,
                     _ => Notice::TooLong,
                 })
             }
@@ -2179,6 +2180,8 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",
+            Notice::TooManyBranches if names.len() == 1 => "it has too many branches",
+            Notice::TooManyBranches => "they have too many branches",
             Notice::PageLimit => "the page would be too large",
             Notice::Unchecked | Notice::InternalError => unreachable!(),
         };

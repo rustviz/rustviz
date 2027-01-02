@@ -112,6 +112,9 @@ pub(super) fn offer<'a>(
                 dimension: "page" | "marks",
                 ..
             } => Some(Notice::PageLimit),
+            Decision::TooLarge {
+                dimension: "ways", ..
+            } => Some(Notice::TooManyBranches),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::InternalError => Some(Notice::InternalError),

@@ -2509,6 +2509,7 @@ pub enum Notice {
     DropHint,
     Crowded,
     TooLong,
+    TooManyBranches,
     PageLimit,
     Unchecked,
     InternalError,
@@ -2602,6 +2603,8 @@ impl Notice {
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
+            Self::TooManyBranches if one => "it has too many branches",
+            Self::TooManyBranches => "they have too many branches",
             Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",
@@ -3341,6 +3344,11 @@ mod tests {
                 Notice::TooLong,
                 "Not drawn, because it’s too long: `a`.",
                 "Not drawn, because they’re too long: `a`, `m::b`.",
+            ),
+            (
+                Notice::TooManyBranches,
+                "Not drawn, because it has too many branches: `a`.",
+                "Not drawn, because they have too many branches: `a`, `m::b`.",
             ),
             (
                 Notice::InternalError,
