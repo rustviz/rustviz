@@ -37,7 +37,6 @@ pub(super) struct Var {
     pub scope: Site,
     pub uninitialized: bool,
     pub local: Local,
-    pub initializer_close: Option<usize>,
 }
 
 pub(super) struct Between {
@@ -49,6 +48,7 @@ pub(super) struct Between {
 
 pub(super) struct Store {
     pub target: Target,
+    pub rhs: Site,
     pub point: usize,
     pub brace: Option<Site>,
 }
@@ -62,7 +62,7 @@ pub(super) struct Call {
 pub(super) struct Calculation {
     pub site: Site,
     pub target: Option<Target>,
-    pub last: Option<usize>,
+    pub finish: usize,
 }
 
 pub(super) struct Outline {
@@ -454,6 +454,7 @@ impl Outline {
                 };
                 stores.push(Store {
                     target: Target::direct(Place { slot: index, token }),
+                    rhs: site(file, rhs.span.source_callsite())?,
                     point,
                     brace,
                 });
@@ -468,12 +469,6 @@ impl Outline {
                 scope,
                 uninitialized,
                 local,
-                initializer_close: match init.map(|e| &e.kind) {
-                    Some(E::Block(frame, _)) if !frame.span.from_expansion() => {
-                        Some(site(file, frame.span)?.last)
-                    }
-                    _ => None,
-                },
             });
             slot[local.index()] = Some(index);
         }
@@ -526,8 +521,8 @@ impl Outline {
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
         for e in syntax.assignments {
-            let left = match e.kind {
-                E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
+            let (left, rhs) = match e.kind {
+                E::Assign(left, rhs, _) | E::AssignOp(_, left, rhs) => (left, rhs),
                 _ => return Err(Error::Destination),
             };
             places.insert(left.hir_id);
@@ -548,8 +543,28 @@ impl Outline {
                     (target, site(file, left.span)?, site(file, e.span)?),
                 );
             }
+            let mut operand = rhs.span.source_callsite();
+            if rhs.span.from_expansion() {
+                // Count only parentheses between the left place and
+                // the macro. Ignore grouping around the assignment.
+                use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+                let prefix = left.span.with_hi(operand.lo()).with_lo(left.span.hi());
+                let text = file
+                    .original_text(site(file, prefix)?)
+                    .ok_or(Error::Source)?;
+                let mut at = prefix.lo();
+                for t in tokenize(text, FrontmatterAllowed::No) {
+                    if t.kind == K::OpenParen {
+                        let assignment = super::construction::without_groups(file, e)?;
+                        operand = assignment.with_lo(at);
+                        break;
+                    }
+                    at = at + BytePos(t.len);
+                }
+            }
             stores.push(Store {
                 target,
+                rhs: site(file, operand)?,
                 point: site(file, e.span)?.end,
                 brace: None,
             });
@@ -574,20 +589,16 @@ impl Outline {
         stores.sort_by_key(|s| (s.point, Reverse(s.target.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
-            // A block forces its consumer to wait. An immediate literal
-            // contributes its own row, even if no instruction reads it.
-            let last = match rhs.kind {
-                E::Block(b, _) => Some(site(file, b.span)?.last),
-                E::Lit(_) => Some(token(file, rhs.span, false)?.first),
-                E::Unary(_, arg) if matches!(arg.kind, E::Lit(_)) => {
-                    Some(token(file, rhs.span, false)?.first)
-                }
-                _ => None,
+            let target = updates.remove(&e.hir_id);
+            let end = if target.is_some() {
+                rhs.span.source_callsite()
+            } else {
+                super::construction::without_groups(file, e)?
             };
             calculations.push(Calculation {
                 site: site(file, e.span)?,
-                target: updates.remove(&e.hir_id),
-                last,
+                target,
+                finish: site(file, end)?.last,
             });
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
@@ -644,7 +655,7 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, args, finish) = match e.kind {
+            let (callee, finish) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
                     rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
@@ -652,21 +663,13 @@ impl Outline {
                     syntax.potential.push(e);
                     continue;
                 }
-                E::Call(f, args) => (f.span, args, free_call_end(file, e.span, f.span)?),
+                E::Call(f, _) => (f.span, free_call_end(file, e.span, f.span)?),
                 // Rustc retains a separate span from the name of the
                 // method through the closing ')' of its arguments.
-                E::MethodCall(s, _, args, inputs) => (s.ident.span, args, site(file, inputs)?.last),
+                E::MethodCall(s, _, _, inputs) => (s.ident.span, site(file, inputs)?.last),
                 _ => return Err(Error::Operand),
             };
-            let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
-            for arg in args {
-                if let E::Block(b, _) = arg.kind {
-                    if arg.span.from_expansion() {
-                        continue;
-                    }
-                    wait = wait.max(site(file, b.span)?.last);
-                }
-            }
+            let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
             let path = token(file, callee, true)?;
             let outer = site(file, e.span)?;
             let point = outer.end;

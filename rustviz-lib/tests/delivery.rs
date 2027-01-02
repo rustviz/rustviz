@@ -773,6 +773,16 @@ fn moves_and_omissions_reach_the_library() {
             (9, 0, 0),
         ),
         (
+            "replace_a_title",
+            include_str!("../../rustviz-plugin/steps/93/replace_a_title.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "borrow_ends_after_the_write",
+            include_str!("../../rustviz-plugin/steps/91/borrow_ends_after_the_write.rs"),
+            (3, 0, 0),
+        ),
+        (
             "store_tracks",
             include_str!("../../rustviz-plugin/steps/18/store_tracks.rs"),
             (3, 0, 0),
@@ -865,6 +875,44 @@ fn moves_and_omissions_reach_the_library() {
         assert!(labels.insert(label), "ambiguous control {label}");
     }
     common::run("controls", &examples, "RV_JOBS", accounting);
+}
+
+// Change only when an operand finishes. Both panels in a pair
+// have the same height. The links, words, dots, arrows and joints
+// of either timeline agree with one another, even after the swap.
+#[test]
+fn the_receipt_must_belong_to_this_program() {
+    for (signature, body) in [
+        (
+            "copy_back(mut price: i32)",
+            "let view = &price;\n    price = (\n        *view",
+        ),
+        (
+            "add_pages(mut pages: i32)",
+            "let r = &mut pages;\n    *r += (\n        1",
+        ),
+        (
+            "rename(mut book: String)",
+            "book = String::from(\n        \"Rust\"",
+        ),
+        ("discard()", "String::from(\n        \"Rust\""),
+    ] {
+        let program = |close| format!("fn {signature} {{\n    {body}\n{close}\n    ;\n}}\n");
+        let first = program("    )\n");
+        let last = program("\n    )");
+        let a = common::plugin::render(&first).unwrap();
+        let b = common::plugin::render(&last).unwrap();
+        assert_eq!(a.height(), b.height());
+        for (src, page, other) in [(&first, &a, &b), (&last, &b, &a)] {
+            assert_eq!(page::verify(src, page, false).drawn, 1);
+            let swapped = other.timeline_panel_string();
+            assert!(
+                std::panic::catch_unwind(|| page::verify_timeline(src, page, &swapped, false))
+                    .is_err(),
+                "{signature}"
+            );
+        }
+    }
 }
 
 #[test]

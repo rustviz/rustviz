@@ -116,6 +116,13 @@ Project each occurrence as follows.
   reborrow. A numbered diamond identifies a construction.
   A function sign identifies a call, including the call made
   by a formatting macro. Several signs can have the same call.
+  A solid arrow [between two such signs](19-arrows.md) carries
+  the first call’s result into the second as an argument.
+  For a ƒ with no arrow the [check](../src/steps/audit/marks.rs)
+  requires a result that isn't kept. This implication goes one
+  way. An unused String with a destructor can have an arrow to
+  a temporary. Different calls can share a colour. The occurrence
+  linked by each sign identifies the call.
 * For a dashed arrow find the borrowed place. It can be x or
   `*r`. On issue the arrow leaves its column. Thin means shared.
   Thick means a mutable borrow. For a two-phase borrow this
@@ -147,8 +154,9 @@ a copy arrow. See [compare](18/compare.rs) on line 33.
 In [swap](19/swap.rs) compare line 5 with lines 24 and 29.
 The two stars need different heights on a single column or
 across an intervening end. The same rule about an intervening
-end applies to a copy into an ordinary variable. The
-[delivery rules](delivery-proof.md) also explain the omissions
+end applies to a copy into an ordinary variable. The key names
+both this case and the [two dots](19-rows.md) for a transfer
+across rows. The [delivery rules](delivery-proof.md) also explain the omissions
 between calls and calls with no displayed transfers or result.
 
 The [key tests](page/key.rs) require a row for each kind encountered

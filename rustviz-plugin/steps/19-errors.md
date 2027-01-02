@@ -42,7 +42,10 @@ previously refused neighbor can now fit. For a fixed trial:
   [inline edits](19-strokes.md) after projection. Their endpoints
   and explanations belong to this drawing. Recompute the shared
   tracks and check for an intervening track only on the complete
-  grid. The [key](19-key.md) is fixed.
+  grid. The [arrows between calls](19-arrows.md) use the retained
+  body's own list of transfers and cuts. Even a repeated use of
+  the same file has its own call identities. The [key](19-key.md)
+  is fixed.
 * The reader starts again from the compiler records. It counts the
   inventory and notices, derives a contract per survivor, reads all
   source rows and links, consumes exactly the required groups, and

@@ -121,7 +121,7 @@ impl Interval {
                     && free
                     && hidden.is_none()
                     && no_use
-                    && matches!(a.state, State::Moved(k) if h.events[k].row == *line)
+                    && matches!(a.state, State::Moved(k) if h.moved(k)? == *line)
             }
             Line::Shadow {
                 name,
@@ -131,7 +131,7 @@ impl Interval {
             } => {
                 let occupied = match (value, a.state) {
                     (Hidden::Full, State::Full(_)) | (Hidden::Empty, State::Empty) => true,
-                    (Hidden::Moved(line), State::Moved(k)) => *line == h.events[k].row,
+                    (Hidden::Moved(line), State::Moved(k)) => *line == h.moved(k)?,
                     _ => false,
                 };
                 name == label && free && occupied && hidden == Some((spelling, by)) && no_use
@@ -154,7 +154,10 @@ impl Interval {
                         | (Why::End, Some(Loss::Close(_)))
                         | (Why::Update, Some(Loss::Update(_)))
                         | (Why::Read, Some(Loss::Read(_)))
-                        | (Why::SharedBorrow, Some(Loss::SharedBorrow(_)))
+                        | (
+                            Why::SharedBorrow | Why::Formatting,
+                            Some(Loss::SharedBorrow(_))
+                        )
                         | (Why::Reservation, Some(Loss::Reservation(_)))
                         | (Why::Borrow, Some(Loss::Borrow(_)))
                         | (Why::Activation(_), Some(Loss::Activation(_)))
@@ -238,7 +241,7 @@ impl Interval {
                     && a.take != Some(true)
                     && a.invalid.is_none()
                     && *several == many
-                    && *until == h.events[last].row
+                    && *until == h.end(last)?
             }
         };
         ensure!(valid, "sentence contradicts the answer");

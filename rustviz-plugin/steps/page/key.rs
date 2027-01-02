@@ -484,7 +484,7 @@ fn each_kind_has_its_own_visible_explanation() {
         ("drop", "A value is dropped, for example a String."),
         ("star star-drop", "The value is read or changed through the reference: *r."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
-        ("fn", "A function call. One call can have several."),
+        ("fn", "A function call. One call can have several signs. A ƒ without an arrow means the result isn't kept."),
         ("build", "A value that's being put together, for example a struct or a tuple."),
         ("header header", "Two variables with the same name, numbered in the order of their declarations."),
     ] {
@@ -516,6 +516,11 @@ fn each_kind_has_its_own_visible_explanation() {
             concat!(
                 "An arrow for a number, bool or char read only in a calculation or comparison: ",
                 "next(x) has an arrow from x, next(x + 1) has none."
+            ),
+            concat!(
+                "An arrow when a value leaves on one row and arrives on a later one. You see two dots; ",
+                "point at each to read where the value goes. The same happens on one row in ",
+                "let b = &a; a = *b;: first the copy, then the borrow ends, then the write."
             ),
             "Numbers, bool, char and () that go straight from one call into another.",
             "A call that neither takes nor gives back anything the drawing shows, such as hello().",

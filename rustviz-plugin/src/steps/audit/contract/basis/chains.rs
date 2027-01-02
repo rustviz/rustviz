@@ -53,7 +53,11 @@ impl Basis<'_> {
             let (slot, state) = match *action {
                 Enter { slot } => (slot, State::Full(id)),
                 Empty { slot } => (slot, State::Empty),
-                Write { target, input: _ } => (target.slot, State::Full(id)),
+                Write {
+                    target,
+                    input: _,
+                    rhs: _,
+                } => (target.slot, State::Full(id)),
                 Read {
                     source,
                     receipt,
@@ -76,6 +80,7 @@ impl Basis<'_> {
                     target: source,
                     receipt,
                     input: _,
+                    rhs: _,
                 }
                 | DropThrough {
                     target: source,

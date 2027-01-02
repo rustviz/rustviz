@@ -120,7 +120,7 @@ pub(super) fn offer<'a>(
                         let mut body = describe::body(file, r.owner, r.heading, f, h);
                         project::excerpt(file, f, h, &mut body);
                         describe::divide(h, &mut body);
-                        Ok(body)
+                        Ok((body, h))
                     })?);
                     None
                 }

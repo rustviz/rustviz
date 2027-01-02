@@ -2,7 +2,7 @@
 //! for each one, including the complete hoverable column.
 use super::*;
 use super::{
-    captions::{Caption, Fact},
+    captions::{Caption, Fact, Sentence},
     tracks::{Bounds, Geometry},
 };
 use unicode_width::UnicodeWidthStr;
@@ -618,22 +618,17 @@ fn signs(
             ],
         )?;
         let row = if let Some(event) = geo.sign(Subject::Call(id), x, y)? {
-            let tr = &c.transfers[&event];
-            mark.caption()?.verify(grid, &tr.sign)?;
-            // A bare ƒ dates the operand. An explicit result sentence
-            // also dates the later call, even without an outgoing arrow.
-            for sentence in &tr.sign {
-                if let Fact::Event(k) = sentence.fact {
-                    geo.date(k, y)?;
-                }
-            }
-            tr.row
+            // Every endpoint names its own call. A transfer's
+            // sentence belongs to the arrow between the endpoints.
+            let (name, site) = &c.calls[&id];
+            let title = Sentence::at(Fact::Function(id), Claim::Function(name.clone()), *site);
+            mark.caption()?.verify(grid, [&title])?;
+            c.transfers[&event].row
         } else {
-            let (row, dest, sentence) = c.free.get(&id).context("extra sign")?;
-            ensure!(seen.insert(id), "repeated free sign");
+            let (row, sentence) = c.unused.get(&id).context("extra sign")?;
+            ensure!(seen.insert(id), "repeated unused result");
             mark.caption()?.verify(grid, [sentence])?;
             geo.date(id, y)?;
-            geo.forward(id, *dest, *row, x, y);
             *row
         };
         grid.use_track(row, y, 13, 13)?;
@@ -641,7 +636,7 @@ fn signs(
         mark.tag.finish()?;
     }
     ensure!(
-        seen.len() == c.free.len() && free.len() == c.loose.len(),
+        seen.len() == c.unused.len() && free.len() == c.loose.len(),
         "missing free sign"
     );
     Ok(())
@@ -753,7 +748,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
         )
         .with_context(|| format!("lines of column {slot}"))?;
     }
-    geo.finish()
+    geo.finish(contract)
 }
 
 pub(super) fn inspect(

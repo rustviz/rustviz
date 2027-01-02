@@ -171,7 +171,7 @@ impl<'a> Inside<'a> {
                 word(
                     id,
                     Stretch::Moved {
-                        line: e.row,
+                        line: source.token.first,
                         call: call.map(|(name, _)| name.clone()),
                     },
                     token,

@@ -5,6 +5,7 @@ use super::*;
 use history::History;
 
 mod answers;
+mod calls;
 
 fn first(s: &mut String, old: &str, new: &str) {
     assert!(s.contains(old), "absent mutation target {old}");
@@ -215,43 +216,6 @@ fn a_second_receipt_cannot_hide_on_the_first_dot() {
         let error = publish(tcx, &file, &records, p).unwrap_err();
         assert!(
             format!("{error:#}").contains("write on an occupied dot"),
-            "{error:#}"
-        );
-    });
-}
-
-#[test]
-fn a_forwarding_sentence_dates_the_result() {
-    with_compiler("5/forward", |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Page);
-        let mut page = page::render(&file, &records);
-        // Move only the result to the earlier input's height. It is
-        // still on the right line, in free space with a matching hit box.
-        let range = {
-            let doc = Document::parse(&page.timeline_panel).unwrap();
-            doc.descendants()
-                .find(|node| {
-                    node.attribute("data-rv-kind") == Some("fn")
-                        && node.attribute("data-tooltip-text")
-                            == Some("keep moves a String into keep.")
-                })
-                .unwrap()
-                .range()
-        };
-        let mut sign = page.timeline_panel[range.clone()].to_owned();
-        let offsets: Vec<_> = sign.match_indices(" y=\"").map(|(i, _)| i + 4).collect();
-        assert_eq!(offsets.len(), 2);
-        for start in offsets.into_iter().rev() {
-            let end = start + sign[start..].find('"').unwrap();
-            let y = sign[start..end].parse::<usize>().unwrap();
-            // Both tracks have a function sign, 26 units high.
-            sign.replace_range(start..end, &(y - 28).to_string());
-        }
-        page.timeline_panel.replace_range(range, &sign);
-        let error = publish(tcx, &file, &records, page).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("effects out of order"),
             "{error:#}"
         );
     });
@@ -1659,19 +1623,26 @@ fn read_both_ends_of_a_handoff_and_the_intervening_close() {
 fn even_two_matching_texts_must_explain_the_right_loan() {
     for (example, before, after) in [
         ("19/braces", " add still needs the reference.", ""),
+        ("18/store_tracks", "reassigned on L9", "reassigned on L7"),
+        ("18/store_tracks", "assignment on L9", "assignment on L7"),
         (
             "19/last_pointer",
-            "r was borrowed immutably on L7",
-            "What r points to was borrowed immutably on L7",
+            "r was borrowed immutably by the call that ended on L9",
+            "What r points to was borrowed immutably by the call that ended on L9",
         ),
         (
             "17/last_loan",
-            "price was borrowed immutably on L26",
-            "price was borrowed immutably on L28",
+            "price was borrowed immutably by the call that ended on L28",
+            "price was borrowed immutably by the call that ended on L26",
         ),
         (
             "19/last_pointer",
-            "r was borrowed immutably on L7",
+            "r was borrowed immutably by the call that ended on L9",
+            "r was borrowed immutably by the call that ended on L7",
+        ),
+        (
+        "19/last_pointer",
+            "r was borrowed immutably by the call that ended on L9",
             "r was borrowed immutably on L9",
         ),
         (
@@ -1823,6 +1794,11 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
         ("11/returns", "grouped", 40, "wrong call completion"),
         ("15/parentheses", "pack", 34, "wrong completion"),
         ("15/parentheses", "leaving", 13, "wrong end of return"),
+        ("18/last_write", "replace", 11, "wrong right operand"),
+        ("93/replace_a_title", "rename", 14, "wrong assignment date"),
+        ("18/last_write", "update", 27, "early read of update target"),
+        ("17/last_loan", "borrowed", 6, "inspection before the end"),
+        ("4/book", "book", 12, "wrong call completion"),
         (
             "18/last_write",
             "read_later",
@@ -1848,12 +1824,47 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
                 let values = r.values.as_mut().unwrap().as_mut().unwrap();
                 let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
                 for h in [values.single_mut(), &mut proof.single_mut().observed] {
+                    if name == "replace" {
+                        // Substitute a genuine earlier token for the
+                        // extent of the entire right operand.
+                        let mut call = None;
+                        for e in &mut h.events {
+                            match e.action {
+                                history::Action::Call { path, .. } => call = Some(path),
+                                history::Action::Store { ref mut rhs, .. } => {
+                                    assert_eq!(rhs.last, row);
+                                    *rhs = call.take().unwrap();
+                                    assert!(rhs.last < e.row);
+                                }
+                                _ => {}
+                            }
+                        }
+                        assert!(call.is_none());
+                        continue;
+                    }
                     let mut found = false;
                     for e in &mut h.events {
-                        if e.row == row {
-                            e.row += 1;
-                            found = true;
+                        if e.row != row {
+                            continue;
                         }
+                        match name {
+                            // Keep the right operand, callee and all
+                            // links. Move only the effects of the write.
+                            "rename" if matches!(e.action, history::Action::Call { .. }) => {
+                                continue
+                            }
+                            "update"
+                                if !matches!(
+                                    e.action,
+                                    history::Action::Load { implicit: true, .. }
+                                ) =>
+                            {
+                                continue
+                            }
+                            "rename" | "update" | "borrowed" => e.row -= 1,
+                            _ => e.row += 1,
+                        }
+                        found = true;
                     }
                     assert!(found);
                 }
@@ -1863,6 +1874,63 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
             assert!(format!("{err:#}").contains(reason), "{name}: {err:#}");
         });
     }
+}
+
+#[test]
+fn a_correct_number_cannot_excuse_an_early_dot() {
+    with_compiler("91/borrow_ends_after_the_write", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        // Move the actual two dots, shaft, head and hit area together
+        // to the track of extra. Keep the date in both the text and
+        // the source links. Try with and without redating the tags.
+        for change_tags in [false, true] {
+            let mut p = draft();
+            let doc = Document::parse(&p.timeline_panel).unwrap();
+            let height = |name, row| {
+                doc.descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some("dot")
+                            && n.attribute("data-rv-label") == Some(name)
+                            && n.attribute("data-rv-line") == Some(row)
+                    })
+                    .unwrap()
+                    .first_element_child()
+                    .unwrap()
+                    .attribute("cy")
+                    .unwrap()
+            };
+            let (before, after) = (height("extra", "8"), height("pages", "10"));
+            let changes: Vec<_> = doc
+                .descendants()
+                .filter(|n| {
+                    n.attribute("data-tooltip-text")
+                        .is_some_and(|s| s.contains("isn’t used after L10"))
+                })
+                .map(|m| {
+                    let mut text = p.timeline_panel[m.range()].replace(after, before);
+                    if change_tags {
+                        text = text
+                            .replace("data-rv-line=\"10\"", "data-rv-line=\"8\"")
+                            .replace("data-rv-line-end=\"10\"", "data-rv-line-end=\"8\"");
+                    }
+                    assert_ne!(text, p.timeline_panel[m.range()]);
+                    assert!(text.contains("isn’t used after L10"));
+                    (m.range(), text)
+                })
+                .collect();
+            assert_eq!(changes.len(), 3);
+            for (range, text) in changes.into_iter().rev() {
+                p.timeline_panel.replace_range(range, &text);
+            }
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "accepted early release"
+            );
+        }
+    });
 }
 
 #[test]

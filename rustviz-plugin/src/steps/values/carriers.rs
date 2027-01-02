@@ -299,29 +299,6 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     Ok(shared)
 }
 
-// Follow suppliers even when an intermediate pointer was moved
-// or its name is no longer in scope. Shared inputs need not be
-// distinct. No mutable target can alias another input in use.
-fn referent(shared: &Shared, mut receipt: Id) -> Check<usize> {
-    loop {
-        let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
-        match r.origin {
-            Origin::Parameter(s) => return Ok(s),
-            Origin::Literal => return Err(Error::Carrier),
-            Origin::Issue(k) => {
-                let loan = &shared.loans[&k];
-                if !shared.references.contains_key(&loan.receipt) {
-                    return Ok(loan.owner);
-                }
-                if loan.receipt >= receipt {
-                    return Err(Error::Carrier);
-                }
-                receipt = loan.receipt
-            }
-        }
-    }
-}
-
 // A slot receipt answers "is it initialized?". A different history
 // answers "what is there now?". Only an ordinary write starts both
 // at once. Dereferences and opaque calls leave both slots occupied.
@@ -341,7 +318,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                 ..
             } => versions[*slot] = Some(id),
             Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
-                let root = referent(shared, *receipt)?;
+                let root = shared.referent(*receipt).ok_or(Error::Carrier)?;
                 shared.contents.insert(id, at(root)?);
                 if matches!(e.action, Store { .. }) {
                     versions[root] = Some(id);
@@ -358,7 +335,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             access,
                         } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
                             if access.through {
-                                referent(shared, receipt)?
+                                shared.referent(receipt).ok_or(Error::Carrier)?
                             } else {
                                 source.slot
                             }
@@ -368,7 +345,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             receipt,
                             mode: Mode::Move,
                         } if f.bindings[source.slot].ty.is_mutable_reference() => {
-                            referent(shared, receipt)?
+                            shared.referent(receipt).ok_or(Error::Carrier)?
                         }
                         _ => continue,
                     };

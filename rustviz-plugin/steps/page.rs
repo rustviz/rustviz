@@ -4,10 +4,12 @@ use super::{json, output, Path, Value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
+mod calls;
 mod grouping;
 mod hide;
 mod inside;
 mod key;
+mod lines;
 mod stops;
 mod strokes;
 
@@ -74,13 +76,15 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
-fn an_unkept_result_has_a_column_and_an_onward_move_has_a_sign() {
+fn an_unkept_result_has_a_column_and_an_onward_move_has_an_arrow() {
     let page = draw("4/book");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert_eq!(marks(&timeline, "temporary").count(), 1);
-    assert!(
-        marks(&timeline, "fn").any(|n| n.attribute("data-tooltip-text")
-            == Some("s moves into keep. keep moves a String into take."))
+    calls::from_column(
+        &timeline,
+        "19",
+        "s moves into keep.",
+        "keep moves a String into take.",
     );
     let replacement = marks(&timeline, "dot").find(|&n| at(n, "14", "x")).unwrap();
     assert_eq!(replacement.attribute("data-rv-drop"), Some("true"));
@@ -98,15 +102,14 @@ fn an_unkept_result_has_a_column_and_an_onward_move_has_a_sign() {
         .unwrap()
         .attribute("data-rv-drop")
         .is_none());
-    let long = marks(&timeline, "scope")
-        .find(|&e| at(e, "10", "x"))
-        .unwrap();
-    assert_eq!(long.attribute("data-rv-line-end"), Some("12"));
+    // No value on L10. The result arrives as the initializer ends.
+    assert!(!marks(&timeline, "scope").any(|e| e.attribute("data-rv-label") == Some("x")));
+    let x = marks(&timeline, "dot").find(|&e| at(e, "12", "x")).unwrap();
     assert_eq!(
-        long.attribute("data-tooltip-text"),
-        Some("x comes into scope after the ; on L12.")
+        x.attribute("data-tooltip-text"),
+        Some("keep moves a String into x.")
     );
-    assert_eq!(faded(long), ["5"]);
+    assert_eq!(details(x)["pieces"][0], json!([[10, 16, 20]]));
 }
 
 #[test]
@@ -205,15 +208,23 @@ fn a_hidden_helper_keeps_all_original_dates() {
 fn nested_results_stand_by_the_call_they_feed() {
     let page = draw("2/results");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    for row in ["8", "12", "16"] {
-        let sign = |name| {
-            let mark = marks(&timeline, "fn").find(|&n| at(n, row, name)).unwrap();
-            let text = mark.last_element_child().unwrap();
-            let coord = |key: &str| text.attribute(key).unwrap().parse::<usize>().unwrap();
-            (coord("x"), coord("y"))
+    for row in ["10", "12", "16"] {
+        let signs = |name| {
+            marks(&timeline, "fn")
+                .filter(move |&n| at(n, row, name))
+                .map(|mark| {
+                    let text = mark.last_element_child().unwrap();
+                    let coord = |key: &str| text.attribute(key).unwrap().parse::<usize>().unwrap();
+                    (coord("x"), coord("y"))
+                })
+                .collect::<Vec<_>>()
         };
-        let (x, y) = sign("id");
-        assert_eq!(sign("String::from"), (x + 24, y));
+        let from = signs("String::from");
+        assert_eq!(from.len(), 1);
+        let (x, y) = from[0];
+        let ends = signs("id");
+        assert_eq!(ends.len(), 2);
+        assert!(ends.contains(&(x + 44, y)));
     }
 }
 
@@ -226,7 +237,7 @@ fn a_qualified_path_is_visible_in_both_hovers() {
         ("arrow", "The String from <Text>::from moves to the caller."),
     ] {
         let mark = marks(&timeline, kind)
-            .find(|&n| at(n, "12", "<Text>::from"))
+            .find(|&n| at(n, "14", "<Text>::from"))
             .unwrap();
         assert_eq!(mark.attribute("data-tooltip-text"), Some(caption));
         assert_eq!(details(mark)["pieces"], json!([[[12, 4, 16]]]));
@@ -474,30 +485,23 @@ fn forwarding_does_not_step_over_an_assignment() {
     assert!(page.get("notes").is_none());
     let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let result = |row, text| {
-        let n = marks(&tl, "fn")
-            .find(|n| {
-                n.attribute("data-rv-line") == Some(row)
-                    && n.attribute("data-tooltip-text") == Some(text)
-            })
-            .unwrap();
-        n.last_element_child()
-            .unwrap()
-            .attribute("y")
-            .unwrap()
-            .parse::<i32>()
-            .unwrap()
-            - 6
+        calls::height(
+            marks(&tl, "arrow")
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some(row)
+                        && n.attribute("data-tooltip-text") == Some(text)
+                })
+                .unwrap(),
+        )
     };
     let dot = |row, text| {
-        marks(&tl, "dot")
-            .find(|&n| at(n, row, "s") && n.attribute("data-tooltip-text").unwrap().contains(text))
-            .unwrap()
-            .first_element_child()
-            .unwrap()
-            .attribute("cy")
-            .unwrap()
-            .parse::<i32>()
-            .unwrap()
+        center(
+            marks(&tl, "dot")
+                .find(|&n| {
+                    at(n, row, "s") && n.attribute("data-tooltip-text").unwrap().contains(text)
+                })
+                .unwrap(),
+        )
     };
     let after = result("7", "keep moves a String into keep.");
     let receipt = dot("7", "String::from moves a String into s.");
@@ -617,8 +621,9 @@ fn a_silent_call_still_separates_an_input_from_the_forwarded_result() {
     for (mark, text, fact) in [
         (arrow, "s moves into with.", json!({"Event":1})),
         (signs[0], "with", json!({"Function":3})),
+        (signs[1], "with", json!({"Function":3})),
         (
-            signs[1],
+            marks(&tl, "arrow").find(|&n| at(n, "21", "with")).unwrap(),
             "with moves a String into take.",
             json!({"Event":3}),
         ),
@@ -834,17 +839,23 @@ fn hidden_lines_link_both_declarations_and_the_outer_permission_returns() {
 }
 
 #[test]
-fn a_close_without_a_drop_still_separates_two_signs() {
+fn the_column_and_caller_each_have_their_own_sign() {
     let p = draw("8/operands");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    for (line, count) in [("35", 3), ("39", 2)] {
-        let signs = marks(&doc, "fn")
+    // L35 has a column, one pair and the return. On L39
+    // the two pairs continue through the inner call before
+    // the block closes. The outer sign still occurs twice.
+    for (line, expected) in [("35", &[4, 4, 9, 9][..]), ("39", &[4, 4, 22][..])] {
+        let mut starts = marks(&doc, "fn")
             .filter(|&n| at(n, line, "pass"))
+            .map(|n| {
+                let info = details(n);
+                assert_eq!(info["items"].as_array().unwrap().len(), 1);
+                info["pieces"][0][0][1].as_u64().unwrap()
+            })
             .collect::<Vec<_>>();
-        assert_eq!(signs.len(), count);
-        assert!(signs
-            .iter()
-            .all(|&n| details(n)["items"].as_array().unwrap().len() == 1));
+        starts.sort_unstable();
+        assert_eq!(starts, expected);
     }
 }
 
@@ -1099,19 +1110,14 @@ fn a_joint_mark_never_crosses_a_move() {
         "x",
         "pass has returned, so this immutable borrow of x ends here.",
     );
-    let result = marks(&doc, "fn")
-        .find(|n| {
-            n.attribute("data-tooltip-text") == Some("pass moves a String into take.")
-                && n.attribute("data-rv-line") == Some("32")
-        })
-        .unwrap()
-        .last_element_child()
-        .unwrap()
-        .attribute("y")
-        .unwrap()
-        .parse::<usize>()
-        .unwrap()
-        - 6;
+    let result = calls::height(
+        marks(&doc, "arrow")
+            .find(|n| {
+                n.attribute("data-tooltip-text") == Some("pass moves a String into take.")
+                    && n.attribute("data-rv-line") == Some("32")
+            })
+            .unwrap(),
+    );
     assert!(start <= moved && moved < end && end < result);
 }
 
@@ -2189,10 +2195,12 @@ fn skip_is_closed_under_every_mark_link_and_name() {
     assert!(group("preserved")
         .children()
         .any(|n| n.attribute("data-rv-kind") == Some("temporary")));
-    assert!(group("joint")
-        .children()
-        .any(|n| n.attribute("data-tooltip-text")
-            == Some("t moves into relay. relay moves a String into take.")));
+    calls::from_column(
+        &timeline,
+        "15",
+        "t moves into relay.",
+        "relay moves a String into take.",
+    );
     assert!(group("diamonds")
         .children()
         .any(|n| n.attribute("data-rv-label") == Some("◇2")));
@@ -2620,9 +2628,6 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
     assert_eq!(
         pale,
         [
-            // An assignment is over at its semicolon.
-            (36, "fresh"),
-            (40, "r"),
             // The macro has its dots on the last row.
             (49, "price"),
             (50, "price"),
@@ -2632,30 +2637,22 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
             (65, "day"),
             (65, "name"),
             // The loan ends with the initializer.
-            (71, "name"),
             (71, "view"),
             // No name.
-            (77, "the temporary String"),
-            (78, "the temporary String"),
             (79, "the temporary String"),
-            // Not in scope yet, even inside its own string.
-            (84, "text"),
-            (85, "text"),
             // No body yet.
             (91, "day"),
             (92, "day"),
-            // An assignment after a move.
-            (142, "name"),
             // No body yet.
             (148, "name"),
             (149, "day"),
             (149, "name"),
-            // The move and the store share a dot.
+            // A probe inside the right side would still see the move.
             (163, "name"),
-            // The loan ends with the assignment.
+            // This probe can observe the loan before the write.
             (171, "name"),
             (171, "view"),
-            // These end too, but name isn't mut and stays readable.
+            // The lender is fixed and stays readable.
             (178, "first"),
             (182, "view"),
         ]
@@ -2881,7 +2878,7 @@ fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
 }
 
 #[test]
-fn a_format_conflict_cites_the_underlined_name_while_the_dot_marks_completion() {
+fn a_format_conflict_links_the_name_and_dates_the_dot() {
     for (example, name, dot, row, start, end) in [
         ("17/last_loan", "price", "28", 26, 8, 13),
         ("19/last_pointer", "r", "9", 7, 8, 9),
@@ -2889,7 +2886,9 @@ fn a_format_conflict_cites_the_underlined_name_while_the_dot_marks_completion() 
     ] {
         let p = draw(example);
         let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-        let reason = format!("{name} was borrowed immutably on L{row}, so you can’t use old.");
+        let reason = format!(
+            "{name} was borrowed immutably by the call that ended on L{dot}, so you can’t use old."
+        );
         let line = marks(&doc, "line")
             .find(|n| n.attribute("data-tooltip-text") == Some(&reason))
             .unwrap();

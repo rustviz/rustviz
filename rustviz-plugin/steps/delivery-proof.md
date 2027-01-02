@@ -12,11 +12,15 @@ assumes the same compilation, including name resolution.
 
 **A supplying event has at most one consumer.** Induct on the written expression. A literal has no supplying event. A read, a successful call or a [calculation](9-operators.md) creates a fresh occurrence. Its parent consumes the operand once, or the surrounding statement leaves the scalar unused or destroys the unkept String. Assignment consumes its right side and produces unit without a fresh supply. The return consumes the final operand if there is one. The induction for arguments retains earlier pending operands while the following arguments execute. A new write cannot change the identity of a retained operand.
 
-The writer indexes these uses at their producers. The reader charges producers from their consumers, rejects duplicate charges and inspects all uncharged reads and calls. A read used in a calculation is charged once and adds no mark. A stored calculation is an installation and its return to the caller links the expression. Unkept Strings can never be left over. A named write from an operand has that operand's row since the target precedes the right side. A literal directly assigned to a name takes the target's row. In a block supplying an initializer, a nonunit literal keeps its row and an anonymous unit uses the closing brace. In each column the receiver's write immediately follows the supply, except for a possible replacement destruction. Those are the steps that form the receipt on the destination dot. Moving from and to the same slot leaves a hole before the write and so cannot drop a previous occupant.
+The writer indexes these uses at their producers. The reader charges producers from their consumers, rejects duplicate charges and inspects all uncharged reads and calls. A read used in a calculation is charged once and adds no mark. A stored calculation is an installation and its return to the caller links the expression. Unkept Strings can never be left over. A [replacement](19-rows.md) waits for the entire
+right operand. For a declaration take the supplying action when
+it writes straight to the new slot. A literal without a supplying
+event takes the end of the initializer. A mutable reference saved
+across an inner block waits for its installation. In particular
+a move out of a slot can leave it empty above the write back to
+the same slot. There is then no old value to drop.
 
-**Each [whole result](13-wholes.md) has a disposition, including a Copy result.** An argument to a call leaves no local receipt. A direct incoming read can share its ƒ with the result exactly when both have the same row and consecutive event numbers with no intervening [closing dot](8-scopes.md) or [statement break](19-strokes.md). A read into a call always gets a moment. When the event immediately before the call is such an operand and no binding ends or break falls between them, it is the last moment at that point. Conversely the writer checks the destination and event number of that moment, so it cannot take an earlier input across a later argument. The reader checks the producer’s operands directly.
-
-Every other forwarded whole call result gets a separate ƒ. Two results can be grouped only if the first feeds the second and their events are consecutive on the same row without an intervening closing dot or break. By induction a group consists of an uninterrupted interval ending at its last call. Moving that interval onto the last call’s track crosses no event outside the interval. Each step consumes one sign and advances to a larger event number, so grouping terminates. The reader dates the result sentences as well as arrows and dots. A result above an earlier event or below a later one fails even when all its words and links agree.
+**Each [whole result](13-wholes.md) has a disposition, including a Copy result.** A call result supplied directly to another call leaves no local receipt. The [argument rule](19-arrows.md) gives the result its own arrow and requires both endpoints even when there is no column. Arrows meeting at a sign still have separate obligations at their own event numbers. Reading the arrow dates the result. The reader checks the exact input edge, both sign identities and any intervening cut before allowing a meeting.
 
 **Discards and scope exit.** Each abandoned whole expression is a statement in its own block and has one discard. In completion order match the statements to their ends. A remaining operand without glue ends unused and needs no extra column. Among the drops, the nth statement supplies the semicolon and the nth temporary label. At exit a full slot needing glue owes one drop naming its receipt. Empty slots and moved values have none.
 
@@ -28,7 +32,7 @@ Every other forwarded whole call result gets a separate ƒ. Two results can be g
 
 The reader does not see the receipt flag. It matches a dot to a nonempty consecutive slice of required changes in its column. After the first change, every nonclosing change must be a Read of that column in H. For example the destination of an assignment is checked at the Write index even if its words refer to the earlier supply. An incoming arrow followed by an outgoing arrow on one height thus carries the received value onward. Two outgoing arrows at the same dot are copies, since a move would forbid another read without a Write. The condition at every shared endpoint, together with nondecreasing tracks, fixes the order of conflicting changes to displayed values. It places no ordering requirement on external effects of separate calls. A call returning unit directly to the caller still occurs in H. Only that result arrow and its sign are omitted.
 
-**A new moment always fits an empty track.** There is at most one transfer in it. The two-sided column margin is at least 52 units and reserves 16 units per heading cell plus 8 units between labels. The reservation allows for wider fallback fonts. The proof assumes a label fits that bound. A turn or a sign center lies 34 units away, and the sign extends 10 units. Additional same-row signs take 24 units each on the receiving side and the largest such group is reserved. Standalone returns and unpaired signs use fresh space at the right. A loop bends into the left margin and returns at a different inclination. The head is tangent to the final segment. Horizontal travel can cross a vertical life line, but a shaft interior may not cover an unrelated dot, sign or another shaft. The writer tests occupied open intervals, endpoints and destruction count, adding a track on conflict. Common binding endpoints can share their dot, whose words append in program order and whose last change fixes the contents of the next stroke. Two drops at that point require separate tracks.
+**A new moment always fits an empty track.** There is at most one transfer in it. The two-sided column margin is at least 52 units and reserves 16 units per heading cell plus 8 units between labels. The reservation allows for wider fallback fonts. The proof assumes a label fits that bound. A turn or a sign center lies 34 units away, and the sign extends 10 units. A [transfer between calls](19-arrows.md) takes fresh space to the right or continues the immediately preceding pair by 44 units. A column input following a free input starts lower. Standalone returns and unpaired signs use fresh space at the right. A loop bends into the left margin and returns at a different inclination. The head is tangent to the final segment. Horizontal travel can cross a vertical life line, but a shaft interior may not cover an unrelated dot, sign or another shaft. The writer tests occupied open intervals, endpoints and destruction count, adding a track on conflict. Common binding endpoints can share their dot, whose words append in program order and whose last change fixes the contents of the next stroke. Two drops at that point require separate tracks.
 
 **Adding a body preserves all earlier placements.** Start rows are nondecreasing. Keep the ending row and reserved right edge of each earlier body on a stack. Pop a top entry if its ending row precedes the new start. Each push has right edge at least that of the old top. When the top survives it bounds every earlier body still present. Placing to its right works for repeated, touching and nested definitions. An expired entry below a live one is harmless. A body is pushed once and popped at most once. The reader instead compares measured extents using the greatest right edge whose end row has not passed.
 
@@ -194,17 +198,18 @@ an answer does not restart the count. The writer follows successive
 changes and skips to the next change of ink. The reader finds both
 neighbours of each piece among all stops and tests each candidate row.
 
-In [nested](15/stops.rs) the triangle for the old book is on the
-first track of line 6. The transfer crosses `done`, forcing the dot
-of `done` down one track. The first candidate for `old` after the triangle
-is line 7. It is too early, since `(title, { let _ = &old; }).0`
-still works inside the parentheses. After the assignment the use
-fails with E0506. In `whole` even the replacement is assembled
-over several rows. Conversely in `immediate` the last dot of `old`
-and the loss are on one row. No row supports a read between them.
-In `passing` the move has taken place before the next argument and
-the dashes have full ink. The [test](page/stops.rs) checks both
-ends of each affected stroke.
+In [nested](15/stops.rs) `title` moves on line 6 and the
+replacement triangle for `book` waits for line 7. Up to the
+triangle `old` still works. In particular
+`(title, { let _ = &old; }).0` works inside the parentheses.
+After the write the use fails with E0506. In `whole` the
+tuple forms at the write on line 15. There are several tracks
+on this row. The dashes for `old` start at the triangle.
+In `immediate` the last dot of `old` and the loss are on
+one row. No row supports a read between them. In `passing`
+the move has taken place before the next argument and the
+dashes have full ink. The [test](page/stops.rs) checks
+both ends of each affected stroke.
 In `repeated` on the [joins](15/joins.rs) page the
 borrow of `price` ends at the second dot of `day`.
 
@@ -218,25 +223,30 @@ parentheses enclose it or delivery of unit waits for a closing brace.
 In `waiting` the line of `book` is double from the row of `&book` to
 the return. An added `&book` is accepted at each row between and an
 added `&mut book` is refused.
-These are the exceptions, on both sides of the check. Each is a pair
-of rows, that of the dot and that of the change, and no row between
-them is settled.
+The following intervals can give no definite answer to a probe
+inside the item. Take them separately for each name.
 
-* An assignment has its dot beside its operand but happens at the
-  end of the statement. Beside the first `);` in `assigned`, `fresh`
-  has no value yet (E0381). If the variable was full before, the
-  state is the same on both sides, as for `price`. In `same` one dot
-  shows both the move out of `name` and the store, and between them
-  `name` is empty. A reference to the replaced value is lost at the
-  same moment, so `r` stays faded. An assignment used as an argument
-  can finish sooner. The line is then faded for longer than needed.
+* A probe can extend the last operand up to an item's terminator.
+  In `same`, `name = name` is followed by a semicolon alone on
+  line 163. Put a use inside `name = (name, { ... }).0` and it
+  finds an empty slot. Put it inside `(name = name, { ... })`
+  and the slot is full. Fade that interval for the name.
+  Use the same conservative bound through the enclosing item
+  for a change of availability due to a write or an end owed
+  by that write. A nested assignment can finish sooner.
+  In `assigned` the new [dates](19-rows.md) give `fresh` a
+  full-strength empty line above the write on line 36 and
+  leave `r` usable through the final operand on line 39.
 * A formatting macro borrows a mutable name where it's written but
   has its dot on the last row. Beside `);` in `printed`, `&mut price`
   is refused (E0502). A name inside the text is only borrowed after
   the other arguments, so that line can also be faded for longer.
-* A loan can end with the initializer that made it, as in `grouped`,
-  or with the assignment, as in `later`. A name without `mut` can be
-  read before and after that, so in `lent` its line stays full.
+* The inspection of a newly declared reference waits until
+  the initializer ends. In `grouped`, `view` receives the
+  reference on line 70 and comes into scope after the semicolon
+  on line 71. In `later` the assignment to `view` gives the
+  same ambiguity as `same` for an edit before the semicolon.
+  In `lent` the lender is fixed and stays readable.
 * A parameter belongs to the body. Nothing above the row of the
   body's `{` settles it.
 * A temporary has no name to use.

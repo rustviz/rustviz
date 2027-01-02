@@ -100,6 +100,38 @@ impl<'a> Facts<'a> {
         Ok(facts)
     }
 
+    pub fn moved(&self, id: Id) -> Result<usize> {
+        let Action::Read {
+            source,
+            mode: history::Mode::Move,
+            ..
+        } = self.events[id].action
+        else {
+            bail!("missing move")
+        };
+        Ok(source.token.first)
+    }
+
+    // The positions of calls and explicit copies already denote
+    // completion. For a receipt, look up the checked right operand.
+    pub fn end(&self, id: Id) -> Result<usize> {
+        let event = &self.events[id];
+        match event.action {
+            Action::Read { source, .. } => Ok(source.token.first),
+            Action::Inspect { receipt, .. } => match self.events[receipt].action {
+                Action::Write { rhs, .. } => Ok(rhs.last),
+                _ => bail!("missing initializer"),
+            },
+            Action::Store { rhs, .. } | Action::Write { rhs, .. } => Ok(rhs.last),
+            Action::Load {
+                implicit: false, ..
+            }
+            | Action::Retire { .. }
+            | Action::Complete { .. } => Ok(event.row),
+            _ => bail!("not a final demand"),
+        }
+    }
+
     // The initializer inspection precedes every use by name. If it
     // is the last use, no later written occurrence can be owed.
     pub fn named_after(&self, receipt: Id, at: Id) -> bool {

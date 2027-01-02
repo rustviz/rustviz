@@ -41,8 +41,17 @@ impl Contract {
             else {
                 continue;
             };
+            let direct = shape.constructor == Constructor::Tuple
+                && matches!(h.events.get(id + 1).map(|e| &e.action),
+                    Some(Action::Store {target, input: Input::From(k), ..} | Action::Write {target, input: Input::From(k), ..})
+                    if *k == id && target.token != f.bindings[target.slot].token);
+            let finish = if direct {
+                site.last
+            } else {
+                end_row(file, *site, shape.head.start)?
+            };
             ensure!(
-                event.row == end_row(file, *site, shape.head.start)?
+                event.row == finish
                     && matches!(result, Kind::Value(Ground::Whole(_)))
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,
@@ -99,6 +108,7 @@ impl Contract {
                 if let Some(Action::Write {
                     target,
                     input: Input::From(k),
+                    ..
                 }) = h.events.get(id + 1).map(|e| &e.action)
                 {
                     let b = &f.bindings[target.slot];
@@ -142,19 +152,6 @@ impl Contract {
     fn subject(&self, id: Id) -> Result<Subject> {
         let sign = self.builds.get(&id).context("no independent result")?;
         Ok(Subject::Build(id, sign.number))
-    }
-
-    fn bare_call(&self, port: Subject) -> Vec<Sentence> {
-        if let Subject::Call(i) = port {
-            let (name, site) = &self.calls[&i];
-            vec![Sentence::at(
-                Fact::Function(i),
-                Claim::Function(name.clone()),
-                *site,
-            )]
-        } else {
-            vec![]
-        }
     }
 
     pub(super) fn fields(&mut self, h: &Facts<'_>, id: Id, seen: &mut BTreeSet<Id>) -> Result<()> {
@@ -304,7 +301,6 @@ impl Contract {
                         if moves { Access::None } else { col.full },
                     );
                 }
-                let sign = self.bare_call(port);
                 ensure!(
                     self.transfers
                         .insert(
@@ -315,7 +311,6 @@ impl Contract {
                                 to,
                                 moves,
                                 word,
-                                sign
                             }
                         )
                         .is_none(),
@@ -352,7 +347,10 @@ impl Contract {
 
     pub(super) fn deliver(&mut self, h: &Facts<'_>, id: Id, dest: Destination) -> Result<()> {
         let e = &h.events[id];
-        let row = e.row;
+        let row = match dest {
+            Destination::Binding(w, ..) => h.events[w].row,
+            _ => e.row,
+        };
         let Action::Build {
             shape,
             result,
@@ -365,9 +363,7 @@ impl Contract {
         let product = product(h, id)?;
         if let Destination::Binding(write, p, drop) = dest {
             ensure!(
-                write > id
-                    && h.events[write].row == row
-                    && self.receives(h, write, p.slot)? == *result,
+                write > id && row >= e.row && self.receives(h, write, p.slot)? == *result,
                 "wrong result installation"
             );
             self.groups.insert(Fact::Event(write), Fact::Event(id));
@@ -463,7 +459,6 @@ impl Contract {
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             _ => {}
         }
-        let sign = self.bare_call(to);
         ensure!(
             self.transfers
                 .insert(
@@ -474,7 +469,6 @@ impl Contract {
                         to,
                         moves: takes(result),
                         word,
-                        sign
                     }
                 )
                 .is_none(),
