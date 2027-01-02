@@ -2169,3 +2169,54 @@ fn a_result_alternative_names_its_supplier_and_preserves_a_reborrow() {
         )],
     );
 }
+
+#[test]
+fn a_return_has_both_a_supplier_and_a_physical_transfer() {
+    // Both suppliers reach the caller through the same join.
+    refused(
+        "87/pick_text",
+        "pick",
+        |_, h| {
+            assert_eq!(h.turns[0].end + 1, h.events.len());
+            h.turns[0].end += 1;
+            None
+        },
+        "wrong dispatch, selected body or control cut",
+    );
+    refused(
+        "87/pick_text",
+        "reversed",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                assert_eq!(h.turns[0].end, h.events.len());
+                h.turns[0].end -= 1;
+            }
+            None
+        },
+        "wrong dispatch, selected body or control cut",
+    );
+    refused(
+        "87/first_two",
+        "nested",
+        |_, h| {
+            if h.turns.len() == 2 && h.turns[1].arm == 0 {
+                h.events.last_mut().unwrap().arm_value = h.turns[1].fork.arms[1].body;
+            }
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+    refused(
+        "87/a_short_label",
+        "label",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let receipt = h.events.last_mut().unwrap();
+                assert_eq!(receipt.row, 6);
+                receipt.row = receipt.arm_value.unwrap().first;
+            }
+            None
+        },
+        "wrong deferred installation",
+    );
+}

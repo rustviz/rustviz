@@ -4157,6 +4157,26 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "pick_text",
+            include_str!("../../rustviz-plugin/steps/87/pick_text.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "an_ending",
+            include_str!("../../rustviz-plugin/steps/87/an_ending.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "first_two",
+            include_str!("../../rustviz-plugin/steps/87/first_two.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "a_short_label",
+            include_str!("../../rustviz-plugin/steps/87/a_short_label.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

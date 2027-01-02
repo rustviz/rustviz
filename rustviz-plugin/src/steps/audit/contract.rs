@@ -1246,6 +1246,7 @@ impl Contract {
                 };
                 if matches!(e.action, Write{target,..} if reference(&f.bindings[target.slot].ty))
                     || matches!(e.action, Save { ref result, .. } if reference(result))
+                    || matches!(e.action, Return { .. } if reference(&f.result))
                 {
                     let stamp = match *input {
                         Input::Constant => {
@@ -1258,7 +1259,9 @@ impl Contract {
                         stamp.0 <= i && h.positions[i] >= leaf.end,
                         "address delivered before its supplier"
                     );
-                    if h.positions[i] == leaf.end {
+                    // A return has no binding at the join. Its public mark
+                    // names the arm's producer, including a string literal.
+                    if h.positions[i] == leaf.end || matches!(e.action, Return { .. }) {
                         ensure!(date == row, "wrong arm value date");
                     } else {
                         let end = h.positions[i];

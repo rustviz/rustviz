@@ -55,6 +55,11 @@ pub(super) struct Receipt {
     pub arm_value: Option<Site>,
 }
 
+pub(super) struct Tail {
+    pub receipt: Receipt,
+    pub transfers: Vec<Transfer>,
+}
+
 pub(super) struct Store {
     pub rhs: Site,
     pub target: Target,
@@ -106,7 +111,7 @@ pub(super) struct Outline {
     pub block: Site,
     pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
-    pub tail: Option<Receipt>,
+    pub tail: Option<Tail>,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub builds: VecDeque<super::construction::SiteOfBuild>,
@@ -511,20 +516,37 @@ fn receipt<'tcx>(
     })
 }
 
-// The enclosing syntax locates any transfers after a scope end or
-// join. Each must be discharged by a distinct instruction. The
-// supplier comes from the actual operand, even for a string literal.
 fn address<'tcx>(
     file: &File,
     types: &rustc_middle::ty::TypeckResults<'tcx>,
     route: &Route<'tcx>,
     target: Target,
-    mut rhs: &'tcx hir::Expr<'tcx>,
+    rhs: &'tcx hir::Expr<'tcx>,
     assignment: Option<Site>,
 ) -> Check<Store> {
     // Following an address into one arm must preserve the outer operand.
     let operand = site(file, rhs.span.source_callsite())?;
     let mut receipt = receipt(file, route, rhs, false, None)?;
+    let transfers = transfers(file, types, route, rhs, assignment, &mut receipt)?;
+    Ok(Store {
+        target,
+        rhs: operand,
+        receipt,
+        transfers,
+    })
+}
+
+// Whether the reference goes to a local or to the caller,
+// the outermost adjustment determines when it gets there.
+// Its actual supplier stays at the selected expression.
+fn transfers<'tcx>(
+    file: &File,
+    types: &rustc_middle::ty::TypeckResults<'tcx>,
+    route: &Route<'tcx>,
+    mut rhs: &'tcx hir::Expr<'tcx>,
+    assignment: Option<Site>,
+    receipt: &mut Receipt,
+) -> Check<Vec<Transfer>> {
     let mut transfers = Vec::new();
     let mut delay = None;
     if let Some(at) = assignment {
@@ -566,12 +588,7 @@ fn address<'tcx>(
         receipt.point = boundary.end;
         receipt.brace = Some(boundary);
     }
-    Ok(Store {
-        target,
-        rhs: operand,
-        receipt,
-        transfers,
-    })
+    Ok(transfers)
 }
 
 #[derive(PartialEq)]
@@ -682,13 +699,19 @@ impl Outline {
         let tail = returned
             .or(block.expr)
             .map(|e| {
-                receipt(
+                let mut receipt = receipt(
                     file,
                     &route,
                     e,
                     b.return_ty().is_unit(),
                     returned.is_none().then_some(outer),
-                )
+                )?;
+                let transfers = if matches!(program.result, Kind::Shared(_)) {
+                    transfers(file, types, &route, e, None, &mut receipt)?
+                } else {
+                    Vec::new()
+                };
+                Ok(Tail { receipt, transfers })
             })
             .transpose()?;
 

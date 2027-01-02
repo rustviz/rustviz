@@ -499,3 +499,62 @@ fn a_return_names_the_chosen_occurrence_or_the_final_copy() {
         ]
     );
 }
+
+#[test]
+fn each_selected_expression_keeps_its_own_arrow_to_the_caller() {
+    let check = |path: &str, answers: &[(&str, &str, &str)]| {
+        let p = draw(path);
+        let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        let mut arrows: Vec<_> = marks(&doc, "arrow")
+            .filter(|n| n.attribute("data-rv-to-label") == Some("caller"))
+            .map(|n| {
+                (
+                    n.attribute("data-rv-line").unwrap(),
+                    n.attribute("data-rv-label").unwrap(),
+                    n.attribute("data-rv-ways").unwrap(),
+                )
+            })
+            .collect();
+        arrows.sort_by_key(|&(row, _, _)| row.parse::<usize>().unwrap());
+        assert_eq!(arrows, answers, "{path}");
+    };
+    check(
+        "87/pick_text",
+        &[
+            ("5", "s", "1"),
+            ("6", "trim", "2"),
+            ("12", "trim", "1"),
+            ("13", "s", "2"),
+            ("19", "s", "1"),
+            ("20", "trim", "2"),
+        ],
+    );
+    check(
+        "87/an_ending",
+        &[
+            ("6", "s", "1"),
+            ("7", "s[1..]", "2"),
+            ("8", "trim", "4"),
+            ("18", "part", "7"),
+        ],
+    );
+    check(
+        "87/first_two",
+        &[
+            ("6", "v[0]", "1"),
+            ("7", "v[1]", "2"),
+            ("13", "v[0]", "1"),
+            ("16", "v[0]", "2"),
+            ("17", "v[1]", "4"),
+        ],
+    );
+    check(
+        "87/a_short_label",
+        &[
+            ("6", "literal", "1"),
+            ("8", "trim", "2"),
+            ("14", "s", "1"),
+            ("15", "trim", "2"),
+        ],
+    );
+}

@@ -112,7 +112,7 @@ fn tracked_result(t: rustc_middle::ty::Ty<'_>) -> bool {
 // source range but is never a ground field of a construction.
 enum Immediate {
     Ground(Constant),
-    String(Site),
+    String { site: Site, row: usize },
 }
 
 struct Value {
@@ -335,7 +335,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let at = match value.input {
             Input::Constant => match value.constant.as_ref() {
                 Some(Immediate::Ground(c)) => c.site,
-                Some(Immediate::String(s)) => *s,
+                Some(Immediate::String { site, .. }) => *site,
                 None => return Err(Error::Operand),
             },
             Input::Computed(i) => match self.events[i].action {
@@ -459,14 +459,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                     return Ok(())
                 }
                 Some(row) => row,
-                None => token(self.file, span, false)?.first,
+                // The final reborrow can span the whole choice.
+                // The string literal retains its own token.
+                None => match &value.constant {
+                    Some(Immediate::String { row, .. }) => *row,
+                    _ => token(self.file, span, false)?.first,
+                },
             };
             if value.input == Input::Constant {
                 let operand = match value.constant.as_ref() {
                     Some(Immediate::Ground(c)) if matches!(c.value, Literal::Scalar { .. }) => {
                         c.site
                     }
-                    Some(Immediate::String(site)) if self.body.return_ty().is_ref() => *site,
+                    Some(Immediate::String { site, .. }) if self.body.return_ty().is_ref() => *site,
                     _ => return Err(Error::Operand),
                 };
                 if self.literal.replace(operand).is_some() {
@@ -476,12 +481,10 @@ impl<'tcx> Machine<'_, 'tcx> {
             let tail = self.outline.tail.take().ok_or(Error::Scope)?;
             // Follow the selected producer. A unit tail can have an
             // insertion before delivery to the caller.
-            let leaf = self.supplier(tail.arm_value, &value)?;
-            let id = self.record(tail.point, row, Return { input: value.input });
+            let leaf = self.supplier(tail.receipt.arm_value, &value)?;
+            self.delivery(dst, &tail.transfers, &value.input)?;
+            let id = self.record(tail.receipt.point, row, Return { input: value.input });
             self.events[id].arm_value = leaf;
-            if let (Some(site), Kind::Shared(_)) = (leaf, &self.program.result) {
-                self.return_from_arm(id, site)?;
-            }
         } else if let Some(slot) = self.outline.named(dst) {
             let store = self.outline.stores.pop_front().ok_or(Error::Destination)?;
             let target = store.target.place;
@@ -509,7 +512,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             let leaf = self.supplier(store.receipt.arm_value, &value)?;
             let part = store.receipt.point;
             let text = match &value.constant {
-                Some(Immediate::String(s)) => Some(s.first),
+                Some(Immediate::String { row, .. }) => Some(*row),
                 _ => None,
             };
             let row = match (store.receipt.brace, &value.input) {

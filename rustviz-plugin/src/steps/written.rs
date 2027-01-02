@@ -1606,14 +1606,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             Form::Choose {
                 outgoing: finish, ..
-            } => {
-                // A shared return is attributed to the selected
-                // expression. Its adjustment after the join uses
-                // only private locals and has no named destination.
-                if usage != Use::Return || !matches!(outgoing, Some(Outgoing::Shared)) {
-                    *finish = outgoing;
-                }
-            }
+            } => *finish = outgoing,
             _ if outgoing.is_some() => return Err((Adjustment, e.span)),
             _ => {}
         }

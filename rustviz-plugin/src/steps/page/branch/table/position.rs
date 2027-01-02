@@ -155,8 +155,31 @@ impl Arrival<'_> {
             }
         }
         for (k, e) in h.events.iter().enumerate().skip(self.first) {
+            // A choice can supply a reference before a private
+            // reborrow fills the destination. Keep the mark with
+            // that supply, inside each enclosing arm and block.
+            let supplied = |leaf: Site| {
+                let contains = |s: Site| s.start <= leaf.start && leaf.end <= s.end;
+                let cut = h
+                    .closes
+                    .iter()
+                    .filter(|c| contains(c.block))
+                    .map(|c| c.cut)
+                    .chain(
+                        h.turns
+                            .iter()
+                            .filter(|t| contains(t.fork.extent))
+                            .map(|t| t.end),
+                    )
+                    .fold(k, usize::min);
+                (cut, leaf.end, 1)
+            };
             if let Some(op) = event(h, k)? {
-                sequence.push(((k, usize::MAX, 0), op, Local::Event(k)));
+                let at = match (e.arm_value, &e.action) {
+                    (Some(leaf), Action::Return { .. }) => supplied(leaf),
+                    _ => (k, usize::MAX, 0),
+                };
+                sequence.push((at, op, Local::Event(k)));
             }
             if let Action::Build { shape, fields, .. } = &e.action {
                 for (n, field) in fields.iter().enumerate() {
@@ -182,25 +205,9 @@ impl Arrival<'_> {
             ) = (e.arm_value, &e.action)
             {
                 if h.shared.references.contains_key(&k) {
-                    let contains = |s: Site| s.start <= leaf.start && leaf.end <= s.end;
-                    let before = h
-                        .closes
-                        .iter()
-                        .filter(|c| contains(c.block))
-                        .map(|c| c.cut)
-                        .chain(
-                            h.turns
-                                .iter()
-                                .filter(|t| contains(t.fork.extent))
-                                .map(|t| t.end),
-                        )
-                        .fold(k, usize::min);
-                    if before >= self.first {
-                        sequence.push((
-                            (before, leaf.end, 1),
-                            O::Literal(leaf.into()),
-                            Local::Literal(k),
-                        ));
+                    let at = supplied(leaf);
+                    if at.0 >= self.first {
+                        sequence.push((at, O::Literal(leaf.into()), Local::Literal(k)));
                     }
                 }
             }

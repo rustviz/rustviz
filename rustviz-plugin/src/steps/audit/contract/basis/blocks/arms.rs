@@ -105,8 +105,16 @@ impl Scan<'_> {
                 "wrong receiver of chosen reference"
             );
             if let Some(wait) = delay {
+                let row = if matches!(event.action, Action::Return { .. }) {
+                    match supplied {
+                        Some(id) => self.basis.events[id].row,
+                        None => literals::result(self.file, leaf)?.first,
+                    }
+                } else {
+                    wait.last
+                };
                 ensure!(
-                    end <= k && points[k] == wait.end && event.row == wait.last,
+                    end <= k && points[k] == wait.end && event.row == row,
                     "wrong deferred installation"
                 );
             } else {

@@ -157,7 +157,10 @@ impl<'tcx> Machine<'_, 'tcx> {
             {
                 return Err(Error::Operand);
             }
-            return Ok(Some(Immediate::String(site(self.file, c.span)?)));
+            return Ok(Some(Immediate::String {
+                site: site(self.file, c.span)?,
+                row: token(self.file, c.span, false)?.first,
+            }));
         }
         if c.user_ty.is_some() {
             return Err(Error::Operand);

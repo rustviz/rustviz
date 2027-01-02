@@ -28,7 +28,7 @@ type Check<T> = Result<T, Error>;
 struct Pending {
     // An adjustment can leave this address in flight through
     // any number of scope exits. Keep its selected supplier.
-    arm_value: Option<Site>,
+    arm_value: Option<(Site, usize)>,
     input: Input,
     // Some effects produce unit without carrying a value from a
     // previous event. Their row still constrains the enclosing store.
@@ -337,7 +337,7 @@ impl Frame<'_> {
                 let value = self
                     .branch(e, e.site, Delivery::direct(Destination::Operand))?
                     .ok_or(Error::MissingResult)?;
-                let leaf = value.arm_value.ok_or(Error::MissingResult)?;
+                let (leaf, _) = value.arm_value.ok_or(Error::MissingResult)?;
                 let row = self.install(target, value, rhs)?;
                 let id = self.receipt(target.place.slot)?;
                 self.events[id].arm_value = Some(leaf);
@@ -657,9 +657,12 @@ impl Frame<'_> {
             }
         }
         if dest.through_choice && result.arm_value.is_none() {
-            result.arm_value = Some(leaf.ok_or(Error::MissingResult)?.site);
+            result.arm_value = Some((
+                leaf.ok_or(Error::MissingResult)?.site,
+                result.row.ok_or(Error::MissingResult)?,
+            ));
         }
-        let selected = result.arm_value;
+        let selected = result.arm_value.map(|(site, _)| site);
         let receipt = match dest.destination {
             Destination::Operand => return Ok(Some(result)),
             Destination::Temporary(choice) => {
@@ -690,7 +693,13 @@ impl Frame<'_> {
                 if *ty == Kind::UNIT && result.input == Input::Constant {
                     return Ok(None);
                 }
-                let row = result.row.ok_or(Error::MissingResult)?;
+                // The receipt can wait for a join. The date on the
+                // page still belongs to the supplying expression.
+                let row = result
+                    .arm_value
+                    .map(|(_, row)| row)
+                    .or(result.row)
+                    .ok_or(Error::MissingResult)?;
                 self.emit(
                     row,
                     Return {
