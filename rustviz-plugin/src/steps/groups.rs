@@ -59,7 +59,7 @@ impl Groups {
             split.extend(open(f, events, gaps, parts));
             for e in events {
                 if let Some((source, field)) = e.action.occurrence() {
-                    if !f.bindings[source.slot].members.is_empty() {
+                    if !f.test_address(source.slot) && !f.bindings[source.slot].members.is_empty() {
                         first
                             .entry(Subject::member(source.slot, field.index))
                             .or_insert_with(|| (source, field.clone()));

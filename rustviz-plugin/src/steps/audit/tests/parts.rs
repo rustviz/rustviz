@@ -1036,18 +1036,44 @@ fn storage_and_a_loan_through_a_subject_are_separate_obligations() {
 }
 
 #[test]
-fn temporary_references_need_their_own_number_type_and_ending() {
+fn the_named_place_pays_for_the_test_and_for_each_borrowing_pattern() {
     with_compiler("137/by_address", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let panel = &page::render(&file, &records).timeline_panel;
+        assert!(!panel.contains("&amp;₁") && !panel.contains("temporary reference"));
         for (from, to) in [
+            // Keep all the words. Change just which operation, or which
+            // of the occurrences of the same place, pays for one.
+            ("[[22,16,17]],[[22,21,22]]", "[[22,16,17]],[[25,12,13]]"),
+            ("[[69,17,22]],[[69,10,11]]", "[[69,10,11]],[[69,17,22]]"),
+            ("[[31,6,10]],[[29,26,27]]", "[[31,6,10]],[[32,8,9]]"),
+            ("name is read here.", "n is read here."),
             (
-                " is a temporary reference of type ",
-                " has a temporary borrow of type ",
+                "n borrows name (Some) immutably.",
+                "n borrows &amp;₁ (Some) immutably.",
             ),
-            ("&amp;₁", "&amp;₂"),
-            ("The temporary", "The result"),
+            (
+                "n borrows name (Some) immutably.",
+                "n borrows name immutably.",
+            ),
+            (
+                "s borrows o (Some) mutably.",
+                "s borrows o (Some) immutably.",
+            ),
+            (
+                "This mutable borrow of o ends here.",
+                "This mutable borrow of s ends here.",
+            ),
+            (
+                "t borrows x.inner (Some) mutably.",
+                "t borrows x.line (Some) mutably.",
+            ),
+            (
+                "name is borrowed immutably by n",
+                "name is borrowed immutably by &amp;₁",
+            ),
         ] {
             let mut p = page::render(&file, &records);
             assert!(p.timeline_panel.contains(from), "{from}");

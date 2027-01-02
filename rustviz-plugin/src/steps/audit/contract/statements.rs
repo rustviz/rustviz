@@ -354,7 +354,12 @@ impl Interval {
                             let lost=h.events[receipt+1..cut].iter().any(|e|
                                 matches!(e.action,Action::Read{receipt:r,mode:Mode::Move,..} if r==receipt));
                             let direct = matches!(f.bindings[slot].ty, Kind::Mutable(_))
-                                && h.shared.references[&receipt].origin == Origin::Issue(d.issue);
+                                && super::addresses::by_address(
+                                    f,
+                                    h,
+                                    h.shared.references[&receipt].origin,
+                                    d.issue,
+                                );
                             let need = if lost {
                                 Need::Lifetime
                             } else if access.kind == BorrowKind::Mutable && !direct {

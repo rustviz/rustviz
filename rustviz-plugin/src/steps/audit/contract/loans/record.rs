@@ -130,7 +130,19 @@ impl Loans<'_> {
             for d in a.demands.iter().filter(|d| d.issue == issue) {
                 let end = h.through_use.get(&(issue, d.by)).context("undated loan")?;
                 last = last.max(Some(*end));
-                if access.kind == BorrowKind::Shared && self.indirect_reader(d)? {
+                let first = match d.by {
+                    Holder::Named { receipt, .. } => match h.events[receipt].action {
+                        Action::Write {
+                            input: Input::From(id),
+                            ..
+                        } => {
+                            matches!(h.events[id].action,Action::Read{source,receipt,..} if f.test_address(source.slot) && matches!(h.events[receipt].action,Action::Write{input:Input::From(parent),..} if parent==issue))
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if access.kind == BorrowKind::Shared && !first && self.indirect_reader(d)? {
                     indirect = true;
                 }
                 let label = match d.by {
@@ -145,7 +157,7 @@ impl Loans<'_> {
                         let v = &f.bindings[slot];
                         links.push(v.token);
                         if access.kind == BorrowKind::Mutable
-                            && (r.origin != Origin::Issue(issue)
+                            && (!super::super::addresses::by_address(f, h, r.origin, issue)
                                 || !matches!(v.ty, Kind::Mutable(_)))
                         {
                             indirect = true;

@@ -56,6 +56,10 @@ impl<'a> View<'a> {
             .crossing(self.table.payments.obstacles[&(self.row, receipt)])
     }
 
+    pub fn pointers(self) -> &'a BTreeSet<Slot> {
+        &self.table.pointers
+    }
+
     pub fn groups(self) -> &'a crate::steps::groups::Groups {
         &self.table.groups
     }

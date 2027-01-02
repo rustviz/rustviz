@@ -166,6 +166,15 @@ impl Marks {
         let usage = d.consumers[row.0][i];
         let silent = Ok(None);
         let dot = |s| Ok(Some(At(Binding(s))));
+        if let Some(stage) = t.addressed(row, i) {
+            return match stage {
+                Addressed::Test(a) => dot(a.column),
+                Addressed::Inspection => silent,
+                Addressed::Bind(a, _, target) => {
+                    Ok(Some(flow(Binding(a.column), Binding(target.slot), false)))
+                }
+            };
+        }
         let (from, moved) = match &e.action {
             Enter { slot } => {
                 return Ok(Some(flow(

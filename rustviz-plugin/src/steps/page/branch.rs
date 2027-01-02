@@ -5,7 +5,7 @@ mod order;
 mod strokes;
 mod table;
 pub(super) use strokes::Walk;
-pub(super) use table::{Item, Table, View};
+pub(super) use table::{Addressed, Item, Table, View};
 
 use super::{model::*, *};
 use crate::steps::{paths::Paths, words::Claim};

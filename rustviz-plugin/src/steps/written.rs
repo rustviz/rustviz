@@ -65,6 +65,14 @@ pub(super) struct Function {
     pub inline: usize,
 }
 
+impl Function {
+    // The address space of an event also includes discarded
+    // values and other results without a written binding.
+    pub fn test_address(&self, s: Slot) -> bool {
+        self.bindings.get(s).is_some_and(Binding::test_address)
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Scope {
     pub block: Site,
@@ -141,6 +149,9 @@ pub(super) struct Binding {
 }
 
 impl Binding {
+    pub fn test_address(&self) -> bool {
+        self.subject.is_some() && self.ty.is_reference()
+    }
     /// Selected places behind a reference have edit answers and
     /// names. Their receipts, move paths and glue belong elsewhere.
     pub fn owned(&self) -> &[Member] {
@@ -2328,7 +2339,7 @@ pub(super) fn at_positions(
     for (i, var) in r.bindings.iter().enumerate() {
         by_name.entry(var.name.clone()).or_default().push(i);
     }
-    // Even a sole temporary gets a number so “&₁” can stand alone.
+    // Keep a distinct label for each private receipt in the record.
     for slots in by_name.into_values() {
         if slots.len() == 1 && r.bindings[slots[0]].subject.is_none() {
             continue;

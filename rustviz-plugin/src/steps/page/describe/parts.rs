@@ -90,7 +90,12 @@ impl Book<'_> {
             let mut holders = vec![];
             let mut sent = std::collections::BTreeSet::new();
             for who in by {
-                indirect |= access.kind == BorrowKind::Shared && narrower(self.h, issue, who);
+                // A first name on the pattern is the immediate
+                // holder of the field indicated on its arrow.
+                let directly = matches!(who,Holder::Named{receipt,..} if matches!(self.h.events[receipt].action,
+                    Write{input:Input::From(k),..} if matches!(self.view.addressed(k),Some(branch::Addressed::Bind(a,..)) if a.issue==issue)));
+                indirect |=
+                    access.kind == BorrowKind::Shared && !directly && narrower(self.h, issue, who);
                 let (label, direct) = match who {
                     Holder::Named { slot, receipt } => {
                         let v = &self.f.bindings[slot];
@@ -100,8 +105,7 @@ impl Book<'_> {
                         (
                             v.label.clone(),
                             v.ty.is_mutable_reference()
-                                && self.h.shared.references[&receipt].origin
-                                    == Origin::Issue(issue),
+                                && by_address(self.f, self.h, receipt, issue),
                         )
                     }
                     Holder::Argument { operand, call } => {
@@ -528,6 +532,22 @@ impl Book<'_> {
                 Fact::Release(i) => self.h.shared.ends[i].issue,
                 _ => return None,
             };
+            if let Some(branch::Addressed::Bind(a, ..)) = self.view.addressed(k) {
+                let base = match self.h.events[a.issue].action.selection() {
+                    Some((p, s)) => {
+                        crate::steps::words::part(&self.f.bindings[p.slot].label, &s.spelling)
+                    }
+                    None => self.f.bindings[a.place.slot].label.clone(),
+                };
+                let name = if let Some((_, s)) = self.h.events[k].action.selection() {
+                    crate::steps::words::part(&base, &s.spelling)
+                } else if base != self.body.columns[a.column].label {
+                    base
+                } else {
+                    return None;
+                };
+                return Some((a.column, name));
+            }
             let (p, s) = self.h.events[k].action.occurrence()?;
             let col = self.body.groups.column(p.subject(Some(s)));
             let owner = &self.f.bindings[p.slot].label;

@@ -31,6 +31,18 @@ pub(super) fn supplier(h: &History, mut origin: Origin) -> Origin {
     origin
 }
 
+// One anonymous hop can stand between the place borrowed by
+// the test and its first mutable name.
+pub(super) fn by_address(f: &Function, h: &History, receipt: Id, issue: Id) -> bool {
+    let Origin::Issue(id) = h.shared.references[&receipt].origin else {
+        return false;
+    };
+    let loan = &h.shared.loans[&id];
+    id == issue
+        || (f.test_address(loan.owner)
+            && h.shared.references[&loan.receipt].origin == Origin::Issue(issue))
+}
+
 pub(super) fn narrower(h: &History, issue: Id, by: Holder) -> bool {
     let (receipt, extra) = match by {
         Holder::Named { receipt, .. } => (receipt, 0),
@@ -793,7 +805,7 @@ pub(super) fn body(
         groups: view.groups().clone(),
         columns: vec![],
         bends: BTreeMap::new(),
-        omitted: Default::default(),
+        omitted: view.pointers().clone(),
         tokens: vec![],
         prefixes: h
             .events
@@ -839,15 +851,15 @@ pub(super) fn body(
     }
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();
-        let mut heading = vec![Word::new(
-            Fact::Heading(slot),
-            if var.subject.is_some() {
-                Claim::SubjectReference(label.clone(), var.ty.clone())
-            } else {
-                Claim::Heading(label.clone(), var.ty.clone())
-            },
-            var.token,
-        )];
+        let mut heading = if var.test_address() {
+            vec![]
+        } else {
+            vec![Word::new(
+                Fact::Heading(slot),
+                Claim::Heading(label.clone(), var.ty.clone()),
+                var.token,
+            )]
+        };
         if !var.mutable && var.subject.is_none() {
             heading.push(Word::new(
                 Fact::Fixed(slot),
@@ -1315,20 +1327,24 @@ impl Book<'_> {
             // One arrow for the issue, even when several names
             // carry it at the split. Start at the first in source order.
             let keeper = &departed[0];
-            let names = departed
+            let visible = departed
                 .iter()
-                .map(|r| self.f.bindings[r.slot].label.clone())
+                .map(|r| r.slot)
+                .filter(|&s| !self.f.test_address(s));
+            let names: Vec<_> = visible
+                .clone()
+                .map(|s| self.f.bindings[s].label.clone())
                 .collect();
-            let (next, write) = self
-                .view
-                .next(self.file, id, departed.iter().map(|r| r.slot));
-            let claim = release(EndCause::Last {
-                next,
-                names,
-                line: None,
-                here: self
-                    .view
-                    .qualifier(id, end.row(self.h), departed.iter().map(|r| r.slot)),
+            let (next, write) = self.view.next(self.file, id, visible.clone());
+            let claim = release(if names.is_empty() {
+                EndCause::Test
+            } else {
+                EndCause::Last {
+                    next,
+                    names,
+                    line: None,
+                    here: self.view.qualifier(id, end.row(self.h), visible),
+                }
             });
             let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
             if let Some(part) = field.as_ref().map(|s| s.token).or(source.receiver) {
@@ -1380,11 +1396,17 @@ impl Book<'_> {
         };
         let end = end.last().unwrap();
         let witness = demand(self.f, self.h, end.after);
-        let last = |s: Slot| EndCause::Last {
-            next,
-            here: self.view.qualifier(id, witness.end, std::iter::once(s)),
-            names: vec![self.body.columns[s].label.clone()],
-            line: Some(witness.end),
+        let last = |s: Slot| {
+            if self.f.test_address(s) {
+                EndCause::Test
+            } else {
+                EndCause::Last {
+                    next,
+                    here: self.view.qualifier(id, witness.end, std::iter::once(s)),
+                    names: vec![self.body.columns[s].label.clone()],
+                    line: Some(witness.end),
+                }
+            }
         };
         let (from, claim) = match end.by {
             Holder::Storage { .. } => unreachable!("paid at the close"),
@@ -1406,7 +1428,11 @@ impl Book<'_> {
                                 } if k == issue && target.slot != owner => Some(target),
                                 _ => None,
                             });
-                    EndCause::Reassigned(receiver.map(|p| self.f.bindings[p.slot].label.clone()))
+                    EndCause::Reassigned(
+                        receiver
+                            .filter(|p| !self.f.test_address(p.slot))
+                            .map(|p| self.f.bindings[p.slot].label.clone()),
+                    )
                 } else {
                     EndCause::Lifetime
                 };
@@ -1466,6 +1492,10 @@ impl Book<'_> {
         }
         let mut dots = vec![self.named(owner, word.clone(), after)];
         let row = self.h.events[end.after].row;
+        if !self.view.sending(id) {
+            self.body.moments.push(Moment::dots(row, dots));
+            return;
+        }
         if let Holder::Named { slot: s, .. } = end.by {
             let brush = if matches!(
                 self.h.events[end.after].action,
@@ -1846,6 +1876,76 @@ impl Book<'_> {
         })
     }
 
+    // Use the occurrence of the borrowed place and that of the
+    // pattern name, just as for a match directly on the place.
+    // The operator is a further source link, never a heading.
+    fn addressed(&mut self, id: Id, row: usize, stage: branch::Addressed) {
+        use branch::Addressed::*;
+        let a = match stage {
+            Test(a) | Bind(a, ..) => a,
+            Inspection => unreachable!(),
+        };
+        let place = self.operand_name(a.issue, a.column);
+        let issue = &self.h.events[a.issue].action;
+        let through =
+            issue.selection().is_none() && self.f.bindings[a.place.slot].ty.is_reference();
+        let claim = match stage {
+            Test(_) => Claim::Test(if through {
+                format!("What {place} points to")
+            } else {
+                place
+            }),
+            Bind(_, _, p) => {
+                let name = self.f.bindings[p.slot].label.clone();
+                let event = &self.h.events[id].action;
+                let owner = event.selection().map_or_else(
+                    || place.clone(),
+                    |(_, f)| crate::steps::words::part(&place, &f.spelling),
+                );
+                let ty = &self.f.bindings[p.slot].ty;
+                if ty.is_reference() {
+                    let kind = if ty.is_mutable_reference() {
+                        BorrowKind::Mutable
+                    } else {
+                        BorrowKind::Shared
+                    };
+                    Claim::Borrow {
+                        slice: false,
+                        access: history::Access {
+                            kind,
+                            through: through && event.selection().is_none(),
+                        },
+                        weakened: false,
+                        name,
+                        owner,
+                    }
+                } else {
+                    Claim::Copy(owner, To::Named(name))
+                }
+            }
+            Inspection => unreachable!(),
+        };
+        let mut word = Word::new(Fact::Event(id), claim, a.place.token);
+        if let Bind(_, _, p) = stage {
+            word = word.also(p.token)
+        }
+        word = self.link_field(a.issue, word).also(a.operator);
+        let dot = self.named(a.column, word.clone(), self.access(a.column, (id, None)));
+        if let Bind(_, write, p) = stage {
+            let into = self.receipt(write, p, word.clone());
+            self.transfer(
+                row,
+                Port::Column(a.column),
+                Port::Column(p.slot),
+                false,
+                word,
+                vec![dot, into],
+            );
+        } else {
+            self.body.moments.push(Moment::dots(row, vec![dot]));
+        }
+    }
+
     fn events(&mut self) {
         let f = self.f;
         let h = self.h;
@@ -1864,6 +1964,9 @@ impl Book<'_> {
                     let end = &h.closes[k];
                     let mut dots = vec![];
                     for &slot in &end.slots {
+                        if f.test_address(slot) {
+                            continue;
+                        }
                         let reason = match h.exit[slot] {
                             State::Moved(k) => Exit::Moved(h.events[k].row),
                             State::Partial(_) => self.partial_exit(slot, self.view.exit(slot)),
@@ -1922,6 +2025,10 @@ impl Book<'_> {
                 continue;
             }
             let row = self.view.mark_row(self.file, id);
+            if let Some(stage) = self.view.addressed(id) {
+                self.addressed(id, row, stage);
+                continue;
+            }
             if let Some(dot) = self.block_transfer(id) {
                 self.body.moments.push(Moment::dots(row, vec![dot]));
                 continue;

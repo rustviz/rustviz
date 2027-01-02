@@ -183,7 +183,34 @@ impl Application<'_> {
                 "wrong carrying arguments"
             );
         }
+        let address = |s: Slot| self.f.test_address(s);
         let (owner, still) = match (&end.point, &word.claim) {
+            (
+                point,
+                Claim::Release {
+                    why: EndCause::Test,
+                    owner,
+                    still,
+                    access,
+                    ..
+                },
+            ) => {
+                let correct = match point {
+                    history::End::Entry { departed, .. } => {
+                        !departed.is_empty() && departed.iter().all(|r| address(r.slot))
+                    }
+                    history::End::Use(l) => {
+                        matches!(l.by,Holder::Named{slot,..}|Holder::Lifetime{slot,argument:None,..} if address(slot))
+                    }
+                };
+                ensure!(
+                    correct
+                        && *access == kind
+                        && !self.transfers.contains_key(&(h.events.len() + i)),
+                    "wrong end of test borrow"
+                );
+                (owner, still)
+            }
             (
                 history::End::Use(history::LastUse {
                     by: Holder::Parameter { slot },
@@ -231,7 +258,10 @@ impl Application<'_> {
                     } if k == end.issue && target.slot != source.slot => Some(target),
                     _ => None,
                 });
-                match recipient {
+                if let Some(p) = recipient {
+                    ensure!(word.sites.contains(&p.token), "missing former receipt")
+                }
+                match recipient.filter(|t| !self.f.test_address(t.slot)) {
                     Some(t) => ensure!(
                         by.as_ref() == Some(&self.f.bindings[t.slot].label)
                             && word.sites.contains(&t.token)
@@ -268,7 +298,9 @@ impl Application<'_> {
                     ..
                 },
             ) => {
-                self.successor(end, departed.iter().map(|r| r.slot), word, *next)?;
+                let visible = departed.iter().map(|r| r.slot).filter(|&s| !address(s));
+                self.successor(end, visible.clone(), word, *next)?;
+                detached |= address(departed[0].slot);
                 let t = &h.turns[*turn];
                 let line = t.fork.arms[t.arm]
                     .body
@@ -276,11 +308,8 @@ impl Application<'_> {
                 ensure!(
                     detached == !self.transfers.contains_key(&(h.events.len() + i))
                         && *access == kind
-                        && *here
-                            == self.alternative(&end.point, line, departed.iter().map(|r| r.slot))
-                        && names
-                            .iter()
-                            .eq(departed.iter().map(|r| &self.f.bindings[r.slot].label)),
+                        && *here == self.alternative(&end.point, line, visible.clone())
+                        && names.iter().eq(visible.map(|s| &self.f.bindings[s].label)),
                     "wrong departing references"
                 );
                 (owner, still)

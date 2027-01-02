@@ -23,7 +23,7 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port, usize)]) {
     let class = match kind {
         K::LineComment { .. } | K::BlockComment { .. } => "comment",
         K::Literal { .. } => "string",
-        K::And | K::Ident | K::RawIdent | K::OpenBracket | K::CloseBracket if !links.is_empty() => {
+        K::Ident | K::RawIdent | K::OpenBracket | K::CloseBracket if !links.is_empty() => {
             let raw = xml(text);
             let p = links[0].1;
             let code = links

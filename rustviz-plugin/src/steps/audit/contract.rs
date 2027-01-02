@@ -2,6 +2,7 @@
 //! or discard names the exact value it consumes. Look up its producer
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
+mod addresses;
 mod arms;
 mod basis;
 pub(super) use basis::{Facts, Program};
@@ -1093,6 +1094,31 @@ impl Contract {
                 .with_sites(source.map_or(&[], |p| p.1.as_slice()))
                 .with_sites(indirect.map_or(&[], |p| p.1.as_slice()))
         };
+        if let Slot(s) = dest {
+            if h.f.test_address(s) {
+                // A private receipt is due once, together with its
+                // inspection. The ordinary operand checks above still apply.
+                ensure!(
+                    matches!(to, Destination::Binding(_, _, None))
+                        && matches!(
+                            e.action,
+                            Action::Borrow { .. }
+                                | Action::Read {
+                                    mode: Mode::Share,
+                                    ..
+                                }
+                        )
+                        && reference(&self.columns[s].kind),
+                    "invalid test installation"
+                );
+                return Ok(());
+            }
+        }
+        let (from, word, moves) = if matches!(from,Slot(s) if h.f.test_address(s)) {
+            self.borrowed_input(h, id, &to)?
+        } else {
+            (from, word, moves)
+        };
         if let (Slot(_), &Destination::Binding(write, p, drop)) = (from, &to) {
             if let Some(receipt) = self.saved(h, id, write, p)? {
                 self.accept(h, write, p, drop, receipt);
@@ -1173,14 +1199,16 @@ impl Contract {
                 label.push_str(&speech::number(rank));
             }
             ensure!(label == b.label, "wrong declaration number");
-            let mut title = vec![Sentence::at(
-                Fact::Heading(slot),
-                match b.subject {
-                    Some(_) => Claim::SubjectReference(label.clone(), b.ty.clone()),
-                    None => Claim::Heading(label.clone(), b.ty.clone()),
-                },
-                b.token,
-            )];
+            let mut title = if b.test_address() {
+                self.omitted.insert(slot);
+                vec![]
+            } else {
+                vec![Sentence::at(
+                    Fact::Heading(slot),
+                    Claim::Heading(label.clone(), b.ty.clone()),
+                    b.token,
+                )]
+            };
             if b.subject.is_none() && !b.mutable {
                 title.push(Sentence::at(
                     Fact::Fixed(slot),
@@ -2191,6 +2219,7 @@ impl Contract {
                         }
                         Load {
                             source,
+                            receipt,
                             result,
                             implicit: false,
                             direct: None,
@@ -2207,6 +2236,15 @@ impl Contract {
                                     && source.token.end <= test.end,
                                 "wrong read for test"
                             );
+                            if f.test_address(source.slot) {
+                                ensure!(
+                                    source.receiver.is_none()
+                                        && f.bindings[source.slot].subject == Some(test),
+                                    "different operand of borrowed test"
+                                );
+                                c.read_borrowed(h, k, *receipt, source.token)?;
+                                continue;
+                            }
                             c.load(
                                 h,
                                 k,
@@ -2297,6 +2335,14 @@ impl Contract {
                 let b = &f.bindings[s];
                 ensure!(b.scope == end.block && brace == b.last, "wrong scope end");
                 let destruction = h.destruction[s];
+                if b.test_address() {
+                    ensure!(
+                        destruction.is_none() && !drops(&b.ty),
+                        "destructor for test reference"
+                    );
+                    survivors.remove(&s);
+                    continue;
+                }
                 let why = match h.exit[s] {
                     State::Moved(id) => Exit::Moved(h.moved(id)?),
                     State::Partial(receipt) => {

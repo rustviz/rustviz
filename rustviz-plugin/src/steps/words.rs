@@ -1220,6 +1220,7 @@ pub enum EndCause {
         next: NextValue,
     },
     Reassigned(Option<String>),
+    Test,
     Lifetime,
 }
 
@@ -1399,7 +1400,6 @@ pub enum Claim {
     OldParts(Fields),
     OldCases(Disposals),
     Heading(String, Kind),
-    SubjectReference(String, Kind),
     ReferencedField(String, Kind, String),
     Fixed(String),
     FixedField(String, String),
@@ -1624,7 +1624,7 @@ fn end_of_borrow(
             line,
             next,
         } => format!("{}, so ", final_use(*here, names, *line, *next)),
-        EndCause::Lifetime => String::new(),
+        EndCause::Lifetime | EndCause::Test => String::new(),
         EndCause::Reassigned(by) => {
             let which = match by {
                 Some(name) => format!("made for {name}"),
@@ -2483,7 +2483,6 @@ impl Claim {
                 }
             }
             ReferencedField(x,ty,owner)=> format!("{x}: {}. You can’t move it out through {owner}.",ty.spelling()),
-            SubjectReference(label,ty)=>format!("{label} is a temporary reference of type {}.",ty.spelling()),
             Heading(x, ty) => {
                 let action = if ty.moves() { "moved" } else { "copied" };
                 let mut title = format!("{x}: {}, which can be {action}.", ty.spelling());

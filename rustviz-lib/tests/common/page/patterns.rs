@@ -260,9 +260,9 @@ impl Source<'_> {
         let key = self.bytes(name);
         let p = ends.patterns.names.get(&key.start.checked_sub(*prefix)?)?;
         let b = self.bytes(base);
-        (p.subject.start + prefix == b.start
-            && p.subject.end + prefix == b.end
-            && p.name.end + prefix == key.end)
+        let root = ends.subjects.get(&p.subject.start).map(|a| &a.root);
+        let here = |s: &Bytes| s.start + prefix == b.start && s.end + prefix == b.end;
+        ((here(&p.subject) || root.is_some_and(here)) && p.name.end + prefix == key.end)
             .then_some(p)
     }
 

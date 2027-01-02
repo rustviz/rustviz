@@ -18,6 +18,31 @@ pub(super) struct Supply<'a> {
     pub at: usize,
     pub from: &'a str,
     pub issue: Option<Token>,
+    pub binding: Option<Binding>,
+}
+
+// The written test and one binding can both create loans.
+// The tested pointer can instead be shared, and a binding
+// can simply copy its address. Keep just the actual issues,
+// separately from the path of the received value.
+#[derive(Clone, Copy)]
+pub(super) struct Binding {
+    pub base: Token,
+    pub receipt: Token,
+    pub read: usize,
+    pub issued: bool,
+}
+
+impl Supply<'_> {
+    fn charges(self) -> [Option<(Token, usize)>; 2] {
+        [
+            self.issue.map(|t| (t, self.at)),
+            self.binding.filter(|b| b.issued).map(|b| (b.base, b.read)),
+        ]
+    }
+    fn input(self) -> usize {
+        self.binding.map_or(self.at, |b| b.read)
+    }
 }
 
 // A function symbol can give its result to another function. A
@@ -540,21 +565,20 @@ impl<'a> Loans<'a> {
             // strictly above it. No receipt can *finish* a chain
             // with another installation in the same place.
             let mut until = at;
-            while let Some((
-                &y,
-                &Supply {
-                    at,
-                    from,
-                    issue: origin,
-                },
-            )) = self
+            while let Some((&y, &supply)) = self
                 .suppliers
                 .get(&(holder, visit))
                 .and_then(|all| all.range(..=until).next_back())
             {
+                let Supply {
+                    at,
+                    from,
+                    issue: origin,
+                    binding,
+                } = supply;
                 assert!(seen.insert((holder, y)), "cycle within one visit");
                 assert!(at <= y);
-                until = if from == holder { at - 1 } else { at };
+                until = supply.input() - usize::from(from == holder);
                 if from == "caller" {
                     caller = Some(holder);
                 }
@@ -576,15 +600,18 @@ impl<'a> Loans<'a> {
                         );
                     }
                 }
-                if let Some(issue) = origin {
+                if !through_result {
+                    if let Some(b) = binding {
+                        steps.extend([b.receipt, b.base]);
+                    } else {
+                        steps.extend(origin);
+                    }
+                }
+                for (issue, when) in supply.charges().into_iter().flatten() {
                     let site = source.issue_span(issue);
                     if through_result {
-                        // A mutable result has a supplying edge back to
-                        // its input too. The result walk above must have
-                        // found this same issue at this same track.
-                        assert_eq!(result.actual[&site.start][&visit], Some(at));
+                        assert_eq!(result.actual[&site.start][&visit], Some(when));
                     } else {
-                        steps.push(issue);
                         head.get_or_insert(issue);
                         result.record(visit, site, None);
                     }
@@ -641,8 +668,8 @@ impl<'a> Loans<'a> {
             if !seen.insert((destination, at)) {
                 continue;
             }
-            let mut follow = |from, issue, prior| {
-                if let Some((site, track)) = issue {
+            let mut follow = |from, issues: [Option<(Token, usize)>; 2], prior| {
+                for (site, track) in issues.into_iter().flatten() {
                     record(source.issue_span(site), track);
                 }
                 // A ground value has no earlier reference whose lifetime can reach here.
@@ -659,12 +686,12 @@ impl<'a> Loans<'a> {
                         continue;
                     }
                     if let Some((_, s)) = supplies.range(..=until).next_back() {
-                        let y = if to == s.from { s.at - 1 } else { s.at };
-                        follow(s.from, s.issue.map(|t| (t, s.at)), Some((visit, y)));
+                        let y = s.input() - usize::from(to == s.from);
+                        follow(s.from, s.charges(), Some((visit, y)));
                     }
                 } else {
                     for s in supplies.values() {
-                        follow(s.from, s.issue.map(|t| (t, s.at)), None);
+                        follow(s.from, s.charges(), None);
                     }
                 }
             }
@@ -693,7 +720,7 @@ impl<'a> Loans<'a> {
                     };
                     (visit, y)
                 });
-                follow(from, input.issue(), prior);
+                follow(from, [input.issue(), None], prior);
             }
         }
     }

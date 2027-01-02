@@ -144,6 +144,32 @@ impl Geometry {
         let mut labels = BTreeMap::new();
         let mut arrivals = BTreeMap::new();
         for (k, e) in h.events.iter().enumerate() {
+            // A binding from &place is attached to the column of
+            // place. Account for both the written selection and the
+            // pattern path before measuring the shaft and label.
+            if let history::Action::Borrow {
+                source, receipt, ..
+            }
+            | history::Action::Read {
+                source, receipt, ..
+            }
+            | history::Action::Load {
+                source, receipt, ..
+            } = e.action
+            {
+                if source.receiver.is_some() && h.f.test_address(source.slot) {
+                    let (_, root, field, _) = c.borrowed_place(h, receipt)?;
+                    let (s, name, _) = c.operand(root, field);
+                    let full = crate::steps::audit::selected_name(
+                        &name,
+                        e.action.selection().map(|(_, s)| s),
+                    );
+                    if full != c.columns[s].label {
+                        labels.insert(k, (s, full));
+                    }
+                    continue;
+                }
+            }
             if let Some((p, field)) = e.action.occurrence() {
                 if c.places
                     .column(history::Subject::member(p.slot, field.index))

@@ -76,6 +76,80 @@ impl Application<'_> {
 
     pub(super) fn basic(&self, word: &Sentence) -> Result<()> {
         let h = self.h;
+        if let Fact::Event(k) = word.fact {
+            if let Action::Borrow {
+                source, receipt, ..
+            }
+            | Action::Read {
+                source, receipt, ..
+            }
+            | Action::Load {
+                source, receipt, ..
+            } = h.events[k].action
+            {
+                if self.f.test_address(source.slot) {
+                    let arrow = self.transfers.get(&k).context("missing pattern transfer")?;
+                    let Subject::Slot(s) = arrow.to else {
+                        bail!("unbound pattern")
+                    };
+                    let dest = &self.f.bindings[s];
+                    let Action::Write {
+                        input: Input::From(i),
+                        target,
+                        ..
+                    } = h.events[receipt].action
+                    else {
+                        bail!("missing address")
+                    };
+                    let (base, field) = match &h.events[i].action {
+                        Action::Read { source, field, .. }
+                        | Action::Borrow { source, field, .. } => (*source, field.as_ref()),
+                        _ => bail!("bad address supplier"),
+                    };
+                    let original = &self.f.bindings[base.slot];
+                    let name = crate::steps::audit::selected_name(&original.label, field);
+                    let selection = h.events[k].action.selection().map(|(_, part)| part);
+                    let selected = crate::steps::audit::selected_name(&name, selection);
+                    let reached = match &word.claim {
+                        Claim::Borrow {
+                            owner,
+                            name,
+                            access,
+                            slice: false,
+                            weakened: false,
+                        } => {
+                            let through =
+                                reference(&original.ty) && field.is_none() && selection.is_none();
+                            *owner == selected
+                                && *name == dest.label
+                                && access.through == through
+                                && reference(&dest.ty)
+                                && (access.kind == BorrowKind::Mutable)
+                                    == matches!(dest.ty, Kind::Mutable(_))
+                                && !matches!(h.events[k].action, Action::Load { .. })
+                        }
+                        Claim::Copy(x, To::Named(y)) => {
+                            *x == selected
+                                && *y == dest.label
+                                && matches!(h.events[k].action, Action::Load { .. })
+                        }
+                        _ => false,
+                    };
+                    ensure!(
+                        reached
+                            && !arrow.moves
+                            && arrow.from == Subject::Slot(self.places.column(base.subject(field)))
+                            && target.slot == source.slot
+                            && source.receiver == Some(dest.token)
+                            && word.sites.contains(&base.token)
+                            && word.sites.contains(&target.token)
+                            && word.sites.contains(&dest.token),
+                        "wrong place or access at a borrowed test"
+                    );
+                    return Ok(());
+                }
+            }
+        }
         match (word.fact, &word.claim) {
             (
                 Fact::Event(k),

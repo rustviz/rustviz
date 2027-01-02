@@ -134,6 +134,9 @@ impl Stops {
         }
         let mut changes = BTreeMap::<_, Vec<_>>::new();
         for (&id, x) in &h.shared.references {
+            if t.pointers.contains(&x.slot) {
+                continue;
+            }
             let Some(&at) = t.payments.obstacles.get(&(r, id)) else {
                 continue;
             };

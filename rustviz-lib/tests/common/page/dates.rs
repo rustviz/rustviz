@@ -11,11 +11,7 @@ pub(super) struct Ends {
     subscripts: BTreeMap<usize, (Bytes, usize)>,
     entries: BTreeMap<usize, usize>,
     frames: BTreeMap<usize, Bytes>,
-    // Containing temporary scope of the next match. In 2024
-    // a block tail has a scope of its own. A failed if let
-    // already leaves its temporary at the first closing brace.
-    scope: Option<Bytes>,
-    subjects: BTreeMap<usize, (Bytes, bool, usize)>,
+    pub(super) subjects: BTreeMap<usize, Address>,
     assignments: BTreeMap<usize, Assignment>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
@@ -175,23 +171,30 @@ fn supplied(e: &Expr) -> usize {
 }
 
 impl Ends {
-    fn subject(&mut self, test: &Expr, end: Option<Bytes>) {
-        if let Expr::Reference(p) = ungroup(test) {
-            let Some(scope) = end else { return };
-            self.add(p.and_token, test);
-            let key = p.and_token.span.byte_range().start;
-            assert!(self
-                .subjects
-                .insert(
-                    key,
-                    (
-                        scope,
-                        p.mutability.is_some(),
-                        test.span().byte_range().start
-                    )
-                )
-                .is_none());
+    fn subject(&mut self, test: &Expr) {
+        let Expr::Reference(p) = ungroup(test) else {
+            return;
+        };
+        let mut e = operand(&p.expr);
+        let mut fields = vec![];
+        while let Expr::Field(f) = e {
+            fields.push(f.member.span().byte_range());
+            e = operand(&f.base);
         }
+        let Expr::Path(x) = e else { return };
+        let Some(id) = x.path.get_ident() else { return };
+        fields.reverse();
+        let address = Address {
+            root: id.span().byte_range(),
+            fields,
+            mutable: p.mutability.is_some(),
+            test: test.span().byte_range().start,
+        };
+        self.add(p.and_token, test);
+        assert!(self
+            .subjects
+            .insert(p.and_token.span.byte_range().start, address)
+            .is_none());
     }
     fn add(&mut self, token: impl Spanned, value: impl Spanned) {
         self.operations
@@ -239,17 +242,6 @@ impl Ends {
 }
 
 impl<'a> Visit<'a> for Ends {
-    fn visit_stmt(&mut self, stmt: &'a syn::Stmt) {
-        let enclosing = self.scope.replace(stmt.span().byte_range());
-        syn::visit::visit_stmt(self, stmt);
-        self.scope = enclosing;
-    }
-    fn visit_arm(&mut self, arm: &'a syn::Arm) {
-        let enclosing = self.scope.replace(arm.body.span().byte_range());
-        syn::visit::visit_arm(self, arm);
-        self.scope = enclosing;
-    }
-
     fn visit_use_rename(&mut self, rename: &'a syn::UseRename) {
         self.patterns.rename(rename)
     }
@@ -345,7 +337,7 @@ impl<'a> Visit<'a> for Ends {
                 // A release on entry links to the arm label. On a
                 // bypass the label is the if and only the test ran.
                 if let Expr::Let(test) = choice.cond.as_ref() {
-                    self.subject(&test.expr, Some(choice.then_branch.span().byte_range()));
+                    self.subject(&test.expr);
                     self.arm(
                         &test.pat,
                         &test.expr,
@@ -368,7 +360,7 @@ impl<'a> Visit<'a> for Ends {
                 }
             }
             Expr::Match(choice) => {
-                self.subject(&choice.expr, self.scope.clone());
+                self.subject(&choice.expr);
                 self.add(e, e);
                 self.choices.push((
                     choice.expr.span().byte_range(),
@@ -610,125 +602,152 @@ pub(super) fn completion(source: &Source<'_>, byte: usize) -> usize {
         .unwrap_or_else(|| source.file_line(byte))
 }
 
-// Recognize this heading only at a reference expression used
-// as a scrutinee. Neither the caption nor the operator alone
-// establishes such a column.
-pub(super) fn reference<'a>(
-    source: &Source<'_>,
-    decl: [usize; 3],
-    name: &str,
-    d: &'a Details,
-) -> Option<&'a str> {
-    if source.token(decl) != "&" {
-        return None;
-    }
-    let (prefix, ends) = index(source);
-    let &(ref scope, mutable, _test) = ends
-        .subjects
-        .get(&(source.bytes(decl).start - prefix))
-        .expect("temporary without a decision");
-    assert!(scope.end + prefix > source.bytes(decl).end);
-    assert_eq!(d.items.len(), 1);
-    assert_eq!(d.pieces, [vec![decl]]);
-    let index = name.strip_prefix('&').unwrap();
-    assert!(
-        !index.is_empty()
-            && !index.starts_with('₀')
-            && index.chars().all(|c| ('₀'..='₉').contains(&c))
-    );
-    let ty = d.items[0]
-        .text
-        .strip_prefix(name)
-        .unwrap()
-        .strip_prefix(" is a temporary reference of type ")
-        .unwrap()
-        .strip_suffix(".")
-        .unwrap();
-    assert!(ty.starts_with('&'));
-    assert_eq!(ty.starts_with("&mut "), mutable);
-    Some(ty)
+// The operator is a link on a test and on its own pattern
+// transfers. Recover the place from syntax before reading either.
+pub(super) struct Address {
+    pub root: Bytes,
+    pub fields: Vec<Bytes>,
+    pub mutable: bool,
+    pub test: usize,
 }
 
-// The same temporary can close at two different ends of
-// the same brace. Count its receipts, tests and closures from
-// the painted dots on each way.
-pub(super) struct CheckedSubject {
-    test: usize,
-    operator: usize,
-    conditional: bool,
-    ring: Option<(u64, usize)>,
-    dots: Vec<(u64, usize)>,
-    read: Option<(u64, usize)>,
-    exits: Vec<(u64, usize)>,
+impl Source<'_> {
+    fn test_token(&self, p: &Bytes) -> [usize; 3] {
+        let offset = index(self).0;
+        let row = self.file_line(offset + p.start);
+        let units = |end| {
+            self.text[self.physical[row - 1]..offset + end]
+                .encode_utf16()
+                .count()
+        };
+        let token = [row, units(p.start), units(p.end)];
+        assert_eq!(self.bytes(token), offset + p.start..offset + p.end);
+        token
+    }
+
+    // A named restriction starts at the read above dispatch.
+    // Several arrows in the arms can receive this very address.
+    pub(super) fn address_read(&self, d: &Details) -> Option<([usize; 3], bool)> {
+        let (offset, index) = index(self);
+        let first = d.items.first()?;
+        if !matches!(first.fact["At"][2].as_str(), Some("Read" | "Borrow")) {
+            return None;
+        }
+        let token = |p: usize| d.pieces[p - 1][0];
+        let operator = token(*first.pieces.last()?);
+        let key = self.bytes(operator).start.checked_sub(*offset)?;
+        let s = index.subjects.get(&key)?;
+        let base = token(first.pieces[0]);
+        (self.test_token(&s.root) == base
+            && first.pieces.len() == 2 + usize::from(!s.fields.is_empty()))
+        .then_some((base, s.mutable))
+    }
+    pub(super) fn borrowed_base(&self, n: [usize; 3]) -> Option<[usize; 3]> {
+        let (prefix, ends) = index(self);
+        if ends.subjects.is_empty() {
+            return None;
+        }
+        let a = ends.subjects.get(&(self.incoming(n)?.start - prefix))?;
+        Some(self.test_token(&a.root))
+    }
 }
-impl CheckedSubject {
-    pub(super) fn new(source: &Source<'_>, decl: [usize; 3]) -> Self {
-        let (prefix, ends) = index(source);
-        let operator = source.bytes(decl).start;
-        let test = prefix + ends.subjects[&(operator - prefix)].2;
-        Self {
-            test,
-            operator,
-            conditional: !arm(source, test, 0).1,
-            ring: None,
-            dots: vec![],
-            read: None,
-            exits: vec![],
-        }
-    }
-    pub(super) fn upper(&mut self, site: usize, ways: u64, y: usize, count: usize) -> bool {
-        if !self.conditional || site != self.test {
-            return false;
-        }
-        assert_eq!(count, 1);
-        assert!(self.ring.replace((ways, y)).is_none());
-        true
-    }
-    pub(super) fn record(&mut self, details: &Details, ways: u64, y: usize) {
-        self.dots.push((ways, y));
-        let fact = &details.items[0].fact;
-        if fact["At"][0].as_u64() == Some(self.operator as u64) && fact["At"][2] == "Load" {
-            assert!(self.read.replace((ways, y)).is_none())
-        } else if fact["End"].is_number() {
-            assert!(details.items[0]
-                .text
-                .starts_with("The temporary goes out of scope."));
-            self.exits.push((ways, y));
-        }
-    }
-    pub(super) fn verify(
-        self,
-        joins: &[(usize, &str, u64, usize, usize)],
-        paths: &BTreeMap<usize, Vec<u64>>,
-    ) {
-        let legs = &paths[&self.test];
-        let all = legs.iter().fold(0, |m, &bit| m | bit);
-        let &(first, received) = self.dots.iter().min_by_key(|p| p.1).unwrap();
-        let (present, at) = self.read.expect("untested reference");
-        assert_eq!((first, present), (all, all));
-        assert!(received < at);
-        let mut bottoms = joins.iter().filter(|v| v.0 == self.test).map(|v| v.3);
-        let bottom = bottoms.next().unwrap();
-        assert!(bottoms.all(|b| b == bottom));
-        assert!(at < bottom);
-        if self.conditional {
-            let (ways, top) = self.ring.expect("missing upper ring");
-            assert_eq!(ways, all);
-            assert!(at <= top && top < bottom);
-            assert_eq!(self.exits.len(), 2);
-            for &leg in legs {
-                assert!(self
-                    .exits
-                    .iter()
-                    .any(|&(on, y)| on == leg && top < y && y < bottom));
+
+// Every selected leg has a precise set of recipients. All its
+// arrows must start on the same column as the read *above* the
+// fork. A whole binding need not carry a field label.
+pub(super) fn borrowed(
+    group: Node<'_, '_>,
+    source: &Source<'_>,
+    headers: &loans::Headers<'_>,
+    paths: &BTreeMap<usize, Vec<u64>>,
+    bounds: &BTreeMap<usize, (usize, usize)>,
+) {
+    let (prefix, ends) = index(source);
+    for (&key, a) in &ends.subjects {
+        let test = prefix + a.test;
+        let Some(legs) = paths.get(&test) else {
+            continue;
+        };
+        let (top, bottom) = bounds[&test];
+        let base = source.test_token(&a.root);
+        let operator = source.test_token(&(key..key + 1));
+        assert_eq!(source.token(operator), "&");
+        let mut expected = BTreeMap::new();
+        for (&slot, &(_, _, token, is_ref, mutable, _)) in headers {
+            if source.incoming(token) != Some(source.bytes(operator)) {
+                continue;
             }
-        } else {
-            let [(ways, end)] = self.exits[..] else {
-                panic!("match needs a common end")
-            };
-            assert_eq!(ways, all);
-            assert!(end > bottom);
+            let body = &ends.frames[&(source.bytes(token).start - prefix)];
+            let leg = (0..legs.len())
+                .position(|leg| {
+                    arm(source, test, leg).0 == (prefix + body.start..prefix + body.end)
+                })
+                .unwrap();
+            assert!(expected
+                .insert(slot, (token, is_ref, mutable, legs[leg]))
+                .is_none());
         }
+        let mut seen = BTreeSet::new();
+        let mut column = None;
+        let all = legs.iter().fold(0, |m, w| m | w);
+        let mut reads = 0;
+        for m in group
+            .children()
+            .filter(|n| matches!(n.attribute("data-rv-kind"), Some("dot" | "arrow")))
+        {
+            let d = caption(m, source);
+            let item = &d.items[0];
+            if !item.fact["At"].is_array() || d.pieces[item.pieces[0] - 1] != [base] {
+                continue;
+            }
+            let from = m.attribute("data-rv-var").unwrap();
+            let site = |i: usize| d.pieces[item.pieces[i] - 1][0];
+            let fields = usize::from(!a.fields.is_empty());
+            let transfer = site(1) != operator && source.occurrence(base, Some(site(1))) != base;
+            if transfer && m.attribute("data-rv-kind") == Some("dot") && expected.contains_key(from)
+            {
+                continue;
+            }
+            assert_eq!(*column.get_or_insert(from), from);
+            assert_eq!(item.pieces.len(), 2 + usize::from(transfer) + fields);
+            assert_eq!(site(item.pieces.len() - 1), operator);
+            if fields != 0 {
+                let parts = &d.pieces[item.pieces[item.pieces.len() - 2] - 1];
+                assert!(parts
+                    .iter()
+                    .copied()
+                    .eq(a.fields.iter().map(|p| source.test_token(p))));
+            }
+            let on = mask(m, "data-rv-ways");
+            if let Some(to) = m.attribute("data-rv-to") {
+                let (dest, is_ref, mutable, ways) = expected[to];
+                assert!(transfer && site(1) == dest && on == ways && seen.insert(to));
+                let shaft = m
+                    .children()
+                    .find(|p| p.attribute("class") == Some("shaft arrow-shaft"))
+                    .unwrap();
+                assert_eq!(
+                    m.attribute("data-rv-event"),
+                    Some(if is_ref { "borrow" } else { "copy" })
+                );
+                let y = track(shaft).next().unwrap();
+                assert!(top < y && y < bottom);
+                if is_ref {
+                    assert!(!mutable || a.mutable);
+                    assert_eq!(number(shaft, "stroke-width"), if mutable { 4 } else { 2 });
+                }
+            } else {
+                assert!(!m.children().any(|p| p.has_tag_name("path")));
+                let y = number(m.first_element_child().unwrap(), "cy");
+                if !transfer {
+                    assert_eq!(on, all);
+                    assert!(y <= top && item.text.ends_with(" is read here."));
+                    reads += 1;
+                }
+            }
+        }
+        assert_eq!(reads, 1);
+        assert!(seen.into_iter().eq(expected.into_keys()));
     }
 }
 
@@ -748,11 +767,7 @@ fn close(
     let brace = links[0];
     let (prefix, ends) = index(source);
     let start = source.bytes(declared).start - prefix;
-    if let Some(range) = ends
-        .frames
-        .get(&start)
-        .or_else(|| ends.subjects.get(&start).map(|s| &s.0))
-    {
+    if let Some(range) = ends.frames.get(&start) {
         // Take the closing delimiter of a group, or the complete
         // final token of a bare expression, including a long name.
         let a = prefix + range.start;

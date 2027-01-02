@@ -46,7 +46,14 @@ impl Structure {
                             ends.put(r, date)?;
                         }
                     }
-                    s.closes.insert(date, slots);
+                    // Storage has a date even for a reference without a column.
+                    s.closes.insert(
+                        date,
+                        slots
+                            .into_iter()
+                            .filter(|s| !t.pointers.contains(s))
+                            .collect(),
+                    );
                 }
                 Split(k) => {
                     let n = t

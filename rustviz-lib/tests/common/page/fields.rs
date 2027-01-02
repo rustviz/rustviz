@@ -108,9 +108,7 @@ impl<'a> Places<'a> {
                     .text
                     .strip_prefix(&format!("{name}: &"))
                     .map(|t| t.split_once(", which can be ").unwrap().0);
-                let private = dates::reference(source, decl, name, &caption)
-                    .map(|t| t.strip_prefix('&').unwrap());
-                if let Some(pointee) = named.or(private) {
+                if let Some(pointee) = named {
                     let pointee = pointee.strip_prefix("mut ").unwrap_or(pointee);
                     assert!(pointers.insert(slot));
                     assert!(pointees.insert(decl, pointee.to_owned()).is_none());
@@ -143,10 +141,19 @@ impl<'a> Places<'a> {
                 })
             }
         };
-        for mark in group
+        // A field selected before dispatch can have only a dot,
+        // painted after an arrow bringing its borrow back.
+        let mut events: Vec<_> = group
             .children()
             .filter(|m| matches!(m.attribute("data-rv-kind"), Some("arrow" | "dot")))
-        {
+            .collect();
+        if !dates::index(source).1.subjects.is_empty() {
+            events.sort_by_key(|m| {
+                !(m.attribute("data-rv-kind") == Some("dot")
+                    && source.address_read(&caption(*m, source)).is_some())
+            });
+        }
+        for mark in events {
             let first = mark.attribute("data-rv-var").unwrap();
             let last = mark.attribute("data-rv-to");
             let labels = labels(mark, last == Some(first));
@@ -253,6 +260,65 @@ impl<'a> Places<'a> {
                     continue;
                 };
                 let name = name.unwrap();
+                // A borrow can first select a product field, then
+                // a variant in that field. The column names only
+                // the first selection, the shaft names the second.
+                if side == 0 && item.pieces.len() >= 3 && event.is_some() {
+                    let token = |i: usize| evidence.pieces[item.pieces[i] - 1][0];
+                    let root = token(0);
+                    let n = token(1);
+                    if source.borrowed_base(n) == Some(root) {
+                        let operator = token(item.pieces.len() - 1);
+                        assert_eq!(source.incoming(n), Some(source.bytes(operator)));
+                        let (title, decl) = roots[fields.get(slot).map_or(slot, |part| part.root)];
+                        same(&source.token(root), &source.token(decl));
+                        let mut place = title.to_owned();
+                        if item.pieces.len() == 4 {
+                            for &m in &evidence.pieces[item.pieces[2] - 1] {
+                                place = append(&place, &source.token(m));
+                            }
+                        } else {
+                            assert_eq!(item.pieces.len(), 3)
+                        }
+                        assert!(name == place || name == title);
+                        let written = printed.unwrap_or(name);
+                        if written == place {
+                            assert_eq!(printed.is_some(), name != place);
+                        } else {
+                            let (owner, part) = split(written);
+                            assert_eq!(owner, place);
+                            assert!(source.implicit(operator, &[n], part));
+                            assert_eq!(*bases.entry(n).or_insert(operator), operator);
+                            let path = (vec![n], written.to_owned());
+                            if let Some(old) = selected.insert(n, path.clone()) {
+                                assert_eq!(old, path)
+                            }
+                        }
+                        if mark.attribute("data-rv-event") == Some("borrow") {
+                            let shaft = mark
+                                .children()
+                                .find(|p| p.attribute("class") == Some("shaft arrow-shaft"))
+                                .unwrap();
+                            let mode = match number(shaft, "stroke-width") {
+                                2 => "immutably",
+                                4 => "mutably",
+                                _ => panic!("bad borrow width"),
+                            };
+                            let recv = ends[1].1.unwrap();
+                            let text = &item.text;
+                            assert!(
+                                text == &format!("{recv} borrows {written} {mode}.")
+                                    || (written == title
+                                        && text
+                                            == &format!(
+                                                "{recv} {mode} reborrows what {title} points to."
+                                            )),
+                                "{text}"
+                            );
+                        }
+                        continue;
+                    }
+                }
                 let (parent, subject) = match (fields.get(slot), printed) {
                     (Some(_), Some(_)) => panic!("field has both a column and a label"),
                     (Some(part), None) => (part.root, name),
@@ -375,7 +441,11 @@ impl<'a> Places<'a> {
                 );
                 selected.insert((*step, key));
                 let (parent, field) = split(place);
-                first.get_or_insert(parent);
+                first.get_or_insert(if source.borrowed_base(*step).is_some() {
+                    "&"
+                } else {
+                    parent
+                });
                 path.push(field);
             }
             let external = self.pointees.contains_key(base);

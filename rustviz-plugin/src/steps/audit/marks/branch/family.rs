@@ -405,15 +405,7 @@ pub(in crate::steps::audit) fn forks(
                 spent: tests
                     .iter()
                     .find(|p| p.choice == t.fork.extent && p.split)
-                    .and_then(|p| p.slot)
-                    .or_else(|| {
-                        f.bindings.iter().position(|b| {
-                            b.subject == Some(t.fork.test)
-                                && t.fork.arms[0]
-                                    .body
-                                    .is_some_and(|yes| yes.end == b.scope.end)
-                        })
-                    }),
+                    .and_then(|p| p.slot),
             });
             ensure!(
                 fork.syntax == t.fork && fork.ways & bit == 0,
@@ -484,6 +476,9 @@ pub(in crate::steps::audit) fn forks(
                 // arm either continues or receives its first value.
                 let subject = c.places.place(s);
                 let root = subject.slot;
+                if c.omitted.contains(&s) {
+                    continue;
+                }
                 let expires = h.shared.references.values().any(|r| {
                     r.slot == root
                         && r.lost.is_some_and(|loss| match loss {
@@ -539,14 +534,6 @@ pub(in crate::steps::audit) fn forks(
                         );
                         fork.columns.insert(s);
                     }
-                } else if fork.spent == Some(s) {
-                    ensure!(
-                        col.changes.last().is_some_and(|c| c.after.is_none()
-                            && t.start <= c.order
-                            && c.order <= t.end),
-                        "subject ends outside its leg"
-                    );
-                    fork.columns.insert(s);
                 } else if (f.bindings[root].token.start < t.fork.extent.start
                     || f.bindings[root].subject == Some(t.fork.test))
                     && (touched || expires)

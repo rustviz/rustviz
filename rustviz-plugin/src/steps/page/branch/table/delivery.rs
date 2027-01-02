@@ -368,6 +368,9 @@ impl Deliveries {
                         let Use::Write(write, target) = self.consumers[r.0][k] else {
                             continue;
                         };
+                        if t.addressed(r, k).is_some() {
+                            continue;
+                        }
                         let dest = &f.bindings[target.slot];
                         let item = &h.events[k];
                         let receipt = &h.events[write];

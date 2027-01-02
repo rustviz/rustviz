@@ -270,9 +270,8 @@ pub(in crate::steps::audit) fn excerpt(file: &File, m: &mut Member<'_>) {
             let k = graph.at(fact);
             forced.contains(&k) || !eligible.contains(&k)
         };
-        c.omitted = (0..m.places.named())
-            .filter(|&s| !retain(Name(s)))
-            .collect();
+        c.omitted
+            .extend((0..m.places.named()).filter(|&s| !retain(Name(s))));
         if v == 0 {
             for (s, b) in f.bindings.iter().enumerate() {
                 if requested.contains(&graph.at(Name(s))) {

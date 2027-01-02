@@ -93,7 +93,7 @@ impl Table<'_> {
     fn sender(&self, r: Row, id: Id) -> Result<Option<Port>> {
         let h = self.history(r);
         let e = &h.shared.ends[id];
-        Ok(match &e.point {
+        let from = match &e.point {
             End::Entry { departed, .. } => {
                 let attached = departed.iter().all(|d| {
                     d.receipt.is_some_and(|k| {
@@ -117,7 +117,8 @@ impl Table<'_> {
                 | Holder::Replaced { .. }
                 | Holder::Parameter { .. } => None,
             },
-        })
+        };
+        Ok(from.filter(|p| !matches!(p,Port::Binding(s) if self.pointers.contains(s))))
     }
 
     // The action giving a loss is also the one to cite in a
@@ -161,7 +162,7 @@ impl Table<'_> {
     }
 
     pub(super) fn collect_payments(&mut self, deliveries: &Deliveries) -> Result<()> {
-        let sheets = order::sheets_for(
+        let mut sheets = order::sheets_for(
             self.arrivals.iter().map(|a| (a.history, a.first)),
             |i, _, e| {
                 let local = match e.point {
@@ -175,7 +176,7 @@ impl Table<'_> {
         // position. An earlier cost on just one arrival cannot
         // break a tie between unrelated releases at this one.
         let mut batches = BTreeMap::<Date, Vec<_>>::new();
-        for (i, sheet) in sheets.iter().enumerate() {
+        for (i, sheet) in sheets.iter_mut().enumerate() {
             let row = Row(i);
             let a = self.arrivals[i];
             let h = a.history;
@@ -191,6 +192,14 @@ impl Table<'_> {
                     .map(|(id, e)| (e.issue, id))
                     .collect(),
             );
+            // The parent restriction still ends at its actual
+            // demand. A return to the test address would only
+            // restore access through a pointer nobody can use.
+            sheet.ordered.retain(|&id| {
+                !self
+                    .pointers
+                    .contains(&h.shared.loans[&h.shared.ends[id].issue].owner)
+            });
             self.payments.placement.push(BTreeMap::new());
             let mut next = BTreeMap::new();
             for (id, event) in h.events.iter().enumerate().skip(a.first).rev() {
@@ -243,6 +252,9 @@ impl Table<'_> {
                     continue;
                 };
                 self.payments.obstacles.insert((row, receipt), at);
+                if self.pointers.contains(&reference.slot) {
+                    continue;
+                }
                 losses
                     .entry((at, reference.slot))
                     .or_default()

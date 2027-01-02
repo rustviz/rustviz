@@ -110,7 +110,10 @@ impl Table<'_> {
         );
         ensure!(page.drafts.products.is_empty(), "unpaid changes to fields");
         b.prefixes = prefixes;
-        b.tokens = tokens.into_values().collect();
+        b.tokens = tokens
+            .into_values()
+            .filter(|(_, p)| !matches!(p,Port::Column(s) if self.pointers.contains(s)))
+            .collect();
         b.calls = calls;
         b.intervals.resize_with(b.columns.len(), Vec::new);
         let mut gaps = BTreeMap::new();

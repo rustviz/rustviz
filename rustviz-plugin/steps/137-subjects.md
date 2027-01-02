@@ -142,6 +142,9 @@ inside each decision.
 
 ## E and F · Reading the column
 
+[138](138-borrowed.md) replaces this display rule and its inverse.
+The private column described below is still present in the history.
+
 `&₁` names the first of these references in source order,
 `&₂` the second, including through nested choices. Each
 heading gives its type and links the corresponding operator.

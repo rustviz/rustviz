@@ -942,7 +942,7 @@ impl Loans<'_> {
                                 let need = if moved {
                                     Need::Lifetime
                                 } else if access.kind == BorrowKind::Mutable
-                                    && (r.origin != Origin::Issue(d.issue)
+                                    && (!super::addresses::by_address(f, h, r.origin, d.issue)
                                         || !matches!(v.ty, Kind::Mutable(_)))
                                 {
                                     Need::Derived
@@ -1183,6 +1183,13 @@ impl Loans<'_> {
             }
             let released = h.shared.loans[&k].place();
             let owner = c.places.column(released);
+            if f.test_address(released.slot) {
+                ensure!(
+                    !matches!(h.events[k].action,Action::Borrow{access,..} if access.kind==BorrowKind::Reserved),
+                    "deferred operation on a test address"
+                );
+                continue;
+            }
             let mut survivors = BTreeMap::new();
             for (&other, loan) in h.shared.loans.range(..=point.0) {
                 if loan.owner != released.slot
@@ -1292,23 +1299,37 @@ impl Loans<'_> {
                             "wrong entrance end"
                         );
                         let var = &f.bindings[r.slot];
-                        names.push(var.label.clone());
+                        if !var.test_address() {
+                            names.push(var.label.clone());
+                        }
                         related.push(var.token);
                         related.extend_from_slice(&r.uses);
                     }
-                    let (next, write) = self.next_write(point, departed.iter().map(|r| r.slot))?;
-                    let why = EndCause::Last {
-                        next,
-                        here: alternative(
-                            self.h,
-                            self.peers,
-                            self.reads_through,
-                            point,
-                            row,
-                            departed.iter().map(|r| r.slot),
-                        ),
-                        names,
-                        line: None,
+                    let visible = departed
+                        .iter()
+                        .map(|r| r.slot)
+                        .filter(|&s| !f.test_address(s));
+                    let (next, write) = if names.is_empty() {
+                        (NextValue::None, vec![])
+                    } else {
+                        self.next_write(point, visible.clone())?
+                    };
+                    let why = if names.is_empty() {
+                        EndCause::Test
+                    } else {
+                        EndCause::Last {
+                            next,
+                            here: alternative(
+                                self.h,
+                                self.peers,
+                                self.reads_through,
+                                point,
+                                row,
+                                visible,
+                            ),
+                            names,
+                            line: None,
+                        }
                     };
                     let claim = payment(why);
                     let mut word = Sentence::at(Fact::Release(id), claim, site)
@@ -1318,7 +1339,7 @@ impl Loans<'_> {
                         word = word.to(Some(link));
                     }
                     word = word.with_sites(&write);
-                    if detached {
+                    if detached || f.test_address(from) {
                         (row, word, None)
                     } else {
                         let sender = &mut c.columns[from];
@@ -1358,6 +1379,9 @@ impl Loans<'_> {
                             !h.named_after(value, l.after),
                             "holder used again after release"
                         );
+                        if f.test_address(s) {
+                            return Ok((EndCause::Test, vec![]));
+                        }
                         let date = h.end(l.after)?;
                         let here = alternative(
                             self.h,
@@ -1440,7 +1464,9 @@ impl Loans<'_> {
                                     });
                             let why = if reset {
                                 EndCause::Reassigned(
-                                    recipient.map(|target| f.bindings[target.slot].label.clone()),
+                                    recipient
+                                        .filter(|target| !f.test_address(target.slot))
+                                        .map(|target| f.bindings[target.slot].label.clone()),
                                 )
                             } else {
                                 EndCause::Lifetime
@@ -1505,15 +1531,19 @@ impl Loans<'_> {
                             let (why, write) = last_name(s, Some(receipt))?;
                             let claim = payment(why);
                             let word = release(claim).with_sites(&write);
-                            let sender = &mut c.columns[s];
-                            let after = if matches!(h.events[l.after].action,Action::Read{source,mode:Mode::Move,..} | Action::Mention{source,receipt:None,..} if source.slot==s)
-                            {
-                                Access::None
+                            if f.test_address(s) {
+                                (word, None)
                             } else {
-                                sender.full
-                            };
-                            sender.add(l.after, row, word.clone(), after);
-                            (word, Some(Subject::Slot(s)))
+                                let sender = &mut c.columns[s];
+                                let after = if matches!(h.events[l.after].action,Action::Read{source,mode:Mode::Move,..} | Action::Mention{source,receipt:None,..} if source.slot==s)
+                                {
+                                    Access::None
+                                } else {
+                                    sender.full
+                                };
+                                sender.add(l.after, row, word.clone(), after);
+                                (word, Some(Subject::Slot(s)))
+                            }
                         }
                         Holder::Argument { operand, call } => {
                             ensure!(

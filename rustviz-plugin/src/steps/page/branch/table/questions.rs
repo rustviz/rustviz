@@ -92,7 +92,7 @@ fn keeper(
                 Need::Lifetime
             } else if mutable
                 && (!f.bindings[slot].ty.is_mutable_reference()
-                    || h.shared.references[&receipt].origin != Origin::Issue(d.issue))
+                    || !super::super::super::describe::by_address(f, h, receipt, d.issue))
             {
                 Need::Derived
             } else {
