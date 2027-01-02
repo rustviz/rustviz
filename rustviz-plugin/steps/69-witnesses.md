@@ -144,10 +144,11 @@ account for every constructor.
    storage still occupied. A reported permission has the
    universal quantifier of the edit itself.
 2. **Alternatives.** Recover the premises on every arrival
-   first. For example, the move sites listed with “or” are
-   the image of the moved arrivals under the local date map.
-   The two tests are coverage of the arrivals and equality of
-   the image with the printed dates. Equal dates may collapse
+   first. For example, the move tokens named at a vacancy are
+   the image of the vacant arrivals under the last move map.
+   Their [occurrence set](71-refill.md) can be larger than
+   this set of arrivals. Check coverage with the occurrences
+   and the dates with the image. Equal dates may collapse
    only in the latter test. Apply this also to the targets of
    a reference, the dates of last uses and the sites of loans
    returned together. A list qualified by a preceding clause

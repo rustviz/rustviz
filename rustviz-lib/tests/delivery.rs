@@ -393,6 +393,32 @@ fn accounting(
                 .timeline_panel_string()
                 .contains("p may have pointed to a value still borrowed for left and x."));
         }
+        "after_a_move" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(!gap(r, "s", 10));
+            assert!(timeline.contains("s moved on L7 and may not have a new value, so you can’t use s until you assign it a new value."));
+            assert!(timeline.contains(
+                "s moved on L7. If it has a new value, that value is dropped here."
+            ));
+            assert!(!timeline.contains("may have moved on L7"));
+        }
+        "a_ticket" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(!gap(r, "pass", 11));
+            assert!(timeline.contains(
+                "pass goes out of scope. pass moved on L8 and may not have a new value."
+            ));
+            assert!(!timeline.contains("is dropped"));
+        }
+        "another_value" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(!gap(r, "s", 13));
+            assert!(timeline.contains("Otherwise, s is borrowed immutably by r"));
+            assert!(timeline.contains("s moved on L19 and may not have a new value"));
+            assert!(timeline.contains("s may have moved on L19"));
+            assert!(timeline.contains("s moved on L29 or L33 and may not have a new value"));
+            assert!(timeline.contains("s may have moved on L41"));
+        }
         "objections" => {
             let timeline = rv.timeline_panel_string();
             for (var, before, missing, shared, exclusive) in [
@@ -3289,6 +3315,21 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "after_a_move",
+            include_str!("../../rustviz-plugin/steps/71/after_a_move.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "a_ticket",
+            include_str!("../../rustviz-plugin/steps/71/a_ticket.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "another_value",
+            include_str!("../../rustviz-plugin/steps/71/another_value.rs"),
+            (6, 0, 0),
+        ),
+        (
             "lost_input",
             include_str!("../../rustviz-plugin/steps/71/lost_input.rs"),
             (3, 0, 3),
@@ -4642,6 +4683,35 @@ fn the_formatter_uses_the_named_reference() {
     assert!(
         std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false)).is_err()
     );
+}
+
+#[test]
+fn the_same_two_visits_distinguish_a_move_from_a_replacement() {
+    for (source, count, old, new) in [
+        (
+            include_str!("../../rustviz-plugin/steps/71/another_value.rs"),
+            6,
+            "s moved on L7 and may not have a new value, so you can’t use s. Otherwise,",
+            "s may have moved on L7, so you can’t use s. Otherwise,",
+        ),
+        (
+            include_str!("../../rustviz-plugin/steps/28/other_owner.rs"),
+            3,
+            "a may have moved on L9, so you can’t use a. Otherwise,",
+            "a moved on L9 and may not have a new value, so you can’t use a. Otherwise,",
+        ),
+    ] {
+        let page = common::plugin::render(source).unwrap();
+        assert_eq!(page::verify(source, &page, false).drawn, count);
+        let timeline = page.timeline_panel_string();
+        // Change the title and the text of its item together.
+        assert_eq!(timeline.matches(old).count(), 2);
+        let changed = timeline.replace(old, new);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
 }
 
 #[test]

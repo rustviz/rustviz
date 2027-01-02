@@ -1059,7 +1059,7 @@ impl<'a> Loans<'a> {
                     assert_eq!(claims.len(), 1);
                     assert_eq!(active.len(), 1);
                     assert_eq!(details.pieces.len(), 5);
-                    assert!(sentence.contains(&format!("L{},", claims[0][0])));
+                    self.arms.opposite(source, mark, name, claims[0], sentence);
                 }
                 for site in claims.into_iter().rev() {
                     assert!(site[0] >= latest && site[0] <= number(mark, "data-rv-line"));

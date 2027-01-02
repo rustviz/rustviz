@@ -1,7 +1,7 @@
 //! Ordinary levels and departures. Separate the receipt from
 //! any destruction which can precede it on a subset of arrivals.
 use super::*;
-use crate::steps::words::{Coverage, Remaining};
+use crate::steps::words::Remaining;
 use collect::Parts;
 use stops::Place;
 
@@ -183,7 +183,7 @@ impl Page<'_, '_> {
         let leaving = &t.consequences.leaving[&(at, slot)];
         let mut states = States::default();
         for (r, &s) in leaving.iter() {
-            states.add(t.history(r), s)
+            states.add(t, r, s)?
         }
         let destroyed = t.payments.destroyed.get(&(at, slot)).map_or(0, |o| o.ways);
         ensure!(
@@ -216,19 +216,14 @@ impl Page<'_, '_> {
         } else if destroyed != 0 {
             Exit::MaybeDropped {
                 still: !states.empty,
+                moves: states.moves(ways),
             }
         } else if states.losses.is_empty() {
             Exit::Plain
         } else if !states.empty && !states.full && states.losses.len() == 1 {
-            Exit::Moved(states.dates()[0])
+            Exit::Moved(states.losses.values().next().unwrap().first)
         } else {
-            Exit::Departed {
-                lines: states.dates(),
-                moved: Coverage {
-                    arrivals: ways,
-                    on: leaving.supporting(|_, v| matches!(v, history::State::Moved(_))),
-                },
-            }
+            Exit::Departed(states.moves(ways).context("missing departing move")?)
         };
         word.pieces.extend(states.losses.values().copied());
 

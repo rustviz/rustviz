@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     answer::Permissions,
-    words::{Across, Act, Coverage, Extension, Join, Line, Need, WouldKeep},
+    words::{Across, Act, Coverage, Extension, Join, Line, Movement, Need, WouldKeep},
     written::Binding,
 };
 
@@ -35,6 +35,8 @@ pub(in crate::steps::audit) struct JointEvidence {
     pub via: Option<WouldKeep>,
     pub extension: Option<Extension>,
     pub arrivals: u64,
+    /// Arrivals through at least one of the cited move tokens.
+    pub moved: u64,
     // Arrival to the actual written obstacle, including its full
     // support even when it is first on a single arrival.
     pub obstacles: BTreeMap<usize, Act>,
@@ -222,22 +224,14 @@ fn joined(
                 }
             }
             let states = if let Join::Unavailable {
-                lines,
-                moved,
+                moves: claim,
                 empty,
                 ..
             } = form
             {
-                !moves.is_empty()
-                    && moves.into_iter().eq(lines.iter().copied())
-                    && *moved
-                        == (Coverage {
-                            arrivals: evidence.arrivals,
-                            on,
-                        })
-                    && *empty == vacant
+                evidence.movement(Some(claim), &moves, on) && *empty == vacant
             } else {
-                occupied && vacant && moves.is_empty()
+                occupied && vacant && evidence.movement(None, &moves, on)
             };
             name == label && states && !rights.read()
         }
@@ -255,6 +249,23 @@ fn joined(
 // while accounting for several loans. An operation need only be the
 // first conflict on one arrival to be a reason for refusing a use.
 impl JointEvidence {
+    fn movement(&self, claim: Option<&Movement>, lines: &BTreeSet<usize>, vacant: u64) -> bool {
+        let Some(m) = claim else {
+            return vacant == 0 && lines.is_empty() && self.moved == 0;
+        };
+        vacant != 0
+            && !lines.is_empty()
+            && lines.iter().eq(m.lines.iter())
+            && m.vacant == vacant
+            && vacant & !self.moved == 0
+            && self.moved & !self.arrivals == 0
+            && m.occurred
+                == (Coverage {
+                    arrivals: self.arrivals,
+                    on: self.moved,
+                })
+    }
+
     fn exact(&self, b: &Binding, a: &Across, arrivals: &[&Line]) -> Result<()> {
         ensure!(
             b.label == a.name
@@ -265,6 +276,7 @@ impl JointEvidence {
         );
         let mut empty = false;
         let mut moved = BTreeSet::new();
+        let mut vacant = 0;
         let mut last = BTreeSet::new();
         let mut several = false;
         let mut causes = Vec::new();
@@ -284,6 +296,7 @@ impl JointEvidence {
                     ..
                 } => {
                     moved.insert(*line);
+                    vacant |= bit;
                 }
                 Line::Invalid {
                     name,
@@ -388,7 +401,7 @@ impl JointEvidence {
         ensure!(a.via.is_none() || needed, "unrelated result at join");
         ensure!(
             empty == a.empty
-                && moved.into_iter().eq(a.moves.iter().copied())
+                && self.movement(a.moves.as_ref(), &moved, vacant)
                 && several == a.several
                 && last.into_iter().eq(a.until.iter().copied()),
             "missing or wrong dates"
@@ -445,7 +458,7 @@ impl JointEvidence {
         ensure!(uses.is_empty(), "missing keeper");
         let complementary = arrivals.len() == 2
             && restricted == 1
-            && !a.moves.is_empty()
+            && a.moves.is_some()
             && !a.several
             && a.restrictions.len() == 1
             && a.restrictions[0].access.direct_shared()

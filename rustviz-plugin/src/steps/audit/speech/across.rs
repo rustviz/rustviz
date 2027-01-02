@@ -445,22 +445,17 @@ impl Reader<'_> {
             self.take(x)?;
             self.addresses(&a.targets, allowed.through().is_some())?;
         }
-        let missing = a.empty || !a.moves.is_empty();
+        let missing = a.empty || a.moves.is_some();
         let lost = missing || !a.obstacles.is_empty();
         if lost {
             next(self)?;
         }
         if missing {
             self.take(x)?;
-            if a.empty {
+            if let Some(m) = &a.moves {
+                self.movement(m, a.empty)?;
+            } else {
                 self.take(" may have no value yet")?;
-                if !a.moves.is_empty() {
-                    self.take(" or")?;
-                }
-            }
-            if !a.moves.is_empty() {
-                self.take(" may have moved")?;
-                self.dates(&a.moves)?;
             }
         }
         if !a.obstacles.is_empty() {
@@ -482,7 +477,7 @@ impl Reader<'_> {
                     && a.restrictions.len() == 1
                     && a.restrictions[0].holders.len() == 1
                     && partial(a.restrictions[0].coverage)?
-                    && !a.moves.is_empty()
+                    && a.moves.is_some()
                     && allowed.refuses_assignment(),
                 "not complementary"
             );

@@ -58,6 +58,30 @@ impl Arms {
             .fold(ways, |s, leg| s & leg.ways)
     }
 
+    // "Otherwise" separates exactly two visits. Both must
+    // have been through the cited move for an assertion that
+    // it happened and only the replacement is uncertain.
+    pub(super) fn opposite(
+        &self,
+        source: &Source<'_>,
+        mark: Node<'_, '_>,
+        name: &str,
+        site: Token,
+        sentence: &str,
+    ) {
+        let ways = arrivals(mark);
+        let runs = self.on(source, site, ways);
+        assert_eq!(ways.count_ones(), 2);
+        assert_ne!(runs, 0);
+        let date = site[0];
+        let first = if runs == ways {
+            format!("{name} moved on L{date} and may not have a new value,")
+        } else {
+            format!("{name} may have moved on L{date},")
+        };
+        assert!(sentence.starts_with(&first), "{sentence}");
+    }
+
     fn other(&self, source: &Source<'_>, at: Token, ways: u64) -> &Leg {
         let byte = source.bytes(at).start;
         let mut found = self.0.iter().filter(|arm| {

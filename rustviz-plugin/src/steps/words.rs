@@ -246,11 +246,53 @@ impl Coverage {
     }
 }
 
+/// A date cites the move itself. A later assignment can repair the
+/// loss on just some of the visits containing that move. Both sets
+/// refer to the same arrivals, and vacant is a subset of occurred.on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Movement {
+    pub lines: Vec<usize>,
+    pub occurred: Coverage,
+    pub vacant: u64,
+}
+
+impl Movement {
+    pub fn local(line: usize) -> Self {
+        Self {
+            lines: vec![line],
+            occurred: Coverage::LOCAL,
+            vacant: 1,
+        }
+    }
+
+    fn refill(&self) -> bool {
+        !self.occurred.possible() && self.vacant != self.occurred.arrivals
+    }
+
+    fn explain(&self, name: &str, empty: bool) -> String {
+        let start = if empty {
+            "may have no value yet or may have moved"
+        } else if self.occurred.possible() {
+            "may have moved"
+        } else {
+            "moved"
+        };
+        let mut clause = format!("{name} {start} {}", dates(&self.lines));
+        if self.refill() {
+            clause.push_str(" and may not have a new value");
+        }
+        clause
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Exit {
     Plain,
-    MaybeDropped { still: bool },
-    Departed { lines: Vec<usize>, moved: Coverage },
+    MaybeDropped {
+        still: bool,
+        moves: Option<Movement>,
+    },
+    Departed(Movement),
     Dropped,
     Moved(usize),
 }
@@ -718,7 +760,7 @@ pub enum Stretch {
     Building,
     Empty,
     Moved {
-        lines: Vec<usize>,
+        moves: Movement,
         call: Option<String>,
     },
     Borrow {
@@ -741,7 +783,7 @@ fn holding(x: &str, ty: &Kind) -> String {
 impl Stretch {
     fn possible(&self, x: &str) -> String {
         match self {
-            Self::Moved { lines, .. } => format!("{x} may have moved {}.", dates(lines)),
+            Self::Moved { moves, .. } => format!("{}.", moves.explain(x, false)),
             Self::Empty => format!("{x} may have no value yet."),
             Self::Borrow { access, until } => {
                 let kind = if access.kind == BorrowKind::Shared {
@@ -789,11 +831,14 @@ impl Stretch {
             }
             Self::Building => format!("The value for {x} is still being built."),
             Self::Empty => format!("{x} has no value yet."),
-            Self::Moved { lines, call } => {
+            Self::Moved { moves, call } => {
                 let to = call
                     .as_ref()
                     .map_or(String::new(), |f| format!(" into {f}"));
-                format!("{x} moved{to} {}. It has no value here.", dates(lines))
+                format!(
+                    "{x} moved{to} {}. It has no value here.",
+                    dates(&moves.lines)
+                )
             }
             Self::Borrow { access, until } => {
                 let kind = if access.kind == BorrowKind::Shared {
@@ -891,7 +936,7 @@ pub struct Across {
     pub restrictions: Vec<Restriction>,
     pub until: Vec<usize>,
     pub several: bool,
-    pub moves: Vec<usize>,
+    pub moves: Option<Movement>,
     pub empty: bool,
     pub obstacles: Conflicts,
     pub extension: Option<Extension>,
@@ -909,8 +954,7 @@ pub enum Join {
     MaybeEmpty(String),
     Unavailable {
         name: String,
-        lines: Vec<usize>,
-        moved: Coverage,
+        moves: Movement,
         empty: bool,
     },
 }
@@ -1676,20 +1720,8 @@ impl Join {
             Across(facts) => facts.say(allowed, hidden),
             MaybeEmpty(x) if hidden => format!("{x} may have no value yet."),
             MaybeEmpty(x) => format!("{x} may have no value yet, {}.", unavailable(x, allowed)),
-            Unavailable {
-                name,
-                lines,
-                moved,
-                empty,
-            } => {
-                let start = if *empty {
-                    "may have no value yet or may have moved"
-                } else if moved.possible() {
-                    "may have moved"
-                } else {
-                    "moved"
-                };
-                let reason = format!("{name} {start} {}", dates(lines));
+            Unavailable { name, moves, empty } => {
+                let reason = moves.explain(name, *empty);
                 if hidden {
                     format!("{reason}.")
                 } else {
@@ -2320,17 +2352,23 @@ impl Claim {
                 let end = format!("{x} goes out of scope.");
                 match why {
                     Exit::Plain => end,
-                    Exit::MaybeDropped { still } => {
+                    Exit::MaybeDropped { moves: Some(m), .. } if m.refill() => {
+                        format!("{end} {x} moved {}. If it has a new value, that value is dropped here.", dates(&m.lines))
+                    }
+                    Exit::MaybeDropped { still, .. } => {
                         format!("{end} {}", conditional_drop("it", ty, *still, "here"))
                     }
-                    Exit::Departed { lines, moved } => {
+                    Exit::Departed(m) if m.refill() => {
+                        format!("{end} {}.", m.explain(x, false))
+                    }
+                    Exit::Departed(m) => {
                         let what = if *ty == Kind::STRING {
                             "String"
                         } else {
                             "value"
                         };
-                        let how = if moved.possible() { "may have moved" } else { "moved" };
-                        format!("{end} Its {what} {how} {}.", dates(lines))
+                        let how = if m.occurred.possible() { "may have moved" } else { "moved" };
+                        format!("{end} Its {what} {how} {}.", dates(&m.lines))
                     }
                     Exit::Dropped if *ty == Kind::STRING => {
                         format!("{end} The String it owns is dropped here.")

@@ -10,7 +10,7 @@ pub(super) use table::{Item, Table, View};
 
 use super::{model::*, *};
 use crate::steps::{paths::Paths, words::Claim};
-use history::{Action, Fork, Label, State};
+use history::{Action, Fork, Label};
 use std::collections::BTreeSet;
 
 pub(super) type Ways = u64;
@@ -163,35 +163,5 @@ pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
             file.keyword(fork.extent.start, fork.test.start, "if")
                 .expect("if before test"),
         ),
-    }
-}
-
-// Explanations are about the last unsupplied loss on each visit.
-// An earlier move followed by a refill has no place in this set.
-#[derive(Default)]
-struct States {
-    full: bool,
-    empty: bool,
-    losses: BTreeMap<usize, Site>,
-}
-
-impl States {
-    fn add(&mut self, h: &History, state: State) {
-        match state {
-            State::Full(_) => self.full = true,
-            State::Empty => self.empty = true,
-            State::Moved(k) => {
-                let Action::Read { source, .. } = h.events[k].action else {
-                    unreachable!()
-                };
-                self.losses.insert(source.token.start, source.token);
-            }
-        }
-    }
-
-    fn dates(&self) -> Vec<usize> {
-        let mut dates: Vec<_> = self.losses.values().map(|s| s.first).collect();
-        dates.dedup();
-        dates
     }
 }

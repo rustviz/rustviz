@@ -405,3 +405,31 @@ fn even_shared_references_can_have_many_predecessors() {
     );
     assert_ne!(inventory[1]["notice"], "Unchecked");
 }
+
+#[test]
+fn the_move_precedes_both_branches_and_only_one_replacement() {
+    let rows = checked("71/after_a_move");
+    let paths = rows[1]["values"]["Ok"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        let h = &path["value"];
+        let events = h["events"].as_array().unwrap();
+        let i = events
+            .iter()
+            .position(|e| e["row"] == 7 && e["mode"] == "Move")
+            .unwrap();
+        let replaced = h["turns"][0]["arm"] == 0;
+        let s = &gap(h, 11)[2];
+        assert_eq!(s["read"], false);
+        assert_eq!(s["assign"], true);
+        if replaced {
+            assert_eq!(
+                events[s["state"]["Full"].as_u64().unwrap() as usize]["row"],
+                9
+            );
+        } else {
+            assert_eq!(s["state"]["Moved"], i);
+        }
+        assert_eq!(events.iter().any(|e| e["cause"]["Exit"] == 2), replaced);
+    }
+}

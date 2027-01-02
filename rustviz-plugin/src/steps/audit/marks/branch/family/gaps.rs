@@ -184,8 +184,12 @@ impl Arrivals<'_> {
     ) -> Result<(Sentence, JointEvidence, Access)> {
         let b = &f.bindings[s];
         let name = &b.label;
+        let moves = self
+            .loss
+            .moves(self.ways, visits.len(), forks, occurrences)?;
         let mut proof = JointEvidence {
             arrivals: self.ways,
+            moved: moves.as_ref().map_or(0, |m| m.occurred.on),
             ..JointEvidence::default()
         };
         let mut output = self.reasons[0].1.clone();
@@ -507,7 +511,7 @@ impl Arrivals<'_> {
                 opposite,
                 extension: proof.extension.clone(),
                 targets: proof.targets.clone(),
-                moves: self.loss.dates(),
+                moves,
                 empty: self.loss.empty != 0,
             })));
             // Re-read a complete group of three link numbers for
@@ -542,13 +546,9 @@ impl Arrivals<'_> {
             let claim = match (self.loss.moved, self.loss.empty) {
                 (0, w) if w == self.ways => output.claim,
                 (0, _) => joined(Join::MaybeEmpty(name.clone())),
-                (m, e) => joined(Join::Unavailable {
+                (_, e) => joined(Join::Unavailable {
                     name: name.clone(),
-                    lines: self.loss.dates(),
-                    moved: Coverage {
-                        arrivals: self.ways,
-                        on: m,
-                    },
+                    moves: moves.context("no move at vacancy")?,
                     empty: e != 0,
                 }),
             };
