@@ -350,9 +350,9 @@ pub(super) struct Question<'a> {
     invalid: Vec<Conflict>,
     moved_pointer: bool,
     pub may_be_empty: bool,
-    // A rejected use can impose additional constraints even if
-    // checking initialization already fails.
-    path: Vec<Bytes>,
+    // An additional diagnostic can concern a loan required by
+    // the lifetime but absent from the receipt in this slot.
+    demanded: Vec<Bytes>,
     extension: bool,
     self_conflict: Option<Bytes>,
     annotation: Option<(Bytes, &'a str)>,
@@ -932,6 +932,19 @@ impl<'a> Loans<'a> {
             .get(slot)
             .filter(|_| !read && source.text[declaration.end..].trim_start().starts_with(';'))
             .map(|ty| (declaration, ty.as_str()));
+        // The printed reason above has already been checked against
+        // the receipt, or against all predecessors for a new conflict.
+        // A single edit can produce further diagnostics. Recover their
+        // possible loans independently, including later installations
+        // into a name that supplied this one before the installation.
+        let mut demanded = Vec::new();
+        if !invalid.is_empty() || moved_pointer {
+            self.predecessors(source, slot, None, &mut demanded);
+            assert!(
+                path.iter().all(|site| demanded.contains(site)),
+                "{sentence}"
+            );
+        }
         Question {
             spelling,
             read,
@@ -945,7 +958,7 @@ impl<'a> Loans<'a> {
             invalid: invalid.into_values().collect(),
             moved_pointer,
             may_be_empty,
-            path,
+            demanded,
             extension,
             self_conflict,
             annotation,

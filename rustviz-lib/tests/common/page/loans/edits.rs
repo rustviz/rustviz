@@ -227,7 +227,7 @@ impl Question<'_> {
                 let matches_issue =
                     |site: &Bytes| if end { primary(site) } else { secondary(site) };
                 let issued = self
-                    .path
+                    .demanded
                     .iter()
                     .find(|site| matches_issue(site))
                     .unwrap_or_else(|| panic!("{}", context()));
@@ -263,8 +263,8 @@ impl Question<'_> {
                     assert!(later, "{}", context());
                 }
                 if !linked {
-                    // A further diagnostic must still name an issue
-                    // on this path and a specific intervening action.
+                    // A further diagnostic must name a loan required by
+                    // this use and a specific intervening action.
                     assert!(
                         spans.iter().any(|s| {
                             let start = s["byte_start"].as_u64().unwrap() as usize;

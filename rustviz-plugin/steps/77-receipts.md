@@ -35,6 +35,16 @@ Here are four cases where which reference a name holds matters.
   use separate facts. [Interchanging the pushes](installations.rs)
   gives E0499, with line 9 of the changed program as the new conflict.
 
+One proposed use can have more than one conflict. In
+[moved_ref_state](../tests/moved_ref_state.rs), moving `q` into `q2`
+carries the borrow of `t`. The later assignment to `q` constrains the
+same lifetime. Add `let _ = &q2;` after the print. The compiler now
+objects at **both** arguments. The [page reader](../../rustviz-lib/tests/common/page/loans.rs)
+checks the statement about `t` against the actual receipt. It checks
+each additional diagnostic against the loans required by the use.
+[Removing each argument in turn](../../rustviz-lib/tests/corpus.rs)
+isolates the two conflicts without changing the assignments.
+
 The [edit calculation](../src/steps/values/choices/edits.rs) takes
 all the intervals of added demand from the assignment rule. A result
 transmits demand along each supplying input. This does not choose
