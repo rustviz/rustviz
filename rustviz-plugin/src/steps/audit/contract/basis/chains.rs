@@ -222,7 +222,13 @@ impl Basis<'_> {
                     );
                     continue;
                 }
-                Compute {
+                Iterate {
+                    site: _,
+                    source: _,
+                    args: _,
+                }
+                | Next { site: _ }
+                | Compute {
                     site: _,
                     operator: _,
                     kind: _,

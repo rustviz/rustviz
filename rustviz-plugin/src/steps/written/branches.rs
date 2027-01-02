@@ -163,7 +163,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.choice(ungrouped, test, None, arms)
     }
 
-    fn choice(
+    pub(super) fn choice(
         &mut self,
         ungrouped: Site,
         test: Box<Expr>,
@@ -385,6 +385,12 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // transfer inside it. A String it returns is an ordinary
         // closed operand, including at the end of an arm.
         Form::Format { .. } => Ok(Cost::ONE),
+        Form::Next { setup } => {
+            for input in setup {
+                expression(input, Position::Operand)?;
+            }
+            Ok(Cost::ONE)
+        }
         Form::Build { fields, .. } => {
             // Each contribution is evaluated once, left to right.
             // The delivery of the assembled whole can itself be a

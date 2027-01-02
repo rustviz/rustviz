@@ -68,3 +68,26 @@ after the loop, so expect E0381. Replacing an outer immutable
 binding once per body without break should give E0384.
 Expect an ordinary unsupported-loop notice from the previous
 page for all positive examples.
+
+## Pause after the compiler walk
+
+The twelve loops in 88/numbers.rs pass replay. All 428 proposed
+edits agreed with edition 2024 rustc, which refused 266. The six
+functions of 88/after_counting.rs are deliberate compiler refusals.
+The last move draws both E0505 and E0382. Even an empty range does
+not save a repeated move. The old page gave an expansion notice.
+
+A generated StorageDead closes the user's item. The exhausted
+selection must reach the real successor of the empty FalseEdge.
+Its imaginary successor can still see the next read of r in
+use_the_index. Stopping on the empty candidate led the replay
+to report a change to that loan inside a gap after the loop.
+
+This checkpoint does not establish the picture. Keep the stop
+in page/mod.rs out of the finished step. In development remove
+it to reproduce the page checks. Eight tail expressions reach
+the assignment lookup in describe::unsettled with no enclosing
+statement for the item. The obstacle inventories disagree on
+use_the_index. Three isolated pages passed without explaining
+the setup and next separately. Those explanations, independent
+checks and regression tests are due before publication.

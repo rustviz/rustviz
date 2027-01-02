@@ -136,7 +136,19 @@ impl<'tcx> Machine<'_, 'tcx> {
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
         let ordinal = switch.ordinal(targets, edge).ok_or(Error::Choices)?;
         let next = targets.all_targets()[ordinal];
-        let input = if let Some(test) = &switch.matching {
+        let input = if self
+            .program
+            .iteration
+            .as_ref()
+            .and_then(|p| p.items.as_ref())
+            .is_some_and(|it| it.dispatch.block == bb)
+        {
+            let id = self.events.len().checked_sub(1).ok_or(Error::Operand)?;
+            if !matches!(self.events[id].action, Next {site} if site == fork.test) {
+                return Err(Error::Choices);
+            }
+            Input::From(id)
+        } else if let Some(test) = &switch.matching {
             if let Some(local) = test.tag {
                 // The switch moved its private integer. The
                 // discriminant read leaves the enum itself in place.
@@ -189,13 +201,17 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.operand(discr, span)?.input
         };
         self.open.push(self.turns.len());
-        let candidate = self.body[next].statements.is_empty()
-            && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });
+        let selected = match self.body[next].terminator().kind {
+            T::FalseEdge { real_target, .. } if self.body[next].statements.is_empty() => {
+                Some(real_target)
+            }
+            _ => None,
+        };
         self.visits.push(Visit {
             first: self.path.len(),
             ordinal,
             shared: targets.all_targets().iter().filter(|&&t| t == next).count() > 1,
-            entry: self.path.len() + usize::from(candidate),
+            entry: self.path.len() + usize::from(selected.is_some()),
             after: 0,
             interrupted: switch.join == bb
                 && self
@@ -210,7 +226,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     .as_ref()
                     .is_some_and(|p| p.syntax.test == Some(edge.test))
             {
-                next
+                // A pattern can still reach an imaginary candidate.
+                // The statement after the loop cannot start there.
+                selected.unwrap_or(next)
             } else {
                 switch.join
             },

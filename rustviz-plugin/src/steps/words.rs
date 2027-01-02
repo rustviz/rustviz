@@ -848,6 +848,11 @@ pub enum Claim {
     Skip,
     Arm(usize),
     Assigned(String, Kind),
+    RangeBound {
+        name: String,
+        first: bool,
+    },
+    NextCopy(String),
     Provides(Kind),
     TestColumn {
         call: String,
@@ -1537,6 +1542,11 @@ impl Claim {
             Skip => "Skip the block.".into(),
             Arm(index) => format!("Arm {index}."),
             Empty(x) => format!("{x} has no value yet."),
+            RangeBound { name, first } => {
+                let part = if *first { "start" } else { "end" };
+                format!("A copy of {name} gives the {part} of the range.")
+            }
+            NextCopy(name) => format!("{name} gets a copy of the next item."),
             Assigned(x, Kind::STR) => {
                 format!("{x} is assigned an immutable reference to a string literal.")
             }

@@ -269,6 +269,16 @@ pub(super) use super::words::{BorrowKind, Borrowing as Access};
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op")]
 pub(super) enum Action {
+    /// Evaluate all the inputs and put their iterator in private storage.
+    Iterate {
+        site: Site,
+        source: super::loops::Iterable,
+        args: Vec<Input>,
+    },
+    /// The option supplies the dispatch and, on Some, one installation.
+    Next {
+        site: Site,
+    },
     Enter {
         slot: Slot,
     },

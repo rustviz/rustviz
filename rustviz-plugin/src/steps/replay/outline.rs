@@ -7,6 +7,7 @@ use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
     history::{Arm, Fork, Label},
+    loops::compiler::items,
     lowered,
     paths::Choice,
     written::{Place, Slot, Target},
@@ -197,6 +198,26 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
         intravisit::walk_block(self, b);
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        if let Some(p) = items::parts(e) {
+            // Only the range children are written. The calls to
+            // into_iter and next have their own instruction proof.
+            match p.head.kind {
+                E::Struct(_, fields, _) => {
+                    for field in fields {
+                        self.visit_expr(field.expr);
+                    }
+                }
+                E::Call(_, args) => {
+                    for arg in args {
+                        self.visit_expr(arg);
+                    }
+                }
+                _ => (),
+            }
+            self.branches.push(e);
+            self.visit_expr(p.body);
+            return;
+        }
         // The generated bindings belong to the instruction reader.
         // Keep only the written invocation in the lexical outline.
         if e.span.from_expansion() {
@@ -338,13 +359,18 @@ impl<'tcx> Route<'tcx> {
             let at = syntax
                 .branches
                 .iter()
-                .find(|e| matches!(e.kind, E::Loop(..)))
+                .find(|e| matches!(e.kind, E::Loop(..)) || items::parts(e).is_some())
                 .ok_or(Error::Scope)?
                 .span;
+            let boundary = if p.items.is_some() {
+                at.lo() + BytePos((p.syntax.body.start - p.syntax.expression.start) as u32)
+            } else {
+                at.lo()
+            };
             match selected(&p.syntax, at_head, via)? {
-                None => route.skipped.push(outer.with_lo(at.lo())),
+                None => route.skipped.push(outer.with_lo(boundary)),
                 Some(arm) => {
-                    route.skipped.push(outer.with_hi(at.lo()));
+                    route.skipped.push(outer.with_hi(boundary));
                     if let Some((_, jump)) = route.jump {
                         if arm != 0 || !p.syntax.in_body(jump.start) {
                             return Err(Error::Choices);
@@ -365,6 +391,39 @@ impl<'tcx> Route<'tcx> {
         let mut choices = via.iter();
         for e in &syntax.branches {
             if !route.entered(e.span) || matches!(e.kind, E::Loop(_, _, hir::LoopSource::Loop, _)) {
+                continue;
+            }
+            if let Some(parts) = items::parts(e) {
+                if !at_head {
+                    continue;
+                }
+                let &edge = choices.next().ok_or(Error::Choices)?;
+                let extent = site(file, e.span.source_callsite())?;
+                let test = file.original_site(parts.head.span).ok_or(Error::Source)?;
+                if edge.test != test || edge.arity != 2 || edge.arm > 1 {
+                    return Err(Error::Choices);
+                }
+                if edge.arm != 0 {
+                    route.skipped.push(parts.body.span);
+                }
+                route.tests.push_back((
+                    edge,
+                    Fork {
+                        extent,
+                        test,
+                        join: extent.last,
+                        arms: vec![
+                            Arm {
+                                label: Label::Then,
+                                body: Some(site(file, parts.body.span)?),
+                            },
+                            Arm {
+                                label: Label::Skip,
+                                body: None,
+                            },
+                        ],
+                    },
+                ));
                 continue;
             }
             // One candidate with no test has no switch. Recover the
@@ -823,6 +882,30 @@ impl Outline {
                 (param.pat, site(file, param.span)?, outer, None),
             );
         }
+        let item = program.iteration.as_ref().and_then(|p| p.items.as_ref());
+        if let Some(it) = item {
+            let parts = syntax
+                .branches
+                .iter()
+                .find_map(|e| items::parts(e))
+                .ok_or(Error::Binding)?;
+            let name = token(file, parts.item.span, false)?;
+            if name != token(file, b.local_decls[it.binding].source_info.span, false)?
+                || declarations
+                    .insert(
+                        name.start,
+                        (
+                            parts.item,
+                            site(file, parts.item.span)?,
+                            site(file, parts.body.span)?,
+                            None,
+                        ),
+                    )
+                    .is_some()
+            {
+                return Err(Error::Binding);
+            }
+        }
         let mut blocks = Vec::new();
         for frame in syntax.blocks {
             let scope = site(file, frame.span)?;
@@ -1014,7 +1097,8 @@ impl Outline {
             let VarDebugInfoContents::Place(p) = debug.value else {
                 return Err(Error::Binding);
             };
-            if formats.bindings.contains(&p.local) {
+            if formats.bindings.contains(&p.local) || item.is_some_and(|it| it.iterator == p.local)
+            {
                 continue;
             }
             let name = token(file, debug.source_info.span, false)?;
@@ -1043,7 +1127,17 @@ impl Outline {
             if local.index() <= b.arg_count && local.index() != index + 1 {
                 return Err(Error::Binding);
             }
-            let entered = route.entered(pat.span);
+            let is_item = item.is_some_and(|it| it.binding == local);
+            let entered = if is_item {
+                at_head
+                    && via.iter().any(|edge| {
+                        edge.arm == 0
+                            && Some(edge.test)
+                                == program.iteration.as_ref().and_then(|p| p.syntax.test)
+                    })
+            } else {
+                route.entered(pat.span)
+            };
             if let Some(rhs) = init.filter(|_| entered) {
                 let target = Target::direct(Place { slot: index, token });
                 stores.push(if kind.is_reference() {
@@ -1056,7 +1150,7 @@ impl Outline {
                     }
                 });
             }
-            let uninitialized = index >= b.arg_count && init.is_none();
+            let uninitialized = index >= b.arg_count && init.is_none() && !is_item;
             vars.push(Var {
                 name: name.to_string(),
                 token,

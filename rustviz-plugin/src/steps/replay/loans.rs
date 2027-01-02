@@ -10,6 +10,7 @@ mod departures;
 pub(super) mod edits;
 mod format;
 mod invalidations;
+mod items;
 mod iteration;
 mod relations;
 
@@ -74,6 +75,8 @@ pub(super) struct Evidence {
     arguments: BTreeMap<Id, usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     formatting: Vec<format::Proof>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    receivers: Vec<items::Receiver>,
 }
 
 impl Evidence {
@@ -85,6 +88,7 @@ impl Evidence {
             && self.joint.is_empty()
             && self.formals.is_empty()
             && self.formatting.is_empty()
+            && self.receivers.is_empty()
             && self.arguments.is_empty()
             && self.ends.is_empty()
             && self.reborrows.is_empty()
@@ -232,6 +236,7 @@ struct Walk<'a, 'tcx> {
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
     formats: &'a crate::steps::formatting::instructions::Program,
+    iterator: Option<&'a crate::steps::loops::compiler::items::Protocol>,
     packed: Vec<format::Held>,
     path: &'a [Location],
     // Exact next block for a proper prefix of the normal walk.
@@ -308,6 +313,12 @@ pub(super) fn coverage<'tcx>(
             .chain(loans.forwarded.values().flatten())
             .chain(
                 loans
+                    .receivers
+                    .iter()
+                    .flat_map(|r| [&r.address, &r.reservation]),
+            )
+            .chain(
+                loans
                     .formatting
                     .iter()
                     .filter_map(|call| call.array.as_ref()),
@@ -376,6 +387,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         active: vec![],
         outline: &m.outline,
         formats: &m.program.formats,
+        iterator: m.program.iteration.as_ref().and_then(|p| p.items.as_ref()),
         packed: vec![],
         path: &m.path,
         continuation: h
@@ -413,6 +425,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.activations(h)?;
     let first = walk.first_conflicts(h, input)?;
     walk.intervals(m.tcx, h, &first)?;
+    walk.check_receivers()?;
     walk.losses(h, &first)?;
     walk.questions(m, h)?;
     walk.evidence.departures.index(m, h, &walk.live)?;
@@ -530,6 +543,12 @@ impl<'tcx> Walk<'_, 'tcx> {
             .events(i)
             .filter(|&k| matches!(h.events[k].action, Borrow { .. }));
         let Some(k) = public.next() else {
+            if self
+                .iterator
+                .is_some_and(|it| it.direct.0 == loc || it.reservation.0 == loc)
+            {
+                return Ok((index, vid.as_usize(), None));
+            }
             if self.formats.private.contains_key(&place.local) {
                 if !access.direct_shared() {
                     return Err(bad(i, "private array kind"));
@@ -743,6 +762,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if !a.0.projection.is_empty()
                 || !b.local_decls[dest].ty.is_ref()
                 || self.formats.private.contains_key(&dest)
+                || self.iterator.is_some_and(|it| it.receiver(dest))
             {
                 continue;
             }
@@ -951,7 +971,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
         h.shared.caller_bound = relations::origins(self, input, &regions)?;
-        let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
+        let hidden = self.formatting(tcx, h, input, &regions, &issues)?
+            + self.receivers(h, input, &regions, &issues)?;
         let forwarded: usize = self.evidence.forwarded.values().map(Vec::len).sum();
         if self.starts.values().map(Vec::len).sum::<usize>()
             != self.evidence.issues.len() + hidden + forwarded

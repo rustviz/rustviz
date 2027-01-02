@@ -756,10 +756,12 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
+    let items = iteration.as_ref().and_then(|p| p.items.as_ref());
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
-        if matches!(info.value,mir::VarDebugInfoContents::Place(p) if formats.bindings.contains(&p.local))
+        if matches!(info.value,mir::VarDebugInfoContents::Place(p) if formats.bindings.contains(&p.local)
+            || items.is_some_and(|it| it.iterator == p.local))
         {
             continue;
         }
@@ -792,7 +794,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         return Err((Name, b.span));
     }
     for (l, d) in b.local_decls.iter_enumerated() {
-        if formats.private.contains_key(&l) {
+        if formats.private.contains_key(&l) || items.is_some_and(|it| it.private.contains(&l)) {
             continue;
         }
         let at = d.source_info.span;
@@ -867,7 +869,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &vectors,
         &routes.controls,
     )?;
-    let definitions = transfers::read(b, &routes.paths, &formats)?;
+    let definitions = transfers::read(b, &routes.paths, &formats, items)?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Program {
         formats,

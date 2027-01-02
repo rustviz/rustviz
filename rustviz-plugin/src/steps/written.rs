@@ -4,6 +4,7 @@ mod borrowing;
 mod branches;
 mod construction;
 mod format;
+mod items;
 mod iteration;
 mod vector;
 
@@ -197,6 +198,10 @@ pub(super) struct Alternative {
 
 #[derive(Serialize)]
 pub(super) enum Form {
+    Next {
+        /// Evaluated only on the incoming edge to the first test.
+        setup: Vec<Expr>,
+    },
     Break,
     Continue,
     Mention {
@@ -933,10 +938,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         for (i, stmt) in block.stmts.iter().enumerate() {
             let here = match stmt.kind {
                 S::Semi(e) | S::Expr(e)
-                    if stmt.span.from_expansion() && e.span.from_expansion() =>
+                    if stmt.span.from_expansion()
+                        && e.span.from_expansion()
+                        && !items::candidate(e) =>
                 {
                     Invocation::read(self.cx, e.span)?.span()
                 }
+                S::Semi(e) | S::Expr(e) if items::candidate(e) => stmt.span.source_callsite(),
                 _ => stmt.span,
             };
             source(self.cx, stmt.hir_id, here)?;
@@ -1244,6 +1252,9 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
+        if items::candidate(e) {
+            return self.for_loop(e);
+        }
         if e.span.from_expansion() {
             return match Invocation::read(self.cx, e.span)? {
                 Invocation::Format(inv) => self.format(e, inv),

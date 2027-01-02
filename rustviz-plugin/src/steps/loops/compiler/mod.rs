@@ -10,6 +10,7 @@ use rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts;
 
 pub(in crate::steps) mod construction;
 mod forever;
+pub(in crate::steps) mod items;
 mod leaving;
 mod outline;
 pub(in crate::steps) use outline::candidate;
@@ -19,6 +20,8 @@ mod tests;
 #[derive(PartialEq, Eq, Serialize)]
 pub(in crate::steps) struct Program {
     pub syntax: Syntax,
+    #[serde(skip)]
+    pub(in crate::steps) items: Option<items::Protocol>,
     #[serde(skip)]
     head: BasicBlock,
     #[serde(skip)]
@@ -65,9 +68,10 @@ impl Program {
     }
 }
 
-fn graph(
+fn graph<'t>(
+    tcx: TyCtxt<'t>,
     file: &File,
-    b: &Body<'_>,
+    b: &Body<'t>,
     syntax: Syntax,
     context: rustc_span::SyntaxContext,
 ) -> Result<Program> {
@@ -146,7 +150,12 @@ fn graph(
     } else {
         None
     };
+    let items = syntax
+        .items
+        .map(|s| items::read(tcx, file, b, head, context, &syntax, s))
+        .transpose()?;
     let p = Program {
+        items,
         syntax,
         storage,
         context,
@@ -157,6 +166,12 @@ fn graph(
         continues: Default::default(),
         back,
     };
+    // A for expression has its own checked receiver, dispatch,
+    // projections and unit destinations. All body instructions
+    // still go through the same ordinary readers.
+    if p.items.is_some() {
+        return Ok(p);
+    }
     // Only the trailing unit result and storage for compiler
     // temporaries can disappear from the common statement walk.
     let mut exits = 0;
@@ -194,7 +209,7 @@ pub(in crate::steps) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Ch
     let mut reason = Reason::Branch;
     let mut read = || -> Result<Program> {
         let (syntax, context) = outline::read(tcx, file, id)?;
-        let mut p = graph(file, b, syntax, context)?;
+        let mut p = graph(tcx, file, b, syntax, context)?;
         if p.syntax.has_jumps() {
             // Missing evidence after establishing the graph and
             // the typed jump must prevent publication.

@@ -56,6 +56,20 @@ impl Extent {
 
 impl<'tcx> Visitor<'tcx> for Extent {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        if let Some(p) = crate::steps::loops::compiler::items::parts(e) {
+            // Count the entry, successful visits and exhaustion
+            // separately even when the range is statically empty.
+            let mut body = Self::ONE;
+            body.visit_expr(p.body);
+            self.stopped = self
+                .stopped
+                .saturating_add(self.ways)
+                .saturating_add(body.ways)
+                .saturating_add(body.stopped);
+            self.ways = body.breaks.saturating_add(1);
+            self.lanes = self.lanes.max(body.lanes);
+            return;
+        }
         // A checked expansion contributes one continuation.
         if e.span.from_expansion() {
             return;

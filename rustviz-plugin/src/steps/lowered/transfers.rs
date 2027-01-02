@@ -24,6 +24,7 @@ pub(super) fn read(
     b: &Body<'_>,
     paths: &Paths<Vec<usize>>,
     forms: &Formats,
+    items: Option<&iteration::items::Protocol>,
 ) -> Check<Paths<Vec<Definition>>> {
     paths.try_map(|p| {
         let mut word = Vec::new();
@@ -34,7 +35,10 @@ pub(super) fn read(
                 let Some(target) = a.0.as_local() else {
                     continue;
                 };
-                if !b.local_decls[target].ty.is_ref() || forms.private.contains_key(&target) {
+                if !b.local_decls[target].ty.is_ref()
+                    || forms.private.contains_key(&target)
+                    || items.is_some_and(|it| it.receiver(target))
+                {
                     continue;
                 }
                 let span = stmt.source_info.span;

@@ -96,6 +96,11 @@ impl Walk<'_, '_> {
     pub(super) fn activations(&mut self, h: &History) -> Check<()> {
         let set = &self.facts.borrow_set;
         let mut expected = BTreeMap::<usize, Location>::new();
+        if let Some(it) = self.iterator {
+            for receiver in &self.evidence.receivers {
+                expected.insert(receiver.reservation.index, it.next);
+            }
+        }
         for (&local, &holder) in &self.saved {
             let Holder::Argument { operand, call } = holder else {
                 return Err(bad(0, "call argument"));

@@ -1216,6 +1216,42 @@ impl Contract {
                 }
             }
             match &e.action {
+                Next { .. } => (),
+                Iterate { args, .. } => {
+                    ensure!(args.len() == 2, "missing range bound");
+                    for (n, arg) in args.iter().enumerate() {
+                        match *arg {
+                            Input::Constant => (),
+                            Input::Computed(k) => {
+                                Self::calculated(h, k, i, &mut seen)?;
+                            }
+                            Input::From(k) => {
+                                ensure!(k < i && seen.insert(k), "reused range bound");
+                                match &h.events[k].action {
+                                    Read {
+                                        source,
+                                        mode: Mode::Copy,
+                                        ..
+                                    } => {
+                                        let col = &mut c.columns[source.slot];
+                                        let name = col.label.clone();
+                                        let sentence = Sentence::event(
+                                            k,
+                                            Claim::RangeBound {
+                                                name,
+                                                first: n == 0,
+                                            },
+                                            source.token,
+                                        );
+                                        col.add(k, h.events[k].row, sentence, col.full);
+                                    }
+                                    Call { result, .. } if scalar(result) => (),
+                                    _ => bail!("invalid range operand"),
+                                }
+                            }
+                        }
+                    }
+                }
                 Enter { slot } => {
                     let b = &f.bindings[*slot];
                     let word = Sentence::event(
@@ -1391,6 +1427,20 @@ impl Contract {
                         {
                             ensure!(seen.insert(k) && dropped.is_none(), "repeated pointer");
                             c.block_input(file, f, h, i, k)?;
+                        }
+                        Input::From(k) if matches!(h.events[k].action, Next { .. }) => {
+                            let b = &f.bindings[slot];
+                            ensure!(
+                                target.token == b.token
+                                    && dropped.is_none()
+                                    && i == k + 1
+                                    && row == b.scope.first
+                                    && !takes(&b.ty),
+                                "wrong item installation"
+                            );
+                            let word =
+                                Sentence::event(i, Claim::NextCopy(b.label.clone()), target.token);
+                            c.columns[slot].install(i, row, word, None);
                         }
                         Input::From(k) => {
                             if let Save { choice, .. } = h.events[k].action {
@@ -1657,6 +1707,14 @@ impl Contract {
                             subject.require(&mut c, h, file, grid, n)?;
                         }
                         Call { .. } => {}
+                        Next { site } => ensure!(
+                            turn.fork.test == *site
+                                && f.iteration
+                                    .as_ref()
+                                    .and_then(|s| s.items)
+                                    .is_some_and(|it| it.head == *site),
+                            "wrong next test"
+                        ),
                         _ => bail!("invalid test"),
                     }
                 }

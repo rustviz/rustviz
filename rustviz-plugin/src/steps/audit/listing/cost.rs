@@ -42,6 +42,11 @@ impl Rows {
 
     fn term(&mut self, e: &Expr, arithmetic: bool) {
         match &e.form {
+            Form::Next { setup } => {
+                for arg in setup {
+                    self.term(arg, false);
+                }
+            }
             Form::Break | Form::Continue => self.add(e.ungrouped.first, 1),
             Form::Mention { source, body, .. } => {
                 self.add(source.token.first, 1);
@@ -118,6 +123,9 @@ impl Rows {
         let mut sum = Self::default();
         for b in f.bindings.iter().take(f.parameters) {
             sum.add(b.token.first, 1);
+        }
+        if let Some(items) = f.iteration.as_ref().and_then(|s| s.items) {
+            sum.add(items.binding.first, 1);
         }
         sum.block(&f.body, false);
         let high = *sum.by_row.values().max()?;

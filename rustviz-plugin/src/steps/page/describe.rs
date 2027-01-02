@@ -426,6 +426,7 @@ enum Destination {
     ChosenArgument(Id),
     Field(Id, usize),
     Calculation,
+    RangeBound(bool),
     Caller,
     Temporary { slot: Slot, statement: Site },
     Saving(branch::ResultSlot),
@@ -753,6 +754,13 @@ pub(super) fn body(
                     b.tokens.push((source.token, Port::Column(source.slot)))
                 }
             }
+            Iterate { args, .. } => {
+                for (n, arg) in args.iter().enumerate() {
+                    if let Input::From(k) = arg {
+                        to[*k] = Destination::RangeBound(n == 0);
+                    }
+                }
+            }
             Compute { args, .. } => {
                 for arg in args {
                     if let Input::From(k) = arg {
@@ -934,6 +942,7 @@ impl Book<'_> {
             | Destination::Test
             | Destination::Unused
             | Destination::Calculation
+            | Destination::RangeBound(_)
             | Destination::Field(..) => {
                 unreachable!("no ordinary transfer")
             }
@@ -1618,6 +1627,15 @@ impl Book<'_> {
         let row = self.h.events[id].row;
         let moved = ty.moves();
         let receiver = self.to[id];
+        if let Destination::RangeBound(first) = receiver {
+            if let Port::Column(s) = from {
+                let name = self.f.bindings[s].label.clone();
+                let word = Word::new(Fact::Event(id), Claim::RangeBound { name, first }, token);
+                let dot = self.named(s, word, self.access(s, (id, None)));
+                self.body.moments.push(Moment::dots(row, vec![dot]));
+            }
+            return;
+        }
         if matches!(receiver, Destination::Calculation) {
             if let Port::Column(s) = from {
                 if self.plan.marked_reads.contains(&(s, token.start)) {
@@ -1979,6 +1997,17 @@ impl Book<'_> {
             }
             let fact = Fact::Event(id);
             let dot = match &e.action {
+                // The loop signs explain setup and next. The public
+                // receipt has its own mark on the successful arm.
+                Iterate { .. } | Next { .. } => continue,
+                Write {
+                    target,
+                    input: Input::From(k),
+                } if matches!(h.events[*k].action, Next { .. }) => {
+                    let var = &f.bindings[target.slot];
+                    let word = Word::new(fact, Claim::NextCopy(var.label.clone()), target.token);
+                    self.receipt(id, *target, word)
+                }
                 Enter { slot } => {
                     let var = &f.bindings[*slot];
                     let word = Word::new(

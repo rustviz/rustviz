@@ -230,7 +230,25 @@ pub(super) fn walks<'tcx>(
                 continuations(*real_target)
             }
             T::SwitchInt { targets, .. } => {
-                let mut switch = markers.switch(tcx, file, b, bb, counts)?;
+                let mut switch = if let Some(it) = cycle
+                    .and_then(|p| p.items.as_ref())
+                    .filter(|it| it.dispatch.block == bb)
+                {
+                    // The compiler builds None first. The body is
+                    // always arm zero in the common visit graph.
+                    if !markers.pending.remove(&it.empty) || !markers.pending.remove(&it.impossible)
+                    {
+                        return Err((Branch, at));
+                    }
+                    Switch {
+                        test: file.original_site(at).ok_or((Branch, at))?,
+                        join: mir::START_BLOCK,
+                        cases: vec![Some(1), Some(0)],
+                        matching: None,
+                    }
+                } else {
+                    markers.switch(tcx, file, b, bb, counts)?
+                };
                 if let Some(prefix) = prefixes.remove(&at.lo()) {
                     prefix.apply(file, at, &mut switch)?;
                 }
@@ -265,12 +283,18 @@ pub(super) fn walks<'tcx>(
         if let Some((loc, _)) = cycle.storage {
             controls.insert(loc);
         }
+        if let Some(it) = &cycle.items {
+            if !controls.is_disjoint(&it.controls) {
+                return Err((Branch, b.span));
+            }
+            controls.extend(&it.controls);
+        }
         for (block, row) in b.basic_blocks.iter_enumerated() {
             // For a pattern test a jump to the header can inherit
             // the desugaring span. Both the header and each incoming
             // goto have already been checked against this exact loop.
             let term = row.terminator();
-            if cycle.generated(term.source_info.span) {
+            if cycle.items.is_none() && cycle.generated(term.source_info.span) {
                 match term.kind {
                     T::FalseUnwind { .. } if block == cycle.control() => (),
                     T::Goto { target } if target == cycle.header() => (),
@@ -283,7 +307,9 @@ pub(super) fn walks<'tcx>(
                     block,
                     statement_index,
                 };
-                if cycle.generated(s.source_info.span) || cycle.jumps.contains_key(&loc) {
+                if (cycle.items.is_none() && cycle.generated(s.source_info.span))
+                    || cycle.jumps.contains_key(&loc)
+                {
                     controls.insert(loc);
                 }
             }

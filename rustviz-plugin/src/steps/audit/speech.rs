@@ -1161,6 +1161,20 @@ impl Reader<'_> {
                 self.possible_drop(name, ty, *still)?;
                 self.take(" first")?;
             }
+            RangeBound { name, first } => {
+                self.take("A copy of ")?;
+                self.take(name)?;
+                self.take(if *first {
+                    " gives the start"
+                } else {
+                    " gives the end"
+                })?;
+                self.take(" of the range")?;
+            }
+            NextCopy(item) => {
+                self.take(item)?;
+                self.take(" gets a copy of the next item")?;
+            }
             Assigned(x, t) => {
                 self.take(format!("{x} is assigned "))?;
                 if matches!(t, Kind::Shared(Ground::Str)) {

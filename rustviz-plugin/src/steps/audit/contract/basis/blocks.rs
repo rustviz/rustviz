@@ -148,6 +148,28 @@ impl Scan<'_> {
         } else {
             Vec::new()
         };
+        if let Some(items) = f
+            .iteration
+            .as_ref()
+            .filter(|s| s.body == block)
+            .and_then(|s| s.items)
+        {
+            let slot = f
+                .bindings
+                .iter()
+                .position(|b| b.token == items.binding)
+                .context("unknown item")?;
+            let receipt = self.need(At::Write(written::Place {
+                slot,
+                token: items.binding,
+            }))?;
+            ensure!(
+                matches!(self.basis.events[receipt].action, Action::Write { input: Input::From(k), .. }
+                if k+1 == receipt && matches!(self.basis.events[k].action, Action::Next {site} if site == items.head)),
+                "item from a different selection"
+            );
+            slots.push(slot);
+        }
         let mut statements = Vec::new();
         let mut from = block.start + 1;
         let crossing = f.iteration.as_ref().filter(|_| outer);
@@ -168,13 +190,14 @@ impl Scan<'_> {
                     continue;
                 }
                 if s.site == header.statement {
+                    let written::Action::Evaluate(e) = &s.action else {
+                        bail!("no loop at recorded header")
+                    };
                     if part.entry == 0 {
                         self.margins.push((from, s.site.start));
+                        self.setup(e)?;
                         return Ok(None);
                     }
-                    let written::Action::Evaluate(e) = &s.action else {
-                        bail!("no while at recorded header")
-                    };
                     ensure!(e.site == header.expression, "wrong while expression");
                     self.expression(e)?;
                     if part.to.is_some() {
@@ -236,6 +259,7 @@ impl Scan<'_> {
                 self.margins.push((from, site.start));
             }
             if header && part.entry == 0 {
+                self.setup(e)?;
                 return Ok(None);
             }
             statements.push(site);
@@ -272,6 +296,36 @@ impl Scan<'_> {
         Ok(result)
     }
 
+    // Setup is before the cut. Its inputs are absent on every return.
+    fn setup(&mut self, e: &Expr) -> Result<()> {
+        let Some(items) = self.basis.f.iteration.as_ref().and_then(|s| s.items) else {
+            return Ok(());
+        };
+        let Form::Choose { test, .. } = &e.form else {
+            bail!("no iteration test")
+        };
+        let Form::Next { setup } = &test.form else {
+            bail!("no iterator")
+        };
+        let mut supplied = vec![];
+        for arg in setup {
+            supplied.push(match self.expression(arg)? {
+                None => Input::Constant,
+                Some(id) if matches!(self.basis.events[id].action, Action::Compute { .. }) => {
+                    Input::Computed(id)
+                }
+                Some(id) => Input::From(id),
+            });
+        }
+        let install = self.need(At::Iterate(items.head))?;
+        ensure!(
+            matches!(&self.basis.events[install].action, Action::Iterate { source, args, .. }
+            if *source == items.source && *args == supplied),
+            "different iterator inputs"
+        );
+        Ok(())
+    }
+
     // The operation producing a result is needed at a test or
     // adjustment. Constants have no operation, including the unit of
     // an assignment. No value or slot state is evaluated here.
@@ -284,6 +338,7 @@ impl Scan<'_> {
     // still have their own destinations.
     fn delivered(&mut self, e: &Expr, delay: Option<Site>) -> Result<Option<Id>> {
         let value = match &e.form {
+            Form::Next { .. } => self.need(At::Next(e.site))?,
             Form::Break | Form::Continue => {
                 let s = self
                     .basis

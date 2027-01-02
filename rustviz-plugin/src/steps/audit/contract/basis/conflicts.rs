@@ -141,6 +141,8 @@ impl Basis<'_> {
                 | Save { .. }
                 | Inspect { .. }
                 | Retire { .. }
+                | Iterate { .. }
+                | Action::Next { .. }
                 | Compute { .. }
                 | Call { .. }
                 | Build { .. }

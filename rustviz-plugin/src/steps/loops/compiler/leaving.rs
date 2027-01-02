@@ -73,7 +73,10 @@ impl Program {
                     statement_index,
                 };
                 let span = s.source_info.span;
-                let generated = self.generated(span);
+                let generated = self
+                    .items
+                    .as_ref()
+                    .map_or_else(|| self.generated(span), |it| it.exhausted == loc);
                 let origin = file.site(span);
                 let written = !span.from_expansion()
                     && origin.is_some_and(|t| self.syntax.breaks.contains(&t));

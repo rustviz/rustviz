@@ -3,6 +3,7 @@
 //! enter only in compare(). No calls into the source interpreter.
 mod construction;
 mod control;
+mod items;
 mod leaving;
 mod loans;
 mod outline;
@@ -1125,6 +1126,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                 }
                 if self.program.controls.contains(&loc) {
+                    self.iteration_statement(loc, s)?;
                     if let Some((at, site)) = self.outline.jump {
                         if at == loc
                             && self
@@ -1162,6 +1164,10 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.path.push(body.terminator_loc(bb));
             let t = block.terminator();
             let loc = body.terminator_loc(bb);
+            if let Some(target) = self.iteration_call(loc, t)? {
+                bb = target;
+                continue;
+            }
             if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
                 let next = match (role, &t.kind) {
                     (Role::Leave, T::Goto { target }) => *target,
@@ -1370,6 +1376,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Ownership);
         }
+        self.item_storage(start, to.is_some())?;
         Ok(to)
     }
 

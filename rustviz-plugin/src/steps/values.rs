@@ -434,6 +434,14 @@ impl Frame<'_> {
     // a temporary at a variant test. No operand inherits that date.
     fn expression(&mut self, e: &Expr, due: Option<usize>) -> Check<Pending> {
         match &e.form {
+            Form::Next { .. } => {
+                let id = self.emit(e.site.last, Next { site: e.site });
+                Ok(Pending {
+                    input: Input::From(id),
+                    row: Some(e.site.last),
+                    arm_value: None,
+                })
+            }
             Form::Break | Form::Continue => {
                 let target = self.f.iteration.as_ref().ok_or(Error::Choices)?.keyword;
                 if self.departing.is_some() {
@@ -959,6 +967,7 @@ impl Frame<'_> {
         outer: bool,
     ) -> Check<Option<Pending>> {
         let base = if outer { 0 } else { self.active.len() };
+        self.receive_item(body.block)?;
         let mut last = body.block.first;
         for s in &body.statements {
             self.gap(last, s.site.first, s.site.start);
@@ -1233,6 +1242,8 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 Enter { .. }
                 | Retire { .. }
                 | Empty { .. }
+                | Iterate { .. }
+                | Action::Next { .. }
                 | Compute { .. }
                 | Build { .. }
                 | Save { .. }

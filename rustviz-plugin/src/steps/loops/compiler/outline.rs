@@ -29,6 +29,10 @@ fn loops<'t>(
             matches!(
                 e.kind,
                 E::Loop(_, _, hir::LoopSource::While | hir::LoopSource::Loop, _)
+                    | E::DropTemps(hir::Expr {
+                        kind: E::Match(_, _, hir::MatchSource::ForLoopDesugar),
+                        ..
+                    })
             )
             .then_some((block, e, span))
         })
@@ -46,6 +50,9 @@ pub(super) fn read(
     let mut candidates = loops(tcx, id);
     let (outer, e, statement) = candidates.next().context("missing while")?;
     ensure!(candidates.next().is_none(), "additional header");
+    if matches!(e.kind, E::DropTemps(..)) {
+        return items::syntax(tcx, file, id, outer, e, statement);
+    }
     if matches!(e.kind, E::Loop(_, _, hir::LoopSource::Loop, _)) {
         return forever::read(tcx, file, id, outer, e, statement);
     }
@@ -138,6 +145,7 @@ pub(super) fn read(
             statement: real(statement)?,
             expression,
             keyword,
+            items: None,
             test: Some(test),
             body,
             breaks,

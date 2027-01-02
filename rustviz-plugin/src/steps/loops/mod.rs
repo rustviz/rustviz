@@ -18,11 +18,27 @@ pub(super) struct Syntax {
     /// The header of a plain loop has no conditional dispatch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test: Option<Site>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items: Option<Items>,
     pub body: Site,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub breaks: Vec<Site>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub continues: Vec<Site>,
+}
+
+/// A successful next opens the item binding in the body.
+/// The head expression is evaluated once, before the first next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Items {
+    pub head: Site,
+    pub binding: Site,
+    pub source: Iterable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Iterable {
+    Range { inclusive: bool },
 }
 
 impl Syntax {

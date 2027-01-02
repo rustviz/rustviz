@@ -20,6 +20,37 @@ pub(super) struct Stops {
 }
 
 impl Frame<'_> {
+    pub(super) fn receive_item(&mut self, block: Site) -> Check<()> {
+        let Some(items) = self
+            .f
+            .iteration
+            .as_ref()
+            .filter(|s| s.body == block)
+            .and_then(|s| s.items)
+        else {
+            return Ok(());
+        };
+        let slot = self
+            .f
+            .bindings
+            .iter()
+            .position(|b| b.token == items.binding)
+            .ok_or(Error::Choices)?;
+        let id = self.events.len().checked_sub(1).ok_or(Error::Choices)?;
+        if !matches!(self.events[id].action, Next { site } if site == items.head)
+            || self.active.contains(&slot)
+        {
+            return Err(Error::Choices);
+        }
+        let target = Place {
+            slot,
+            token: items.binding,
+        };
+        self.write(Target::direct(target), block.first, Input::From(id))?;
+        self.active.push(slot);
+        Ok(())
+    }
+
     pub(super) fn repeating(
         &mut self,
         keyword: Site,
@@ -27,6 +58,28 @@ impl Frame<'_> {
         completed: Site,
         dest: Delivery,
     ) -> Check<Option<Pending>> {
+        if let Form::Choose { test, .. } = &e.form {
+            if let Form::Next { setup } = &test.form {
+                let items = self
+                    .f
+                    .iteration
+                    .as_ref()
+                    .and_then(|s| s.items)
+                    .ok_or(Error::Choices)?;
+                let args = setup
+                    .iter()
+                    .map(|arg| self.eval(arg).map(|v| v.input))
+                    .collect::<Check<_>>()?;
+                self.emit(
+                    items.head.last,
+                    Iterate {
+                        site: items.head,
+                        source: items.source,
+                        args,
+                    },
+                );
+            }
+        }
         let mut back = false;
         loop {
             let stop = self.visits.as_mut().ok_or(Error::Choices)?;

@@ -12,7 +12,7 @@ fn a_generated_local_and_a_jump_must_belong_to_the_loop() {
             .unwrap();
         let program = r.lowered.as_ref().ok().unwrap().iteration.as_ref().unwrap();
         let b = &get_body_with_borrowck_facts(tcx, r.def).body;
-        let check = |body| graph(&file, body, program.syntax.clone(), program.context);
+        let check = |body| graph(tcx, &file, body, program.syntax.clone(), program.context);
         assert!(check(b).unwrap() == **program);
         let mut changed = b.clone();
         let generated = changed
@@ -73,7 +73,7 @@ fn never_storage_requires_a_marker_at_the_right_origin() {
             let r = rows.iter().find(|r| r.name == name).unwrap();
             let p = r.lowered.as_ref().ok().unwrap().iteration.as_ref().unwrap();
             let body = &get_body_with_borrowck_facts(tcx, r.def).body;
-            let check = |b| graph(&file, b, p.syntax.clone(), p.context);
+            let check = |b| graph(tcx, &file, b, p.syntax.clone(), p.context);
             assert!(check(body).unwrap() == **p);
             if name == "never_returns" {
                 assert!(p.storage.is_none() && body.return_ty().is_never());

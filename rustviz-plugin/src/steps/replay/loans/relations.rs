@@ -413,6 +413,14 @@ pub(super) fn origins(
     }
     let all = transfers(w);
     let none = BTreeSet::new();
+    if let Some(it) = w.iterator {
+        for l in [it.direct.1, it.reservation.1] {
+            let region = w.region(l, regions)?;
+            if &reach[component(region)?.as_usize()] != all.get(&l).unwrap_or(&none) {
+                return Err(bad(0, "unrelated loan of the iterator"));
+            }
+        }
+    }
     for (l, c) in w.carriers.all() {
         let actual = &reach[component(c.region)?.as_usize()];
         let supplier = c.trail.iter().rev().find(|k| w.issued.contains_key(k));

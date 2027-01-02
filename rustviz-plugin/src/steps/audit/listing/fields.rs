@@ -3,6 +3,7 @@
 //! including the fields for which no separate mark is needed.
 use super::*;
 use crate::steps::history::{Action, Constructor, Field, Label};
+use crate::steps::loops::compiler::items::parts;
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -23,6 +24,24 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
         intravisit::walk_local(self, l);
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        if let Some(p) = parts(e) {
+            self.0.push(e);
+            match p.head.kind {
+                E::Struct(_, fields, _) => {
+                    for field in fields {
+                        self.visit_expr(field.expr);
+                    }
+                }
+                E::Call(_, args) => {
+                    for arg in args {
+                        self.visit_expr(arg);
+                    }
+                }
+                _ => (),
+            }
+            self.visit_expr(p.body);
+            return;
+        }
         if e.span.from_expansion() {
             // The invocation can end a loan. Its generated calls
             // have separate compiler witnesses.
@@ -91,7 +110,7 @@ pub(super) fn inspect(
             let header = syntax
                 .0
                 .iter()
-                .find(|e| matches!(e.kind, E::Loop(..)))
+                .find(|e| matches!(e.kind, E::Loop(..)) || parts(e).is_some())
                 .and_then(|e| locate(e.span))
                 .context("missing loop")?;
             abandoned = p.departure.map(|d| d.site.end..header.end);
@@ -104,11 +123,22 @@ pub(super) fn inspect(
         } else {
             0..usize::MAX
         };
+        let setup = syntax
+            .0
+            .iter()
+            .find_map(|e| parts(e))
+            .and_then(|p| locate(p.head.span));
         visit(
             file,
             types,
             &syntax,
-            |start| paid.contains(&start) && abandoned.as_ref().is_none_or(|r| !r.contains(&start)),
+            |start| {
+                if setup.is_some_and(|r| (r.start..r.end).contains(&start)) {
+                    h.piece.as_ref().is_some_and(|p| p.from.is_none())
+                } else {
+                    paid.contains(&start) && abandoned.as_ref().is_none_or(|r| !r.contains(&start))
+                }
+            },
             &h.events[h.first()..],
             h.first(),
             &h.turns,
@@ -134,7 +164,9 @@ fn choice<'tcx>(
         ensure!(fork.arms[index].body == Some(range), "incomplete arm body");
         Ok(())
     };
-    let written = if let E::Loop(control, _, hir::LoopSource::While, _) = e.kind {
+    let written = if let Some(p) = parts(e) {
+        E::If(p.head, p.body, None)
+    } else if let E::Loop(control, _, hir::LoopSource::While, _) = e.kind {
         let Some(hir::Expr {
             kind: E::If(test, body, Some(_)),
             ..
@@ -316,6 +348,7 @@ fn visit<'tcx>(
         // Find the name in the callee, independently of the grouping
         // recorded for this expression and its list of arguments.
         let callee = match e.kind {
+            _ if parts(e).is_some() => None,
             _ if e.span.from_expansion() => Some(at),
             E::Call(f, _) => locate(f.span),
             E::MethodCall(s, ..) => locate(s.ident.span),
@@ -330,15 +363,18 @@ fn visit<'tcx>(
                 returns.remove(&path.start);
             }
         }
-        if e.span.from_expansion() {
+        let is_for = parts(e).is_some();
+        if e.span.from_expansion() && !is_for {
             continue;
         }
-        if matches!(
-            e.kind,
-            E::If(..) | E::Match(..) | E::Loop(_, _, hir::LoopSource::While, _)
-        ) && !outside
-            .iter()
-            .any(|s| s.start <= at.start && at.end <= s.end)
+        if (is_for
+            || matches!(
+                e.kind,
+                E::If(..) | E::Match(..) | E::Loop(_, _, hir::LoopSource::While, _)
+            ))
+            && !outside
+                .iter()
+                .any(|s| s.start <= at.start && at.end <= s.end)
         {
             if let E::Match(input, [a], hir::MatchSource::Normal) = e.kind {
                 let (place, pattern) = mentions.next().context("missing wildcard mention")?;

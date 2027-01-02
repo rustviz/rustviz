@@ -117,6 +117,11 @@ pub(super) fn offer<'a>(
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
+                    // Step 88 checkpoint. Keep the analysis available to checked
+                    // until the page can account for the dates of the item and next.
+                    if f.iteration.as_ref().is_some_and(|s| s.items.is_some()) {
+                        anyhow::bail!("the drawing for a for loop is unfinished");
+                    }
                     let table = branch::Table::for_paths(file, f, h)?;
                     let mut products = table.mounts(f);
                     let body = match h.single() {
