@@ -19,8 +19,9 @@ pub(in crate::steps) fn earlier_reads(
         .map(|t| (t.end, &t.input))
         .collect();
 
-    // Stop the within-operand check of 9 at the next logical
-    // calculation. Follow the extended check all the way to delivery.
+    // Stop the within-operand check of 9 at a logical calculation
+    // or the address of a private result. Follow each contributing
+    // read through either one, all the way to delivery.
     let mut before: Vec<_> = (0..events.len()).map(|k| (k, k)).collect();
     let mut silent = vec![false; events.len()];
     let mut changes = vec![events.len(); slots];
@@ -63,7 +64,16 @@ pub(in crate::steps) fn earlier_reads(
             }
             _ => {}
         }
+        let lent;
         let (inputs, limit): (&[Input], _) = match &event.action {
+            Lend { value, .. }
+                if *value < i
+                    && matches!(&events[*value].action,
+                Compute{result,..}|Call{result,..} if !result.marked_result()) =>
+            {
+                lent = [Input::From(*value)];
+                (&lent, (*value, before[i].1))
+            }
             Load {
                 index: Some(index), ..
             } => (std::slice::from_ref(&index.key), (i, i)),

@@ -125,7 +125,24 @@ impl Program {
                         break (Some(owner), View::SavedPointer);
                     }
                     Rvalue::Use(Operand::Constant(c)) if steps.len() == 2 && chain.len() >= 2 => {
-                        let view = promoted(tcx, file, facts, c, b.source_info(set).span)?;
+                        let view = if let Some(p) =
+                            crate::steps::arithmetic::promoted::Promotion::read(
+                                tcx,
+                                file,
+                                facts,
+                                set,
+                                send,
+                                local,
+                                crate::steps::arithmetic::promoted::Address::Pointer,
+                            ) {
+                            let (site, reborrow) = p.pointer.ok_or(bad)?;
+                            if result.constants.insert(set, p).is_some() {
+                                return Err(bad);
+                            }
+                            View::PromotedAddress { site, reborrow }
+                        } else {
+                            promoted(tcx, file, facts, c, b.source_info(set).span)?
+                        };
                         if !result.promotions.insert(set) {
                             return Err(bad);
                         }

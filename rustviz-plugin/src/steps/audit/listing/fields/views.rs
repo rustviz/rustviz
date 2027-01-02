@@ -16,9 +16,10 @@ pub(super) fn check<'tcx>(
     types: &ty::TypeckResults<'tcx>,
     e: &hir::Expr<'tcx>,
     call: &Action,
-    h: &history::History,
+    proof: &crate::steps::replay::Proof,
     locate: &impl Fn(Span) -> Option<Site>,
 ) -> Result<()> {
+    let h = &proof.observed;
     let Action::Call {
         args,
         views,
@@ -46,6 +47,12 @@ pub(super) fn check<'tcx>(
         if let ty::Ref(_, pointer, mir_mutability) = *types.expr_ty_adjusted(expr).kind() {
             if pointer.is_ref() && !mir_mutability.is_mut() {
                 let view = pointers::check(types, expr, &args[i], pointer, h, locate)?;
+                if let View::PromotedAddress { site, .. } = view {
+                    ensure!(
+                        proof.addresses.iter().any(|(p, _)| *p == site),
+                        "missing promoted address"
+                    );
+                }
                 actual.insert(i, view);
                 continue;
             }

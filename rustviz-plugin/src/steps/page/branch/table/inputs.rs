@@ -37,7 +37,12 @@ impl Marks {
                 }
             }
         }
-        if left.is_empty() {
+        if left.is_empty()
+            && !h
+                .events
+                .iter()
+                .any(|e| matches!(e.action,Lend{value,..} if h.private_temporary(value)))
+        {
             return Ok(());
         }
         let mut changed = vec![0; h.exit.len()];
@@ -81,6 +86,9 @@ impl Marks {
                     for arg in args {
                         pass(arg, true, true);
                     }
+                }
+                Lend { value, .. } if h.private_temporary(*value) => {
+                    pass(&Input::From(*value), false, true)
                 }
                 Call { args, result, .. } => {
                     for a in args {

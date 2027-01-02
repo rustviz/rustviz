@@ -73,6 +73,18 @@ pub(super) fn check<'tcx>(
             text: text.to_string(),
             reborrow: again,
         }
+    } else if *operand == history::Input::Constant {
+        ensure!(
+            matches!(
+                original.kind,
+                E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, _)
+            ),
+            "constant without a shared address"
+        );
+        View::PromotedAddress {
+            site: extent,
+            reborrow: again,
+        }
     } else {
         let history::Input::From(k) = *operand else {
             bail!("missing pointer input")

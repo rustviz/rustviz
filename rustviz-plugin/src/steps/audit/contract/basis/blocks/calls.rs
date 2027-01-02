@@ -75,6 +75,10 @@ impl Scan<'_> {
                     result: Kind::Value(ground),
                     ..
                 }
+                | Action::Compute {
+                    result: Kind::Value(ground),
+                    ..
+                }
                 | Action::Build {
                     result: Kind::Value(ground),
                     ..
@@ -207,7 +211,12 @@ impl Scan<'_> {
                                 && (a.site == value.site
                                     || a.site == site.operands[n]
                                     || a.site == site.addresses[n])
-                        } else if matches!(views.get(&n), Some(history::View::SavedPointer)) {
+                        } else if matches!(
+                            views.get(&n),
+                            Some(
+                                history::View::SavedPointer | history::View::PromotedAddress { .. }
+                            )
+                        ) {
                             a.site == site.addresses[n]
                         } else {
                             a.site == site.operands[n]

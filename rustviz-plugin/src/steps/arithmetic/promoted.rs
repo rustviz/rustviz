@@ -10,6 +10,7 @@ use rustc_span::Span;
 #[derive(Clone, Copy)]
 pub(in crate::steps) enum Address {
     Written,
+    Pointer,
     Formatting,
     Comparison(Span),
 }
@@ -20,6 +21,7 @@ pub(in crate::steps) struct Promotion {
     pub address: Location,
     pub token: Site,
     pub steps: Vec<Calculation>,
+    pub pointer: Option<(Site, bool)>,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -165,6 +167,54 @@ impl Promotion {
         {
             return None;
         }
+        // With a second shared address, peel its pointer (and any
+        // reborrow) off the back. Its target uses exactly the same
+        // decoder and source checks as a single written address.
+        let mut fresh = BTreeSet::from([output]);
+        let (root, values, pointer) = if matches!(origin, Address::Pointer) {
+            let ty::Ref(_, target, mir::Mutability::Not) = *result.kind() else {
+                return None;
+            };
+            let mut place = root;
+            let mut prefix = values;
+            let mut again = false;
+            let inner = loop {
+                let (s, rest) = prefix.split_last()?;
+                let (to, R::Ref(_, mir::BorrowKind::Shared, p)) = set(s)? else {
+                    return None;
+                };
+                if to != place
+                    || !fresh.insert(to)
+                    || tcx.erase_and_anonymize_regions(body.local_decls[place].ty)
+                        != tcx.erase_and_anonymize_regions(result)
+                    || !source.contains(s.source_info.span)
+                {
+                    return None;
+                }
+                prefix = rest;
+                if let Some(base) = p.as_local() {
+                    if tcx.erase_and_anonymize_regions(body.local_decls[base].ty)
+                        != tcx.erase_and_anonymize_regions(target)
+                    {
+                        return None;
+                    }
+                    place = base;
+                    break file.original_site(s.source_info.span)?;
+                }
+                if again
+                    || !matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
+                    || !same_borrow(s.source_info.span)
+                {
+                    return None;
+                }
+                place = p.local;
+                again = true;
+            };
+            (place, prefix, Some((inner, again)))
+        } else {
+            (root, values, None)
+        };
+        let written = pointer.map_or(token, |(site, _)| site);
         let decoder = Decoder {
             tcx,
             body,
@@ -172,13 +222,12 @@ impl Promotion {
             checks: false,
             path: &[],
         };
-        let mut fresh = BTreeSet::from([output]);
         let mut unused = BTreeMap::new();
         let mut steps = Vec::new();
         let mut values = values.iter();
         while let Some(stmt) = values.next() {
             let site = file.original_site(stmt.source_info.span)?;
-            if site.start < token.start || site.end > token.end {
+            if site.start < written.start || site.end > written.end {
                 return None;
             }
             let (mut local, value) = set(stmt)?;
@@ -268,7 +317,7 @@ impl Promotion {
                 if product.is_some() {
                     lowered::classify(tcx, file, t, stmt.source_info.span).ok()
                 } else if operator == Op::Literal
-                    && !matches!(origin, Address::Written)
+                    && !matches!(origin, Address::Written | Address::Pointer)
                     && matches!(*t.kind(),ty::Ref(_,v,mir::Mutability::Not) if v.is_str())
                 {
                     Some(Kind::STR)
@@ -289,9 +338,9 @@ impl Promotion {
             || unused.remove(&root)? + 1 != steps.len()
             || !source_of(
                 file,
-                token,
+                written,
                 steps.last()?.site,
-                matches!(origin, Address::Written),
+                matches!(origin, Address::Written | Address::Pointer),
             )
         {
             return None;
@@ -302,6 +351,7 @@ impl Promotion {
             address,
             token,
             steps,
+            pointer,
         })
     }
 }

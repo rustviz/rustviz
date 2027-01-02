@@ -181,17 +181,7 @@ impl Program {
         }
         let ways = lowered::visits(b, paths);
         for temp in self.temporaries.values() {
-            let mut owed = ways[temp.borrow.block.index()];
-            for &loc in &temp.producers {
-                let taking = ways[loc.block.index()];
-                if taking == 0 || taking & !owed != 0 {
-                    return Err((UnsupportedOperand, b.source_info(loc).span));
-                }
-                owed &= !taking;
-            }
-            if owed != 0 {
-                return Err((MissingSource, b.source_info(temp.borrow).span));
-            }
+            lowered::definitions(b, &ways, &temp.producers, temp.borrow)?;
         }
         Ok(())
     }

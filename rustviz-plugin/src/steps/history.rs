@@ -222,6 +222,13 @@ impl History {
 
     /// Every written block has a close. Only a declaration leaving
     /// scope requires its own closing dot.
+    /// The loan of a freshly computed scalar is checked like any other
+    /// temporary, but there is no named owner or destructor to draw.
+    pub fn private_temporary(&self, value: Id) -> bool {
+        matches!(&self.events[value].action, Action::Call { result, .. } | Action::Compute { result, .. }
+              if matches!(result,Kind::Value(_)) && !result.marked_result())
+    }
+
     pub fn departures(&self) -> impl Iterator<Item = &Close> {
         self.closes.iter().filter(|c| !c.slots.is_empty())
     }
@@ -292,6 +299,10 @@ pub(super) enum View {
     Pointer,
     /// An address of the fresh pointer supplied by this argument.
     SavedPointer,
+    PromotedAddress {
+        site: Site,
+        reborrow: bool,
+    },
     PromotedText {
         site: Site,
         text: String,

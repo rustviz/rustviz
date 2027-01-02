@@ -701,3 +701,85 @@ fn comparing_results() {
         },
     );
 }
+
+#[test]
+fn the_address_of_a_sum() {
+    let files = [
+        (
+            "84/the_order_of_borrows".into(),
+            include_str!("../../../rustviz-plugin/steps/84/the_order_of_borrows.rs").to_owned(),
+            15usize,
+        ),
+        (
+            "84/borrowing_a_sum".into(),
+            include_str!("../../../rustviz-plugin/steps/84/borrowing_a_sum.rs").to_owned(),
+            36usize,
+        ),
+        (
+            "84/comparing_page_numbers".into(),
+            include_str!("../../../rustviz-plugin/steps/84/comparing_page_numbers.rs").to_owned(),
+            26usize,
+        ),
+    ];
+    common::run(
+        "the address of a sum",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!((r.bodies, r.drawn), (count, count), "{path}");
+            assert!(rv.notes().is_empty());
+            let panel = rv.timeline_panel_string();
+            let doc = roxmltree::Document::parse(&panel).unwrap();
+            let at = |row: &str, role: &str| {
+                doc.descendants()
+                    .filter(|n| {
+                        n.attribute("data-rv-line") == Some(row)
+                            && n.attribute("data-rv-kind") == Some(role)
+                    })
+                    .map(|n| {
+                        (
+                            n.attribute("data-rv-label").unwrap_or_default().to_owned(),
+                            n.attribute("data-rv-details").unwrap().to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if path.ends_with("/the_order_of_borrows") {
+                for sentence in [
+                    "push reserves a mutable borrow of row.",
+                    "swap reserves a mutable borrow of what row points to.",
+                    "swap borrows row mutably until it returns.",
+                    "fill borrows row mutably until it returns.",
+                    "print_title borrows the temporary String immutably until it returns.",
+                ] {
+                    assert!(panel.contains(sentence), "{sentence}");
+                }
+                for row in ["30", "34", "38"] {
+                    assert!(at(row, "dot").is_empty());
+                    assert!(at(row, "arrow").is_empty());
+                }
+                let dots = at("51", "dot");
+                assert_eq!(dots.len(), 2);
+                assert!(dots[0].1.contains("bump borrows n mutably"));
+                assert!(dots[1].1.contains("n is assigned an i32."));
+                assert!(at("55", "dot")[0]
+                    .1
+                    .contains("+= reserves a mutable borrow of s."));
+            } else if path.ends_with("/borrowing_a_sum") {
+                // The two operands are distinct copies. Both contribute
+                // to the result on one way, only the first on the other.
+                let copies = at("130", "dot");
+                assert_eq!(copies.len(), 2);
+                for (j, range) in ["[130,13,14]", "[130,22,23]"].iter().enumerate() {
+                    assert_eq!(copies[j].0, "x");
+                    assert!(copies[j].1.contains("x is read here.") && copies[j].1.contains(range));
+                }
+                assert!(gap(r, "x", 17));
+                assert!(gap(r, "x", 130));
+                assert!(!panel.contains("the temporary i32"));
+            } else {
+                assert!(!panel.contains("the temporary"));
+            }
+        },
+    );
+}

@@ -306,6 +306,16 @@ pub(super) fn supply<'a>(
     })
 }
 
+fn temporary_type(events: &[history::Event], id: Id) -> Result<&Kind> {
+    match &events.get(id).context("unknown temporary")?.action {
+        Action::Compute { result, .. } | Action::Call { result, .. } if scalar(result) => {
+            Ok(result)
+        }
+        Action::Call { result, .. } | Action::Build { result, .. } if whole(result) => Ok(result),
+        _ => bail!("missing temporary producer"),
+    }
+}
+
 fn spelling(raw: &str, f: &Function) -> String {
     // Retain whole non-trivia tokens. Adjacent identifiers around
     // the qualification keyword "as" need separators.
@@ -1364,9 +1374,10 @@ impl Contract {
         for visit in &member.visits {
             for e in visit.events {
                 if let Lend { value, site, .. } = e.action {
-                    let kind = supply(f, visit.events, value)?;
-                    ensure!(whole(kind), "non-owner temporary");
-                    owners.push((site, kind));
+                    let kind = temporary_type(visit.events, value)?;
+                    if whole(kind) {
+                        owners.push((site, kind));
+                    }
                 }
             }
             for (s, kind) in &visit.discards {
@@ -1404,7 +1415,13 @@ impl Contract {
         let mut replacement: Option<(Slot, Id)> = None;
         for (i, e) in h.events.iter().enumerate() {
             let mut row = e.row;
-            if matches!(e.action, Lend { .. } | EndTemporary { .. }) {
+            if let Lend { value, .. } | EndTemporary { value, .. } = e.action {
+                if scalar(temporary_type(h.events, value)?) {
+                    if matches!(e.action, Lend { .. }) {
+                        ensure!(value < i && seen.insert(value), "reused private input");
+                    }
+                    continue;
+                }
                 c.groups.insert(Fact::Event(i), Fact::Event(i));
             }
             if let Some(leaf) = e.arm_value {
@@ -1659,6 +1676,12 @@ impl Contract {
                         );
                         previous = Some(*k);
                         if let Input::From(k) = arg {
+                            if let Lend { value, .. } = h.events[*k].action {
+                                if scalar(temporary_type(h.events, value)?) {
+                                    ensure!(seen.insert(*k), "reused private address");
+                                    continue;
+                                }
+                            }
                             if matches!(h.events[*k].action, Save { .. }) {
                                 results::argument(file, &mut c, h, *k, i, &mut seen)?;
                             } else {

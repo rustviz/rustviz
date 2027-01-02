@@ -460,7 +460,7 @@ impl Frame<'_> {
 
     fn lend(&mut self, e: &Expr, access: Access) -> Check<Pending> {
         let entry = self.temporaries.len();
-        let Input::From(value) = self.eval(e)?.input else {
+        let (Input::From(value) | Input::Computed(value)) = self.eval(e)?.input else {
             return Err(Error::MissingResult);
         };
         // Storage death is scheduled on entry. Only a completed

@@ -19,7 +19,7 @@ pub(super) fn check(file: &File, events: &[Event], positions: &[usize]) -> Resul
     for (id, event) in events.iter().enumerate() {
         match event.action {
             Lend { value, site, .. } => {
-                let Some(Call { result, .. } | Build { result, .. }) =
+                let Some(Call { result, .. } | Build { result, .. } | Compute { result, .. }) =
                     events.get(value).map(|e| &e.action)
                 else {
                     bail!("missing temporary owner")

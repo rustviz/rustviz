@@ -878,23 +878,35 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             return self.scratch[base.index()].take().ok_or(Error::Operand);
         }
-        if let Some(&(producer, site)) = self
+        if let Some(&site) = self
             .program
             .temporaries
             .borrows
             .get(here)
-            .filter(|(_, s)| !self.outline.borrowed_clones.contains(&s.end))
+            .filter(|s| !self.outline.borrowed_clones.contains(&s.end))
         {
             let Some(Value {
-                input: Input::From(k),
+                input: Input::From(k) | Input::Computed(k),
                 ..
             }) = &self.scratch[place.local.index()]
             else {
                 return Err(Error::Operand);
             };
+            let step = self
+                .booleans
+                .writes
+                .get(k)
+                .copied()
+                .unwrap_or(self.points[*k]);
             if self.parts[*k] != site.end
-                || self.path.get(self.points[*k] - 1) != Some(&producer)
-                || !matches!(self.events[*k].action, Call { .. } | Build { .. })
+                || !self
+                    .program
+                    .temporaries
+                    .supplied(place.local, self.path[step - 1])
+                || !matches!(
+                    self.events[*k].action,
+                    Call { .. } | Build { .. } | Compute { .. }
+                )
             {
                 return Err(Error::Operand);
             }
@@ -1172,7 +1184,7 @@ impl<'tcx> Machine<'_, 'tcx> {
 
     fn end_temporary(&mut self, loc: mir::Location, l: mir::Local, site: Site) -> Check<()> {
         let temp = self.scratch[l.index()].take().ok_or(Error::Ownership)?;
-        let Input::From(value) = temp.input else {
+        let (Input::From(value) | Input::Computed(value)) = temp.input else {
             return Err(Error::Operand);
         };
         let dropped = self.body.terminator_loc(loc.block) == loc;
@@ -2140,7 +2152,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
                         .values()
                         .filter(|p| p.product() && self.path.contains(&p.load)),
                 )
-                .map(|p| (p.token, p.steps.clone()))
+                .map(|p| (p.pointer.map_or(p.token, |(site, _)| site), p.steps.clone()))
                 .collect(),
             observed,
             positions: self.parts,

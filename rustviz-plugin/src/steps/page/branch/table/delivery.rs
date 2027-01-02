@@ -324,7 +324,13 @@ impl Deliveries {
                         value,
                         cause: Cause::Discard,
                     }
-                    | Lend { value, .. } => to[*value] = Use::Temporary(i),
+                    | Lend { value, .. } => {
+                        to[*value] = if h.private_temporary(*value) {
+                            Use::Calculation
+                        } else {
+                            Use::Temporary(i)
+                        }
+                    }
                     _ => {}
                 }
             }

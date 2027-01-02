@@ -937,7 +937,7 @@ fn visit<'tcx>(
                 if e.span.from_expansion() {
                     ensure!(head == path, "wrong macro head");
                 }
-                views::check(tcx, file, types, e, &events[call].action, h, &locate)?;
+                views::check(tcx, file, types, e, &events[call].action, proof, &locate)?;
                 ensure!(
                     end_row(file, at, path.start)? == row,
                     "wrong call completion"

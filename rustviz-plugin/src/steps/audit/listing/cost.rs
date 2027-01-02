@@ -21,7 +21,7 @@ struct Rows {
     by_row: BTreeMap<usize, usize>,
     exposed: BTreeSet<usize>,
     mutable: BTreeSet<usize>,
-    logical_input: bool,
+    later_delivery: bool,
     inline: usize,
 }
 
@@ -62,8 +62,8 @@ impl Rows {
                 arms,
                 ..
             } => {
-                let outer = self.logical_input;
-                self.logical_input |=
+                let outer = self.later_delivery;
+                self.later_delivery |=
                     matches!(arms[0].label, crate::steps::history::Label::Right(_));
                 self.add(dispatch.first, 1);
                 self.term(test, false);
@@ -73,12 +73,12 @@ impl Rows {
                     }
                 }
                 self.add(e.ungrouped.last, 1);
-                self.logical_input = outer;
+                self.later_delivery = outer;
             }
             Form::Read(p)
                 if !arithmetic
                     || self.exposed.contains(&p.slot)
-                    || self.logical_input && self.mutable.contains(&p.slot) =>
+                    || self.later_delivery && self.mutable.contains(&p.slot) =>
             {
                 self.add(p.token.first, 1)
             }
@@ -108,8 +108,13 @@ impl Rows {
                 }
             }
             Form::Lend { value, .. } => {
+                let outer = self.later_delivery;
+                self.later_delivery |= !value.ty.marked_result();
                 self.term(value, false);
-                self.add(value.site.last, 1);
+                self.later_delivery = outer;
+                if value.ty.marked_result() {
+                    self.add(value.site.last, 1);
+                }
             }
             Form::Read(_) | Form::Literal(_) => {}
             Form::Block(b) => self.block(b, arithmetic),
@@ -121,9 +126,9 @@ impl Rows {
             }
             Form::Calculate { op, args } => {
                 use crate::steps::history::Operator;
-                let outer = self.logical_input;
+                let outer = self.later_delivery;
                 if let Operator::Both(_, dispatch) = op {
-                    self.logical_input = true;
+                    self.later_delivery = true;
                     self.add(dispatch.first, 1);
                     self.add(e.ungrouped.last, 1);
                 }
@@ -142,7 +147,7 @@ impl Rows {
                     }
                     self.term(arg, !matches!(op, Operator::Both(..) | Operator::Assert));
                 }
-                self.logical_input = outer;
+                self.later_delivery = outer;
             }
             Form::Build { fields, .. } => {
                 for f in fields {

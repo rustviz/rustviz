@@ -685,9 +685,9 @@ struct Reader<'a, 'tcx> {
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
-    // A mutable number used to calculate a logical input can
+    // A mutable number inside a logical input or a private address can
     // need a dot for its earlier value even without an address.
-    logical_input: bool,
+    later_delivery: bool,
     pending: Vec<(Slot, usize, Span)>,
 }
 
@@ -1399,7 +1399,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 let place = self.local(e)?;
                 if usage == Use::Arithmetic {
                     if self.exposed.contains(&place.slot)
-                        || self.logical_input && self.bindings[place.slot].mutable
+                        || self.later_delivery && self.bindings[place.slot].mutable
                     {
                         self.charge(place.token);
                     }
@@ -1639,7 +1639,7 @@ pub(super) fn at_positions(
         inline: 0,
         changes: vec![],
         exposed: BTreeSet::new(),
-        logical_input: false,
+        later_delivery: false,
         pending: vec![],
     };
     let e = body.value;

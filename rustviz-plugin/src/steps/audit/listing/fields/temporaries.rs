@@ -10,23 +10,35 @@ use std::cmp::Reverse;
 fn lent<'tcx>(
     types: &ty::TypeckResults<'tcx>,
     arg: &'tcx hir::Expr<'tcx>,
-) -> Option<&'tcx hir::Expr<'tcx>> {
+) -> Option<(&'tcx hir::Expr<'tcx>, &'tcx hir::Expr<'tcx>)> {
     if !types.expr_ty_adjusted(arg).is_ref() {
         return None;
     }
     let mut owner = arg;
+    let mut addressed = arg;
     while let E::AddrOf(hir::BorrowKind::Ref, _, x) = owner.kind {
+        addressed = owner;
         owner = x;
     }
     let ty = types.expr_ty(owner);
-    if !matches!(ty.kind(), ty::Adt(..) | ty::Tuple(_) | ty::Array(..))
+    let arithmetic = matches!(
+        ty.kind(),
+        ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_)
+    ) && matches!(
+        owner.kind,
+        E::Call(..)
+            | E::MethodCall(..)
+            | E::Binary(..)
+            | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
+    );
+    if !(arithmetic || matches!(ty.kind(), ty::Adt(..) | ty::Tuple(_) | ty::Array(..)))
         || ty.is_unit()
         || matches!(owner.kind,E::Path(ref q) if matches!(types.qpath_res(q,owner.hir_id),hir::def::Res::Local(_)))
         || matches!(owner.kind, E::Unary(hir::UnOp::Deref, _) | E::Index(..))
     {
         return None;
     }
-    Some(owner)
+    Some((owner, addressed))
 }
 
 /// Follow the loan back to this product. Scope actions between
@@ -43,7 +55,10 @@ fn producer<'a>(
         "wrong temporary producer"
     );
     let (head, result) = match &h.events[value].action {
-        Call { path, result, .. } => (*path, result),
+        Call { path, result, .. }
+        | Compute {
+            site: path, result, ..
+        } => (*path, result),
         Build { shape, result, .. } => (shape.head, result),
         _ => bail!("temporary without a product"),
     };
@@ -160,12 +175,12 @@ pub(super) fn inspect<'tcx>(
             _ => continue,
         };
         for (n, arg) in args.into_iter().enumerate() {
-            let Some(owner) = lent(types, arg) else {
+            let Some((owner, addressed)) = lent(types, arg) else {
                 continue;
             };
             let input = inputs.get(n).context("missing reference argument")?;
             if proof.addresses.iter().any(|(site, steps)| {
-                Some(*site) == locate(arg.span)
+                Some(*site) == locate(addressed.span)
                     && steps
                         .last()
                         .is_some_and(|s| Some(s.site) == locate(owner.span))

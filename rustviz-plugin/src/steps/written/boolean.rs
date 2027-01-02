@@ -67,10 +67,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err((Expression, op.span));
         }
-        let outer = std::mem::replace(&mut self.logical_input, true);
+        let outer = std::mem::replace(&mut self.later_delivery, true);
         let test = Box::new(self.expr(left)?);
         let body = self.expr(right)?;
-        self.logical_input = outer;
+        self.later_delivery = outer;
         if test.site.end > at.start || body.site.start < at.end {
             return Err((Expression, op.span));
         }

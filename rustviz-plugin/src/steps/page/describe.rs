@@ -1972,7 +1972,7 @@ impl Book<'_> {
                             access,
                         } = h.events[*k].action
                         {
-                            if access.kind == BorrowKind::Reserved {
+                            if access.kind == BorrowKind::Reserved && !h.private_temporary(value) {
                                 let Destination::Temporary { slot, .. } = self.to[value] else {
                                     unreachable!()
                                 };
@@ -2000,6 +2000,9 @@ impl Book<'_> {
                         }
                     }
                     continue;
+                }
+                Lend { value, .. } | EndTemporary { value, .. } if h.private_temporary(*value) => {
+                    continue
                 }
                 Lend {
                     value,

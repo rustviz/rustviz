@@ -52,7 +52,7 @@ pub(super) fn check<'tcx>(
         place == site
             && !access.through
             && matches!(&h.events.get(value).context("temporary value")?.action,
-            Action::Call{result,..}|Action::Build{result,..} if *result==actual),
+            Action::Call{result,..}|Action::Build{result,..}|Action::Compute{result,..} if *result==actual),
         "wrong address of a temporary"
     );
     // HIR groups the implicit adjustment after the explicit

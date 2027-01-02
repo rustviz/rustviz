@@ -276,6 +276,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 E::Call(..) | E::MethodCall(..) | E::Tup(..) | E::Struct(..) | E::Binary(..) => {
                     true
                 }
+                E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _) => true,
                 E::Path(ref q) => matches!(
                     self.types.qpath_res(q, e.hir_id),
                     Res::Def(DefKind::Ctor(..), _)
@@ -290,7 +291,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         let E::AddrOf(hir::BorrowKind::Ref, m, x) = e.kind else {
             return self.expr_in(e, Some(Use::Argument));
         };
-        if !self.produced(x) || !self.types.expr_adjustments(x).is_empty() || self.closed(x) {
+        if !self.produced(x)
+            || !self.types.expr_adjustments(x).is_empty()
+            || !m.is_mut() && self.closed(x)
+        {
             return self.expr_in(e, Some(Use::Argument));
         }
         source(self.cx, e.hir_id, e.span)?;
@@ -350,16 +354,31 @@ impl<'tcx> Reader<'_, 'tcx> {
         mode: BorrowKind,
         forward: Option<Forwarding>,
     ) -> Check<Expr> {
+        let base = self.pending.len();
+        let outer = self.later_delivery;
+        self.later_delivery |= matches!(
+            self.types.expr_ty(e).kind(),
+            ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_)
+        );
         let value = self.expr_in(e, Some(Use::Receiver))?;
-        if !value.ty.marked_result()
-            || !matches!(
-                value.form,
-                Form::Build { .. } | Form::Call { .. } | Form::Format { .. }
-            )
+        self.later_delivery = outer;
+        self.finish(base)?;
+        if !matches!(value.ty, Kind::Value(_))
+            || value.ty == Kind::UNIT
+            || value.logical().is_none()
+                && !matches!(
+                    value.form,
+                    Form::Build { .. }
+                        | Form::Call { .. }
+                        | Form::Format { .. }
+                        | Form::Calculate { .. }
+                )
         {
             return Err((Adjustment, e.span));
         }
-        *self.transfers.entry(value.site.last).or_default() += 1;
+        if value.ty.marked_result() {
+            *self.transfers.entry(value.site.last).or_default() += 1;
+        }
         Ok(Expr {
             site: value.site,
             ungrouped: value.ungrouped,

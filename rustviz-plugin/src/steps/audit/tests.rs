@@ -6,6 +6,7 @@ use history::History;
 
 mod answers;
 mod assertions;
+mod calculated_addresses;
 mod calls;
 mod claims;
 mod fields;

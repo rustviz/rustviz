@@ -43,6 +43,28 @@ pub(super) fn visits(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> Vec<u64> {
     ways
 }
 
+/// Each ordinary visit to the use has precisely one definition.
+/// The caller excludes other occurrences and checks their order.
+pub(super) fn definitions(
+    b: &Body<'_>,
+    visits: &[u64],
+    sources: &[mir::Location],
+    consumer: mir::Location,
+) -> Check<()> {
+    let mut owed = visits[consumer.block.index()];
+    for &loc in sources {
+        let taking = visits[loc.block.index()];
+        if taking == 0 || taking & !owed != 0 {
+            return Err((UnsupportedOperand, b.source_info(loc).span));
+        }
+        owed &= !taking;
+    }
+    if owed != 0 {
+        return Err((MissingSource, b.source_info(consumer).span));
+    }
+    Ok(())
+}
+
 /// The checked topological sequence contains every ordinary walk
 /// as a subsequence. Every part of a macro expansion, even a private
 /// storage marker, must be reached exactly with its defining call.
@@ -111,7 +133,7 @@ impl Program {
         } else {
             self.vectors
                 .invocation(loc)
-                .or_else(|| self.temporaries.borrows.get(&loc).map(|&(_, site)| site))
+                .or_else(|| self.temporaries.borrows.get(&loc).copied())
         }
     }
 }

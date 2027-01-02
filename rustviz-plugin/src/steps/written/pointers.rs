@@ -105,6 +105,17 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
         if let E::AddrOf(hir::BorrowKind::Ref, m, target) = x.kind {
+            if !m.is_mut() && self.closed(target) {
+                let value = self.constant_target(x, target, ty)?;
+                views.insert(
+                    i,
+                    View::PromotedAddress {
+                        site: value.site,
+                        reborrow: reborrow.is_some(),
+                    },
+                );
+                return Ok(value);
+            }
             views.insert(i, View::SavedPointer);
             return self.argument_address(x, m, target, reborrow.filter(|_| m.is_mut()), ty);
         }

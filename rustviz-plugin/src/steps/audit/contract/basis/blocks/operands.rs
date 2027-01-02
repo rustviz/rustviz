@@ -51,7 +51,14 @@ impl Scan<'_> {
         input: &Input,
     ) -> Result<()> {
         use history::View;
-        if let Some(View::PromotedText { site, .. }) = view {
+        if let Some(View::PromotedAddress { site, .. }) = view {
+            ensure!(
+                arg.ty.literal_address()
+                    && matches!(arg.form,Form::Literal(s) if *site==s)
+                    && *input == Input::Constant,
+                "wrong promoted address"
+            );
+        } else if let Some(View::PromotedText { site, .. }) = view {
             ensure!(
                 arg.ty == Kind::STR
                     && matches!(arg.form, Form::Literal(s) if site.start<=s.start && s.end<=site.end)
@@ -63,7 +70,9 @@ impl Scan<'_> {
                 bail!("constant view")
             };
             match view {
-                View::PromotedText { .. } => bail!("promotion delivered by name"),
+                View::PromotedText { .. } | View::PromotedAddress { .. } => {
+                    bail!("promotion delivered by name")
+                }
                 View::SavedPointer => {
                     ensure!(
                         arg.ty.is_reference()
@@ -112,16 +121,20 @@ impl Scan<'_> {
     }
     pub(super) fn owner(&mut self, x: &Expr, access: history::Access, at: Site) -> Result<Input> {
         ensure!(
-            whole(&x.ty)
-                && matches!(
-                    x.form,
-                    Form::Call { .. } | Form::Build { .. } | Form::Format { .. }
-                )
+            (whole(&x.ty) || scalar(&x.ty) && x.ty != Kind::UNIT)
+                && (x.logical().is_some()
+                    || matches!(
+                        x.form,
+                        Form::Call { .. }
+                            | Form::Build { .. }
+                            | Form::Format { .. }
+                            | Form::Calculate { .. }
+                    ))
                 && x.site == at
                 && !access.through,
             "wrong temporary supplier"
         );
-        let Input::From(k) = self.expression_input(x)? else {
+        let (Input::From(k) | Input::Computed(k)) = self.expression_input(x)? else {
             bail!("missing temporary")
         };
         let loan = self.need(At::Lend(k))?;

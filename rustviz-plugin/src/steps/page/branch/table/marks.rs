@@ -40,9 +40,11 @@ pub(super) struct Marks {
 
 // A visible input already has a receiving sign, including
 // when the value was copied through a pointer on just one arm.
-fn input_arrow(source: &Action) -> bool {
+fn input_arrow(h: &History, id: Id) -> bool {
     use Action::*;
+    let source = &h.events[id].action;
     match source {
+        Lend { value, .. } if h.private_temporary(*value) => false,
         Call { result, .. } => result.marked_result() || result.is_reference(),
         Read { .. } | Borrow { .. } | Lend { .. } | Build { .. } | Load { .. } => true,
         _ => source.reference_element().is_some(),
@@ -60,7 +62,7 @@ impl Marks {
         let mut signs = BTreeMap::new();
         for (id, dest) in uses.iter().enumerate() {
             let Use::Call(call) = *dest else { continue };
-            if discarded(call) && input_arrow(&h.events[id].action) {
+            if discarded(call) && input_arrow(h, id) {
                 signs.insert(call, Fact::Event(id));
             }
         }
@@ -183,8 +185,10 @@ impl Marks {
                     bail!("missing call")
                 };
                 if let Some(Input::From(k)) = args.first() {
-                    if let Lend { access, .. } = h.events[*k].action {
-                        if access.kind == history::BorrowKind::Reserved {
+                    if let Lend { access, value, .. } = h.events[*k].action {
+                        if access.kind == history::BorrowKind::Reserved
+                            && !h.private_temporary(value)
+                        {
                             return Ok(Some(flow(
                                 Function(event(*call)?),
                                 Temporary(event(*k)?),
@@ -198,6 +202,9 @@ impl Marks {
                     .starts
                     .contains(&at)
                     .then_some(At(Function(event(*call)?))));
+            }
+            Lend { value, .. } | EndTemporary { value, .. } if h.private_temporary(*value) => {
+                return silent
             }
             Lend { .. } => (Temporary(at), false),
             EndTemporary { value, .. } => {
@@ -266,7 +273,7 @@ impl Marks {
                 }
                 if let Use::Call(j) = usage {
                     if let Input::From(k) = *input {
-                        if input_arrow(&h.events[k].action) {
+                        if input_arrow(h, k) {
                             return silent;
                         }
                     }

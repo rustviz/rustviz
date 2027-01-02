@@ -275,7 +275,7 @@ impl Labels {
                         cause: history::Cause::Discard,
                         ..
                     } => discarded.next().context("missing discarded temporary")?.0,
-                    Action::Lend { site, value, .. } => {
+                    Action::Lend { site, value, .. } if !h.private_temporary(value) => {
                         let kind = h.supplied(f, value).context("loan without a temporary")?;
                         let owner = (site, kind.clone());
                         ensure!(

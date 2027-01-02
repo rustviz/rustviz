@@ -77,7 +77,18 @@ impl<'tcx> Reader<'_, 'tcx> {
         target: &hir::Expr<'tcx>,
         ty: Kind,
     ) -> Check<Expr> {
-        let site = self.plain(e)?;
+        self.plain(e)?;
+        self.constant_target(e, target, ty)
+    }
+
+    // A comparison has already checked the extra autoref.
+    pub(super) fn constant_target(
+        &mut self,
+        e: &hir::Expr<'tcx>,
+        target: &hir::Expr<'tcx>,
+        ty: Kind,
+    ) -> Check<Expr> {
+        let site = self.file.written(e.span)?;
         self.positions.require(target, Entry::Address)?;
         let value = self.value_under_address(target)?;
         if !matches!((&value.ty,&ty), (Kind::Value(x),Kind::Shared(y)) if x==y)

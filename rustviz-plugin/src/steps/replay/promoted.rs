@@ -12,8 +12,16 @@ impl<'tcx> Machine<'_, 'tcx> {
         else {
             return Ok(None);
         };
-        let ty = lowered::classify(self.tcx, self.file, c.const_.ty(), c.span)
-            .map_err(|_| Error::Operand)?;
+        let raw = if p.pointer.is_some() {
+            let rustc_middle::ty::Ref(_, target, mir::Mutability::Not) = *c.const_.ty().kind()
+            else {
+                return Err(Error::Operand);
+            };
+            target
+        } else {
+            c.const_.ty()
+        };
+        let ty = lowered::classify(self.tcx, self.file, raw, c.span).map_err(|_| Error::Operand)?;
         let Kind::Shared(inner) = &ty else {
             return Err(Error::Operand);
         };
