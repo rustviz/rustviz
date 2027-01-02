@@ -164,34 +164,23 @@ impl<'a, 'tcx> Test<'a, 'tcx> {
         {
             return None;
         }
-        for (statement_index, s) in b[*target].statements.iter().enumerate() {
+        let projection = |place: &Place<'tcx>| {
+            place.local == base
+                && matches!(place.projection.as_ref(), [P::Deref, P::Index(i)] if *i == key)
+        };
+        // The consuming copy can be the operand of the switch
+        // itself. Its place mention is checked by the switch reader.
+        let dest = &b[*target];
+        let mut read = None;
+        for (statement_index, s) in dest.statements.iter().enumerate() {
             if let S::Assign(a) = &s.kind {
                 if let Rvalue::Use(Operand::Copy(p)) | Rvalue::Ref(_, _, p) = &a.1 {
-                    if p.local == base
-                        && matches!(p.projection.as_ref(), [P::Deref,P::Index(i)] if *i == key)
-                    {
-                        let read = Location {
+                    if projection(p) {
+                        read = Some(Location {
                             block: *target,
                             statement_index,
-                        };
-                        if result
-                            .access
-                            .insert(
-                                read,
-                                Access {
-                                    base,
-                                    key,
-                                    observes: first,
-                                },
-                            )
-                            .is_some()
-                            || ![at, lt, metadata]
-                                .into_iter()
-                                .all(|p| result.support.insert(p))
-                        {
-                            return None;
-                        }
-                        return Some(());
+                        });
+                        break;
                     }
                 }
             }
@@ -199,7 +188,30 @@ impl<'a, 'tcx> Test<'a, 'tcx> {
                 return None;
             }
         }
-        None
+        let read = read.or_else(|| {
+            matches!(&dest.terminator().kind,
+                T::SwitchInt { discr: Operand::Copy(p), .. } if projection(p)
+            )
+            .then(|| b.terminator_loc(*target))
+        })?;
+        if result
+            .access
+            .insert(
+                read,
+                Access {
+                    base,
+                    key,
+                    observes: first,
+                },
+            )
+            .is_some()
+            || ![at, lt, metadata]
+                .into_iter()
+                .all(|p| result.support.insert(p))
+        {
+            return None;
+        }
+        Some(())
     }
 }
 

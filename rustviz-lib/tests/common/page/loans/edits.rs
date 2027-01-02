@@ -21,10 +21,10 @@ impl Action {
         })
     }
 
-    // The primary span of an assignment can include a second
-    // conflicting use, as in n += n. Only its left operand can
-    // explain the diagnostic covering the whole expression.
-    fn write(e: &serde_json::Value, text: &str) -> Option<(Self, Bytes)> {
+    // The primary span can include a second conflicting use, as
+    // in n += n or row[row.len() / 2]. A diagnostic covering the
+    // entire operation can witness only the place it acts on.
+    fn reported_place(e: &serde_json::Value, text: &str) -> Option<(Self, Bytes)> {
         if !matches!(e["code"]["code"].as_str(), Some("E0503" | "E0506")) {
             return None;
         }
@@ -57,6 +57,7 @@ impl Action {
                         (Self::Update, b.left)
                     }
                     syn::Expr::Assign(a) => (Self::Assign, a.left),
+                    syn::Expr::Index(i) if e["code"]["code"] == "E0503" => (Self::Read, i.expr),
                     _ => return None,
                 };
                 let range = left.span().byte_range();
@@ -71,7 +72,7 @@ impl Action {
             .iter()
             .filter(|s| s["is_primary"] == true);
         if primary.clone().any(|s| covers(s, site)) {
-            return Self::write(e, text)
+            return Self::reported_place(e, text)
                 .is_none_or(|(_, left)| left.start <= site.start && site.end <= left.end);
         }
         e["code"]["code"] == "E0503"
@@ -102,7 +103,9 @@ impl Action {
             "E0499" => Mutable,
             "E0502" if exclusive => Shared,
             "E0502" => Mutable,
-            "E0503" | "E0506" if matches!(Self::write(e, text), Some((Update, _))) => Update,
+            "E0503" | "E0506" if matches!(Self::reported_place(e, text), Some((Update, _))) => {
+                Update
+            }
             "E0503" => Read,
             "E0506" => Assign,
             _ => panic!("unexpected conflict {code}"),
@@ -296,7 +299,11 @@ impl Question<'_> {
                                 // completed operation in the original file.
                                 assert_eq!(
                                     line,
-                                    super::super::dates::completion(source, site.start),
+                                    if action == Action::Read {
+                                        super::super::dates::read_end(source, site)
+                                    } else {
+                                        super::super::dates::completion(source, site.start)
+                                    },
                                     "wrong conflict date: {}",
                                     context()
                                 );
@@ -538,4 +545,17 @@ fn a_pattern_diagnostic_only_witnesses_its_own_scalar_operand() {
     ));
     assert_eq!(scalar_operand(text, site("4")), None);
     assert_eq!(scalar_operand(text, site("None")), None);
+}
+
+#[test]
+fn the_index_is_a_separate_read() {
+    let text = "let seat = row[row.len() / 2];";
+    let first = text.find("row").unwrap();
+    let second = text.rfind("row").unwrap();
+    let error = serde_json::json!({
+        "code": {"code":"E0503"},
+        "spans":[{"byte_start":first, "byte_end":text.len()-1,"is_primary":true}]
+    });
+    assert!(Action::target(&error, text, &(first..first + 3)));
+    assert!(!Action::target(&error, text, &(second..second + 3)));
 }

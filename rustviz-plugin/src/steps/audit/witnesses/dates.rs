@@ -1,6 +1,7 @@
 //! Match each installation to the lifetime edges at that particular
 //! compiler instruction. Every assignment to the same binding ends at
 //! the same region. The final region alone cannot date the supplier.
+mod subscript;
 use super::*;
 use crate::steps::replay::Source;
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
@@ -281,12 +282,29 @@ fn read_conflicts(
                         .map(|&(p, l)| (l.as_usize(), p))
                         .collect::<BTreeSet<_>>()
                 });
-                for i in start..end {
-                    let at = table.start_index(location(d.path[i])?);
-                    ensure!(
-                        hits.contains(&(index, at)) == (i + 1 == end),
-                        "wrong first compiler conflict at read"
-                    );
+                let mut found = Vec::new();
+                for point in &d.path[start..end] {
+                    let loc = location(*point)?;
+                    if hits.contains(&(index, table.start_index(loc))) {
+                        found.push(loc);
+                    }
+                }
+                let last = location(d.path[end - 1])?;
+                let indexed = matches!(
+                    proof.observed.events.get(k).map(|e| &e.action),
+                    Some(Load { index: Some(_), .. })
+                );
+                ensure!(
+                    found.last() == Some(&last) && found.len() == 1 + usize::from(indexed),
+                    "wrong first compiler conflict at read"
+                );
+                if indexed {
+                    let (_, data) = facts
+                        .borrow_set
+                        .location_map()
+                        .get_index(index)
+                        .context("missing borrowed slice")?;
+                    subscript::check(&facts.body, data.borrowed_place(), found[0], last)?;
                 }
             }
         }

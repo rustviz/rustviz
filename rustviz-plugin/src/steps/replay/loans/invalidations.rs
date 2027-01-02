@@ -155,6 +155,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                 continue;
             };
             let conflict = self.describe_conflict(h, loan, place, exclusive, at, count)?;
+            if let Loss::Read(id) = conflict.cause {
+                if let Some(earlier) = self.observations.earlier(id) {
+                    // A projection through a mutable slice also
+                    // conflicts at the compiler's length observation.
+                    let copy = self.points[id] - 1;
+                    if self.path[at] != earlier || count != 1 || points.get(&copy) != Some(&1) {
+                        return Err(bad(at, "missing access through the slice"));
+                    }
+                }
+            }
             if first.insert(issue, conflict).is_some() {
                 return Err(bad(issue, "two indices for one issue"));
             }
@@ -219,7 +229,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         // in for the first, even though the dates coincide.
         let mut first = None;
         let mut explained = 0;
-        for j in self.events(step) {
+        for j in self.events(step).chain(self.observations.event(loc)) {
             let cause = match h.events[j].action {
                 Action::Read {
                     source,

@@ -661,6 +661,16 @@ pub(super) fn assignment_end(source: &Source<'_>, target: [usize; 3]) -> usize {
     ends.assignments[&(source.bytes(target).start - prefix)].end
 }
 
+// A read through the named pointer in a subscript completes
+// after the key, even when it contains a block of statements.
+pub(super) fn read_end(source: &Source<'_>, name: &Bytes) -> usize {
+    let (prefix, ends) = index(source);
+    ends.index_of
+        .get(&(name.start - prefix, name.end - prefix))
+        .map(|&(_, close)| source.file_line(prefix + close - 1))
+        .unwrap_or_else(|| completion(source, name.start))
+}
+
 pub(super) fn completion(source: &Source<'_>, byte: usize) -> usize {
     let (prefix, ends) = index(source);
     let key = byte - prefix;

@@ -12,6 +12,7 @@ mod enclosed;
 mod format;
 mod instance;
 mod invalidations;
+mod observations;
 mod pointer_arguments;
 pub(in crate::steps) mod pointers;
 mod relations;
@@ -622,6 +623,7 @@ struct Walk<'a, 'tcx> {
     packed: Vec<format::Held>,
     path: &'a [Location],
     points: &'a [usize],
+    observations: observations::Observations,
     carriers: definitions::Definitions,
     /// Compiler loans subject to a whole-body input lifetime.
     /// The map gives the corresponding parameter for each.
@@ -759,6 +761,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         packed: vec![],
         path: &m.path,
         points: &m.points,
+        observations: observations::Observations::read(m, h)?,
         carriers: definitions::Definitions::default(),
         universal: BTreeMap::new(),
         origins: BTreeMap::new(),
@@ -782,7 +785,9 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.losses(h, &first)?;
     walk.questions(m, h)?;
     walk.evidence.instructions = walk.instructions(input, &m.parts)?;
-    walk.evidence.departures.index(m, h, &walk.live)?;
+    walk.evidence
+        .departures
+        .index(m, h, &walk.live, &walk.observations)?;
     Ok(walk.evidence)
 }
 

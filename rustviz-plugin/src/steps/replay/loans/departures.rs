@@ -30,6 +30,7 @@ impl Index {
         m: &Machine<'_, '_>,
         h: &History,
         live: &relations::Live,
+        observations: &observations::Observations,
     ) -> Check<()> {
         if m.visits.is_empty() {
             return Ok(());
@@ -51,7 +52,7 @@ impl Index {
             }
             start = i + 1;
         }
-        for (e, &step) in h.events.iter().zip(&m.points) {
+        for (id, (e, &step)) in h.events.iter().zip(&m.points).enumerate() {
             let (Read { source, .. }
             | Load { source, .. }
             | Store { target: source, .. }
@@ -72,12 +73,7 @@ impl Index {
             // The length and the element each read this pointer.
             // They are the same use on the page, even on the side
             // that leaves a borrow behind at a choice.
-            let bounds = &m.program.arithmetic.bounds;
-            let first = bounds
-                .access
-                .get(&m.path[at])
-                .filter(|a| a.base == v.local)
-                .map(|a| a.observes);
+            let first = observations.earlier(id);
             let ordinary = groups.get(&at).cloned().unwrap_or(at..=at);
             for p in ordinary.map(|k| m.path[k]).chain(first) {
                 if live.uses(v.local, p) {

@@ -25,11 +25,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.positions.require(base, Entry::Path)?;
         let source = self.local(base)?;
         let key = self.expr(key)?;
-        self.charge(source.token);
+        let brackets = self.file.written(brackets)?;
+        *self.transfers.entry(brackets.last).or_default() += 1;
         Ok(Form::Load(
             source,
             Some(crate::steps::history::Subscript {
-                brackets: self.file.written(brackets)?,
+                brackets,
                 key: Box::new(key),
             }),
         ))

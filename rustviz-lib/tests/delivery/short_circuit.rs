@@ -69,6 +69,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/rows_of_seats", 19),
         lesson!("84/reading_the_row", 8),
         lesson!("84/the_number_in_a_row", 17),
+        lesson!("84/reading_a_seat", 13),
         lesson!("84/another_title", 27),
         lesson!("84/looking_at_a_title", 20),
         lesson!("84/searching_for_a_word", 20),
