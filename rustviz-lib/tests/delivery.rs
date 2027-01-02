@@ -4460,6 +4460,11 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "saved_number",
+            include_str!("../../rustviz-plugin/steps/114/saved_number.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

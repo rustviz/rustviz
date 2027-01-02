@@ -160,6 +160,24 @@ enclosing tail block. The installation follows all those closes
 and the lower ring. The result has no intervening use, permission
 or destruction of its own.
 
+For a transfer into a waiting column the incoming dot and
+the arrow share the date of the supplying operation. Keep
+the private `Save` as a receipt for the later installation.
+In [replace](114/saved_number.rs), `*r` supplies a number.
+The loan of n ends just after this read. Dating the arrow
+at the load but its tip at the save would put a loan end
+between the two ends of one arrow. In `either` the date
+comes from the selected load on each visit.
+
+The [page check](../src/steps/audit/contract.rs) uses this
+rule for transfers from reads, loads, borrows and calls.
+A finished construction already has a check that its
+diamond and receipt share one track. A literal or calculation
+with no incoming arrow has only the result dot to date. The
+[order test](../src/steps/audit/tests/calls.rs) requires the
+two ends of the transfer to agree and leaves a separate date
+for assignment. The release still has its own track.
+
 The [drawing](../src/steps/page/branch.rs) can put the waiting
 result in the named column exactly when the name is empty
 throughout evaluation of the choice on **all** visiting words.

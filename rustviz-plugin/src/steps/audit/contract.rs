@@ -234,8 +234,9 @@ pub(super) struct Contract {
     unused: BTreeSet<Id>,
     // Exact exceptions derived from the field text and its operand.
     pub direct_literals: BTreeSet<(Id, usize)>,
-    // Selected addresses are paid at their operand. The observation
-    // retains the (possibly later) instruction of the installation.
+    // An arm can supply an address or a result column before the
+    // instruction that records it. Keep both the receipt and the
+    // position of the transfer that fills it.
     pub deliveries: BTreeMap<Id, (Id, usize)>,
 }
 
@@ -934,6 +935,15 @@ impl Contract {
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             Destination::Saving(i, r) => {
+                // A single transfer reaches the result column when its
+                // operand is evaluated. A loan can end immediately after
+                // that read, before the private Save. Keep i for checking
+                // the later installation. Both tips must be dated at id.
+                let at = (id, usize::MAX);
+                ensure!(
+                    *self.deliveries.entry(i).or_insert(at) == at,
+                    "different supplier of a saved value"
+                );
                 self.columns[r.slot].add(i, row, word.clone(), Access::Waiting)
             }
             _ => {}
