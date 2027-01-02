@@ -360,7 +360,7 @@ impl<'a> Basis<'a> {
             keepers,
             through: through_use,
             spans,
-        } = self.coverage(&sources, &turns, &later, &all)?;
+        } = self.coverage(&sources, &turns, &later, &all, &recipients)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
         let at_reservation = self.reservations(&sources, &turns, &ends, &arguments, &keepers)?;
         let at_retirement = self.retirements(&sources, &turns, &ends, &keepers)?;

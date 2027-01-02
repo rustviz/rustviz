@@ -696,6 +696,187 @@ fn a_close_owes_the_order_as_well_as_every_receipt() {
 }
 
 #[test]
+fn a_waiting_result_survives_the_retirements_of_arm_locals() {
+    const CASE: &str = "116/after_the_supply";
+    with_compiler(CASE, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let mut intervals = vec![];
+        for r in &records {
+            let m = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
+            for v in m.visits {
+                for (i, e) in v.events.iter().enumerate() {
+                    let (Action::Write {
+                        input: history::Input::From(k),
+                        ..
+                    }
+                    | Action::Store {
+                        input: history::Input::From(k),
+                        ..
+                    }) = e.action
+                    else {
+                        continue;
+                    };
+                    if matches!(v.events[k].action, Action::Save { .. }) {
+                        assert!(v.events[k + 1..i]
+                            .iter()
+                            .all(|x| matches!(x.action, Action::Retire { .. })));
+                        intervals.push(i - k - 1);
+                    }
+                }
+            }
+        }
+        intervals.sort();
+        assert_eq!(intervals, [0, 0, 1, 2]);
+    });
+    // The row of the store is unchanged. Substituting a constant
+    // loses the actual selected operand even on the literal arm.
+    refused(
+        CASE,
+        "assign",
+        |_, h| {
+            let save = h
+                .events
+                .iter()
+                .position(|e| matches!(e.action, Action::Save { .. }))
+                .unwrap();
+            let store = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Write { input, .. } if *input == history::Input::From(save) => {
+                        Some(input)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            *store = history::Input::Constant;
+            None
+        },
+        "wrong assignment supplier",
+    );
+    refused(
+        CASE,
+        "through",
+        |v, h| {
+            if v == 0 {
+                let i = h
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, Action::Retire { .. }))
+                    .unwrap();
+                h.events.swap(i, i + 1);
+            }
+            None
+        },
+        "wrong operation or order at close",
+    );
+}
+
+#[test]
+fn the_return_place_has_a_supplier_even_when_owners_die_afterwards() {
+    const CASE: &str = "116/return_then_drop";
+    with_compiler(CASE, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let mut visits = 0;
+        for r in &records {
+            let m = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
+            for v in m.visits {
+                let ret = v
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, Action::Return { .. }))
+                    .unwrap();
+                assert!(v.events[ret + 1..]
+                    .iter()
+                    .any(|e| matches!(e.action, Action::Drop { .. })));
+                visits += 1;
+            }
+        }
+        assert_eq!(visits, 8);
+    });
+    refused_at(
+        CASE,
+        "either",
+        |_, h| {
+            let k = h
+                .events
+                .iter()
+                .position(|e| matches!(e.action, Action::Read { .. }))
+                .unwrap();
+            let out = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Return { input } => Some(input),
+                    _ => None,
+                })
+                .unwrap();
+            assert_ne!(*out, history::Input::From(k));
+            *out = history::Input::From(k);
+            None
+        },
+        "wrong receiver of chosen reference",
+        Some(Additional::Member("wrong supplier of returned reference")),
+    );
+    refused(
+        CASE,
+        "maybe",
+        |_, h| {
+            let n = h.events.len();
+            assert!(h.events[n - 2..]
+                .iter()
+                .all(|e| matches!(e.action, Action::Drop { .. })));
+            h.events.swap(n - 2, n - 1);
+            None
+        },
+        "wrong operation or order at close",
+    );
+}
+
+#[test]
+fn the_return_instruction_and_the_exit_are_two_different_dates() {
+    with_compiler("116/return_then_drop", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        // Use a literal so that a read of a named operand cannot
+        // already disprove the proposed date.
+        let r = records.iter_mut().find(|r| r.name == "check").unwrap();
+        let Ok(f) = &r.written else { panic!() };
+        let paths = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let future = witnesses::Continuations::collect(paths.iter().map(|p| &p.value)).unwrap();
+        let p = paths.values_mut().next().unwrap();
+        witnesses::verify(&file, f, p, &future).unwrap();
+        let d = &mut p.loans.instructions;
+        let exit = d.path.len();
+        let pos = d.pointers.iter().position(|p| p.local == 0).unwrap();
+        assert!(d.pointers[pos].defined + 1 < exit);
+        d.pointers[pos].defined += 1;
+        let e = witnesses::verify(&file, f, p, &future).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("missing reference operation"),
+            "{e:#}"
+        );
+
+        // Agree on an earlier last use in both the table of uses
+        // and the pointer summary. The caller still needs the value.
+        let d = &mut p.loans.instructions;
+        d.pointers[pos].defined -= 1;
+        assert_eq!(d.uses[&0], [exit]);
+        d.uses.get_mut(&0).unwrap()[0] = exit - 1;
+        d.pointers[pos].used = Some(exit - 1);
+        let e = witnesses::verify(&file, f, p, &future).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("wrong lifetime of the return place"),
+            "{e:#}"
+        );
+    });
+}
+
+#[test]
 fn two_temporary_strings_on_one_row_must_end_in_the_written_order() {
     refused(
         "45/the_semicolon",

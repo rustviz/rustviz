@@ -450,7 +450,7 @@ impl Contract {
                 Delivery::Named(self.columns[s].label.clone()),
             ),
             Destination::Return => (Subject::Caller, None, Delivery::Caller),
-            Destination::Saving(_, r) => (
+            Destination::Saving(r) => (
                 Subject::Slot(r.slot),
                 Some(r.anchor),
                 Delivery::Named(format!("the result of the {} expression", r.keyword)),
@@ -484,13 +484,6 @@ impl Contract {
             .to(target)
             .with_sites(link);
         match dest {
-            Destination::Saving(i, r) => {
-                // The diamond delivers the finished product to the
-                // waiting place. The later installation has its own dot.
-                ensure!(i == id + 1, "interrupted product delivery");
-                self.groups.insert(Fact::Event(i), Fact::Event(id));
-                self.columns[r.slot].add(i, row, word.clone(), Access::Waiting)
-            }
             Destination::Binding(write, p, drop)
                 if !h.turns.is_empty() && !h.indirect.contains_key(&write) =>
             {

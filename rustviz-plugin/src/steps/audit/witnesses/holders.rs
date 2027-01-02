@@ -409,6 +409,22 @@ fn names(
                 });
             }
         }
+        if ptr.local == 0 {
+            // The instruction defining the MIR return place supplies
+            // the result. Its final use is the return terminator.
+            // Closing locals can have effects between those points.
+            let id = event(proof, at, |a| matches!(a, Return { .. }))?;
+            let input = operand.map_or(Input::Constant, Input::From);
+            ensure!(
+                value.name.is_none() && next.is_none() && ptr.used == Some(dates.path.len()),
+                "wrong lifetime of the return place"
+            );
+            ensure!(
+                operand.is_none_or(|k| k < id)
+                    && matches!(&h.events[id].action, Return { input: given } if *given == input),
+                "wrong supplier of returned reference"
+            );
+        }
         if let Some(previous) = locals.insert(ptr.local, value) {
             let (slot, before) = previous.name.context("repeated anonymous pointer")?;
             ensure!(
@@ -1031,6 +1047,10 @@ pub(super) fn verify(
             }
         }
     }
+    ensure!(
+        locals.contains_key(&0) == f.result.is_reference(),
+        "wrong return place"
+    );
     // The return local supplies one more possible holder. A
     // reborrow delivered to the caller must never get a local end.
     if matches!(f.result, Kind::Mutable(_)) {
@@ -1055,7 +1075,6 @@ pub(super) fn verify(
                 && source.slot < f.parameters
                 && f.bindings[source.slot].ty == f.result
                 && matches!(h.events[receipt].action, Enter{slot} if slot==source.slot)
-                && matches!(h.events.last().map(|e| &e.action),Some(Return{input:Input::From(id)}) if *id==k)
                 && h.gaps.iter().all(|g| g.cut <= k)
                 && raw.returned_parameter(source.slot, k),
             "wrong mutable return"
@@ -1089,7 +1108,6 @@ pub(super) fn verify(
                 && output.operand == Some(call)
                 && output.name.is_none()
                 && !output.slice
-                && matches!(h.events.last().map(|e| &e.action), Some(Return { input: Input::From(i) }) if *i == call)
                 && h.gaps.iter().all(|g| g.cut <= k)
                 && issues(h, &output.origin)? == [k]
                 && raw.returned_view(source.slot, k, call),
@@ -1109,11 +1127,6 @@ pub(super) fn verify(
     // and follow the region edges independently to the same source.
     if matches!(f.result, Kind::Shared(_)) && !h.turns.is_empty() {
         let output = locals.get(&0).context("missing return place")?;
-        let input = output.operand.map_or(Input::Constant, Input::From);
-        ensure!(
-            matches!(h.events.last().map(|e| &e.action), Some(Return { input: v }) if *v == input),
-            "wrong supplier of returned reference"
-        );
         if let Origin::Result(_) | Origin::Literal = output.origin {
             let (origin, _, _) = raw.returned_regions().context("wrong region at return")?;
             ensure!(
@@ -1138,10 +1151,6 @@ pub(super) fn verify(
                     }
                 )
             {
-                ensure!(
-                    matches!(h.events.last().map(|e| &e.action),Some(Return{input:Input::From(id)}) if *id==k),
-                    "wrong final reference copy"
-                );
                 let (from, to) = raw
                     .copied_regions(slot)
                     .context("wrong region of a returned copy")?;

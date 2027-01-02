@@ -747,6 +747,74 @@ impl<'tcx> Walk<'_, 'tcx> {
         self.points.partition_point(|&p| p <= step)..self.points.partition_point(|&p| p <= step + 1)
     }
 
+    // The assignment to _0 and the return terminator are distinct
+    // instructions. Check the particular operand at the former and
+    // its continued demand at the latter, even on a path with drops.
+    fn returned_loan(&self, h: &History) -> Check<Option<Id>> {
+        let b = &self.facts.body;
+        let ty::Ref(_, _, mode) = *b.return_ty().kind() else {
+            return Ok(None);
+        };
+        let c = self
+            .carriers
+            .first(mir::RETURN_PLACE)
+            .ok_or(bad(0, "missing return place"))?;
+        let at = c
+            .first
+            .checked_sub(1)
+            .ok_or(bad(0, "missing return instruction"))?;
+        let mut values = self.events(at).filter_map(|i| match &h.events[i].action {
+            Return { input } => Some(input),
+            _ => None,
+        });
+        if values.next() != Some(&c.operand.map_or(Input::Constant, Input::From))
+            || values.next().is_some()
+            || c.last != Some(self.path.len() - 1)
+        {
+            return Err(bad(at, "return place supplier"));
+        }
+        if mode == mir::Mutability::Mut {
+            // Trace the public loan to this visit's selected parameter.
+            let Origin::Issue(k) = c.origin else {
+                return Err(bad(c.first, "no mutable return loan"));
+            };
+            if c.operand != Some(k)
+                || self.issued.len() != 1
+                || !matches!(h.events[k].action, Borrow { source, receipt, access }
+                    if access.through && access.kind == BorrowKind::Mutable
+                    && source.slot < b.arg_count && c.root == Some(Object::Binding(source.slot))
+                    && matches!(h.events[receipt].action, Enter { slot } if slot == source.slot))
+            {
+                return Err(bad(c.first, "mutable return supplier"));
+            }
+            Ok(Some(k))
+        } else if b.args_iter().any(|l| {
+            matches!(
+                b.local_decls[l].ty.kind(),
+                ty::Ref(_, _, mir::Mutability::Mut)
+            )
+        }) {
+            // A shared result of a standard operation must carry
+            // exactly the receiver's loan into the return place.
+            let Origin::Result(call) = c.origin else {
+                return Err(bad(c.first, "missing returned operation"));
+            };
+            let &[k] = h.shared.results[&call].as_slice() else {
+                return Err(bad(c.first, "returned loans"));
+            };
+            if c.operand != Some(call)
+                || self.issued.len() != 1
+                || !matches!(h.events[k].action, Borrow { source, access, .. }
+                    if access.through && access.kind == BorrowKind::Shared && source.slot < b.arg_count)
+            {
+                return Err(bad(c.first, "shared return supplier"));
+            }
+            Ok(Some(k))
+        } else {
+            Ok(None)
+        }
+    }
+
     // A named pointer starts a new operand. Private steps
     // preserve the operand as well as its (usually older) origin.
     fn pointer_read(
@@ -1416,61 +1484,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(0, "issue inventory"));
         }
-        if matches!(*b.return_ty().kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
-            // Trace _0 to the parameter actually selected on this
-            // visit. Its public loan is still live at Return.
-            let c = self
-                .carriers
-                .first(mir::RETURN_PLACE)
-                .ok_or(bad(0, "missing return place"))?;
-            let Origin::Issue(k) = c.origin else {
-                return Err(bad(c.first, "no mutable return loan"));
-            };
-            if c.operand != Some(k)
-                || c.last != Some(self.path.len() - 1)
-                || self.issued.len() != 1
-                || !matches!(h.events[k].action, Borrow { source, receipt, access }
-                    if access.through && access.kind == BorrowKind::Mutable
-                    && source.slot < b.arg_count && c.root == Some(Object::Binding(source.slot))
-                    && matches!(h.events[receipt].action, Enter { slot } if slot == source.slot))
-                || !self
-                    .events(c.first - 1)
-                    .any(|j| matches!(h.events[j].action, Return { input: Input::From(i) } if i==k))
-            {
-                return Err(bad(c.first, "mutable return supplier"));
-            }
-            h.shared.returned = Some(k);
-        } else if b.return_ty().is_ref()
-            && b.args_iter().any(|l| {
-                matches!(
-                    b.local_decls[l].ty.kind(),
-                    ty::Ref(_, _, mir::Mutability::Mut)
-                )
-            })
-        {
-            // A shared result of a standard operation must carry
-            // exactly the receiver's loan into the return place.
-            let c = self
-                .carriers
-                .first(mir::RETURN_PLACE)
-                .ok_or(bad(0, "missing return place"))?;
-            let Origin::Result(call) = c.origin else {
-                return Err(bad(c.first, "missing returned operation"));
-            };
-            let &[k] = h.shared.results[&call].as_slice() else {
-                return Err(bad(c.first, "returned loans"));
-            };
-            if c.operand != Some(call)
-                || c.last != Some(self.path.len() - 1)
-                || self.issued.len() != 1
-                || !matches!(h.events[k].action, Borrow { source, access, .. }
-                    if access.through && access.kind == BorrowKind::Shared && source.slot < b.arg_count)
-                || !matches!(h.events.last().map(|e| &e.action),Some(Return { input: Input::From(i) }) if *i == call)
-            {
-                return Err(bad(c.first, "shared return supplier"));
-            }
-            h.shared.returned = Some(k);
-        }
+        h.shared.returned = self.returned_loan(h)?;
         h.shared.caller_bound = relations::origins(self, input, &regions, &h.shared)?;
         for (_, c) in self.carriers.all() {
             if let Origin::Issue(k) = c.origin {
@@ -2805,12 +2819,16 @@ fn a_chosen_reference_keeps_each_edge_to_the_call_or_literal() {
             assert_eq!(to, 1);
             assert!(proof.copied_regions(0).is_none());
             if name == "preview" {
-                let Return {
-                    input: Input::From(k),
-                } = h.events.last().unwrap().action
-                else {
-                    panic!()
-                };
+                let k = h
+                    .events
+                    .iter()
+                    .find_map(|e| match e.action {
+                        Return {
+                            input: Input::From(k),
+                        } => Some(k),
+                        _ => None,
+                    })
+                    .unwrap();
                 assert_eq!(origin, Origin::Result(k));
                 let call = proof.instances.iter_mut().find(|v| v.call == k).unwrap();
                 assert_eq!(call.result.take(), Some(from));

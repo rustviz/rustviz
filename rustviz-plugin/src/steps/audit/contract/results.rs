@@ -208,13 +208,24 @@ impl ResultPlace {
             self.kind == *kind && self.anchor.end <= leaf.start && leaf.end <= self.choice.end,
             "wrong saved value"
         );
-        if let Some(k) = source {
-            c.use_input(h, k, Destination::Saving(i, self), seen)?;
+        let word = if let Some(k) = source {
+            // A read, call or finished product reaches this column
+            // on the very transfer that supplies it. A loan can end
+            // before the private Save. Date both tips at k and keep
+            // i as the identity of the value awaiting installation.
+            c.use_input(h, k, Destination::Saving(self), seen)?;
+            let t = c.transfers.get(&k).context("missing result transfer")?;
+            ensure!(
+                t.to == Subject::Slot(self.slot)
+                    && t.row == h.events[i].row
+                    && c.deliveries.insert(i, (k, usize::MAX)).is_none(),
+                "different supplier of a saved value"
+            );
+            t.word.clone()
         } else {
-            let word =
-                Sentence::event(i, provides(h, leaf, kind, None)?, leaf).to(Some(self.anchor));
-            c.columns[self.slot].add(i, h.events[i].row, word, Access::Waiting);
-        }
+            Sentence::event(i, provides(h, leaf, kind, None)?, leaf).to(Some(self.anchor))
+        };
+        c.columns[self.slot].add(i, h.events[i].row, word, Access::Waiting);
         Ok(())
     }
 
@@ -243,14 +254,17 @@ impl ResultPlace {
                 && self.through == matches!(h.events[i].action, Action::Store { .. }),
             "different assignment"
         );
+        // The syntax walk matched this exact input to the store
+        // and checked the join. Check the last effect on this
+        // column. Other columns can close while the value waits.
         let col = &c.columns[self.slot];
         ensure!(
-            col.changes
-                .last()
-                .is_some_and(|change| change.marks(k) && change.after == Some(Access::Waiting))
-                && h.events[k + 1..i]
-                    .iter()
-                    .all(|e| matches!(e.action, Action::Drop { .. } | Action::DropThrough { .. })),
+            k < i
+                && matches!(h.events[k].action, Action::Save { choice, .. } if choice == self.choice)
+                && col
+                    .changes
+                    .last()
+                    .is_some_and(|change| change.marks(k) && change.after == Some(Access::Waiting)),
             "missing or interrupted result"
         );
         let row = h.events[i].row;

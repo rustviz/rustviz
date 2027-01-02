@@ -409,7 +409,7 @@ fn scalar(ty: &Kind) -> bool {
 // in one call have different source event numbers.
 enum Destination<'a> {
     Argument(Id),
-    Saving(Id, &'a ResultPlace),
+    Saving(&'a ResultPlace),
     Discard(Slot),
     Binding(Id, written::Place, Option<Id>),
     Return,
@@ -689,11 +689,11 @@ impl Contract {
         let (dest, token) = match to {
             Destination::Argument(i) => (Call(i), Some(self.calls[&i].1)),
             Destination::Discard(s) => (Slot(s), None),
-            Destination::Saving(_, r) => (Slot(r.slot), Some(r.anchor)),
+            Destination::Saving(r) => (Slot(r.slot), Some(r.anchor)),
             Destination::Binding(_, p, _) => (Slot(p.slot), Some(p.token)),
             Destination::Return => (Caller, None),
         };
-        let target = if let Destination::Saving(_, r) = to {
+        let target = if let Destination::Saving(r) = to {
             To::Named(format!("the result of the {} expression", r.keyword))
         } else if dest == Caller {
             To::Caller
@@ -934,18 +934,6 @@ impl Contract {
                 self.accept(h, write, p, drop, word.clone());
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
-            Destination::Saving(i, r) => {
-                // A single transfer reaches the result column when its
-                // operand is evaluated. A loan can end immediately after
-                // that read, before the private Save. Keep i for checking
-                // the later installation. Both tips must be dated at id.
-                let at = (id, usize::MAX);
-                ensure!(
-                    *self.deliveries.entry(i).or_insert(at) == at,
-                    "different supplier of a saved value"
-                );
-                self.columns[r.slot].add(i, row, word.clone(), Access::Waiting)
-            }
             _ => {}
         }
         self.transfers.insert(

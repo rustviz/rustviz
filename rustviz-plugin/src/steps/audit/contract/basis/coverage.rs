@@ -344,6 +344,7 @@ impl Basis<'_> {
         turns: &[history::Turn],
         later: &family::Later,
         all: &family::Ancestors,
+        recipients: &BTreeMap<Id, Option<Id>>,
     ) -> Result<Coverage> {
         let mut reasons = Reasons::default();
         reasons.names(self, s, later, all)?;
@@ -379,8 +380,9 @@ impl Basis<'_> {
                 ensure!(
                     operand == issue
                         && when == operation(call - 1)
-                        && matches!(self.events.last().map(|e| &e.action),
-                            Some(Return { input: Input::From(k) }) if *k == call),
+                        && matches!(recipients.get(&call), Some(Some(id))
+                            if matches!(self.events[*id].action,
+                                Return { input: Input::From(k) } if k == call)),
                     "wrong last local demand on a returned borrow"
                 );
                 continue;

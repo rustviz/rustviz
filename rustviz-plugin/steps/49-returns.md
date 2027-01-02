@@ -7,6 +7,9 @@ the final expression of the function body.
 
 ## Where the value comes from
 
+A final transfer to the [return place](116-waiting.md) can precede
+the drop of a local. The caller uses the result at the exit.
+
 **There is one final transfer.** The [source reader](../src/steps/written.rs)
 accepts a return with an operand in exactly two positions. It must
 be the final expression of the outer block, or a final statement

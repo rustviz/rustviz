@@ -50,7 +50,9 @@ impl Contract {
         }
         let event = &h.events[read];
         let finish = h.events[write].row;
-        ensure!(event.row <= finish, "receipt before input");
+        // This is the exact Input::From of the write. A copied
+        // operand survives the end of the loan used to read it.
+        ensure!(read < write && event.row <= finish, "receipt before input");
         let via = h.indirect.get(&write);
         let dest = self.columns[target.slot].label.clone();
         let (from, claim) = match event.action {
@@ -62,9 +64,6 @@ impl Contract {
                 ..
             } => {
                 let separate = event.row != finish || h.saved.contains(&read);
-                if via.is_some() || separate {
-                    ensure!(read + 1 == write, "separated load and assignment");
-                }
                 if !separate {
                     return Ok(None);
                 }

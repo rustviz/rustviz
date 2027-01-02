@@ -103,6 +103,10 @@ impl Obligations {
                 Action::Write { target, .. } | Action::Store { target, .. } => {
                     self.names.insert(target.token.start, Name(target.slot));
                 }
+                Action::Save {
+                    input: Input::From(k),
+                    ..
+                } => self.pair(Event(id), Event(*k)),
                 Action::Build { shape, .. } => {
                     let here = self.at(Event(id));
                     if let Some(other) = self

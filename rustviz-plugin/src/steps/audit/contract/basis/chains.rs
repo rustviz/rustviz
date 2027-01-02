@@ -343,7 +343,6 @@ impl Basis<'_> {
                     };
                     ensure!(
                         k < call
-                            && id + 1 == self.events.len()
                             && requires.len() == 1
                             && requires[0].position == 0
                             && matches!(self.events[k].action, Borrow { source, access, receipt }

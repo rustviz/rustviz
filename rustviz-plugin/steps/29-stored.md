@@ -158,7 +158,9 @@ each visiting word the incoming delivery follows its operand.
 On the way back towards the root it precedes every close of an
 enclosing tail block. The installation follows all those closes
 and the lower ring. The result has no intervening use, permission
-or destruction of its own.
+or destruction of its own. A [local pointer](116-waiting.md) can
+leave storage during that interval. Its retirement belongs to a
+different place.
 
 For a transfer into a waiting column the incoming dot and
 the arrow share the date of the supplying operation. Keep

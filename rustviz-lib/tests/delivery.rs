@@ -4470,6 +4470,16 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "after_the_supply",
+            include_str!("../../rustviz-plugin/steps/116/after_the_supply.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "return_then_drop",
+            include_str!("../../rustviz-plugin/steps/116/return_then_drop.rs"),
+            (5, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),
