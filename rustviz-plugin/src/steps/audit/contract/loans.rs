@@ -99,10 +99,12 @@ impl Contract {
             Some(CallInputs::Positions(
                 saved
                     .map(|(id, _)| {
-                        args.iter()
+                        let position = args
+                            .iter()
                             .position(|a| *a.address(h.events) == Input::From(*id))
                             .unwrap()
-                            + 1
+                            + 1;
+                        Self::written_input(h, call, position)
                     })
                     .collect(),
             ))
@@ -541,6 +543,11 @@ impl Loans<'_> {
                             }
                             | Action::Load {
                                 source, receipt: k, ..
+                            }
+                            | Action::Mention {
+                                source,
+                                receipt: Some(k),
+                                ..
                             }
                             | Action::Borrow {
                                 source, receipt: k, ..
@@ -1379,21 +1386,25 @@ impl Loans<'_> {
                         }
                         Holder::Element { call } => {
                             ensure!(
-                                h.shared.results.get(&call).is_some_and(|heads| heads
-                                    .iter()
-                                    .any(|&head| self.keeps(head, k)))
-                                    && elements::copy(f, h.events, l.after)?
-                                        .is_some_and(|(k, _)| k == call),
+                                elements::copy(f, h.events, l.after)?
+                                    .is_some_and(|(k, _)| k == call),
                                 "wrong end after element copy"
                             );
-                            (
-                                release(payment(if h.readings.contains_key(&l.after) {
-                                    EndCause::AfterReading
-                                } else {
-                                    EndCause::AfterCopy
-                                })),
-                                None,
-                            )
+                            let actual = h
+                                .shared
+                                .results
+                                .get(&call)
+                                .context("missing receiver")?
+                                .iter()
+                                .any(|&head| self.keeps(head, k));
+                            let why = if !actual {
+                                EndCause::Lifetime
+                            } else if h.readings.contains_key(&l.after) {
+                                EndCause::AfterReading
+                            } else {
+                                EndCause::AfterCopy
+                            };
+                            (release(payment(why)), actual.then_some(Subject::Call(call)))
                         }
                         Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
                             let reset = matches!(l.by, Holder::Replaced { .. });
@@ -1616,11 +1627,7 @@ impl Loans<'_> {
                                     continue;
                                 }
                             }
-                            if k == operand && access.kind == BorrowKind::Shared {
-                                (word, None)
-                            } else {
-                                (word, Some(Subject::Call(call)))
-                            }
+                            (word, Some(Subject::Call(call)))
                         }
                     };
                     (row, word, from)

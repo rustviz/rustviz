@@ -13,16 +13,13 @@ pub(super) enum Fact {
     Fixed(Slot),
     Scope(Slot),
     Event(Id),
-    /// A branching page identifies the marked occurrence in each
-    /// participating visit, never a receipt taken from another visit.
-    At(usize),
-    /// The delivered calculation can start at its first operand.
-    Calculated(usize, usize),
-    // A receiver and its producer can start at the same byte.
-    // Several loans can have a common destruction site.
-    StartAt(usize),
-    LentAt(usize),
-    EndAt(usize, usize, Option<usize>),
+    /// A local instruction on each participating visit. Keep
+    /// the entire first linked occurrence and the action kind,
+    /// even for an operand, a literal or a single identifier.
+    At(usize, usize, history::Op),
+    /// An end can share a closing token with other owners, or
+    /// have two different supports at the very same brace.
+    EndAt(usize, usize, usize, Option<usize>),
     /// Installation after a saved copy or through a pointer.
     /// A compound update has two actions on its one written name.
     StoreAt(usize),
@@ -59,6 +56,7 @@ pub(super) enum Fact {
     Inline(usize, Slot),
     /// Column and supporting event, never a statement answer.
     Between(Slot, Id),
+    Spelling(Slot),
     /// Column and the visitors supporting this particular sentence.
     Along(Slot, u64),
     Departure(Slot),
@@ -119,7 +117,9 @@ pub(super) struct Column {
     pub scope: Option<(Site, Word)>,
     // Receipt -> point at which this value ceases to be usable.
     pub invalid: BTreeMap<Id, Fact>,
-    pub hidden: Vec<(Site, Option<Site>)>,
+    // Start, restoration and the visits entering the new binding.
+    pub hidden: Vec<(Site, Option<Site>, branch::Ways)>,
+    pub spelling: Option<Box<Word>>,
     // Rows after the first and up to the last of each pair lie
     // between a change's mark and the change itself.
     pub unsettled: Vec<(usize, usize)>,

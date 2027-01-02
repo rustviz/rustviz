@@ -50,7 +50,7 @@ pub(super) fn inspect<'tcx>(
         match &e.action {
             Call { path, args, .. } => {
                 ensure!(
-                    consumers.insert(path.start, (id, *path, args)).is_none(),
+                    consumers.insert(path.bounds(), (id, *path, args)).is_none(),
                     "repeated call"
                 );
             }
@@ -72,10 +72,16 @@ pub(super) fn inspect<'tcx>(
         }
     }
     for &(head, call) in calls {
-        let Some((_, &(by, path, inputs))) = consumers.range(head.start..head.end).next() else {
+        let mut found = consumers
+            .range((head.start, 0)..(head.end, 0))
+            .filter(|(_, (_, path, _))| path.end <= head.end);
+        let Some((_, &(by, path, inputs))) = found.next() else {
             continue;
         };
+        ensure!(found.next().is_none(), "two consumers at the same site");
         if call.span.from_expansion() {
+            ensure!(path == head, "wrong macro consumer");
+            let invocation = locate(call.span.source_callsite()).context("unwritten consumer")?;
             if !matches!(
                 &h.events[by].action,
                 Call {
@@ -113,12 +119,12 @@ pub(super) fn inspect<'tcx>(
                 let glue = drops(ty);
                 let scheduled = storage::scheduled(site, glue);
                 debts.push((
-                    head.end,
-                    Reverse(head.start),
+                    invocation.end,
+                    Reverse(invocation.start),
                     Reverse(scheduled),
                     value,
                     glue,
-                    head.last,
+                    invocation.last,
                     consume,
                 ));
             }

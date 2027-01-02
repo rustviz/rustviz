@@ -40,6 +40,8 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // Only operations themselves are borrowed. The view has no way to
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
+    /// Number of operands written after the method name at a dot call.
+    pub method_arity: BTreeMap<Id, usize>,
     pub events: &'a [Event],
     pub positions: &'a [usize],
     pub literal: Option<Site>,
@@ -174,7 +176,7 @@ impl<'a> Facts<'a> {
                 bail!("wrong dispatch, selected body or control cut");
             }
             for pair in &facts.discards {
-                if let Some(previous) = discarded.insert(pair.0.end, pair) {
+                if let Some(previous) = discarded.insert((pair.0.end, pair.0.start), pair) {
                     ensure!(previous == pair, "different results at one semicolon");
                 }
             }
@@ -247,7 +249,7 @@ impl<'a> Facts<'a> {
             discarded.values().copied().eq(&f.discards),
             "wrong discard statements"
         );
-        contents::joint(f, &mut visits)?;
+        contents::joint(file, f, &mut visits)?;
         Ok(visits)
     }
 
@@ -412,6 +414,7 @@ impl<'a> Basis<'a> {
         bindings: &positions::Bindings,
     ) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
+            method_arity,
             turns,
             closes,
             breaks,
@@ -444,7 +447,7 @@ impl<'a> Basis<'a> {
             ends,
             keepers,
             spans,
-        } = self.coverage(&sources, &turns, &later, &all, &positions)?;
+        } = self.coverage(&sources, &turns, &later, &all, &positions, &recipients)?;
         let (enclosed, blocked) =
             self.obstructions(&sources, &turns, &ends, positions, &barriers, &closes)?;
         let gaps = self.gaps(file, &breaks, &closes, &sources, &keepers, &blocked)?;
@@ -477,6 +480,7 @@ impl<'a> Basis<'a> {
         } = sources;
         Ok((
             Facts {
+                method_arity,
                 events: self.events,
                 positions: self.positions,
                 turns,

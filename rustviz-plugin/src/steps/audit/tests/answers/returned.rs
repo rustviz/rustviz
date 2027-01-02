@@ -8,6 +8,55 @@ use crate::steps::{
 use history::Action::Call;
 
 #[test]
+fn a_mutable_result_has_many_requirements_and_one_target() {
+    reject(
+        "89/the_last_point",
+        "play",
+        |h| {
+            assert_eq!(h.shared.contents[&10].root, 2);
+            // Assigning the store to either argument would claim to
+            // know which one the callee selected.
+            h.shared.contents.get_mut(&10).unwrap().root = 0;
+        },
+        "wrong current contents",
+        None,
+    );
+    reject(
+        "89/same_lifetime",
+        "switch",
+        |h| {
+            let bases = &mut h.shared.loans.get_mut(&13).unwrap().parents;
+            assert_eq!(*bases, [3, 4, 5]);
+            bases.remove(1);
+        },
+        "wrong loan ancestry",
+        None,
+    );
+    reject(
+        "89/same_lifetime",
+        "unused",
+        |h| {
+            let end = h.shared.ends.iter_mut().find(|e| e.issue == 4).unwrap();
+            assert_eq!(end.last().unwrap().after, 6);
+            end.last_mut().after = 7;
+        },
+        "wrong last demand",
+        None,
+    );
+    reject(
+        "89/overtime",
+        "later",
+        |h| {
+            let at = h.shared.at_retirement.get_mut(&13).unwrap();
+            assert_eq!(at.keys().copied().collect::<Vec<_>>(), [5, 6, 11]);
+            at.remove(&6);
+        },
+        "wrong demands at storage death",
+        None,
+    );
+}
+
+#[test]
 fn a_returned_view_has_no_local_end() {
     const CASE: &str = "76/item_then_push";
     reject(
@@ -98,7 +147,10 @@ fn a_shared_view_needs_both_loans_but_they_have_different_jobs() {
         CASE,
         "keep",
         |h| {
-            assert_eq!(h.shared.loans.get_mut(&4).unwrap().parent.take(), Some(1));
+            assert_eq!(
+                std::mem::take(&mut h.shared.loans.get_mut(&4).unwrap().parents),
+                [1]
+            );
         },
         "wrong loan ancestry",
         None,

@@ -66,11 +66,17 @@ pub(super) fn receipt_row(file: &File, h: &History, id: Id) -> usize {
     }
 }
 
+// The same binding can receive different call results in two
+// arms. Their contents and their links belong to different calls.
+pub(super) struct Address {
+    pub call: Option<Site>,
+    since: On<Option<Id>>,
+}
+
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub consumers: Vec<Vec<Use>>,
-    /// None is an immutable constant, which has no local version.
-    pub objects: BTreeMap<Date, BTreeMap<Option<Slot>, On<Option<Id>>>>,
+    pub objects: BTreeMap<Date, BTreeMap<(Option<Slot>, Option<Span>), Address>>,
     pub results: BTreeMap<Span, Waiting>,
     // A horizontal arrow commits both columns at one height.
     // A split needs one dot for each of the two acts.
@@ -158,7 +164,9 @@ impl Deliveries {
         }
     }
 
-    pub fn collect(file: &File, f: &Function, t: &Table<'_>) -> Result<Self> {
+    // References can end for different reasons at the same call.
+    // Record their destinations before collecting those payments.
+    pub fn trace(t: &Table<'_>) -> Result<Self> {
         use Action::*;
         let mut d = Self::default();
         for (row, a) in t.rows() {
@@ -174,7 +182,7 @@ impl Deliveries {
                 }
             }
             for (i, e) in h.events.iter().enumerate().skip(a.first) {
-                if matches!(e.action, Load { .. } | Store { .. }) {
+                if let Load { receipt, .. } | Store { receipt, .. } = e.action {
                     let at = t.date(row, Local::Event(i))?;
                     let object = h.shared.contents.get(&i);
                     ensure!(
@@ -182,12 +190,34 @@ impl Deliveries {
                             || matches!(e.action,Load{receipt,..} if h.shared.references[&receipt].origin==history::Origin::Literal),
                         "missing contents"
                     );
+                    let call = if let Some(object) = object {
+                        let base = h
+                            .shared
+                            .object(receipt)
+                            .context("missing address at access")?;
+                        ensure!(base.slot() == object.root, "different target at access");
+                        match base {
+                            history::Object::Binding(_) => None,
+                            history::Object::Result { call, .. } => {
+                                let Call { path, .. } = h.events[call].action else {
+                                    bail!("missing supplying call")
+                                };
+                                Some(path)
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     d.objects
                         .entry(at)
                         .or_default()
-                        .entry(object.map(|c| c.root))
-                        .or_default()
-                        .put(row, object.map(|c| c.since))?;
+                        .entry((object.map(|o| o.root), call.map(Span::from)))
+                        .or_insert_with(|| Address {
+                            call,
+                            since: On::default(),
+                        })
+                        .since
+                        .put(row, object.map(|o| o.since))?;
                 }
                 match &e.action {
                     Compute { args, .. } => {
@@ -289,14 +319,19 @@ impl Deliveries {
             }
             d.consumers.push(to);
         }
+        Ok(d)
+    }
 
+    // Placement can now see which ends intervene at the supplier.
+    pub fn place(mut self, file: &File, f: &Function, t: &Table<'_>) -> Result<Self> {
+        use Action::*;
         for (date, c) in t.columns.iter().enumerate() {
             match c.position.role {
                 Operation::Load(_) | Operation::Borrow(_) | Operation::Read(_) => {
                     for (r, &l) in c.visits.iter() {
                         let Local::Event(k) = l else { unreachable!() };
                         let h = t.history(r);
-                        let Use::Write(write, target) = d.consumers[r.0][k] else {
+                        let Use::Write(write, target) = self.consumers[r.0][k] else {
                             continue;
                         };
                         let dest = &f.bindings[target.slot];
@@ -321,7 +356,9 @@ impl Deliveries {
                             } => {
                                 let same = match receipt.action {
                                     Store { .. } => source.slot == target.slot,
-                                    _ => d.objects[&date].contains_key(&Some(target.slot)),
+                                    _ => self.objects[&date]
+                                        .keys()
+                                        .any(|&(s, _)| s == Some(target.slot)),
                                 };
                                 if !same && !t.payments.ends.contains_key(&date) {
                                     continue;
@@ -331,7 +368,7 @@ impl Deliveries {
                             _ => continue,
                         };
                         ensure!(
-                            *d.apart.entry(date).or_insert(separate) == separate,
+                            *self.apart.entry(date).or_insert(separate) == separate,
                             "two kinds of delayed transfer at one supply"
                         );
                     }
@@ -378,12 +415,12 @@ impl Deliveries {
                             && !h.shared.ends.iter().any(|e| open.contains(&e.at(&h.turns)));
                         clear.then_some(target.slot)
                     }) {
-                        d.fresh.insert(date, slot);
+                        self.fresh.insert(date, slot);
                     }
                 }
                 _ => {}
             }
         }
-        Ok(d)
+        Ok(self)
     }
 }

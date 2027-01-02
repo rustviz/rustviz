@@ -368,19 +368,11 @@ impl Across {
         // Absence, a move and each first conflict can explain
         // the same refusal. A shared loan alone cannot do so.
         let mut reasons = Vec::new();
-        let missing = self.empty || !self.moves.is_empty();
-        if missing {
-            let mut reason = format!("{name} may have ");
-            if self.empty {
-                reason.push_str("no value yet");
-            }
-            if !self.moves.is_empty() {
-                if self.empty {
-                    reason.push_str(" or may have ");
-                }
-                reason.push_str(&format!("moved {}", dates(&self.moves)));
-            }
-            reasons.push(reason);
+        let missing = self.empty || self.moves.is_some();
+        if let Some(m) = &self.moves {
+            reasons.push(m.explain(name, self.empty));
+        } else if self.empty {
+            reasons.push(format!("{name} may have no value yet"));
         }
         if !self.obstacles.is_empty() {
             reasons.push(self.obstacles.explain(!missing));

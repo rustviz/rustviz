@@ -2,7 +2,7 @@
 //! Keep the original dates and footprints. Unpacking a gesture
 //! never has to guess when a particular fact became true.
 use super::*;
-use crate::steps::words::CallInputs;
+use crate::steps::words::{CallInput, CallInputs};
 use history::{Access, BorrowKind, Element, Holder, Input, Origin};
 use marks::{Port, Shape};
 
@@ -18,7 +18,7 @@ pub(super) struct Packing {
     pub chains: BTreeSet<Date>,
     pub returns: BTreeMap<(Date, usize), Direct>,
     pub arguments: BTreeMap<(Date, usize), CallInputs>,
-    pub numbers: BTreeMap<Date, usize>,
+    pub inputs: BTreeMap<Date, CallInput>,
     // Multiple visible returns with the same owner and mode
     // at one position need the line of the issuing borrow.
     pub identify: BTreeSet<(Date, usize)>,
@@ -26,11 +26,24 @@ pub(super) struct Packing {
     pub stem: Option<Date>,
 }
 
+// Keep the complete operand list for evaluation and lifetimes.
+// Only the names on the page count from the opening parenthesis.
+fn written_input(f: &Function, path: Site, count: usize, index: usize) -> CallInput {
+    if !f.dot_calls.contains(&path.bounds()) {
+        return CallInput::Number(index + 1);
+    }
+    match index {
+        0 => CallInput::Receiver,
+        _ if count == 2 => CallInput::OnlyArgument,
+        _ => CallInput::Number(index),
+    }
+}
+
 impl Table<'_> {
     // Give the issue its position only when the call repeats this
     // direct shared borrow on every visit paying that issue. Decide
     // before making copies for a column, an arrow and an arm's sign.
-    fn number(&self, at: Date) -> Option<usize> {
+    fn borrow_input(&self, f: &Function, at: Date) -> Option<CallInput> {
         self.together(at, |_, h, local| {
             let Local::Event(operand) = local else {
                 return None;
@@ -43,6 +56,7 @@ impl Table<'_> {
             }
             let call = h.shared.arguments.get(&operand)?.call;
             let Action::Call {
+                path,
                 ref args,
                 format: None,
                 ..
@@ -56,7 +70,7 @@ impl Table<'_> {
                 };
                 matches!(h.events[k].action, Action::Borrow {source:p,access:b,..}
                     if p.slot == source.slot && b == access)
-                .then_some((i + 1, k))
+                .then_some((written_input(f, path, args.len(), i), k))
             });
             let (first, k) = same.next()?;
             if k == operand {
@@ -79,6 +93,7 @@ impl Table<'_> {
             return None;
         };
         let Action::Call {
+            path,
             ref args,
             ref format,
             ..
@@ -120,7 +135,7 @@ impl Table<'_> {
                             names.push(name.clone());
                         }
                     } else {
-                        positions.push(pos + 1);
+                        positions.push(written_input(f, path, args.len(), pos));
                     }
                 } else if !other && (format.is_none() || i != k) {
                     let Some(&index) = self.payments.until[row.0].get(&i) else {
@@ -341,8 +356,8 @@ impl Packing {
             ..Self::default()
         };
         for &date in t.marks.ordinary.keys() {
-            if let Some(n) = t.number(date) {
-                p.numbers.insert(date, n);
+            if let Some(input) = t.borrow_input(f, date) {
+                p.inputs.insert(date, input);
             }
             if let Some(place) = t.attach(date) {
                 p.products.insert(date, place);

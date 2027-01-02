@@ -11,6 +11,104 @@ fn change(src: &str, line: usize, replacement: &str, errors: &[(&str, u64, u64)]
 }
 
 #[test]
+fn a_receiver_and_a_whole_call_start_together() {
+    let source = include_str!("../115/receiver.rs");
+    let p = draw("115/receiver");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (expr, receiver, target) in [
+        ("text.len()", "text", "show"),
+        ("word.len()", "word", "pair"),
+        ("piece\n            .len()", "piece", "push"),
+    ] {
+        let start = source.find(expr).unwrap();
+        let key = |len: usize, op| json!({"At": [start, start + len, op]});
+        let one = |kind, name, expected| {
+            let mut matching = marks(&d, kind).filter(|&m| {
+                m.attribute("data-rv-label") == Some(name)
+                    && details(m)["items"][0]["fact"] == expected
+            });
+            let mark = matching.next().unwrap();
+            assert!(matching.next().is_none());
+            let links = details(mark);
+            assert_eq!(links["items"][0]["pieces"], json!([1, 2]));
+            (mark.attribute("data-rv-ways").unwrap(), links)
+        };
+        let read = key(receiver.len(), "Read");
+        let (domain, operand) = one("arrow", receiver, read.clone());
+        let (also, dot) = one("dot", receiver, read);
+        assert_eq!((domain, &operand), (also, &dot));
+        let (used, result) = one("fn", target, key(expr.len(), "Save"));
+        assert_eq!(used, domain);
+        assert_eq!(result["pieces"][0][0][0], operand["pieces"][0][0][0]);
+        assert_eq!(result["pieces"][0][0][1], operand["pieces"][0][0][1]);
+        assert_ne!(result["pieces"][0], operand["pieces"][0]);
+        assert_ne!(result["pieces"][1], operand["pieces"][1]);
+    }
+}
+
+#[test]
+fn one_receiving_sign_for_an_arm_copying_through_a_pointer() {
+    let page = draw("110/from_pointer");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, ways, words, links) in [
+        (
+            "7",
+            "2",
+            "b is copied into two through p.",
+            json!([[[7, 30, 31]], [[7, 4, 7]], [[5, 27, 28]]]),
+        ),
+        (
+            "14",
+            "1",
+            "What p points to is copied into two.",
+            json!([[[14, 17, 18]], [[13, 4, 7]]]),
+        ),
+        (
+            "20",
+            "1",
+            "What p points to is copied into two.",
+            json!([[[20, 20, 21]], [[20, 4, 7]]]),
+        ),
+    ] {
+        let parts = |kind, name| {
+            let mut found = marks(&d, kind)
+                .filter(|&n| at(n, row, name) && n.attribute("data-rv-ways") == Some(ways));
+            let one = found.next().unwrap();
+            assert!(found.next().is_none());
+            assert_eq!(one.attribute("data-tooltip-text"), Some(words));
+            assert_eq!(details(one)["pieces"], links);
+            one
+        };
+        let dot = parts("dot", "p");
+        assert!(dot.children().any(|n| n.has_tag_name("path")));
+        let arrow = parts("arrow", "p");
+        assert_eq!(arrow.attribute("data-rv-event"), Some("copy"));
+        let sign = parts("fn", "two");
+        assert_eq!(arrow.attribute("data-rv-to"), sign.attribute("data-rv-var"));
+        assert_eq!(details(dot), details(arrow));
+        assert_eq!(details(sign), details(arrow));
+    }
+    // A forwarded scalar and a literal have no incoming arrow.
+    for (row, words) in [
+        ("15", "This arm supplies an i32 to two."),
+        ("20", "The else branch supplies an i32 to two."),
+    ] {
+        let mut signs = marks(&d, "fn")
+            .filter(|&m| at(m, row, "two") && m.attribute("data-rv-ways") == Some("2"));
+        assert_eq!(
+            signs.next().unwrap().attribute("data-tooltip-text"),
+            Some(words)
+        );
+        assert!(signs.next().is_none());
+        assert!(
+            !marks(&d, "arrow").any(|m| m.attribute("data-rv-line") == Some(row)
+                && m.attribute("data-rv-to-label") == Some("two")
+                && m.attribute("data-rv-ways") == Some("2"))
+        );
+    }
+}
+
+#[test]
 fn call_before_a_grouped_test() {
     let page = draw("35/call_and_test");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

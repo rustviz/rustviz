@@ -11,8 +11,8 @@ mod stretches;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, Change, Claim, EndCause, Exit, Hidden, Line, Pointee, ReadFor, Referent,
-    Remaining, Stretch, To, WriteFrom,
+    temporary, BorrowKind, BranchName, Change, Claim, EndCause, Exit, Hidden, Line, Pointee,
+    ReadFor, Referent, Remaining, Stretch, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, SliceRange, State};
@@ -23,7 +23,7 @@ pub(super) fn supplier(h: &History, mut origin: Origin) -> Origin {
     let shared = &h.shared;
     while let Origin::Issue(k) = origin {
         let loan = &shared.loans[&k];
-        if loan.parent.is_none() {
+        if loan.parents.is_empty() {
             break;
         }
         origin = shared.references[&loan.receipt].origin;
@@ -343,6 +343,11 @@ impl Book<'_> {
             }
             | Borrow {
                 source, receipt, ..
+            }
+            | Mention {
+                source,
+                receipt: Some(receipt),
+                ..
             } = e.action
             {
                 reads.insert(receipt, source.token);
@@ -371,16 +376,19 @@ impl Book<'_> {
                 links.push(self.f.bindings[slot].token);
             }
             let end = &h.shared.ends[self.view.until()[&issue]];
+            // The reservation precedes the choice. A holder may be
+            // used only on another arm, even if a copy keeps the
+            // same loan here. Join the sites over visits later.
             links.extend(reads.get(&receipt).copied());
             match &end.point {
-                End::Use(u) => {
-                    let last = demand(self.f, h, u.after);
-                    links.push(last.site);
-                    links.extend(last.finish(self.file));
-                }
                 End::Entry { turn, .. } => {
                     let t = &h.turns[*turn];
                     links.push(branch::entrance(self.file, &t.fork, t.arm).1);
+                }
+                End::Use(last) => {
+                    let use_ = demand(self.f, h, last.after);
+                    links.push(use_.site);
+                    links.extend(use_.finish(self.file));
                 }
             }
         }
@@ -826,8 +834,16 @@ pub(super) fn body(
                 && v.declared.end <= var.declared.start
                 && var.declared.start < v.scope.end
         }) {
-            let restore = (var.scope != f.bindings[old].scope).then_some(var.scope);
-            b.columns[old].hidden.push((var.declared, restore));
+            let before = &f.bindings[old];
+            let restore = (var.scope != before.scope).then_some(var.scope);
+            b.columns[old].spelling = Some(Box::new(Word::new(
+                Fact::Spelling(old),
+                Claim::OtherBinding(before.spelling.clone()),
+                before.token,
+            )));
+            b.columns[old]
+                .hidden
+                .push((var.declared, restore, view.declared_on(slot)));
         }
         let scope = (slot >= f.parameters && var.declared.first < var.declared.last).then(|| {
             let word = Word::new(
@@ -845,6 +861,7 @@ pub(super) fn body(
             scope,
             invalid: std::mem::take(&mut stops[slot]),
             hidden: vec![],
+            spelling: None,
             unsettled: std::mem::take(&mut unsettled[slot]),
         });
         b.tokens.push((var.token, Port::Column(slot)));
@@ -859,6 +876,7 @@ pub(super) fn body(
             unsettled: vec![],
             invalid: BTreeMap::new(),
             hidden: vec![],
+            spelling: None,
         });
         b.intervals.push(vec![]);
     }
@@ -870,6 +888,7 @@ pub(super) fn body(
             scope: None,
             invalid: BTreeMap::new(),
             hidden: vec![],
+            spelling: None,
             // No program can name it.
             unsettled: vec![(0, usize::MAX)],
         });
@@ -1289,7 +1308,9 @@ impl Book<'_> {
             Holder::Storage { .. } => unreachable!("paid at the close"),
             Holder::Element { call } => (
                 Port::Function(call),
-                release(if self.reads_reference(call) {
+                release(if !self.view.sending(id) {
+                    EndCause::Lifetime
+                } else if self.reads_reference(call) {
                     EndCause::AfterReading
                 } else {
                     EndCause::AfterCopy
@@ -1361,7 +1382,7 @@ impl Book<'_> {
             Holder::Named { slot: s, .. } => (Port::Column(s), release(last(s))),
             Holder::Argument { call, .. } => (
                 Port::Function(call),
-                release(if self.unused_result(call, issue) {
+                release(if self.view.discarded_result(id) {
                     EndCause::Unused(self.body.calls[&call].0.clone())
                 } else {
                     EndCause::Call(self.body.calls[&call].0.clone())
@@ -1411,17 +1432,46 @@ impl Book<'_> {
                 dots.push(self.named(s, word.clone(), brush))
             }
             // Some direct loans need only the owner dot.
-            Holder::Argument { .. } if !self.view.sending(id) => {
+            Holder::Argument { .. } | Holder::Element { .. } if !self.view.sending(id) => {
                 self.body.moments.push(Moment::dots(row, dots));
                 return;
             }
-            Holder::Element { .. } | Holder::Tested { .. } => {
+            Holder::Tested { .. } => {
                 self.body.moments.push(Moment::dots(row, dots));
                 return;
             }
             _ => {}
         }
         self.transfer(row, from, Port::Column(owner), false, word, dots);
+    }
+
+    fn provides(&self, at: Site, ty: &Kind, call: Option<&str>) -> Claim {
+        // A delayed move can be outside the choice. The written
+        // supplier still belongs to the innermost selected body.
+        let label = self
+            .h
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| {
+                let arm = &turn.fork.arms[turn.arm];
+                let body = arm.body?;
+                (body.start <= at.start && at.end <= body.end).then_some(arm.label)
+            })
+            .expect("supplier outside the choice");
+        let branch = match label {
+            history::Label::Then | history::Label::Let { .. } => BranchName::IfBlock,
+            history::Label::Else => BranchName::ElseBranch,
+            history::Label::Case { .. } => BranchName::MatchArm,
+            history::Label::Skip | history::Label::Right(_) => {
+                unreachable!("a logical test has no selected arm value")
+            }
+        };
+        Claim::Provides {
+            branch,
+            ty: ty.clone(),
+            call: call.map(str::to_owned),
+        }
     }
 
     fn supply(&mut self, id: Id, from: Port, token: Site, ty: &Kind) {
@@ -1633,7 +1683,7 @@ impl Book<'_> {
                     Claim::Result(self.body.calls[&i].0.clone(), ty.clone(), to)
                 }
                 (None, Port::Function(_)) if matches!(receiver, Destination::Saving(_)) => {
-                    Claim::Provides(ty.clone())
+                    self.provides(token, ty, None)
                 }
                 (None, Port::Function(_)) => match to {
                     To::Caller => Claim::Return(ty.clone()),
@@ -2084,15 +2134,9 @@ impl Book<'_> {
                         unreachable!()
                     };
                     let (name, path) = &self.body.calls[&call];
-                    let word = Word::new(
-                        fact,
-                        Claim::SuppliesArgument {
-                            call: name.clone(),
-                            ty: result.clone(),
-                        },
-                        e.arm_value.expect("argument in selected arm"),
-                    )
-                    .also(*path);
+                    let origin = e.arm_value.expect("argument in selected arm");
+                    let word = Word::new(fact, self.provides(origin, result, Some(name)), origin)
+                        .also(*path);
                     let mut m = Moment::dots(row, vec![]);
                     m.signs.push(Sign {
                         port: Port::Function(call),
@@ -2107,9 +2151,10 @@ impl Book<'_> {
                     result,
                 } => {
                     let branch::ResultSlot { slot, token, .. } =
-                        self.view.names().places[&choice.start];
+                        self.view.names().places[&choice.bounds()];
                     let origin = e.arm_value.expect("selected supplier");
-                    let word = Word::new(fact, Claim::Provides(result.clone()), origin).also(token);
+                    let word =
+                        Word::new(fact, self.provides(origin, result, None), origin).also(token);
                     self.named(slot, word, Brush::Waiting)
                 }
                 Write {
@@ -2128,7 +2173,7 @@ impl Book<'_> {
                     else {
                         unreachable!("installation without a choice")
                     };
-                    let r = self.view.names().places[&choice.start];
+                    let r = self.view.names().places[&choice.bounds()];
                     let s = r.slot;
                     let moved = result.moves();
                     let word = if matches!(e.action, Store { .. }) {
@@ -2201,7 +2246,7 @@ impl Book<'_> {
                     cause: Cause::Test { turn, completed },
                 } => {
                     let t = &h.turns[*turn];
-                    let p = self.view.names().tested[&t.fork.extent.start];
+                    let p = self.view.names().tested[&t.fork.extent.bounds()];
                     let (call, path) = &self.body.calls[value];
                     let arm =
                         matches!(t.fork.arms[0].label, history::Label::Let { .. }).then_some(t.arm);

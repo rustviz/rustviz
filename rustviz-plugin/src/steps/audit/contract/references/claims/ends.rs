@@ -84,6 +84,53 @@ impl Application<'_> {
         Ok(())
     }
 
+    // Which alternative makes this claim local? A last use is an
+    // event. At entry the arm may contain no event, and another
+    // choice may even share the same event index. Use the enclosing
+    // source bodies in that case, including the selected arm itself.
+    fn alternative(
+        &self,
+        point: &history::End,
+        line: usize,
+        slots: impl Iterator<Item = Slot> + Clone,
+    ) -> Option<Alternative> {
+        let turns = &self.h.turns;
+        for (i, t) in turns.iter().enumerate().rev() {
+            let arm = &t.fork.arms[t.arm];
+            let inside = match point {
+                history::End::Use(u) => (t.start..t.end).contains(&u.after),
+                history::End::Entry { turn, .. } => {
+                    let inner = turns[*turn].fork.extent;
+                    i == *turn
+                        || arm
+                            .body
+                            .is_some_and(|b| b.start <= inner.start && inner.end <= b.end)
+                }
+            };
+            if !inside {
+                continue;
+            }
+            let competes = self
+                .peers
+                .iter()
+                .zip(self.reads_through)
+                .any(|(peer, reads)| {
+                    slots.clone().any(|s| reads[s] > line)
+                        && peer
+                            .turns
+                            .iter()
+                            .any(|p| p.fork.extent == t.fork.extent && p.arm != t.arm)
+                });
+            if competes {
+                return Some(match arm.label {
+                    history::Label::Case { .. } => Alternative::Arm,
+                    _ => Alternative::Branch,
+                });
+            }
+        }
+        None
+    }
+
     pub(super) fn ending(&self, i: usize, word: &Sentence) -> Result<()> {
         let h = self.h;
         let end = h.shared.ends.get(i).context("no such end")?;
@@ -96,27 +143,6 @@ impl Application<'_> {
             bail!("no borrow behind end")
         };
         let label = &self.columns[source.slot].label;
-        let qualifier = |t: &history::Turn| {
-            if matches!(t.fork.arms[t.arm].label, history::Label::Case { .. }) {
-                Alternative::Arm
-            } else {
-                Alternative::Branch
-            }
-        };
-        // A qualifier needs a competing arm with a later read
-        // of one of the same names on an actual visit.
-        let elsewhere = |turn: &history::Turn, slot: Slot, line: usize| {
-            self.peers
-                .iter()
-                .zip(self.reads_through)
-                .any(|(peer, reads)| {
-                    reads[slot] > line
-                        && peer
-                            .turns
-                            .iter()
-                            .any(|t| t.fork.extent == turn.fork.extent && t.arm != turn.arm)
-                })
-        };
         let mut detached = false;
         if let history::End::Entry { departed, .. } = &end.point {
             for name in departed {
@@ -219,29 +245,15 @@ impl Application<'_> {
                 },
             ) => {
                 self.successor(end, departed.iter().map(|r| r.slot), word, *next)?;
+                let t = &h.turns[*turn];
+                let line = t.fork.arms[t.arm]
+                    .body
+                    .map_or(t.fork.test.last, |b| b.first);
                 ensure!(
                     detached == !self.transfers.contains_key(&(h.events.len() + i))
                         && *access == kind
-                        && *here == {
-                            // A read in a sibling of an enclosing arm can
-                            // also be later than this inner entrance.
-                            let entering = &h.turns[*turn];
-                            let line = entering.fork.arms[entering.arm]
-                                .body
-                                .map_or(entering.fork.test.last, |b| b.first);
-                            h.turns[..=*turn]
-                                .iter()
-                                .rev()
-                                .find(|t| {
-                                    (t.fork.extent == entering.fork.extent
-                                        || t.fork.arms[t.arm].body.is_some_and(|b| {
-                                            b.start <= entering.fork.extent.start
-                                                && entering.fork.extent.end <= b.end
-                                        }))
-                                        && departed.iter().any(|d| elsewhere(t, d.slot, line))
-                                })
-                                .map(qualifier)
-                        }
+                        && *here
+                            == self.alternative(&end.point, line, departed.iter().map(|r| r.slot))
                         && names
                             .iter()
                             .eq(departed.iter().map(|r| &self.f.bindings[r.slot].label)),
@@ -319,14 +331,7 @@ impl Application<'_> {
                                 })
                             )
                         && *access == kind
-                        && *here
-                            == h.turns
-                                .iter()
-                                .rev()
-                                .find(|t| t.start <= *after
-                                    && *after < t.end
-                                    && elsewhere(t, *slot, *line))
-                                .map(qualifier),
+                        && *here == self.alternative(&end.point, *line, std::iter::once(*slot)),
                     "wrong reference at last use"
                 );
                 (owner, still)
@@ -392,12 +397,19 @@ impl Application<'_> {
                         ..
                     }
                 );
+                let address = h
+                    .issues(&history::Origin::Result(*call))?
+                    .iter()
+                    .any(|k| h.paths[k].contains(&end.issue));
                 ensure!(
                     *access == kind
-                        && *after == *call + 1
+                        && elements::copy(self.f, h.events, *after)?
+                            .is_some_and(|(k, _)| k == *call)
                         && matches!(
-                            (reading, why),
-                            (true, EndCause::AfterReading) | (false, EndCause::AfterCopy)
+                            (address, reading, why),
+                            (true, true, EndCause::AfterReading)
+                                | (true, false, EndCause::AfterCopy)
+                                | (false, _, EndCause::Lifetime)
                         ),
                     "wrong loan at element copy"
                 );
@@ -422,6 +434,7 @@ impl Application<'_> {
                     owner,
                     still,
                     joined: true,
+                    result,
                     ..
                 },
             ) => {
@@ -431,11 +444,52 @@ impl Application<'_> {
                         && matches!(h.events[*after].action, Action::Complete {call:k} if k==*call),
                     "wrong end joined with argument"
                 );
+                let unused = self.discarded(*call, end.issue)?;
+                ensure!(
+                    match result {
+                        Some(c) => unused && matches!(c.to, Receipt::Unused),
+                        None => !unused,
+                    },
+                    "wrong result at joined end"
+                );
                 (owner, still)
             }
             _ => bail!("wrong reason for end"),
         };
         ensure!(owner == label, "wrong owner at end");
+        // A call that actually received this address must account
+        // for the reverse transfer on a separate end. The combined
+        // case has just one outward arrow. A lifetime alone provides
+        // no address to send back.
+        if let Some(history::LastUse {
+            by: Holder::Argument { call, .. } | Holder::Element { call },
+            ..
+        }) = end.last()
+        {
+            let arrow = self.transfers.get(&(h.events.len() + i));
+            if matches!(word.fact, Fact::Direct(..))
+                || matches!(
+                    word.claim,
+                    Claim::Release {
+                        why: EndCause::Lifetime,
+                        ..
+                    }
+                )
+            {
+                ensure!(
+                    arrow.is_none(),
+                    "unexpected arrow on a direct or lifetime end"
+                );
+            } else {
+                ensure!(
+                    arrow.is_some_and(|a| a.from == Subject::Call(call)
+                        && a.to == Subject::Slot(source.slot)
+                        && !a.moves
+                        && a.word.fact == Fact::Release(i)),
+                    "missing return from call"
+                );
+            }
+        }
         ensure!(
             *still
                 == self.remaining(end, source.slot)?.map(|place| Remaining {

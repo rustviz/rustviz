@@ -2,7 +2,7 @@
 //! separately, by the operand at each selected position in replay.
 use super::*;
 mod claims;
-use crate::steps::words::{BorrowDate, Continuation, Ground, Receipt, ResultForm};
+use crate::steps::words::{BorrowDate, CallInput, Continuation, Ground, Receipt, ResultForm};
 
 impl Contract {
     pub(super) fn references(
@@ -97,7 +97,7 @@ impl Contract {
                     matches!(to, Receipt::Binding(_) | Receipt::Part | Receipt::Unused)
                         && slice_of.is_none()
                         && !shared.slices.contains(&i)
-                        && requires.len() == 1,
+                        && !requires.is_empty(),
                     "wrong mutable result destination or requirements"
                 );
             }
@@ -198,7 +198,7 @@ impl Contract {
                             until,
                         };
                         let claim = Claim::CallBorrow {
-                            argument: Self::argument_number(h, i, k)?,
+                            argument: Self::borrow_input(h, i, k)?,
                             joined: false,
                             access,
                             as_slice: shared.slices.contains(&k),
@@ -253,8 +253,8 @@ impl Contract {
             }
             let form = if mutable {
                 ensure!(
-                    owners.len() == 1,
-                    "mutable result without one borrowed place"
+                    owners.len() == requires.len(),
+                    "each mutable input requires its own borrowed place"
                 );
                 ResultForm::Mutable
             } else if let Some(slot) = *slice_of {
@@ -530,18 +530,24 @@ impl Contract {
         })
     }
 
+    // Positions here start at one in the full operand list. Keep
+    // those positions intact when ordering the returns.
+    pub(super) fn written_input(h: &Facts<'_>, call: Id, position: usize) -> CallInput {
+        match h.method_arity.get(&call) {
+            None => CallInput::Number(position),
+            Some(_) if position == 1 => CallInput::Receiver,
+            Some(1) => CallInput::OnlyArgument,
+            Some(_) => CallInput::Number(position - 1),
+        }
+    }
+
     // Opposite direction from the renderer. Start at the saved
     // direct issues for this call, then locate the written input.
-    pub(super) fn argument_number(h: &Facts<'_>, call: Id, id: Id) -> Result<Option<usize>> {
+    pub(super) fn borrow_input(h: &Facts<'_>, call: Id, id: Id) -> Result<Option<CallInput>> {
         let Action::Borrow { source, access, .. } = h.events[id].action else {
             bail!("missing borrowed argument")
         };
-        let Action::Call {
-            ref args,
-            ref format,
-            ..
-        } = h.events[call].action
-        else {
+        let Action::Call { ref format, .. } = h.events[call].action else {
             bail!("missing destination")
         };
         if format.is_some() || access.kind != BorrowKind::Shared {
@@ -557,11 +563,23 @@ impl Contract {
         if !another {
             return Ok(None);
         }
-        let i = args
-            .iter()
-            .position(|a| *a.address(h.events) == Input::From(id))
-            .context("no position for this borrow")?;
-        Ok(Some(i + 1))
+        Ok(Some(Self::written_input(
+            h,
+            call,
+            Self::input_number(h, call, id)?,
+        )))
+    }
+
+    pub(super) fn input_number(h: &Facts<'_>, call: Id, id: Id) -> Result<usize> {
+        let Action::Call { ref args, .. } = h.events[call].action else {
+            bail!("expected an argument list")
+        };
+        let mut positions = args.iter().enumerate().filter_map(|(i, input)| {
+            (*input.address(h.events) == Input::From(id)).then_some(i + 1)
+        });
+        let number = positions.next().context("no position for this borrow")?;
+        ensure!(positions.next().is_none(), "repeated direct operand");
+        Ok(number)
     }
 
     // Recover the complete use from the operation and the checked

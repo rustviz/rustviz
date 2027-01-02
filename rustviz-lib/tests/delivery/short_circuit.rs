@@ -206,10 +206,10 @@ fn short_circuit_expressions_reach_the_library() {
             }
             "84/reading_a_score" | "84/first_seat" | "84/choosing_a_seat" => {
                 let text = rv.timeline_panel_string();
-                assert!(text.contains("The element has been copied, so this immutable borrow"));
+                assert!(text.contains("Rust has copied the element, so this immutable borrow"));
                 assert!(!text.contains("data-tooltip-text=\"Index::index"));
                 if path == "84/first_seat" {
-                    assert!(text.contains("seats[seats[last]] copies an element out of seats."));
+                    assert!(text.contains("Rust copies the value of seats[seats[last]]."));
                     assert!(text.contains(
                         "this immutable borrow of seats ends here, but seats is still borrowed."
                     ));
@@ -232,7 +232,7 @@ fn short_circuit_expressions_reach_the_library() {
             }
             "84/looking_at_a_title" => {
                 let text = rv.timeline_panel_string();
-                assert!(text.contains("A string slice is passed to contains."));
+                assert!(text.contains("to take a slice of books[0] for contains."));
                 assert!(text.contains("through names[0] for to_string."));
                 assert!(text.contains("push reserves a mutable borrow of names."));
             }

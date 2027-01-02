@@ -408,10 +408,6 @@ impl<'tcx> Machine<'_, 'tcx> {
         let leaf = self
             .supplier(stage.supply.arm_value, &value)?
             .ok_or(Error::Operand)?;
-        let row = match value.input {
-            Input::Constant => token(self.file, span, false)?.first,
-            _ => value.row.ok_or(Error::Operand)?,
-        };
         let result = lowered::classify(self.tcx, self.file, self.body.local_decls[dst].ty, span)
             .map_err(|_| Error::Operand)?;
         if (result.is_reference() && !matches!(stage.receiver, outline::Receiver::Argument { .. }))
@@ -420,40 +416,42 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Destination);
         }
-        let row = if stage.transfers.is_empty() {
-            row
-        } else {
-            self.delivery(dst, &stage.transfers, &value.input)?;
-            stage.supply.brace.ok_or(Error::Destination)?.last
-        };
-        // An adjustment of the whole choice can place the actual
-        // reference argument in a new local at the join. Its
-        // supplier still has to belong to this particular arm.
-        let (point, row) = if self.open.contains(&turn) {
-            (stage.supply.point, row)
-        } else {
+        // As for a binding, the outermost adjustment determines the
+        // last transfer. A block inside an arm can delay the save
+        // without moving it to the common continuation.
+        self.delivery(dst, &stage.supply.transfers, &value.input)?;
+        let delay = stage.supply.delay();
+        let common = delay == Some(stage.choice);
+        if common == self.open.contains(&turn) {
+            return Err(Error::Choices);
+        }
+        if common {
             let t = &self.turns[turn];
-            let on_arm = match value.input {
-                Input::From(i) => t.start <= i && i < t.end,
-                // supplier() checked the literal against this arm's tail.
-                Input::Constant => match &value.constant {
-                    Some(Immediate::String { .. }) => result == Kind::STR,
-                    Some(Immediate::Ground(Constant {
-                        value: Literal::Address(ty),
-                        ..
-                    })) => result == *ty,
-                    _ => false,
-                },
-                Input::Computed(_) => false,
-            };
-            if !result.is_reference()
-                || !on_arm
-                || t.end != self.events.len()
+            if t.end != self.events.len()
                 || site(self.file, span)? != stage.choice
+                || !match value.input {
+                    Input::From(i) => t.start <= i && i < t.end,
+                    // supplier checked the actual literal against this leaf.
+                    Input::Constant => match &value.constant {
+                        Some(Immediate::String { .. }) => result == Kind::STR,
+                        Some(Immediate::Ground(Constant {
+                            value: Literal::Address(ty),
+                            ..
+                        })) => result == *ty,
+                        _ => false,
+                    },
+                    Input::Computed(_) => false,
+                }
             {
                 return Err(Error::Choices);
             }
-            (stage.choice.end, stage.choice.last)
+        }
+        let point = stage.supply.point;
+        let row = match (value.input == Input::Constant, &value.constant, delay) {
+            (true, Some(Immediate::String { row, .. }), _) => *row,
+            (_, _, Some(extent)) => extent.last,
+            (true, _, None) => token(self.file, span, false)?.first,
+            (false, _, None) => value.row.ok_or(Error::Operand)?,
         };
         let saved = self.record(
             point,
@@ -534,9 +532,9 @@ impl<'tcx> Machine<'_, 'tcx> {
             let tail = self.outline.tail.take().ok_or(Error::Scope)?;
             // Follow the selected producer. A unit tail can have an
             // insertion before delivery to the caller.
-            let leaf = self.supplier(tail.receipt.arm_value, &value)?;
+            let leaf = self.supplier(tail.arm_value, &value)?;
             self.delivery(dst, &tail.transfers, &value.input)?;
-            let id = self.record(tail.receipt.point, row, Return { input: value.input });
+            let id = self.record(tail.point, row, Return { input: value.input });
             self.events[id].arm_value = leaf;
         } else if let Some(slot) = self.outline.named(dst) {
             let store = self.outline.stores.pop_front().ok_or(Error::Destination)?;
@@ -564,15 +562,13 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             let leaf = self.supplier(store.receipt.arm_value, &value)?;
             let part = store.receipt.point;
+            self.delivery(dst, &store.receipt.transfers, &value.input)?;
             let text = match &value.constant {
                 Some(Immediate::String { row, .. }) => Some(*row),
                 _ => None,
             };
             let row = match (store.receipt.brace, &value.input) {
-                (Some(b), _) if !store.transfers.is_empty() => {
-                    self.delivery(dst, &store.transfers, &value.input)?;
-                    b.last
-                }
+                (Some(b), _) if store.receipt.delay().is_some() => b.last,
                 _ if target.token != self.outline.vars[slot].token => store.rhs.last,
                 (_, Input::Constant)
                     if text.is_some() && (leaf.is_some() || store.receipt.brace.is_some()) =>

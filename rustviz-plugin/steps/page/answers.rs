@@ -135,10 +135,25 @@ fn copying_an_item_and_passing_a_slice_have_different_results() {
         answer(&doc, "arrow", "5", "values")["items"][0]["text"],
         "values is borrowed immutably for values[0]. This borrow ends once the element is copied."
     );
-    assert_eq!(
-        answer(&doc, "arrow", "5", "values[0]")["items"][0]["text"],
-        "values[0] copies an element out of values into n."
-    );
+    let item: Vec<_> = marks(&doc, "arrow")
+        .filter(|&n| at(n, "5", "values[0]"))
+        .collect();
+    assert_eq!(item.len(), 2);
+    for (action, target, words) in [
+        ("copy", "n", "Rust copies the value of values[0] into n."),
+        (
+            "end_borrow",
+            "values",
+            "Rust has copied the element, so this immutable borrow of values ends here.",
+        ),
+    ] {
+        let arrow = item
+            .iter()
+            .find(|n| n.attribute("data-rv-event") == Some(action))
+            .unwrap();
+        assert_eq!(arrow.attribute("data-rv-to-label"), Some(target));
+        assert_eq!(details(*arrow)["items"][0]["text"], words);
+    }
     let page = draw("76/read_a_range");
     let timeline = page["timeline_panel"].as_str().unwrap();
     assert!(timeline.contains(

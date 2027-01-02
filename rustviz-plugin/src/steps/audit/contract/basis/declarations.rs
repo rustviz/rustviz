@@ -25,6 +25,7 @@ pub(super) struct Occurrence {
     pub path: Site,
     pub name: String,
     pub target: Callee,
+    pub method: bool,
     pub operands: Vec<Site>,
     pub literal: Option<Site>,
     // An explicit address of a temporary pays for the value
@@ -34,9 +35,9 @@ pub(super) struct Occurrence {
 }
 
 pub(in crate::steps::audit) struct Program {
-    pub(super) calls: BTreeMap<Site, Occurrence>,
+    pub(super) calls: BTreeMap<(usize, usize), Occurrence>,
     pub(super) selected: BTreeMap<u32, Vec<usize>>,
-    pub(super) fields: BTreeMap<Site, (Slot, Site, history::ProjectedField)>,
+    pub(super) fields: BTreeMap<(usize, usize), (Slot, Site, history::ProjectedField)>,
 }
 
 // The arguments that an additional use of this return value needs.
@@ -207,7 +208,7 @@ impl Program {
                                 .ok()
                                 .context("unknown field parameter")?;
                             ensure!(
-                                fields.insert(token, (slot, base, field)).is_none(),
+                                fields.insert(token.bounds(), (slot, base, field)).is_none(),
                                 "duplicate field occurrence"
                             );
                         }
@@ -377,11 +378,12 @@ impl Program {
             ensure!(
                 calls
                     .insert(
-                        path,
+                        path.bounds(),
                         Occurrence {
                             path,
                             target,
                             name: tcx.def_path_str(id),
+                            method: matches!(call.head, Head::Method(_)),
                             operands,
                             literal,
                             owners,

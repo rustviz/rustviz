@@ -87,7 +87,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let text = view == View::Text;
         if text
             && self.string_slice(e)
-            && (matches!(e.kind, E::Path(..) | E::Index(..)) || self.produced(e))
+            && !matches!(e.kind,E::AddrOf(_,_,x) if self.produced(x) || matches!(x.kind,E::Unary(..)))
         {
             return self.expr_in(e, Some(Use::Argument)).map(Some);
         }

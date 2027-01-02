@@ -2,6 +2,7 @@
 //! different parents for the same reborrow. Projecting this order
 //! leaves children before parents on every visit.
 use super::*;
+use anyhow::{Context, Result};
 
 // The site of a new issue is unique on this row. Two suppliers
 // brought in from a prefix can have the same written occurrence.
@@ -9,7 +10,7 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Issue {
     Earlier(usize, Id),
-    Here(usize),
+    Here((usize, usize)),
 }
 
 #[derive(Clone, Copy)]
@@ -27,7 +28,7 @@ impl Row<'_> {
         let Action::Borrow { source, .. } = self.h.events[i].action else {
             unreachable!()
         };
-        Issue::Here(source.token.start)
+        Issue::Here(source.token.bounds())
     }
 
     fn pays(&self, e: &history::LoanEnd) -> bool {
@@ -35,11 +36,10 @@ impl Row<'_> {
     }
 }
 
-// Each public reborrow has at most one parent. A format argument
-// borrows the reference itself and also keeps every source of
-// its contents, including multiple inputs of a single call.
+// Include every input of a returned address. Formatting a
+// reference also needs the loans carried by its contents.
 fn parents(h: &History, issue: Id) -> impl Iterator<Item = Id> + '_ {
-    h.shared.loans[&issue].parent.into_iter().chain(
+    h.shared.loans[&issue].parents.iter().copied().chain(
         h.shared
             .arguments
             .get(&issue)
@@ -171,19 +171,20 @@ impl Batch {
     }
 }
 
-// A direct payment can be attached to the original argument.
-// Give it a different position even beside an end at the same call.
+// A direct end can be attached to its argument. Keep its input
+// position even when another argument borrows the same place on
+// only some visits. Its rank among borrows of that place can vary.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum From {
     Name(Slot),
     Call,
     Owner,
-    Direct,
+    Direct(usize),
 }
 
-fn sender(e: &history::LoanEnd) -> From {
-    use history::{End, Holder};
-    match &e.point {
+fn sender(h: &History, e: &history::LoanEnd) -> Result<From> {
+    use history::{End, Holder, Input};
+    Ok(match &e.point {
         End::Entry { departed, .. } => From::Name(departed[0].slot),
         End::Use(u) => match u.by {
             Holder::Named { slot, .. }
@@ -192,14 +193,23 @@ fn sender(e: &history::LoanEnd) -> From {
                 argument: None,
                 ..
             } => From::Name(slot),
-            Holder::Argument { operand, .. } if e.issue == operand => From::Direct,
+            Holder::Argument { operand, call } if e.issue == operand => {
+                let Action::Call { ref args, .. } = h.events[call].action else {
+                    anyhow::bail!("missing call at argument end")
+                };
+                let pos = args
+                    .iter()
+                    .position(|a| *a.address(&h.events) == Input::From(operand))
+                    .context("missing argument position at direct end")?;
+                From::Direct(pos)
+            }
             Holder::Argument { .. }
             | Holder::Lifetime {
                 argument: Some(_), ..
             } => From::Call,
             _ => From::Owner,
         },
-    }
+    })
 }
 
 impl<D: Copy> Sheet<D> {
@@ -214,7 +224,7 @@ impl<D: Copy> Sheet<D> {
 pub(super) fn sheets_for<'h, D: Copy + Ord>(
     entries: impl IntoIterator<Item = (&'h History, Id)>,
     date: impl Fn(usize, &History, &history::LoanEnd) -> D,
-) -> Vec<Sheet<D>> {
+) -> Result<Vec<Sheet<D>>> {
     let rows = entries
         .into_iter()
         .enumerate()
@@ -240,13 +250,13 @@ pub(super) fn sheets_for<'h, D: Copy + Ord>(
                 .entry(key)
                 .or_insert((h.shared.loans[&issue].owner, 0))
                 .1 |= 1 << i;
-            // Keep the first simultaneous ancestor on *each*
-            // path. A loan returned to the caller has no local date.
+            // Keep every simultaneous ancestor, including those
+            // reached through intermediates paid at another date.
             for head in parents(h, issue) {
-                if let Some(parent) = h
+                for parent in h
                     .shared
                     .lineage(head)
-                    .find(|p| times.get(p) == Some(&Some(time)))
+                    .filter(|p| times.get(p) == Some(&Some(time)))
                 {
                     batch
                         .children
@@ -276,7 +286,13 @@ pub(super) fn sheets_for<'h, D: Copy + Ord>(
                 let Action::Borrow { source, access, .. } = h.events[e.issue].action else {
                     unreachable!()
                 };
-                let series = (date, layers[&date][&issue], source.slot, access, sender(e));
+                let series = (
+                    date,
+                    layers[&date][&issue],
+                    source.slot,
+                    access,
+                    sender(h, e)?,
+                );
                 positions.push((e.at(&h.turns), series, rank[&issue], id));
             }
             positions.sort_unstable();
@@ -298,7 +314,7 @@ pub(super) fn sheets_for<'h, D: Copy + Ord>(
                 *n += 1;
                 ordered.push(id);
             }
-            Sheet { ordered, classes }
+            Ok(Sheet { ordered, classes })
         })
         .collect()
 }

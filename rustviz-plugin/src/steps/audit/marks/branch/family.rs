@@ -12,7 +12,7 @@ use super::*;
 use crate::steps::{
     answer::Permissions,
     history::{Action, Mode, State},
-    words::{Exit, Join, Line},
+    words::{Exit, Join, Line, Movement},
 };
 
 pub(super) struct Visit<'a> {
@@ -38,14 +38,20 @@ pub(in crate::steps::audit) struct Fork {
 }
 
 #[derive(Default)]
-struct Losses {
+pub(super) struct Losses {
     moved: Ways,
     empty: Ways,
-    sites: BTreeMap<usize, Site>,
+    sites: BTreeMap<(usize, usize), Site>,
 }
 
 impl Losses {
-    fn observe(&mut self, bit: Ways, h: &Facts<'_>, slot: Slot, state: State) -> Result<()> {
+    pub(super) fn observe(
+        &mut self,
+        bit: Ways,
+        h: &Facts<'_>,
+        slot: Slot,
+        state: State,
+    ) -> Result<()> {
         match state {
             State::Empty => self.empty |= bit,
             State::Moved(k) => {
@@ -62,16 +68,39 @@ impl Losses {
                     "wrong loss source"
                 );
                 self.moved |= bit;
-                self.sites.insert(source.token.start, source.token);
+                self.sites.insert(source.token.bounds(), source.token);
             }
             State::Full(_) => {}
         }
         Ok(())
     }
 
-    fn dates(&self) -> Vec<usize> {
-        let lines: BTreeSet<_> = self.sites.values().map(|s| s.first).collect();
-        lines.into_iter().collect()
+    pub(super) fn moves(
+        &self,
+        arrivals: Ways,
+        n: usize,
+        forks: &BTreeMap<usize, Fork>,
+        occurrences: &Occurrences,
+    ) -> Result<Option<Movement>> {
+        if self.moved == 0 {
+            return Ok(None);
+        }
+        let mut actual = 0;
+        let mut lines = BTreeSet::new();
+        for site in self.sites.values() {
+            actual |= occurrences.moved(*site, n, forks)?;
+            lines.insert(site.first);
+        }
+        let on = actual & arrivals;
+        ensure!(
+            self.moved & !on == 0 && self.empty & on == 0,
+            "loss without the cited move"
+        );
+        Ok(Some(Movement {
+            lines: lines.into_iter().collect(),
+            occurred: crate::steps::words::Coverage { arrivals, on },
+            vacant: self.moved,
+        }))
     }
 
     fn link(&self, word: Sentence) -> Sentence {
@@ -89,11 +118,12 @@ pub(super) struct Dot {
 impl Dot {
     pub fn words(
         &self,
-        visits: &[Visit<'_>],
+        family: &Family<'_>,
         f: &Function,
         s: Slot,
         fact: Fact,
     ) -> Result<(usize, Vec<Sentence>)> {
+        let visits = &family.visits;
         let mut before = None;
         let mut last_field: Option<Option<Sentence>> = None;
         let mut storage = Vec::<(usize, Sentence)>::new();
@@ -203,26 +233,24 @@ impl Dot {
             let empty = exits.empty | exits.moved;
             let owed = if drops(&b.ty) { self.ways & !empty } else { 0 };
             ensure!(owed == self.destroyed, "wrong destruction at scope end");
+            let moves = exits.moves(self.ways, visits.len(), &family.forks, &family.occurrences)?;
             let why = if owed != 0 {
                 if owed == self.ways {
                     Exit::Dropped
                 } else {
                     Exit::MaybeDropped {
                         still: exits.empty == 0,
+                        moves,
                     }
                 }
-            } else if exits.moved == 0 {
-                Exit::Plain
-            } else if exits.moved == self.ways && exits.sites.len() == 1 {
-                Exit::Moved(exits.dates()[0])
-            } else {
-                Exit::Departed {
-                    lines: exits.dates(),
-                    moved: crate::steps::words::Coverage {
-                        arrivals: self.ways,
-                        on: exits.moved,
-                    },
+            } else if let Some(m) = moves {
+                if exits.moved == self.ways && exits.sites.len() == 1 {
+                    Exit::Moved(m.lines[0])
+                } else {
+                    Exit::Departed(m)
                 }
+            } else {
+                Exit::Plain
             };
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
             let mut wording = vec![exits.link(word)];
@@ -276,6 +304,7 @@ impl Dot {
 #[derive(Default)]
 pub(super) struct Family<'a> {
     pub visits: Vec<Visit<'a>>,
+    pub occurrences: Occurrences,
     pub forks: BTreeMap<usize, Fork>,
     pub arms: BTreeMap<Ways, (usize, Sentence)>,
     pub dots: BTreeMap<(Slot, Fact, Ways), Dot>,
@@ -470,6 +499,7 @@ impl<'a> Family<'a> {
     pub fn derive(file: &File, grid: &Grid, m: &mut Member<'a>, width: Px) -> Result<Self> {
         let mut family = Self {
             forks: std::mem::take(&mut m.forks),
+            occurrences: std::mem::take(&mut m.occurrences),
             ..Self::default()
         };
         let f = m.f;
@@ -563,7 +593,7 @@ impl<'a> Family<'a> {
             .iter()
             .map(|v| (&v.history, &v.c))
             .collect::<Vec<_>>();
-        family.gaps = Gap::collect(file, f, &visits, &family.forks, &m.occurrences)?;
+        family.gaps = Gap::collect(file, f, &visits, &family.forks, &family.occurrences)?;
         Ok(family)
     }
 }

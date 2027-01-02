@@ -29,12 +29,17 @@ impl Walk<'_, '_> {
             .events(i)
             .find(|&k| matches!(h.events[k].action, Retire { slot: s } if s == slot))
             .ok_or(bad(i, "unnamed pointer retirement"))?;
-        let root = self.carriers.at(*pointer, i).and_then(|c| {
-            c.trail
-                .iter()
-                .copied()
-                .find(|k| self.issued.contains_key(k))
-        });
+        // A reborrow through an incoming pointer can itself be
+        // the first public issue. Otherwise every fresh borrow of
+        // a whole place on this trail is a root of the result.
+        let mut public = self
+            .carriers
+            .at(*pointer, i)
+            .into_iter()
+            .flat_map(|c| c.trail.iter().copied())
+            .filter(|k| self.issued.contains_key(k));
+        let first = public.next();
+        let remaining = public.collect::<BTreeSet<_>>();
         let map = self.facts.borrow_set.location_map();
         let mut record = AcrossStorage::new();
         for &index in live {
@@ -50,7 +55,9 @@ impl Walk<'_, '_> {
                 if self.killed.get(&index) != Some(&(i + 1)) {
                     return Err(bad(i, "storage did not kill the reborrow"));
                 }
-            } else if root != Some(index) {
+            } else if first != Some(index)
+                && !(remaining.contains(&index) && place.projection.is_empty())
+            {
                 continue;
             }
             let mut users = BTreeSet::new();
@@ -73,7 +80,7 @@ impl Walk<'_, '_> {
                         match saved.supplier(&h.events)? {
                             Holder::Argument { operand: k, .. }
                             | Holder::Contribution { operand: k, .. }
-                                if k == operand =>
+                                if k == operand && saved.indices.contains(&index) =>
                             {
                                 Some(l)
                             }

@@ -575,6 +575,66 @@ pub(super) enum Action {
     },
 }
 
+/// The discriminant of a checked instruction. When visit-local
+/// numbers cannot be printed, keep this part of the identity too.
+/// The spelling agrees with the history's `op` field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+pub(super) enum Op {
+    Enter,
+    Lend,
+    EndTemporary,
+    InspectResult,
+    PrepareList,
+    Empty,
+    Mention,
+    Read,
+    Load,
+    DropThrough,
+    Store,
+    Borrow,
+    Inspect,
+    Retire,
+    Compute,
+    Complete,
+    Call,
+    Build,
+    Save,
+    Write,
+    Unused,
+    Drop,
+    Return,
+}
+
+impl Action {
+    pub fn op(&self) -> Op {
+        match self {
+            Self::Enter { .. } => Op::Enter,
+            Self::Lend { .. } => Op::Lend,
+            Self::EndTemporary { .. } => Op::EndTemporary,
+            Self::InspectResult { .. } => Op::InspectResult,
+            Self::PrepareList { .. } => Op::PrepareList,
+            Self::Empty { .. } => Op::Empty,
+            Self::Mention { .. } => Op::Mention,
+            Self::Read { .. } => Op::Read,
+            Self::Load { .. } => Op::Load,
+            Self::DropThrough { .. } => Op::DropThrough,
+            Self::Store { .. } => Op::Store,
+            Self::Borrow { .. } => Op::Borrow,
+            Self::Inspect { .. } => Op::Inspect,
+            Self::Retire { .. } => Op::Retire,
+            Self::Compute { .. } => Op::Compute,
+            Self::Complete { .. } => Op::Complete,
+            Self::Call { .. } => Op::Call,
+            Self::Build { .. } => Op::Build,
+            Self::Save { .. } => Op::Save,
+            Self::Write { .. } => Op::Write,
+            Self::Unused { .. } => Op::Unused,
+            Self::Drop { .. } => Op::Drop,
+            Self::Return { .. } => Op::Return,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Mode {
     /// The implicit copy after the right operand of a compound store.
@@ -820,10 +880,21 @@ impl Shared {
             .is_some_and(|step| step.kind == BorrowKind::Shared)
     }
 
-    // Public reborrows can branch but every issue has just one supplier.
-    // Allocation order gives a decreasing index even after pointer moves.
+    // The next receipt can be a call with several fresh inputs.
+    // Follow later issues first, as in the reverse instruction walk.
+    // Every step goes to an earlier event, even across pointer moves.
     pub fn lineage(&self, head: Id) -> impl Iterator<Item = Id> + '_ {
-        std::iter::successors(Some(head), |&k| self.loans[&k].parent)
+        let mut pending = vec![head];
+        std::iter::from_fn(move || {
+            let k = pending.pop()?;
+            pending.extend(&self.loans[&k].parents);
+            Some(k)
+        })
+    }
+
+    pub fn roots(&self, head: Id) -> impl Iterator<Item = Id> + '_ {
+        self.lineage(head)
+            .filter(|k| self.loans[k].parents.is_empty())
     }
 
     /// Follow moves even when the first public loan is through a
@@ -998,8 +1069,22 @@ pub(super) struct Forward {
 pub(super) struct Loan {
     pub owner: Slot,
     pub receipt: Id,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent: Option<Id>,
+    /// Loans required by the pointer being reborrowed, in issue order.
+    #[serde(flatten, serialize_with = "loan_parents")]
+    pub parents: Vec<Id>,
+}
+
+// Keep the checked history of a single reborrow readable by
+// earlier readers. Only a call can supply several parents.
+fn loan_parents<S: serde::Serializer>(ids: &[Id], serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = serializer.serialize_map(None)?;
+    match ids {
+        [] => {}
+        [id] => map.serialize_entry("parent", id)?,
+        _ => map.serialize_entry("parents", ids)?,
+    }
+    map.end()
 }
 
 /// Exactly one end per issue *on this word*. A use on an unchosen

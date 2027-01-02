@@ -35,7 +35,11 @@ pub(in crate::steps::page) fn activation(h: &History, slot: Slot, call: Id) -> (
             let Call { path, .. } = h.events[call].action else {
                 unreachable!("missing activation")
             };
-            check = Some((Fact::StartAt(path.start), source.token, access.through));
+            check = Some((
+                Fact::At(path.start, path.end, history::Op::Complete),
+                source.token,
+                access.through,
+            ));
         }
     }
     check.expect("reservation for the activating call")

@@ -5,7 +5,7 @@ use super::*;
 use crate::steps::words::{Delivery, Supply};
 
 impl Application<'_> {
-    fn local_owner(&self, mut id: Id) -> Result<Option<Slot>> {
+    fn address_source(&self, mut id: Id) -> Result<Id> {
         loop {
             let next = match self.h.events[id].action {
                 Action::Write {
@@ -18,22 +18,15 @@ impl Application<'_> {
                 } => k,
                 Action::Read { receipt, .. } => receipt,
                 Action::Borrow {
-                    source,
-                    access,
-                    receipt,
-                } => {
-                    if !access.through {
-                        return Ok(Some(source.slot));
-                    }
-                    receipt
+                    access, receipt, ..
+                } if access.through => receipt,
+                Action::Borrow { .. } | Action::Enter { .. } | Action::Call { .. } => {
+                    return Ok(id)
                 }
-                // Neither a parameter nor a call identifies a local.
-                Action::Enter { .. }
-                | Action::Call { .. }
-                | Action::Write {
-                    input: history::Input::Constant,
+                Action::Write {
+                    input: Input::Constant,
                     ..
-                } => return Ok(None),
+                } => return Ok(id),
                 _ => bail!("no source for this pointer"),
             };
             ensure!(next < id, "pointer source after use");
@@ -58,7 +51,17 @@ impl Application<'_> {
             } => (source, receipt),
             _ => bail!("no pointer at this event"),
         };
-        let owner = self.local_owner(receipt)?;
+        let from = self.address_source(receipt)?;
+        let (owner, call) = match h.events[from].action {
+            Action::Borrow { source, .. } => (Some(source.slot), None),
+            Action::Call { path, .. } => (None, Some(path)),
+            Action::Enter { .. }
+            | Action::Write {
+                input: Input::Constant,
+                ..
+            } => (None, None),
+            _ => bail!("wrong origin at access"),
+        };
         let (object, links) = h.indirect.get(&id).context("missing pointer access")?;
         ensure!(
             object == p && p.pointer == self.f.bindings[source.slot].label,
@@ -97,16 +100,16 @@ impl Application<'_> {
             let binding = &self.f.bindings[root];
             let n = links
                 .iter()
-                .position(|&site| site == binding.token)
+                .position(|&site| site == call.unwrap_or(binding.token))
                 .context("missing pointer source")?;
             let target = &p.alternatives[n + count];
             ensure!(
-                match (owner, target) {
-                    (Some(_), Referent::Local(name)) => name == &binding.label,
-                    (None, Referent::External(_, name)) =>
+                match (owner, call, target) {
+                    (Some(_), None, Referent::Local(name)) => name == &binding.label,
+                    (None, None, Referent::External(_, name)) =>
                         root < self.f.parameters && name == &binding.label,
-                    (None, Referent::Received(name)) =>
-                        root >= self.f.parameters && name == &binding.label,
+                    (None, Some(_), Referent::Result(name)) =>
+                        root >= self.f.parameters && *name == self.name(from)?,
                     _ => false,
                 },
                 "wrong possible object"

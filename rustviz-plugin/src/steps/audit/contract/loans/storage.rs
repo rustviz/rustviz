@@ -12,8 +12,7 @@ pub(in crate::steps::audit) struct User {
 }
 
 pub(in crate::steps::audit) struct After {
-    pub root: Slot,
-    place: Slot,
+    pub roots: BTreeSet<(Slot, Slot)>,
     pub users: BTreeMap<KeptBy, User>,
     pub payments: BTreeSet<Id>,
     sources: BTreeMap<Id, Site>,
@@ -22,16 +21,19 @@ pub(in crate::steps::audit) struct After {
 impl After {
     pub fn sites(&self, f: &Function, keys: &[KeptBy], payment: bool) -> Vec<Site> {
         let readers = keys.iter().map(|k| &self.users[k]);
-        let mut sites = vec![f.bindings[self.root].token];
-        if self.place != self.root {
-            sites.push(f.bindings[self.place].token);
+        let mut sites = vec![];
+        for &(root, place) in &self.roots {
+            sites.push(f.bindings[root].token);
+            if place != root {
+                sites.push(f.bindings[place].token);
+            }
         }
         for (&id, &token) in &self.sources {
             let own = self.payments.contains(&id);
             let needed = readers.clone().any(|u| {
                 u.evidence.contains(&id) && (own || u.evidence.is_disjoint(&self.payments))
             });
-            if needed || payment && (own || self.payments.is_empty()) {
+            if needed || payment && (own || self.payments.is_empty() || self.roots.len() > 1) {
                 sites.push(token);
             }
         }
@@ -39,12 +41,17 @@ impl After {
         sites
     }
 
-    pub fn subject(&self, f: &Function) -> Option<String> {
-        let b = &f.bindings[self.root];
-        match b.ty {
-            Kind::Mutable(_) => None,
-            _ => Some(b.label.clone()),
-        }
+    pub fn subjects(&self, f: &Function) -> Vec<Option<String>> {
+        self.roots
+            .iter()
+            .map(|&(root, _)| {
+                let b = &f.bindings[root];
+                match b.ty {
+                    Kind::Mutable(_) => None,
+                    _ => Some(b.label.clone()),
+                }
+            })
+            .collect()
     }
 
     fn account(&self, f: &Function, fact: Fact) -> Sentence {
@@ -64,7 +71,7 @@ impl After {
         let keys = self.users.keys().copied().collect::<Vec<_>>();
         let claim = Claim::Survives {
             how: Survival::Certain {
-                owners: vec![self.subject(f)],
+                owners: vec![self.subjects(f)],
                 used,
             },
             held,
@@ -175,13 +182,19 @@ impl Loans<'_> {
             let mut users = BTreeMap::<KeptBy, User>::new();
             let mut sources = BTreeMap::new();
             for (&i, holders) in across {
-                let base = &h.shared.loans[&h.paths[&i][0]];
-                let root = h.targets.get(&base.receipt).copied().unwrap_or(base.owner);
-                ensure!(
-                    matches!(self.f.bindings[root].ty, Kind::Value(_)) || root < self.f.parameters,
-                    "unidentified referent"
-                );
-                roots.insert((root, base.owner));
+                for k in h.paths[&i]
+                    .iter()
+                    .filter(|k| h.shared.loans[k].parents.is_empty())
+                {
+                    let base = &h.shared.loans[k];
+                    let root = h.targets.get(&base.receipt).copied().unwrap_or(base.owner);
+                    ensure!(
+                        matches!(self.f.bindings[root].ty, Kind::Value(_))
+                            || root < self.f.parameters,
+                        "unidentified referent"
+                    );
+                    roots.insert((root, base.owner));
+                }
                 let Action::Borrow { source, .. } = h.events[i].action else {
                     bail!("no issue")
                 };
@@ -200,11 +213,37 @@ impl Loans<'_> {
                     user.actual |= actual;
                 }
             }
-            ensure!(roots.len() == 1, "different roots behind one pointer");
-            let (root, place) = roots.pop_first().unwrap();
+            ensure!(!roots.is_empty(), "missing roots behind a closing pointer");
+            // Multiple roots must all be inputs to the very call
+            // that supplied the last receipt of this pointer.
+            if roots.len() > 1 {
+                let last = h
+                    .shared
+                    .references
+                    .range(..at)
+                    .rev()
+                    .find(|(_, r)| r.slot == slot)
+                    .context("missing closing pointer")?
+                    .1;
+                let call = match last.origin {
+                    Origin::Result(call) => call,
+                    Origin::Issue(k) => {
+                        *h.returned_by.get(&k).context("no call behind reborrow")?
+                    }
+                    _ => bail!("multiple roots without a call"),
+                };
+                let inputs = &h.shared.results[&call];
+                ensure!(
+                    inputs.len() == roots.len()
+                        && inputs.iter().all(|k| {
+                            let s = h.shared.loans[k].owner;
+                            roots.contains(&(s, s)) && across.contains_key(k)
+                        }),
+                    "different loans at pointer close"
+                );
+            }
             let mut record = After {
-                root,
-                place,
+                roots,
                 users,
                 sources,
                 payments: BTreeSet::new(),

@@ -72,3 +72,27 @@ fn a_vacant_exit_rules_out_a_definite_move() {
         ],
     );
 }
+
+#[test]
+fn an_exit_can_be_missing_only_its_replacement() {
+    refuse(
+        "71/after_a_move",
+        &[
+            (
+                "s moved on L7. If it has a new value, that value is dropped here.",
+                "If it still owns a String, that String is dropped here.",
+            ),
+            (
+                "s moved on L7. If it has a new value, that value is dropped here.",
+                "s moved on L7. The new value is dropped here.",
+            ),
+        ],
+    );
+    refuse(
+        "71/a_ticket",
+        &[(
+            "pass goes out of scope. pass moved on L8 and may not have a new value.",
+            "pass goes out of scope. Its value may have moved on L8.",
+        )],
+    );
+}

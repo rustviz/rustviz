@@ -5,6 +5,18 @@ use super::*;
 use crate::steps::history::{Action, Mode};
 use crate::steps::words::{BorrowKind, Stretch};
 
+pub(super) fn spelling(f: &Function, slot: Slot) -> Result<Sentence> {
+    let b = f
+        .bindings
+        .get(slot)
+        .context("anonymous column hidden by a name")?;
+    Ok(Sentence::at(
+        Fact::Spelling(slot),
+        Claim::OtherBinding(b.spelling.clone()),
+        b.token,
+    ))
+}
+
 pub(super) struct Inside<'a> {
     h: &'a Facts<'a>,
     f: &'a Function,
@@ -29,6 +41,7 @@ impl<'a> Inside<'a> {
         for (i, event) in h.events.iter().enumerate() {
             let owner = match event.action {
                 Action::Enter { slot } | Action::Empty { slot } => slot,
+                Action::Borrow { source, .. } if h.shared.returned == Some(i) => source.slot,
                 Action::Read {
                     source,
                     mode: Mode::Move,
@@ -72,7 +85,71 @@ impl<'a> Inside<'a> {
         })
     }
 
+    pub(super) fn spelling(&self) -> Result<Sentence> {
+        spelling(self.f, self.slot)
+    }
+
+    // Reconstruct the rights expressed by a connector before
+    // applying lexical selection. This is independent of the
+    // state left by the preceding dot. Do it before shortening
+    // a return to a scope sentence or folding alternative visits.
     pub(super) fn fact(
+        &self,
+        grid: &Grid,
+        a: Px,
+        b: Px,
+        invalid: Option<&BTreeMap<Px, Px>>,
+    ) -> Result<(Sentence, Access)> {
+        let mut sentence = self.occupant(grid, a, b, invalid)?;
+        let Claim::Between(_, what) = &sentence.claim else {
+            bail!("missing account of the occupant")
+        };
+        let f = self.f;
+        let s = self.slot;
+        let access = match what {
+            Stretch::Full(_) | Stretch::Receiving(_) | Stretch::Parameter(_) => {
+                if f.bindings
+                    .get(s)
+                    .context("missing binding for the value")?
+                    .mutable
+                {
+                    Access::ReadWrite
+                } else {
+                    Access::Read
+                }
+            }
+            Stretch::Empty | Stretch::Moved { .. } | Stretch::Conflict(_) | Stretch::Building => {
+                Access::None
+            }
+            Stretch::ForCaller { mutable: true } => Access::None,
+            Stretch::ForCaller { mutable: false } => Access::Read,
+            Stretch::Borrow { access, .. } if access.kind == BorrowKind::Mutable => Access::None,
+            Stretch::Borrow { .. } | Stretch::Reserved { .. } | Stretch::Temporary(_) => {
+                Access::Read
+            }
+            Stretch::Subject { .. } | Stretch::Waiting { .. } | Stretch::WaitingToStore { .. } => {
+                Access::Waiting
+            }
+            Stretch::Returning => bail!("undated return"),
+        };
+        if let Some(binding) = f.bindings.get(s) {
+            if f.body.return_end().is_some_and(|row| grid.last(row) <= a)
+                && binding.scope == f.body.block
+            {
+                let close = self.c.columns[s].changes.last().context("missing close")?;
+                ensure!(close.words[0].fact == Fact::End(s), "wrong closing brace");
+                sentence = Sentence::at(
+                    Fact::Departure(s),
+                    Claim::Between(binding.label.clone(), Stretch::Returning),
+                    binding.token,
+                )
+                .to(Some(close.words[0].sites[0]));
+            }
+        }
+        Ok((sentence, access))
+    }
+
+    fn occupant(
         &self,
         grid: &Grid,
         a: Px,
@@ -161,18 +238,6 @@ impl<'a> Inside<'a> {
             before_b.is_none_or(|(y, _)| y <= a),
             "value changed under one explanation"
         );
-        if f.body.return_end().is_some_and(|row| grid.last(row) <= a)
-            && binding.scope == f.body.block
-        {
-            let close = col.changes.last().context("missing close")?;
-            ensure!(close.words[0].fact == Fact::End(s), "wrong closing brace");
-            return Ok(Sentence::at(
-                Fact::Departure(s),
-                Claim::Between(binding.label.clone(), Stretch::Returning),
-                token,
-            )
-            .to(Some(close.words[0].sites[0])));
-        }
         if invalid
             .and_then(|spans| spans.range(..=a).next_back())
             .is_some_and(|(_, &next)| a < next)
@@ -206,6 +271,21 @@ impl<'a> Inside<'a> {
                 word(id, Stretch::Parameter(binding.ty.clone()), token)
             }
             Action::Enter { .. } => word(id, full(), token),
+            Action::Borrow { source, access, .. } => {
+                let mutable = f.result.is_mutable_reference();
+                ensure!(
+                    h.shared.returned == Some(id)
+                        && access.through
+                        && access.kind
+                            == if mutable {
+                                BorrowKind::Mutable
+                            } else {
+                                BorrowKind::Shared
+                            },
+                    "wrong reborrow for caller"
+                );
+                word(id, Stretch::ForCaller { mutable }, source.token)
+            }
             Action::Empty { .. } => word(id, Stretch::Empty, token),
             Action::Save { .. } => {
                 let next = col
@@ -249,7 +329,7 @@ impl<'a> Inside<'a> {
                 word(
                     id,
                     Stretch::Moved {
-                        lines: vec![source.token.first],
+                        moves: crate::steps::words::Movement::local(source.token.first),
                         call: call.map(|(name, _)| name.clone()),
                     },
                     token,

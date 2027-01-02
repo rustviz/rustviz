@@ -71,7 +71,7 @@ fn an_address_passed_to_a_method_keeps_the_list_borrowed_until_return() {
     reject_word_change(
         "84/first_title",
         "len has returned, so this immutable borrow of books ends here.",
-        "The element has been copied, so this immutable borrow of books ends here.",
+        "Rust has copied the element, so this immutable borrow of books ends here.",
     );
 }
 
@@ -375,8 +375,8 @@ fn the_direct_borrow_does_not_replace_the_selected_position() {
 fn a_search_of_a_book_requires_the_slice_of_that_book() {
     for (printed, changed) in [
         (
-            "A string slice is passed to contains.",
-            "A string slice is passed to trim.",
+            "to take a slice of books[0] for contains.",
+            "to take a slice of books[0] for trim.",
         ),
         (
             "through names[0] for to_string.",

@@ -33,7 +33,6 @@ pub(super) struct Argument {
     index: usize,
     choice: Site,
     supply: Receipt,
-    transfers: Vec<Transfer>,
 }
 
 pub(super) fn collect<'tcx>(
@@ -46,18 +45,12 @@ pub(super) fn collect<'tcx>(
 ) -> Check<()> {
     for (index, arg) in args.into_iter().enumerate() {
         if route.selected.contains_key(&arg.hir_id) {
-            let mut supply = receipt(file, route, arg, false, None)?;
-            let transfers = if types.expr_ty(arg).is_ref() {
-                transfers(file, types, route, arg, None, &mut supply)?
-            } else {
-                Vec::new()
-            };
+            let supply = receipt(file, types, route, arg, Destination::Value)?;
             arguments.push(Argument {
                 call,
                 index,
                 choice: site(file, arg.span)?,
                 supply,
-                transfers,
             });
         }
     }
@@ -107,7 +100,6 @@ pub(super) fn stages<'tcx>(
                 receiver: Receiver::Argument { call, index },
                 choice: a.choice,
                 supply: a.supply,
-                transfers: a.transfers,
                 consume,
             };
             if stages.insert(src, stage).is_some() {

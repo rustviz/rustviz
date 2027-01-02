@@ -540,12 +540,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             ty: Kind::Shared(Ground::String),
             form: Form::BorrowTemporary(Box::new(value)),
         };
-        Ok(Expr {
-            site,
-            ungrouped,
-            ty: Kind::STR,
-            form: Form::Slice(Box::new(address)),
-        })
+        address.into_slice(e.span)
     }
 
     fn local_interface(&self, id: DefId) -> bool {

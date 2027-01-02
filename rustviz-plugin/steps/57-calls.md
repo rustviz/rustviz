@@ -79,19 +79,16 @@ arise for a whole argument, the leaf of a saved result or an
 installation, even in pictures where one of those transfers
 has only a dot.
 
-Use `Calculated(start,end)` on a family for a transfer whose
-first link is the entire calculation it delivers. A plain target
-link at a write still uses `At`. The key distinguishes a delivery
-from every operand link, even at the first byte. The grammar
-gives each calculation one outer operation and one consumer.
-No nested operation spans the same expression. Hence there
-is at most one such delivery for that pair of boundaries on
-one visit. Every transfer still has its own event, and the
-positions, supports and exact links of the complete account
-must match. In particular the page reader resolves this key
-from each transfer's input and the recorded calculation.
-It refuses two distinct transfers on the same visit with
-one key, even when they would have identical arrow heads.
+Use the [same rule](115-occurrences.md) on each family for a
+calculation, a call and any other expression. The `At` key carries
+both byte boundaries of the first linked occurrence and the kind
+of its local event. The delivered calculation may belong to a
+`Save`, `Write` or `Return`. The receiver of `len` belongs to a
+`Read` of the name. A plain target link at a write carries the
+whole target token. The page reader checks both boundaries, the
+kind, the remaining links and the supporting visits. It refuses
+two distinct transfers on the same visit with one key, even when
+they would have identical arrow heads.
 
 The operands and call signs themselves retain the inventory,
 order, reservation marks, possible ends and interaction of

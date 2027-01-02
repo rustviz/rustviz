@@ -13,7 +13,7 @@ type Point = (Id, usize);
 pub(super) struct Occurrences {
     // A read and a write can concern the same written place.
     // Different actions on a single row must stay distinct.
-    actions: BTreeMap<(usize, Change), Vec<(usize, Point)>>,
+    actions: BTreeMap<((usize, usize), Change), Vec<(usize, Point)>>,
     gaps: BTreeMap<Position, BTreeMap<usize, Point>>,
 }
 
@@ -66,7 +66,7 @@ impl Occurrences {
                 };
                 result
                     .actions
-                    .entry((site.start, what))
+                    .entry((site.bounds(), what))
                     .or_default()
                     .push((v, (i, usize::MAX)));
             }
@@ -74,12 +74,33 @@ impl Occurrences {
                 let at = c.block.end - 1;
                 result
                     .actions
-                    .entry((at, Change::End))
+                    .entry(((at, c.block.end), Change::End))
                     .or_default()
                     .push((v, (c.cut, at)));
             }
         }
         Ok(result)
+    }
+
+    /// The last unsupplied loss identifies a token. Count *every*
+    /// visit containing that move, including arrivals with a later
+    /// assignment. Check the event census against the enclosing arms.
+    pub fn moved(
+        &self,
+        token: Site,
+        n: usize,
+        forks: &BTreeMap<usize, marks::Fork>,
+    ) -> Result<u64> {
+        let hits = self
+            .actions
+            .get(&(token.bounds(), Change::Move))
+            .context("missing move")?;
+        let actual = hits.iter().fold(0, |mask, (i, _)| mask | (1 << i));
+        ensure!(
+            actual != 0 && actual == domain(token.start, n, forks),
+            "wrong visits for a move"
+        );
+        Ok(actual)
     }
 
     /// The local contract proves the name, meaning and date. The
@@ -103,7 +124,7 @@ impl Occurrences {
         };
         let hits = self
             .actions
-            .get(&(site.start, operation))
+            .get(&(site.bounds(), operation))
             .context("absent action")?;
         let mut visits = 0;
         let mut order = None;
@@ -185,23 +206,25 @@ pub(super) fn scope(e: &Extension, forks: &BTreeMap<usize, marks::Fork>) -> Resu
 // Independently, a written action must run on all and only the
 // visits entering its containing arms. A disjunction can cover a
 // whole question even when each of its alternatives is conditional.
+fn domain(site: usize, n: usize, forks: &BTreeMap<usize, marks::Fork>) -> u64 {
+    let mut expected = u64::MAX >> (64 - n);
+    for fork in forks.values() {
+        for (arm, mask) in fork.syntax.arms.iter().zip(&fork.choices) {
+            if arm.body.is_some_and(|b| (b.start..b.end).contains(&site)) {
+                expected &= *mask;
+            }
+        }
+    }
+    expected
+}
+
 pub(super) fn verify(
     act: &Act,
     arrivals: u64,
     n: usize,
     forks: &BTreeMap<usize, marks::Fork>,
 ) -> Result<()> {
-    let mut expected = u64::MAX >> (64 - n);
-    for fork in forks.values() {
-        for (arm, mask) in fork.syntax.arms.iter().zip(&fork.choices) {
-            if arm
-                .body
-                .is_some_and(|b| (b.start..b.end).contains(&act.site))
-            {
-                expected &= *mask;
-            }
-        }
-    }
+    let expected = domain(act.site, n, forks);
     ensure!(
         act.visits == expected && expected != 0,
         "wrong witnesses for an action"

@@ -316,7 +316,7 @@ impl Scan<'_> {
         let index = self
             .program
             .calls
-            .get(&path)
+            .get(&path.bounds())
             .is_some_and(|c| matches!(c.target, declarations::Callee::Index(_)));
         let id = self.need(At::Call(path))?;
         let events = self.basis.events;

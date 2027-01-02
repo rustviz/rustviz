@@ -15,7 +15,7 @@ pub(super) fn operation(id: Id) -> When {
 pub(super) struct Edge {
     pub turn: usize,
     pub at: When,
-    uses: BTreeMap<usize, Site>,
+    uses: BTreeMap<(usize, usize), Site>,
 }
 
 pub(super) type Later = BTreeMap<Id, Edge>;
@@ -110,7 +110,7 @@ impl Basis<'_> {
                         uses: BTreeMap::new(),
                     });
                     if edge.turn == n {
-                        edge.uses.insert(source.token.start, source.token);
+                        edge.uses.insert(source.token.bounds(), source.token);
                     }
                 }
             }

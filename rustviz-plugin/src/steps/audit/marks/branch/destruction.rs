@@ -91,7 +91,8 @@ pub(super) fn check(
     let mut empty = false;
     let mut destroyed = 0;
     let mut moves = BTreeSet::new();
-    let mut all_moved = true;
+    let mut all_lost = true;
+    let mut cited = BTreeSet::new();
     for &(v, i) in &dot.changes {
         let h = &visits[v].history;
         let change = &visits[v].c.columns[s].changes[i];
@@ -99,8 +100,13 @@ pub(super) fn check(
             let state = h.exit[s];
             if let State::Moved(k) = state {
                 moves.insert(h.moved(k)?);
+                let Action::Read { source, .. } = h.events[k].action else {
+                    bail!("missing move source")
+                };
+                ensure!(source.slot == s, "lost a different name");
+                cited.insert(source.token.start);
             } else {
-                all_moved = false;
+                all_lost = false;
             }
             empty |= state == State::Empty;
             matches!(state, State::Full(_))
@@ -227,8 +233,47 @@ pub(super) fn check(
         );
         item.text.as_str()
     };
+    // Look for the cited token, not its row. A value present at
+    // the end of such a visit must be a *new* one. A second move
+    // can take it away again before the closing brace.
+    let refilled = !all_lost
+        && !cited.is_empty()
+        && dot.changes.iter().all(|&(v, _)| {
+            let h = &visits[v].history;
+            if matches!(h.exit[s], State::Moved(_)) {
+                return true;
+            }
+            let State::Full(k) = h.exit[s] else {
+                return false;
+            };
+            h.events[..k].iter().any(|e| {
+                matches!(e.action,
+            Action::Read {source, mode:Mode::Move, ..}
+                if source.slot == s && cited.contains(&source.token.start))
+            })
+        });
+    if refilled {
+        ensure!(
+            end && !empty && drops(&b.ty) == (destroyed != 0) && destroyed != dot.ways,
+            "wrong end after a new value"
+        );
+        let date = text
+            .strip_prefix(&b.label)
+            .and_then(|s| s.strip_prefix(" moved on L"))
+            .context("missing certain move")?;
+        let tail = if destroyed == 0 {
+            " and may not have a new value."
+        } else {
+            ". If it has a new value, that value is dropped here."
+        };
+        return dates(
+            date.strip_suffix(tail)
+                .context("wrong conditional replacement")?,
+            moves,
+        );
+    }
     if destroyed == 0 {
-        return moved(text, all_moved, moves);
+        return moved(text, all_lost, moves);
     }
     if destroyed != dot.ways {
         let owner = if end { "it" } else { &b.label };
@@ -287,7 +332,11 @@ fn moved(text: &str, all: bool, rows: BTreeSet<usize>) -> Result<()> {
         .split_once(',')
         .map_or(when, |(line, _)| line)
         .trim_end_matches('.');
-    let last = rows.last().unwrap();
+    dates(date, rows)
+}
+
+fn dates(date: &str, rows: BTreeSet<usize>) -> Result<()> {
+    let last = rows.last().context("missing move date")?;
     let valid = match rows.len() {
         1 => date == last.to_string(),
         2 => date == format!("{} or L{last}", rows.first().unwrap()),

@@ -3,19 +3,21 @@
 //! path sorts after every proper continuation of itself.
 use super::*;
 
-fn occurrence(h: &Facts<'_>, k: Id) -> Result<usize> {
+type Issue = (usize, usize);
+
+fn occurrence(h: &Facts<'_>, k: Id) -> Result<Issue> {
     let Action::Borrow { source, .. } = h.events[k].action else {
         bail!("no public issue")
     };
-    Ok(source.token.start)
+    Ok(source.token.bounds())
 }
 
 impl Contract {
-    fn end_order(visits: &[Facts<'_>]) -> Result<BTreeMap<usize, usize>> {
-        let mut levels = BTreeMap::<usize, usize>::new();
-        let mut earlier = BTreeMap::<usize, BTreeSet<usize>>::new();
+    fn end_order(visits: &[Facts<'_>]) -> Result<BTreeMap<Issue, usize>> {
+        let mut levels = BTreeMap::<Issue, usize>::new();
+        let mut earlier = BTreeMap::<Issue, BTreeSet<Issue>>::new();
         for h in visits {
-            let mut chain = vec![];
+            let mut chain = BTreeSet::new();
             for (i, e) in h.events.iter().enumerate() {
                 if !matches!(e.action, Action::Borrow { .. }) {
                     continue;
@@ -30,19 +32,19 @@ impl Contract {
                     .get(&i)
                     .into_iter()
                     .flat_map(|w| w.issues.iter().copied().skip(1));
-                for k in supplied.chain(loan.parent) {
+                for k in supplied.chain(loan.parents.iter().copied()) {
                     ensure!(k < i, "parent not yet issued");
                     earlier.entry(at).or_default().insert(occurrence(h, k)?);
                 }
                 let d = levels.entry(at).or_default();
                 *d = (*d).max(chain.len());
-                chain.push(at);
+                ensure!(chain.insert(at), "two loan issues at one borrowing use");
             }
             ensure!(chain.len() == h.shared.loans.len(), "incomplete issue list");
         }
         let mut order = levels.iter().map(|(&k, &n)| (n, k)).collect::<Vec<_>>();
         order.sort_unstable();
-        let mut paths = BTreeMap::<usize, Vec<usize>>::new();
+        let mut paths = BTreeMap::<Issue, Vec<usize>>::new();
         for (rank, (_, k)) in order.into_iter().enumerate() {
             let mut path = Vec::new();
             for predecessor in earlier.remove(&k).unwrap_or_default() {
@@ -162,11 +164,13 @@ pub(in crate::steps::audit) fn corresponding(
 struct Charge {
     visit: usize,
     end: Id,
-    site: usize,
+    site: Issue,
     owner: Slot,
     access: history::Access,
-    sender: (u8, Slot),
-    parents: BTreeSet<usize>,
+    // Tie by the name for a named end and by the argument
+    // position for a direct borrow. Other senders use zero.
+    sender: (u8, usize),
+    parents: BTreeSet<Issue>,
 }
 
 impl Charge {
@@ -186,7 +190,7 @@ impl Charge {
         ensure!(heads.first() == Some(&k), "wrong operand at release");
         let mut parents = BTreeSet::new();
         for head in heads {
-            if let Some(&p) = h.paths[head].iter().rev().find(|&&j| {
+            for &p in h.paths[head].iter().filter(|&&j| {
                 j != k
                     && due
                         .get(&j)
@@ -208,7 +212,9 @@ impl Charge {
                     argument: None,
                     ..
                 } => (0, slot),
-                Holder::Argument { operand, .. } if operand == k => (3, 0),
+                Holder::Argument { operand, call } if operand == k => {
+                    (3, Contract::input_number(h, call, k)?)
+                }
                 Holder::Argument { .. }
                 | Holder::Lifetime {
                     argument: Some(_), ..
@@ -219,7 +225,7 @@ impl Charge {
         Ok(Self {
             visit: v,
             end,
-            site: source.token.start,
+            site: source.token.bounds(),
             owner: source.slot,
             access,
             sender,
@@ -235,11 +241,11 @@ impl Charge {
 // equality carry the distance along the *actual* issuing sites.
 fn levels(
     charges: &[Charge],
-    rank: &BTreeMap<usize, usize>,
-) -> Result<BTreeMap<usize, (usize, usize)>> {
-    let mut seen = BTreeMap::<Slot, BTreeMap<usize, Vec<usize>>>::new();
+    rank: &BTreeMap<Issue, usize>,
+) -> Result<BTreeMap<Issue, (usize, usize)>> {
+    let mut seen = BTreeMap::<Slot, BTreeMap<usize, Vec<Issue>>>::new();
     let mut owners = BTreeMap::new();
-    let mut parents = BTreeMap::<usize, BTreeSet<usize>>::new();
+    let mut parents = BTreeMap::<Issue, BTreeSet<Issue>>::new();
     for c in charges {
         seen.entry(c.owner)
             .or_default()

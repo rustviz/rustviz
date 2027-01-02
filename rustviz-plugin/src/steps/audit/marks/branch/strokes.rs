@@ -7,6 +7,7 @@ use crate::steps::words::Stretch;
 pub(super) struct Readings<'a> {
     f: &'a Function,
     visits: &'a [Visit<'a>],
+    occurrences: &'a Occurrences,
     forks: &'a BTreeMap<usize, Fork>,
     columns: BTreeMap<(usize, Slot), Inside<'a>>,
 }
@@ -16,6 +17,7 @@ impl<'a> Readings<'a> {
         Self {
             f,
             visits: &family.visits,
+            occurrences: &family.occurrences,
             forks: &family.forks,
             columns: BTreeMap::new(),
         }
@@ -28,11 +30,17 @@ impl<'a> Readings<'a> {
         ways: Ways,
         a: Px,
         b: Px,
+        prior: lane::Paint,
     ) -> Result<Vec<Sentence>> {
         if slot == self.visits[0].c.columns.len() {
+            ensure!(
+                prior.access == Some(Access::Control),
+                "value on bare control"
+            );
             return Ok(vec![]); // Bare control has only an arm label.
         }
         let mut expected = vec![];
+        let mut account = lane::Paint::default();
         for (i, v) in self.visits.iter().enumerate() {
             let bit = 1 << i;
             if ways & bit == 0 {
@@ -44,8 +52,14 @@ impl<'a> Readings<'a> {
                 }
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             };
-            expected.push((bit, inside.fact(grid, a, b, v.losses.get(&slot))?));
+            let (word, access) = inside.fact(grid, a, b, v.losses.get(&slot))?;
+            account.add(bit, access)?;
+            expected.push((bit, word));
         }
+        ensure!(
+            account == prior,
+            "leg ink contradicts its account on column {slot} at {a}..{b}"
+        );
         let mut missing = ways;
         let mut facts = vec![];
         for (bit, w) in &expected {
@@ -56,6 +70,7 @@ impl<'a> Readings<'a> {
             let mut fact = w.clone();
             let mut dates = std::collections::BTreeSet::new();
             let mut acts = Vec::new();
+            let mut losses = family::Losses::default();
             let Claim::Between(_, mut summary) = w.claim.clone() else {
                 bail!("missing line fact")
             };
@@ -64,8 +79,13 @@ impl<'a> Readings<'a> {
                     bail!("missing line fact")
                 };
                 match (&mut summary, part) {
-                    (Stretch::Moved { call, .. }, Stretch::Moved { lines, call: into }) => {
-                        dates.extend(lines.iter().copied());
+                    (Stretch::Moved { call, .. }, Stretch::Moved { call: into, .. }) => {
+                        let Fact::Between(s, id) = other.fact else {
+                            bail!("no movement between marks")
+                        };
+                        ensure!(s == slot, "movement on a different track");
+                        let visit = &self.visits[bit.trailing_zeros() as usize];
+                        losses.observe(*bit, &visit.history, slot, history::State::Moved(id))?;
                         if call != into {
                             *call = None;
                         }
@@ -94,9 +114,13 @@ impl<'a> Readings<'a> {
                 fact = fact.with_sites(&other.sites);
             }
             match &mut summary {
-                Stretch::Moved { lines, .. } | Stretch::Borrow { until: lines, .. } => {
-                    *lines = dates.into_iter().collect()
+                Stretch::Moved { moves, .. } => {
+                    *moves = losses
+                        .moves(ways, self.visits.len(), self.forks, self.occurrences)?
+                        .context("absent move")?;
+                    ensure!(moves.vacant == support, "wrong witnesses on a stroke");
                 }
+                Stretch::Borrow { until: lines, .. } => *lines = dates.into_iter().collect(),
                 Stretch::Conflict(reason) => {
                     reason.arrivals = ways;
                     reason.acts = acts;

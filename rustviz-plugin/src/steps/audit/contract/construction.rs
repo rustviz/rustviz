@@ -132,7 +132,7 @@ impl Contract {
                 let Action::Build { shape, .. } = &e.action else {
                     continue;
                 };
-                let Some(&number) = numbers.get(&shape.head.start) else {
+                let Some(&number) = numbers.get(&shape.head.bounds()) else {
                     continue;
                 };
                 c.fresh.remove(&id);
@@ -162,7 +162,7 @@ impl Contract {
         file: &File,
         f: &Function,
         h: &Facts<'_>,
-        numbers: &mut BTreeMap<usize, usize>,
+        numbers: &mut BTreeMap<(usize, usize), usize>,
     ) -> Result<()> {
         let mut positions = BTreeSet::new();
         for (id, event) in h.events.iter().enumerate() {
@@ -192,7 +192,7 @@ impl Contract {
                 "wrong completion"
             );
             ensure!(
-                positions.insert(shape.head.start),
+                positions.insert(shape.head.bounds()),
                 "two constructions with one head"
             );
             self.groups.insert(Fact::Event(id), Fact::Event(id));
@@ -262,7 +262,7 @@ impl Contract {
                     }
                 }
             }
-            numbers.insert(shape.head.start, 0);
+            numbers.insert(shape.head.bounds(), 0);
         }
         Ok(())
     }
@@ -650,7 +650,7 @@ impl Contract {
                 Delivery::Named(self.columns[s].label.clone()),
             ),
             Destination::Return => (Subject::Caller, None, Delivery::Caller),
-            Destination::Saving(_, r) => (
+            Destination::Saving(r) => (
                 Subject::Slot(r.slot),
                 Some(r.anchor),
                 Delivery::Named(format!("the result of the {} expression", r.keyword)),
@@ -684,13 +684,6 @@ impl Contract {
             .to(target)
             .with_sites(link);
         match dest {
-            Destination::Saving(i, r) => {
-                // The diamond delivers the finished product to the
-                // waiting place. The later installation has its own dot.
-                ensure!(i == id + 1, "interrupted product delivery");
-                self.groups.insert(Fact::Event(i), Fact::Event(id));
-                self.columns[r.slot].add(i, row, word.clone(), Access::Waiting)
-            }
             Destination::Binding(write, p, drop)
                 if !h.turns.is_empty() && !h.indirect.contains_key(&write) =>
             {

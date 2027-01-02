@@ -65,10 +65,10 @@ pub(in crate::steps::audit) fn subjects(
                 control: grid.control(file, choice.start, fork.test.start, keyword)?,
                 pattern,
             };
-            if let Some(prev) = expected.get(&choice.start) {
+            if let Some(prev) = expected.get(&choice.bounds()) {
                 ensure!(&subject == prev, "different tested values");
             } else {
-                expected.insert(choice.start, subject);
+                expected.insert(choice.bounds(), subject);
             }
         }
     }

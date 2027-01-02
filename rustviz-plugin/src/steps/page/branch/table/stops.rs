@@ -130,7 +130,7 @@ impl Stops {
                     let owner = h.shared.loans[&b.issue].owner;
                     use super::super::Fact;
                     match loss::activation(h, owner, call).0 {
-                        Fact::StartAt(_) => Ordinary(at),
+                        Fact::At(_, _, crate::steps::history::Op::Complete) => Ordinary(at),
                         Fact::Release(end) => {
                             let key = t.payments.placement[r.0][&end];
                             ensure!(key.0 == at, "wrong reservation end");

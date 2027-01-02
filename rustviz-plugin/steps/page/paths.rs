@@ -74,9 +74,60 @@ fn different_calls_can_agree_that_the_book_moved() {
         .unwrap();
     assert_eq!(
         conflict.attribute("data-tooltip-text"),
-        Some("The borrow behind first can’t extend past an action on L14.")
+        Some("book moved on L14 or was reassigned on L14. A borrow needed to use first can’t extend this far.")
     );
     assert_eq!(details(conflict)["items"][0]["fact"]["Along"][1], 3);
+}
+
+#[test]
+fn the_two_calls_have_different_visits_inside_the_print() {
+    let page = draw("101/after_push");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let reasons = "b was borrowed mutably on L15, and a may have been borrowed mutably on L13";
+    let gap = marks(&doc, "line").find(|&n| at(n, "15", "r")).unwrap();
+    assert!(gap
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .starts_with(&format!("{reasons}, so you can’t use r.")));
+    let line = marks(&doc, "connector")
+        .find(|&n| at(n, "16", "r"))
+        .unwrap();
+    let d = details(line);
+    assert_eq!(line.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        d["items"],
+        json!([{
+            "text": format!("{reasons}. A borrow needed to use r can’t extend this far."),
+            "fact": {"Along":[3,3]}, "pieces": [1,2,3,4,5,6,7]
+        }])
+    );
+    assert_eq!(
+        d["pieces"],
+        json!([
+            [[11, 8, 9]],
+            [[10, 21, 22]],
+            [[11, 18, 19]],
+            [[13, 10, 14]],
+            [[10, 36, 37]],
+            [[11, 22, 23]],
+            [[15, 6, 10]]
+        ])
+    );
+}
+
+#[test]
+fn one_visit_or_both_may_rule_out_the_borrow() {
+    let page = draw("101/before_print");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, support, words) in [
+        ("8", 1, "a may have been borrowed mutably on L6, so r may no longer be usable."),
+        ("18", 3, "a was borrowed mutably on L14 or was reassigned on L16. A borrow needed to use r can’t extend this far."),
+    ] {
+        let line = marks(&doc, "connector").find(|&n| at(n, row, "r")).unwrap();
+        assert_eq!(line.attribute("data-rv-ways"), Some("3"));
+        assert_eq!(details(line)["items"][0]["fact"]["Along"][1], support);
+        assert_eq!(line.attribute("data-tooltip-text"), Some(words));
+    }
 }
 
 #[test]
@@ -111,6 +162,79 @@ fn both_books_are_restricted_after_the_match() {
         })
         .count();
     assert_eq!(waiting, 2);
+}
+
+#[test]
+fn after_a_skip_the_insertion_byte_distinguishes_two_edits_on_one_row() {
+    let src = include_str!("../108/after_skip.rs");
+    let page = draw("108/after_skip");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (owner, prefix, ways, words, edit, error) in [
+        (
+            "e",
+            "let q = &e;",
+            "7",
+            "e is borrowed immutably by q.",
+            " e = 0;",
+            Some(("E0506", 4, 4)),
+        ),
+        (
+            "e",
+            r#"if n { println!("{q}"); }"#,
+            "3",
+            "e holds an i32. The if block.",
+            " e = 0;",
+            None,
+        ),
+        (
+            "a",
+            "let r = big(&mut a, &mut b);",
+            "3",
+            "By big’s signature, using r keeps a borrowed mutably",
+            " a = 0;",
+            Some(("E0506", 12, 12)),
+        ),
+        (
+            "a",
+            "if c { *r = 3; }",
+            "3",
+            "a holds an i32.",
+            " a = 0;",
+            None,
+        ),
+        (
+            "b",
+            "if c { *r = 3; }",
+            "3",
+            "b holds an i32.",
+            " b = 0;",
+            None,
+        ),
+        (
+            "text",
+            "if c { r.push('!'); }",
+            "3",
+            "text is borrowed mutably by r",
+            " text.clear();",
+            Some(("E0499", 16, 16)),
+        ),
+    ] {
+        let byte = src.find(prefix).unwrap() + prefix.len();
+        let mut candidates = marks(&doc, "line").filter(|&n| {
+            n.attribute("data-rv-label") == Some(owner)
+                && details(n)["items"][0]["fact"]["Inline"][0] == byte
+        });
+        let answer = candidates.next().unwrap();
+        assert!(candidates.next().is_none());
+        assert_eq!(answer.attribute("data-rv-ways"), Some(ways));
+        assert!(answer
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with(words));
+        let mut changed = src.to_owned();
+        changed.insert_str(byte, edit);
+        check_compiler(&changed, error.as_slice());
+    }
 }
 
 #[test]

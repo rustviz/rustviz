@@ -1,7 +1,7 @@
 //! One proposed edit and the reasons supporting or refusing it.
 //! Local explanations supply the token links. Each varying part
 //! is quantified over its own arrivals at the written position.
-use super::super::{describe, Body, Fact, Interval, States, Word};
+use super::super::{describe, Body, Fact, Interval, Word};
 use super::*;
 use crate::steps::{
     answer::Permissions,
@@ -11,7 +11,6 @@ use crate::steps::{
     },
     Kind,
 };
-use history::State;
 use questions::{Clause, Question, Target, When};
 
 impl<'a> View<'a> {
@@ -263,7 +262,7 @@ impl Table<'_> {
         };
         for ids in q.moves.values() {
             for (r, &k) in ids.iter() {
-                states.add(self.history(r), State::Moved(k));
+                states.add(self, r, State::Moved(k))?;
             }
         }
         let mut joint = Across {
@@ -420,7 +419,25 @@ impl Table<'_> {
                                     _,
                                 ) => address.clone(),
                                 _ if owner.ty.is_reference() && *slot >= f.parameters => {
-                                    Referent::Received(owner.label.clone())
+                                    // A restriction can supply this line's local
+                                    // sentence. The address still came from a call.
+                                    let h = self.history(r);
+                                    let direct = h.shared.references[&id].origin;
+                                    let history::Origin::Result(call) =
+                                        describe::supplier(h, direct)
+                                    else {
+                                        bail!("missing result behind restricted address")
+                                    };
+                                    let Action::Call { path, .. } = h.events[call].action else {
+                                        bail!("missing supplying call")
+                                    };
+                                    let label = self.labels.calls[&path.start].clone();
+                                    origins.push(path);
+                                    if matches!(direct, history::Origin::Issue(_)) {
+                                        Referent::Reborrow(label)
+                                    } else {
+                                        Referent::Result(label)
+                                    }
                                 }
                                 _ => describe::referent(owner),
                             }
@@ -436,7 +453,7 @@ impl Table<'_> {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             unreachable!()
                         };
-                        sources.insert(source.token.start, source.token);
+                        sources.insert(source.token.bounds(), source.token);
                     }
                 }
             }
@@ -452,15 +469,15 @@ impl Table<'_> {
                 }
             }
         }
-        let dates = states.dates();
-        let available = states.losses.is_empty() && !states.empty;
+        let moves = states.moves(ways);
+        let available = moves.is_none() && !states.empty;
         let general = !losses.is_empty()
             || !joint.targets.is_empty()
             || extension.is_some()
             || (open != 0 && !same);
         if general {
             joint.empty = states.empty;
-            joint.moves = dates;
+            joint.moves = moves;
             if !losses.is_empty() {
                 // Give each distinct first obstruction all three of its
                 // links, even when neighbouring triples share a token.
@@ -500,7 +517,7 @@ impl Table<'_> {
                 }
                 let mut seen = BTreeSet::new();
                 for links in &triples {
-                    if seen.insert((links[1].start, links[2].start)) {
+                    if seen.insert((links[1].bounds(), links[2].bounds())) {
                         word.pieces.extend(links);
                     }
                 }
@@ -527,7 +544,7 @@ impl Table<'_> {
                         else {
                             unreachable!()
                         };
-                        sites.insert(source.token.start, source.token);
+                        sites.insert(source.token.bounds(), source.token);
                     }
                 }
             }
@@ -546,7 +563,7 @@ impl Table<'_> {
                 }
             }
             joint.opposite = ways.count_ones() == 2
-                && !joint.moves.is_empty()
+                && joint.moves.is_some()
                 && open.count_ones() == 1
                 && !joint.several
                 && matches!(joint.restrictions.as_slice(), [r] if r.access.direct_shared()
@@ -555,14 +572,10 @@ impl Table<'_> {
         } else if let Claim::AtBreak(Line::Borrowed { until: dates, .. }, _) = &mut word.claim {
             *dates = until.into_iter().collect();
         } else if !available {
-            let claim = if !dates.is_empty() {
+            let claim = if let Some(moves) = moves {
                 joined(Join::Unavailable {
                     name: name.clone(),
-                    lines: dates,
-                    moved: Coverage {
-                        arrivals: ways,
-                        on: q.moves.values().fold(0, |set, m| set | m.ways),
-                    },
+                    moves,
                     empty: states.empty,
                 })
             } else if states.full {

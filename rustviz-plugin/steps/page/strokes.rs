@@ -61,7 +61,19 @@ pub(super) fn check_targets(timeline: &Document<'_>) {
             assert!(2.0 * (ink[i] - target[i]).abs() + width(path) <= width(hit));
         }
         let d = details(mark);
-        let facts = d["items"].as_array().unwrap();
+        let mut facts = d["items"].as_array().unwrap().as_slice();
+        if matches!(mark.attribute("data-rv-kind"), Some("connector" | "rail"))
+            && path.attribute("stroke-dasharray") == Some("0 7")
+        {
+            let (name, value) = facts.split_last().unwrap();
+            assert!(name["fact"]["Spelling"].is_u64());
+            assert!(name["text"]
+                .as_str()
+                .unwrap()
+                .contains("means another variable"));
+            facts = value;
+        }
+        assert!(facts.iter().all(|w| w["fact"]["Spelling"].is_null()));
         if mark.has_attribute("data-rv-ways")
             && matches!(mark.attribute("data-rv-kind"), Some("connector" | "rail"))
         {

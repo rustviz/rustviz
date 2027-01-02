@@ -181,8 +181,9 @@ fn the_end_of_pop_and_its_result_need_separate_arrows() {
         let mut wrong = draw();
         publish(tcx, &file, &records, draw()).unwrap();
         let pop = file.text.find("pop().is_some()").unwrap();
-        let end = format!("&quot;StartAt&quot;:{pop}");
-        let result = format!("&quot;At&quot;:{pop}");
+        let at = |op: &str| format!("&quot;At&quot;:[{pop},{},&quot;{op}&quot;]", pop + 3);
+        let end = at("Complete");
+        let result = at("Call");
         let page = &mut wrong.timeline_panel;
         assert_eq!(page.matches(&end).count(), 2);
         assert!(page.contains(&result));
@@ -201,8 +202,8 @@ fn each_copy_needs_its_own_brackets_loan_and_last_use() {
         publish(tcx, &file, &records, draw()).unwrap();
         for (old, wrong) in [
             (
-                "points[1] copies an element out of points.",
-                "points[0] copies an element out of points.",
+                "Rust copies the value of points[1].",
+                "Rust copies the value of points[0].",
             ),
             ("immutably for points[2].", "immutably for points[1]."),
             (
@@ -225,7 +226,7 @@ fn each_copy_needs_its_own_brackets_loan_and_last_use() {
             .find(|n| {
                 n.attribute("data-rv-kind") == Some("dot")
                     && n.attribute("data-tooltip-text")
-                        .is_some_and(|s| s.starts_with("The element has been copied"))
+                        .is_some_and(|s| s.starts_with("Rust has copied the element"))
             })
             .unwrap()
             .range();

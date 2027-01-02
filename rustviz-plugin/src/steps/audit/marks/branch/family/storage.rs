@@ -32,7 +32,7 @@ pub(super) fn survivors(
             slot == s
                 && n > 0
                 && bit & ways == bit
-                && owners.len() == 1
+                && owners == &[visits[*v].c.after[&s].subjects(f)]
                 && visits[*v].c.after[&s].payments.len() == n,
             "wrong payment at storage death"
         );
@@ -98,7 +98,12 @@ pub(super) fn survivors(
         let mut alternatives = BTreeMap::new();
         let mut sites = Vec::new();
         for a in contracts {
-            alternatives.insert(f.bindings[a.root].token.start, a.subject(f));
+            let positions = a
+                .roots
+                .iter()
+                .map(|&(s, _)| f.bindings[s].token.start)
+                .collect::<Vec<_>>();
+            alternatives.insert(positions, a.subjects(f));
             for site in a.sites(f, &users, ordinal == 0) {
                 if !sites.contains(&site) {
                     sites.push(site);

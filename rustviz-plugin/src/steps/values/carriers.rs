@@ -87,44 +87,42 @@ pub(super) fn predict(
                     }
                     BorrowKind::Reserved => watching.access(&mut losses, id, Loss::Reservation(id)),
                 }
-                let parent = if access.through {
+                let parents = if access.through {
                     let supplier = shared.references.get(receipt).ok_or(Error::Carrier)?;
                     if supplier.slot != source.slot {
                         return Err(Error::Carrier);
                     }
                     match supplier.origin {
-                        Origin::Issue(k) => Some(k),
-                        Origin::Parameter(_) => None,
+                        Origin::Issue(k) => vec![k],
+                        Origin::Parameter(_) => vec![],
                         Origin::Result(call)
                             if f.bindings[source.slot].ty.is_mutable_reference() =>
                         {
-                            let [parent] = shared.results[&call][..] else {
+                            let inputs = &shared.results[&call];
+                            if inputs.is_empty() {
                                 return Err(Error::Carrier);
-                            };
-                            Some(parent)
+                            }
+                            inputs.clone()
                         }
                         Origin::Literal | Origin::Result(_) | Origin::Element(_) => {
                             return Err(Error::Carrier)
                         }
                     }
                 } else {
-                    None
+                    vec![]
                 };
                 shared.loans.insert(
                     id,
                     Loan {
                         owner: source.slot,
                         receipt: *receipt,
-                        parent,
+                        parents,
                     },
                 );
                 operands.insert(id, Origin::Issue(id));
                 // A reborrow uses the old pointer now, even if no
                 // other binding ever receives the new address.
-                if parent.is_none() {
-                    continue;
-                }
-                (source.slot, *receipt)
+                continue;
             }
             Compute {
                 result,

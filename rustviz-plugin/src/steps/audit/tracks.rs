@@ -53,24 +53,26 @@ pub(super) fn borrow(word: &Claim) -> Option<history::BorrowKind> {
         _ => None,
     }
 }
+fn call_loan(word: &Claim) -> bool {
+    matches!(
+        word,
+        Claim::CallBorrow { .. }
+            | Claim::Release {
+                why: EndCause::Call(_)
+                    | EndCause::Unused(_)
+                    | EndCause::AfterCopy
+                    | EndCause::AfterReading,
+                ..
+            }
+    )
+}
 
 fn arm(port: Subject, word: &Claim) -> Px {
     if let Claim::FieldBorrow { place, .. } = word {
         return 34 + 14 * place.width() as Px;
     }
     match port {
-        Subject::Call(_)
-            if matches!(
-                word,
-                Claim::CallBorrow { .. }
-                    | Claim::Release {
-                        why: EndCause::Call(_) | EndCause::Unused(_),
-                        ..
-                    }
-            ) =>
-        {
-            50
-        }
+        Subject::Call(_) if call_loan(word) => 50,
         Subject::Build(..) if borrow(word).is_some() => cut(port) + 40,
         Subject::Build(..) => cut(port) + 26,
         _ => 34,
@@ -598,18 +600,15 @@ impl Geometry {
                 Ok((number(x)?, number(y)?))
             })
             .collect::<Result<Vec<Point>>>()?;
-        if matches!(
-            t.word.claim,
-            Claim::CallBorrow { .. }
-                | Claim::Release {
-                    why: EndCause::Call(_) | EndCause::Unused(_),
-                    ..
-                }
-                | Claim::Contribute {
+        if call_loan(&t.word.claim)
+            || matches!(
+                t.word.claim,
+                Claim::Contribute {
                     from: crate::steps::words::Supply::Address { .. },
                     ..
                 }
-        ) {
+            )
+        {
             ensure!(
                 matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),
                 "three visible dashes"
@@ -670,7 +669,8 @@ impl Geometry {
                 ensure!(
                     id == source
                         && id < target
-                        && (t.word.fact == Fact::Event(id) || matches!(t.word.fact, Fact::At(_)))
+                        && (t.word.fact == Fact::Event(id)
+                            || matches!(t.word.fact, Fact::At(_, _, history::Op::Call)))
                         && v == y
                         && u - x == 24,
                     "short, reversed or misplaced call transfer"

@@ -47,6 +47,9 @@ pub(super) struct Function {
     #[serde(skip)]
     pub ways: usize,
     pub interfaces: Interfaces,
+    /// The receiver is an operand, outside the written argument list.
+    #[serde(skip)]
+    pub dot_calls: BTreeSet<(usize, usize)>,
     #[serde(flatten)]
     pub body: Scope,
     /// All tracked statement results, in order of their semicolons.
@@ -161,6 +164,38 @@ pub(super) struct Expr {
 }
 
 impl Expr {
+    // A pure test reads only Copy values. No test or intervening
+    // statement can change the receipt of a returned parameter.
+    fn test_only(&self) -> bool {
+        !self.ty.moves()
+            && !self.ty.is_reference()
+            && match &self.form {
+                Form::Literal(_) | Form::Read(_) | Form::Load(_) => true,
+                Form::Calculate { args, .. } => args.iter().all(Self::test_only),
+                _ => false,
+            }
+    }
+
+    fn parameter_reborrow(&self, parameters: &[Binding]) -> bool {
+        let supplies = |e: &Expr| e.ty == self.ty && e.parameter_reborrow(parameters);
+        match &self.form {
+            Form::Block(b) => {
+                b.statements.is_empty()
+                    && b.return_end().is_none()
+                    && b.tail.as_ref().is_some_and(supplies)
+            }
+            Form::Choose { test, arms, .. } => {
+                test.test_only() && arms.iter().all(|a| a.body.as_ref().is_some_and(supplies))
+            }
+            Form::Borrow { source, access, .. } => {
+                access.through
+                    && access.kind == BorrowKind::Mutable
+                    && parameters.get(source.slot).is_some_and(|b| b.ty == self.ty)
+            }
+            _ => false,
+        }
+    }
+
     // The exact &String to &str adjustment can sit on braces.
     // The block delivers its tail, and that expression still owns
     // the source token, the loan and any written call signature.
@@ -182,6 +217,7 @@ impl Expr {
                 }
             }
             Form::Borrow { .. }
+            | Form::BorrowTemporary(_)
             | Form::Read(_)
             | Form::Call { .. }
             | Form::FieldAddress { .. }
@@ -720,6 +756,7 @@ struct Reader<'a, 'tcx> {
     parameters: usize,
     suppliers: Vec<Supplier>,
     interfaces: Interfaces,
+    dot_calls: BTreeSet<(usize, usize)>,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -1530,7 +1567,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Some(Application::Function(f, args)) => {
                     self.call(e, f, args, ty.clone(), ungrouped)?
                 }
-                Some(Application::Method(..)) => self.method(e, ty.clone(), usage)?,
+                Some(Application::Method(..)) => {
+                    let call = self.method(e, ty.clone(), usage)?;
+                    if let Form::Call { path, .. } = &call {
+                        self.dot_calls.insert(path.bounds());
+                    }
+                    call
+                }
                 Some(Application::Index { .. }) | None => return Err((Expression, e.span)),
             },
             E::ConstBlock(_)
@@ -1570,14 +1613,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         // though rustc records no installation in the caller's slot.
         if let Form::Call { args, selected, .. } = &form {
             if ty.is_mutable_reference() {
-                // Only a fresh mutable borrow of one local can
-                // supply this result. The adjustments on that operand
-                // may reborrow it, but never through a named pointer.
-                let [i] = selected[..] else {
-                    return Err((Call, e.span));
-                };
-                if !matches!(&args[i].form, Form::Borrow { access, .. }
-                    if access.kind == BorrowKind::Mutable && !access.through)
+                // Each selected input supplies a fresh loan of a local.
+                // The call can require them all without choosing a
+                // named target for a write through the result.
+                if selected.is_empty()
+                    || selected.iter().any(|&i| {
+                        !matches!(&args[i].form, Form::Borrow { access, .. }
+                        if access.kind == BorrowKind::Mutable && !access.through)
+                    })
                 {
                     return Err((MutableSupplier, e.span));
                 }
@@ -1586,7 +1629,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             // An index checks its own inputs, including when used
             // directly as the receiver of a string operation.
-            if matches!(e.kind, E::Call(..) | E::MethodCall(..)) {}
             for arg in args {
                 if let Form::Borrow { source, access, .. } = arg.form {
                     if !access.through && access.kind != BorrowKind::Shared {
@@ -1647,6 +1689,7 @@ pub(super) fn at_positions(
         positions,
         parameters: body.params.len(),
         interfaces: Interfaces::from([(def.local_def_index.as_u32(), interface)]),
+        dot_calls: BTreeSet::new(),
         bangs,
         branching: false,
         cx: tcx,
@@ -1683,23 +1726,17 @@ pub(super) fn at_positions(
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
     }
-    // The simplest outgoing mutable loan is a reborrow of
-    // the incoming reference. No local can supply the result.
+    // A visit carries one parameter's reborrow all the way out.
     if result.is_mutable_reference() {
-        let Some(Expr {
-            form: Form::Borrow { source, access, .. },
-            ..
-        }) = &scope.tail
-        else {
-            return Err((Type, block.span));
-        };
-        if body.params.len() != 1
-            || source.slot != 0
-            || r.bindings[0].ty != result
-            || !scope.statements.is_empty()
+        if !scope.statements.is_empty()
             || scope.return_end().is_some()
-            || !access.through
-            || access.kind != BorrowKind::Mutable
+            || r.bindings[..body.params.len()]
+                .iter()
+                .any(|b| b.ty.needs_drop())
+            || !scope
+                .tail
+                .as_ref()
+                .is_some_and(|e| e.parameter_reborrow(&r.bindings[..body.params.len()]))
             || r.autoref(e)?.1 != BorrowKind::Mutable
         {
             return Err((Adjustment, block.span));
@@ -1776,6 +1813,7 @@ pub(super) fn at_positions(
     Ok(Function {
         ways,
         interfaces: r.interfaces,
+        dot_calls: r.dot_calls,
         body: scope,
         discards: r.discards,
         in_comment,

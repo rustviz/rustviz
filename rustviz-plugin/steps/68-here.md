@@ -85,3 +85,16 @@ must belong to the same visit. By the partition argument
 this recovers exactly the required phrase. Check both
 projections of the sentence. A correct date alone cannot
 vouch for the scope of its claim.
+
+The [check on the final sentence](../src/steps/audit/contract/references/claims/ends.rs)
+also has to look outwards. For an event it reads the ranges of
+event numbers. For an entrance take its own turn and all the
+selected bodies containing the source extent of its choice.
+The extent is nested in those bodies by construction. A sibling
+is disjoint, and an earlier choice with the same event count
+cannot contain this extent. This works even for the empty
+`_` arm on L39 of [at_entry](105/at_entry.rs). Its sibling
+uses q on L37, **earlier**. The competing use on L42 belongs
+to the other branch of the enclosing `if`. The sentence
+therefore begins “In this branch”. On L22 the roles are
+reversed. L48 needs neither phrase.

@@ -6,10 +6,10 @@ impl Book<'_> {
     fn objects(
         &self,
         id: Id,
-    ) -> impl Iterator<Item = Option<(Slot, &crate::steps::written::Binding)>> {
+    ) -> impl Iterator<Item = Option<(Option<Site>, &crate::steps::written::Binding)>> {
         self.view
             .objects(id)
-            .map(|p| p.map(|s| (s, &self.f.bindings[s])))
+            .map(|(slot, path)| slot.map(|s| (path, &self.f.bindings[s])))
     }
     pub(super) fn pointed(&self, id: Id, slot: Slot) -> Pointee {
         let objects: Vec<_> = self.objects(id).collect();
@@ -20,15 +20,12 @@ impl Book<'_> {
                 None,
                 objects
                     .into_iter()
-                    .map(|root| {
-                        let Some((s, b)) = root else {
-                            return Referent::Constant;
-                        };
-                        if s >= self.f.parameters && b.ty.is_reference() {
-                            Referent::Received(b.label.clone())
-                        } else {
-                            referent(b)
+                    .map(|root| match root {
+                        None => Referent::Constant,
+                        Some((Some(at), _)) => {
+                            Referent::Result(self.view.names().calls[&at.start].clone())
                         }
+                        Some((None, b)) => referent(b),
                     })
                     .collect(),
             ),
@@ -45,7 +42,7 @@ impl Book<'_> {
         self.objects(id)
             .flatten()
             .filter(|(_, b)| several || !b.ty.is_reference())
-            .fold(word, |w, (_, b)| w.also(b.token))
+            .fold(word, |w, (path, b)| w.also(path.unwrap_or(b.token)))
     }
 
     pub(super) fn starred(&self, id: Id, slot: Slot, word: Word) -> Dot {

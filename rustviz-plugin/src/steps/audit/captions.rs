@@ -11,15 +11,13 @@ pub(super) enum Fact {
     Fixed(Slot),
     Scope(Slot),
     Event(Id),
-    /// A branching page identifies the marked occurrence in each
-    /// participating visit, never a receipt taken from another visit.
-    At(usize),
-    Calculated(usize, usize),
-    // A receiver and its producer can start at the same byte.
-    // Several loans can have a common destruction site.
-    StartAt(usize),
-    LentAt(usize),
-    EndAt(usize, usize, Option<usize>),
+    /// A local instruction on each participating visit. Keep
+    /// the entire first linked occurrence and the action kind,
+    /// even for an operand, a literal or a single identifier.
+    At(usize, usize, history::Op),
+    /// An end can share a closing token with other owners, or
+    /// have two different supports at the very same brace.
+    EndAt(usize, usize, usize, Option<usize>),
     StoreAt(usize),
     /// The borrow occurrence, with its return on the same mark.
     DirectAt(usize),
@@ -46,6 +44,7 @@ pub(super) enum Fact {
     Gap(usize, Slot),
     Inline(usize, Slot),
     Between(Slot, Id),
+    Spelling(Slot),
     /// Column and the visitors supporting this particular sentence.
     Along(Slot, u64),
     Departure(Slot),
@@ -68,37 +67,13 @@ impl Sentence {
     // On a forked page the event at this mark is resolved separately
     // in each specified visit. These keys occur only in the SVG.
     pub fn printed(&self, h: &Facts<'_>) -> Self {
-        use history::{Action, Input};
-        // A transfer of the calculation has a different identity
-        // from the receiver (or any other operand) at its start.
-        let calculation = |id: Id| {
-            let result = match h.events[id].action {
-                Action::Return {
-                    input: Input::Computed(k),
-                }
-                | Action::Save {
-                    input: Input::Computed(k),
-                    ..
-                }
-                | Action::Write {
-                    input: Input::Computed(k),
-                    ..
-                } => k,
-                _ => id,
-            };
-            matches!(h.events[result].action, Action::Compute { site, .. } if site == self.sites[0])
-        };
+        use history::Action;
         let mut w = self.clone();
         w.fact = match self.fact {
             Fact::Event(_) if matches!(self.claim, Claim::Replaced(..)) => {
                 Fact::Prior(self.sites[0].start)
             }
-            Fact::Event(k) if calculation(k) => {
-                Fact::Calculated(self.sites[0].start, self.sites[0].end)
-            }
             Fact::Event(id) => match h.events[id].action {
-                Action::Complete { .. } => Fact::StartAt(self.sites[0].start),
-                Action::Lend { .. } => Fact::LentAt(self.sites[0].end),
                 Action::EndTemporary { value, .. } => {
                     let Action::Lend { site, .. } = h.events[value + 1].action else {
                         unreachable!("checked loan")
@@ -115,7 +90,7 @@ impl Sentence {
                                 && site.end <= t.fork.test.end
                         })
                         .map(|t| t.arm);
-                    Fact::EndAt(site.end, at, leg)
+                    Fact::EndAt(site.start, site.end, at, leg)
                 }
                 Action::Store { target, .. } => Fact::StoreAt(target.token.start),
                 Action::Write {
@@ -135,7 +110,7 @@ impl Sentence {
                 {
                     Fact::StoreAt(target.token.start)
                 }
-                _ => Fact::At(self.sites[0].start),
+                ref action => Fact::At(self.sites[0].start, self.sites[0].end, action.op()),
             },
             Fact::Direct(..) => Fact::DirectAt(self.sites[0].start),
             // The first link is the return. The next one identifies

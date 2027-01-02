@@ -119,6 +119,28 @@ pub(super) fn inspect(
     Ok(())
 }
 
+// A block can read the same name in a statement and again at
+// its tail. Only the latter occurrence can supply the value.
+// Each step must be strictly inside the braces of the preceding one.
+fn tail<'tcx>(
+    mut e: &'tcx hir::Expr<'tcx>,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<(&'tcx hir::Expr<'tcx>, Site)> {
+    let site =
+        |x: &hir::Expr<'_>| locate(x.span.source_callsite()).context("missing result expression");
+    let mut extent = site(e)?;
+    while let E::Block(block, _) = e.kind {
+        e = block.expr.context("no tail in result position")?;
+        let next = site(e)?;
+        ensure!(
+            extent.start < next.start && next.end < extent.end,
+            "tail outside its block"
+        );
+        extent = next;
+    }
+    Ok((e, extent))
+}
+
 // A choice may have a closing parenthesis on a later line than
 // its closing brace. Check the complete occurrence before checking
 // any dates within it. An implicit else has no body at all.
@@ -127,7 +149,7 @@ fn choice<'tcx>(
     types: &ty::TypeckResults<'tcx>,
     t: &history::Turn,
     locate: &dyn Fn(Span) -> Option<Site>,
-) -> Result<Option<&'tcx hir::Expr<'tcx>>> {
+) -> Result<Option<(&'tcx hir::Expr<'tcx>, Site)>> {
     let fork = &t.fork;
     ensure!(t.arm < fork.arms.len(), "unknown alternative");
     let body = |index: usize, written: &hir::Expr<'_>| -> Result<()> {
@@ -203,14 +225,11 @@ fn choice<'tcx>(
     // Only the innermost choice on a tail chain owns a receipt.
     // A call taking a chosen argument ends such a chain. Its
     // argument and its own result must each have a supplier.
-    let mut source = selected.context("no result on a skip")?;
-    while let E::Block(block, _) = source.kind {
-        source = block.expr.context("no tail in result position")?;
-    }
+    let (source, site) = tail(selected.context("no result on a skip")?, locate)?;
     if matches!(source.kind, E::If(..) | E::Match(..)) {
         Ok(None)
     } else {
-        Ok(Some(source))
+        Ok(Some((source, site)))
     }
 }
 
@@ -297,6 +316,18 @@ fn returned(
         return Ok(());
     }
 
+    // A mutable result can be written as &mut *p or be a
+    // reborrow of p inserted by rustc. Resolve p itself.
+    let mutable = result.function.result.is_mutable_reference();
+    let e = match e.kind {
+        E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, target) if mutable => {
+            let E::Unary(hir::UnOp::Deref, base) = target.kind else {
+                bail!("expected a dereference at return")
+            };
+            base
+        }
+        _ => e,
+    };
     let E::Path(hir::QPath::Resolved(None, path)) = e.kind else {
         bail!("missing reference path")
     };
@@ -321,13 +352,25 @@ fn returned(
         bail!("expected a name")
     };
     let token = locate(name.ident.span).context("missing name")?;
-    let Action::Read {
-        source,
-        receipt,
-        mode: history::Mode::Copy,
-    } = read.action
-    else {
-        bail!("expected a copy to the caller")
+    let (source, receipt) = match read.action {
+        Action::Read {
+            source,
+            receipt,
+            mode: history::Mode::Copy,
+        } if !mutable => (source, receipt),
+        Action::Borrow {
+            source,
+            receipt,
+            access,
+        } if mutable
+            && access.through
+            && access.kind == history::BorrowKind::Mutable
+            && slot < result.args.len()
+            && proof.observed.shared.returned == Some(*k) =>
+        {
+            (source, receipt)
+        }
+        _ => bail!("wrong reference operation at return"),
     };
     ensure!(
         source.slot == slot
@@ -338,7 +381,7 @@ fn returned(
     );
     let delivery = events.get(receipt).context("missing reference receipt")?;
     if let Action::Write { target, .. } = delivery.action {
-        ensure!(target.slot == slot, "wrong binding at return");
+        ensure!(!mutable && target.slot == slot, "wrong binding at return");
         return Ok(());
     }
     ensure!(
@@ -348,6 +391,13 @@ fn returned(
             ),
         "wrong parameter at return"
     );
+    if mutable {
+        ensure!(
+            proof.loans.returned_parameter(slot, *k),
+            "wrong reborrow chain at return"
+        );
+        return Ok(());
+    }
     let (from, to) = proof
         .loans
         .copied_regions(slot)
@@ -524,15 +574,15 @@ fn subscript<'tcx>(
             && source.token.end <= object.end,
         "wrong index operand"
     );
-    let check = |expr: &hir::Expr<'_>, input: &Input| -> Result<()> {
-        let scope = locate(expr.span).context("missing key")?;
+    let check = |expr: &'tcx hir::Expr<'tcx>, input: &Input| -> Result<()> {
+        let (value, scope) = tail(expr, locate)?;
+        ensure!(
+            types.expr_ty(expr) == tcx.types.usize && types.expr_ty(value) == tcx.types.usize,
+            "wrong subscript operand type"
+        );
         let origin = match *input {
             Input::Constant => {
-                let mut result = expr;
-                while let E::Block(body, _) = result.kind {
-                    result = body.expr.context("missing index at block end")?;
-                }
-                ensure!(matches!(result.kind, E::Lit(_)), "expected literal index");
+                ensure!(matches!(value.kind, E::Lit(_)), "expected literal index");
                 return Ok(());
             }
             Input::Computed(i) | Input::From(i) if i > *receiver && i < call => {
@@ -622,13 +672,16 @@ fn visit<'tcx>(
         } => Some((source.token, pattern)),
         _ => None,
     });
-    let mut suppliers = std::collections::BTreeSet::new();
+    let mut suppliers = BTreeMap::new();
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();
     for (index, event) in events.iter().enumerate() {
         if let Some(s) = event.arm_value {
-            ensure!(suppliers.insert(s), "two receipts for one arm value");
+            ensure!(
+                suppliers.insert(s.bounds(), s).is_none(),
+                "two receipts for one arm value"
+            );
         }
         let span = match &event.action {
             Action::Build { shape, site, .. }
@@ -647,7 +700,7 @@ fn visit<'tcx>(
             } => {
                 ensure!(
                     loads
-                        .insert(source.token.start, (source.token, event.row))
+                        .insert(source.token.bounds(), (source.token, event.row))
                         .is_none(),
                     "two reads through one star"
                 );
@@ -656,7 +709,7 @@ fn visit<'tcx>(
             Action::Call { path, result, .. } if *result != Kind::UNIT => {
                 // Even a call with no loans must wait for its last
                 // argument. Complete, if present, has this same date.
-                if let Some(previous) = returns.insert(path.start, (*path, event.row, index)) {
+                if let Some(previous) = returns.insert(path.bounds(), (*path, event.row, index)) {
                     ensure!(
                         previous == (*path, event.row, index),
                         "wrong call completion"
@@ -671,7 +724,7 @@ fn visit<'tcx>(
                 };
                 ensure!(
                     returns
-                        .insert(path.start, (path, event.row, *call))
+                        .insert(path.bounds(), (path, event.row, *call))
                         .is_none(),
                     "two returns from one call"
                 );
@@ -697,13 +750,13 @@ fn visit<'tcx>(
         }
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {
             if let Some(ptr) = locate(base.span) {
-                if let Some((_, &(name, row))) = loads.range(ptr.start..ptr.end).next() {
+                if let Some((_, &(name, row))) = loads.range((ptr.start, 0)..(ptr.end, 0)).next() {
                     let (head, op) = leading(file, at)?;
                     ensure!(
                         op == "*" && name.end <= ptr.end && end_row(file, at, head)? == row,
                         "wrong date of copy through a pointer"
                     );
-                    loads.remove(&name.start);
+                    loads.remove(&name.bounds());
                 }
             }
         }
@@ -711,7 +764,7 @@ fn visit<'tcx>(
         // opening bracket through the closing bracket.
         if let E::Index(_, _, brackets) = e.kind {
             let site = locate(brackets).context("subscript without brackets")?;
-            if let Some((path, row, call)) = returns.remove(&site.start) {
+            if let Some((path, row, call)) = returns.remove(&site.bounds()) {
                 ensure!(
                     path == site
                         && row == site.last
@@ -725,7 +778,9 @@ fn visit<'tcx>(
         // Find the name in the callee, independently of the grouping
         // recorded for this expression and its list of arguments.
         let callee = match e.kind {
-            _ if e.span.from_expansion() => returns.contains_key(&at.start).then_some(at),
+            _ if e.span.from_expansion() => {
+                printed::invocation(file, at).ok().map(|(head, _)| head)
+            }
             E::Call(f, _) => locate(f.span),
             E::MethodCall(s, ..) => locate(s.ident.span),
             E::Binary(..) | E::AssignOp(..) if types.type_dependent_def_id(e.hir_id).is_some() => {
@@ -736,7 +791,7 @@ fn visit<'tcx>(
                 };
                 let operator = locate(span).context("unlocated operator")?;
                 let &(path, _, action) = returns
-                    .get(&operator.start)
+                    .get(&operator.bounds())
                     .context("operator without completion")?;
                 let def = types
                     .type_dependent_def_id(e.hir_id)
@@ -755,16 +810,21 @@ fn visit<'tcx>(
             _ => None,
         };
         if let Some(head) = callee {
-            if let Some((_, &(path, row, call))) = returns.range(head.start..head.end).next() {
+            let mut found = returns
+                .range((head.start, 0)..(head.end, 0))
+                .filter(|(_, (path, _, _))| path.end <= head.end);
+            if let Some((_, &(path, row, call))) = found.next() {
+                ensure!(found.next().is_none(), "more than one returning callee");
+                if e.span.from_expansion() {
+                    ensure!(head == path, "wrong macro head");
+                }
                 views::check(tcx, file, types, e, &events[call].action, h, &locate)?;
                 ensure!(
-                    path.end <= head.end && end_row(file, at, path.start)? == row,
+                    end_row(file, at, path.start)? == row,
                     "wrong call completion"
                 );
-                returns.remove(&path.start);
+                returns.remove(&path.bounds());
             }
-        }
-        if let Some(head) = callee {
             calls.push((head, e));
         }
         if e.span.from_expansion() {
@@ -800,9 +860,7 @@ fn visit<'tcx>(
                 .remove(&(at.start, at.end))
                 .context("missing written choice")?;
             ensure!(at == t.fork.extent, "incomplete choice");
-            if let Some(value) = choice(e, types, t, locate)? {
-                let s =
-                    locate(value.span.source_callsite()).context("missing result expression")?;
+            if let Some((value, s)) = choice(e, types, t, locate)? {
                 // In a function returning a reference a choice can
                 // also feed a local. The final read then has its
                 // own occurrence, separate from the arm's Write.
@@ -818,7 +876,10 @@ fn visit<'tcx>(
                         _ => bail!("wrong reference destination"),
                     }
                 }
-                ensure!(suppliers.remove(&s), "incomplete arm value");
+                ensure!(
+                    suppliers.remove(&s.bounds()) == Some(s),
+                    "incomplete arm value"
+                );
             }
         }
         let boolean = logical.map(Operator::Logical).or_else(|| {

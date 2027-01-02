@@ -190,18 +190,7 @@ impl Drafts {
                 Fact::Event(k) => {
                     use history::Input;
                     let op = &h.events[k].action;
-                    let source = match op {
-                        Action::Write { input, .. }
-                        | Action::Return { input }
-                        | Action::Save { input, .. } => match input {
-                            Input::Computed(j) => &h.events[*j].action,
-                            _ => op,
-                        },
-                        _ => op,
-                    };
-                    match source {
-                        Action::Complete { .. } => Fact::StartAt(at),
-                        Action::Lend { site, .. } => Fact::LentAt(site.end),
+                    match op {
                         Action::EndTemporary { value, end, .. } => {
                             let Action::Lend { site, .. } = h.events[*value + 1].action else {
                                 unreachable!("temporary without an owner")
@@ -211,7 +200,7 @@ impl Drafts {
                                 .iter()
                                 .find(|t| *value < t.start && (t.start..t.end).contains(&k))
                                 .map(|t| t.arm);
-                            Fact::EndAt(site.end, *end, leg)
+                            Fact::EndAt(site.start, site.end, *end, leg)
                         }
                         Action::Store { target, .. } => Fact::StoreAt(target.token.start),
                         // Two stops may have exactly the same links.
@@ -221,13 +210,8 @@ impl Drafts {
                             target,
                             input: Input::From(_),
                             ..
-                        } if target.token.start != at => Fact::StoreAt(target.token.start),
-                        // The same initial byte can also select the
-                        // receiver, e.g. in r.len() + 1.
-                        Action::Compute { site, .. } if *site == w.pieces[0] => {
-                            Fact::Calculated(at, site.end)
-                        }
-                        _ => Fact::At(at),
+                        } if target.token != w.pieces[0] => Fact::StoreAt(target.token.start),
+                        _ => Fact::At(at, w.pieces[0].end, op.op()),
                     }
                 }
                 Fact::Direct(..) => Fact::DirectAt(at),

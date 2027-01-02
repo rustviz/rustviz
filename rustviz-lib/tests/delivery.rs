@@ -54,6 +54,16 @@ fn accounting(
         assert_eq!(actual, expected, "{name}");
     }
     match name {
+        "same_receiver" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(timeline.contains("a is still borrowed mutably through p[…]"));
+            assert!(timeline.contains("b is still borrowed mutably for p[…]"));
+            for owner in ["a", "b"] {
+                assert!(!gap(r, owner, 6));
+                assert!(gap(r, owner, 8));
+            }
+            assert!(gap(r, "p", 6));
+        }
         "lines" => {
             assert!(!r.gaps.iter().any(|g| g.name == "price" && g.row < 6));
             assert!(gap(r, "price", 6));
@@ -418,6 +428,32 @@ fn accounting(
                 .timeline_panel_string()
                 .contains("p may have pointed to a value still borrowed for left and x."));
         }
+        "after_a_move" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(!gap(r, "s", 10));
+            assert!(timeline.contains("s moved on L7 and may not have a new value, so you can’t use s until you assign it a new value."));
+            assert!(timeline.contains(
+                "s moved on L7. If it has a new value, that value is dropped here."
+            ));
+            assert!(!timeline.contains("may have moved on L7"));
+        }
+        "a_ticket" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(!gap(r, "pass", 11));
+            assert!(timeline.contains(
+                "pass goes out of scope. pass moved on L8 and may not have a new value."
+            ));
+            assert!(!timeline.contains("is dropped"));
+        }
+        "another_value" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(!gap(r, "s", 13));
+            assert!(timeline.contains("Otherwise, s is borrowed immutably by r"));
+            assert!(timeline.contains("s moved on L19 and may not have a new value"));
+            assert!(timeline.contains("s may have moved on L19"));
+            assert!(timeline.contains("s moved on L29 or L33 and may not have a new value"));
+            assert!(timeline.contains("s may have moved on L41"));
+        }
         "objections" => {
             let timeline = rv.timeline_panel_string();
             for (var, before, missing, shared, exclusive) in [
@@ -737,9 +773,11 @@ fn accounting(
         }
         "one_row_arguments" => {
             assert!(gap(r, "n", 9));
-            assert!(rv
-                .timeline_panel_string()
-                .contains("This arm supplies a u8 to two."));
+            let timeline = rv.timeline_panel_string();
+            for name in ["The if block", "The else branch"] {
+                let supply = format!(r#"data-tooltip-text="{name} supplies a u8 to two.""#);
+                assert_eq!(timeline.matches(&supply).count(), 2);
+            }
         }
         "maker_input" => {
             assert!(!gap(r, "x", 10));
@@ -3315,6 +3353,21 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "after_a_move",
+            include_str!("../../rustviz-plugin/steps/71/after_a_move.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "a_ticket",
+            include_str!("../../rustviz-plugin/steps/71/a_ticket.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "another_value",
+            include_str!("../../rustviz-plugin/steps/71/another_value.rs"),
+            (6, 0, 0),
+        ),
+        (
             "lost_input",
             include_str!("../../rustviz-plugin/steps/71/lost_input.rs"),
             (3, 0, 3),
@@ -4325,6 +4378,206 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "higher_score",
+            include_str!("../../rustviz-plugin/steps/88/higher_score.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "select_score",
+            include_str!("../../rustviz-plugin/steps/88/select_score.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "the_last_point",
+            include_str!("../../rustviz-plugin/steps/89/the_last_point.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_lifetime",
+            include_str!("../../rustviz-plugin/steps/89/same_lifetime.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "overtime",
+            include_str!("../../rustviz-plugin/steps/89/overtime.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "third_player",
+            include_str!("../../rustviz-plugin/steps/89/third_player.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "say_name",
+            include_str!("../../rustviz-plugin/steps/95/say_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "say_page",
+            include_str!("../../rustviz-plugin/steps/95/say_page.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "first_word",
+            include_str!("../../rustviz-plugin/steps/95/first_word.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "say_word",
+            include_str!("../../rustviz-plugin/steps/95/say_word.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "say_number",
+            include_str!("../../rustviz-plugin/steps/96/say_number.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "add_name",
+            include_str!("../../rustviz-plugin/steps/96/add_name.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "say_part",
+            include_str!("../../rustviz-plugin/steps/96/say_part.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "choice_first",
+            include_str!("../../rustviz-plugin/steps/97/choice_first.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "choice_last",
+            include_str!("../../rustviz-plugin/steps/97/choice_last.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "first_input",
+            include_str!("../../rustviz-plugin/steps/98/first_input.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "unused_view",
+            include_str!("../../rustviz-plugin/steps/98/unused_view.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "last_index",
+            include_str!("../../rustviz-plugin/steps/99/last_index.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "last_bound",
+            include_str!("../../rustviz-plugin/steps/99/last_bound.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_receiver",
+            include_str!("../../rustviz-plugin/steps/99/same_receiver.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "which_word",
+            include_str!("../../rustviz-plugin/steps/100/which_word.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "nested_number",
+            include_str!("../../rustviz-plugin/steps/100/nested_number.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "after_push",
+            include_str!("../../rustviz-plugin/steps/101/after_push.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "before_print",
+            include_str!("../../rustviz-plugin/steps/101/before_print.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "other_arm",
+            include_str!("../../rustviz-plugin/steps/104/other_arm.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "inner_name",
+            include_str!("../../rustviz-plugin/steps/104/inner_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "at_entry",
+            include_str!("../../rustviz-plugin/steps/105/at_entry.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "method_inputs",
+            include_str!("../../rustviz-plugin/steps/106/method_inputs.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "back_to_owner",
+            include_str!("../../rustviz-plugin/steps/107/back_to_owner.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "after_skip",
+            include_str!("../../rustviz-plugin/steps/108/after_skip.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "already_saved",
+            include_str!("../../rustviz-plugin/steps/109/already_saved.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "from_pointer",
+            include_str!("../../rustviz-plugin/steps/110/from_pointer.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "push_after_choice",
+            include_str!("../../rustviz-plugin/steps/111/push_after_choice.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "at_generation",
+            include_str!("../../rustviz-plugin/steps/112/at_generation.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "two_borrows",
+            include_str!("../../rustviz-plugin/steps/113/two_borrows.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "literal_arm",
+            include_str!("../../rustviz-plugin/steps/113/literal_arm.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "saved_number",
+            include_str!("../../rustviz-plugin/steps/114/saved_number.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "receiver",
+            include_str!("../../rustviz-plugin/steps/115/receiver.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "after_the_supply",
+            include_str!("../../rustviz-plugin/steps/116/after_the_supply.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "return_then_drop",
+            include_str!("../../rustviz-plugin/steps/116/return_then_drop.rs"),
+            (5, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),
@@ -4543,6 +4796,61 @@ fn the_receipt_must_belong_to_this_program() {
 }
 
 #[test]
+fn one_required_input_can_have_two_first_conflicts() {
+    let source = include_str!("../../rustviz-plugin/steps/63/after_change.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 5);
+    let timeline = page.timeline_panel_string();
+    // On lines 29 and 30, one call of counter, then two triples.
+    // Both cite score and its loan. Only the action differs.
+    let links = "[1,2,3,4,5,3,4,6]";
+    assert_eq!(timeline.matches(links).count(), 2);
+    for altered in [
+        "[1,2,4,3,4,5,3,4,6]",     // the loan also listed as another input
+        "[1,2,3,4,5,3,4,6,3,4,5]", // the same conflict twice
+    ] {
+        let changed = timeline.replace(links, altered);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err(),
+            "{altered}"
+        );
+    }
+
+    // Remove the update and renumber the remaining links. Every
+    // range is still used, but the sentence names two actions.
+    let changed = timeline
+        .replace(
+            "[[24,12,19]],[[23,13,18]],[[24,25,30]],[[27,8,13]],[[29,16,21]]",
+            "[[24,12,19]],[[23,13,18]],[[24,25,30]],[[29,16,21]]",
+        )
+        .replace(links, "[1,2,3,4,5]");
+    assert_ne!(changed, timeline);
+    assert!(
+        std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+            .is_err()
+    );
+
+    let source = include_str!("../../rustviz-plugin/steps/89/same_lifetime.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 3);
+    // The other two inputs precede the triple for a.
+    let timeline = page.timeline_panel_string();
+    let changed = timeline
+        .replacen(
+            "[[8,30,31]],[[8,38,39]],[[7,14,15]]",
+            "[[8,30,31]],[[7,14,15]]",
+            1,
+        )
+        .replacen("[1,2,3,4,5,6,7]", "[1,2,3,4,5,6]", 1);
+    assert_ne!(changed, timeline);
+    assert!(
+        std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+            .is_err()
+    );
+}
+
+#[test]
 fn the_formatter_uses_the_named_reference() {
     let source = include_str!("../../rustviz-plugin/steps/69/same_return.rs");
     let page = common::plugin::render(source).unwrap();
@@ -4556,6 +4864,35 @@ fn the_formatter_uses_the_named_reference() {
 }
 
 #[test]
+fn the_same_two_visits_distinguish_a_move_from_a_replacement() {
+    for (source, count, old, new) in [
+        (
+            include_str!("../../rustviz-plugin/steps/71/another_value.rs"),
+            6,
+            "s moved on L7 and may not have a new value, so you can’t use s. Otherwise,",
+            "s may have moved on L7, so you can’t use s. Otherwise,",
+        ),
+        (
+            include_str!("../../rustviz-plugin/steps/28/other_owner.rs"),
+            3,
+            "a may have moved on L9, so you can’t use a. Otherwise,",
+            "a moved on L9 and may not have a new value, so you can’t use a. Otherwise,",
+        ),
+    ] {
+        let page = common::plugin::render(source).unwrap();
+        assert_eq!(page::verify(source, &page, false).drawn, count);
+        let timeline = page.timeline_panel_string();
+        // Change the title and the text of its item together.
+        assert_eq!(timeline.matches(old).count(), 2);
+        let changed = timeline.replace(old, new);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn an_argument_number_is_a_source_coordinate() {
     let source = include_str!("../../rustviz-plugin/steps/69/two_inputs.rs");
     let page = common::plugin::render(source).unwrap();
@@ -4566,6 +4903,50 @@ fn an_argument_number_is_a_source_coordinate() {
         ("arguments 1 and 4", "arguments 1 and 3"),
         ("used for argument 2", "used for argument 1"),
         ("argument 2 until", "argument 1 until"),
+    ] {
+        let changed = timeline.replace(from, to);
+        assert_ne!(changed, timeline);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_separate_call_end_keeps_the_return_to_its_owner() {
+    let source = include_str!("../../rustviz-plugin/steps/107/back_to_owner.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 4);
+    let timeline = page.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&timeline).unwrap();
+    for owner in ["a", "b", "v"] {
+        let arrow = doc.descendants().find(|m| {
+            m.attribute("data-rv-event") == Some("end_borrow")
+                && m.attribute("data-rv-to-label") == Some(owner)
+        }).unwrap();
+        let mut changed = timeline.to_string();
+        changed.replace_range(arrow.range(), "");
+        roxmltree::Document::parse(&changed).unwrap();
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn the_receiver_is_outside_the_parentheses() {
+    let source = include_str!("../../rustviz-plugin/steps/106/method_inputs.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 7);
+    let timeline = page.timeline_panel_string();
+    for (from, to) in [
+        ("as its receiver", "for argument 1"),
+        ("for its argument", "as its receiver"),
+        ("used for the argument", "used for argument 2"),
+        ("used for argument 2", "used for argument 3"),
+        ("for argument 3 until", "for argument 2 until"),
     ] {
         let changed = timeline.replace(from, to);
         assert_ne!(changed, timeline);

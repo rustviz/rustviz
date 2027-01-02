@@ -189,7 +189,7 @@ impl Book<'_> {
                         *path,
                         if result.is_reference() {
                             let (owners, alternatives) =
-                                result_inputs(&self.view.names().inputs[&path.start]);
+                                result_inputs(&self.view.names().inputs[&path.bounds()]);
                             Supply::Reference {
                                 call: self.body.calls[k].0.clone(),
                                 element: self.reads_reference(*k).then(|| {

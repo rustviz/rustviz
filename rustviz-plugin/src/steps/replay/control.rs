@@ -434,14 +434,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 {
                     p.as_local().ok_or(Error::Destination)?
                 }
-                (Transfer::Reborrow { mutable }, Rvalue::Ref(_, kind, p)) => {
-                    let access =
+                (Transfer::Reborrow(expected), Rvalue::Ref(_, kind, p)) => {
+                    let actual =
                         lowered::access(*kind, *p, span).map_err(|_| Error::Destination)?;
-                    if !access.through || *mutable != (access.kind != BorrowKind::Shared) {
+                    if !actual.through || actual.kind != *expected {
                         return Err(Error::Destination);
                     }
-                    // The loan replay checks the actual phase, including
-                    // a reservation when the destination is a call input.
                     p.local
                 }
                 _ => return Err(Error::Destination),

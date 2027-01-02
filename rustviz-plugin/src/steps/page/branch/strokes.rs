@@ -61,16 +61,18 @@ fn combine(previous: &mut Claim, next: &Claim) -> bool {
     // everywhere, including when the conflicting actions differ.
     let (lines, date) = match (prior, next) {
         (
-            Stretch::Moved { lines, call },
+            Stretch::Moved { moves, call },
             Stretch::Moved {
-                lines: at,
+                moves: next,
                 call: into,
             },
         ) => {
             if call != into {
                 *call = None;
             }
-            (lines, at[0])
+            moves.occurred.on |= next.occurred.on;
+            moves.vacant |= next.vacant;
+            (&mut moves.lines, next.lines[0])
         }
         (
             Stretch::Borrow { access, until },
@@ -112,8 +114,14 @@ impl Branches {
                 return vec![];
             };
             let mut w = column.word(&v.dates, rows, start, end);
-            if let Claim::Between(_, Stretch::Conflict(facts)) = &mut w.claim {
-                facts.arrivals = ways;
+            match &mut w.claim {
+                Claim::Between(_, Stretch::Conflict(facts)) => facts.arrivals = ways,
+                Claim::Between(_, Stretch::Moved { moves, .. }) => {
+                    moves.occurred.arrivals = ways;
+                    moves.occurred.on &= ways;
+                    moves.vacant = bit;
+                }
+                _ => {}
             }
             if let Some(prior) = words
                 .iter_mut()

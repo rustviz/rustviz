@@ -184,8 +184,12 @@ impl Arrivals<'_> {
     ) -> Result<(Sentence, JointEvidence, Access)> {
         let b = &f.bindings[s];
         let name = &b.label;
+        let moves = self
+            .loss
+            .moves(self.ways, visits.len(), forks, occurrences)?;
         let mut proof = JointEvidence {
             arrivals: self.ways,
+            moved: moves.as_ref().map_or(0, |m| m.occurred.on),
             ..JointEvidence::default()
         };
         let mut output = self.reasons[0].1.clone();
@@ -229,6 +233,7 @@ impl Arrivals<'_> {
             output = output.with_sites(&w.sites);
             if reference(&b.ty) && self.selector.is_none() && a.invalid.is_none() {
                 if let State::Full(r) = a.state {
+                    let mut result_site = None;
                     let target = if let Some(&root) = h.targets.get(&r) {
                         let owner = &f.bindings[root];
                         match line(w)? {
@@ -240,7 +245,26 @@ impl Arrivals<'_> {
                                     Referent::External(t.clone(), owner.label.clone())
                                 }
                                 Kind::Value(_) => Referent::Local(owner.label.clone()),
-                                _ => Referent::Received(owner.label.clone()),
+                                _ => {
+                                    let (k, through) = match h.shared.references[&r].origin {
+                                        history::Origin::Result(call) => (call, false),
+                                        history::Origin::Issue(i) => (
+                                            *h.returned_by
+                                                .get(&i)
+                                                .context("missing supplying call")?,
+                                            true,
+                                        ),
+                                        _ => bail!("missing address behind restriction"),
+                                    };
+                                    let (label, site) =
+                                        &visits[bit.trailing_zeros() as usize].1.calls[&k];
+                                    result_site = Some(*site);
+                                    if through {
+                                        Referent::Reborrow(label.clone())
+                                    } else {
+                                        Referent::Result(label.clone())
+                                    }
+                                }
                             },
                         }
                     } else {
@@ -258,14 +282,16 @@ impl Arrivals<'_> {
                     // Different calls can give their results to the same
                     // first binding. Retain the subject of each arrival.
                     ensure!(
-                        origins.insert((declaration, bit), target).is_none(),
+                        origins
+                            .insert((declaration, bit), (target, result_site))
+                            .is_none(),
                         "repeated reference target"
                     );
                     if let history::Origin::Issue(i) = h.shared.references[&r].origin {
                         let Action::Borrow { source, .. } = h.events[i].action else {
                             bail!("missing source")
                         };
-                        heads.insert(source.token.start, source.token);
+                        heads.insert(source.token.bounds(), source.token);
                     }
                 }
             }
@@ -284,7 +310,7 @@ impl Arrivals<'_> {
                         let Action::Borrow { source, .. } = h.events[d.issue].action else {
                             bail!("missing demand")
                         };
-                        issues.insert(source.token.start, source.token);
+                        issues.insert(source.token.bounds(), source.token);
                     }
                     for r in restrictions {
                         atoms.extend(r.holders.iter().map(|k| (r.access, k, bit)));
@@ -376,13 +402,14 @@ impl Arrivals<'_> {
         }
         if self.loss.empty | self.loss.moved == 0 && obstacles.is_empty() {
             let mut objects = vec![];
-            for ((slot, _), target) in origins {
+            for ((slot, _), (target, result_site)) in origins {
                 if !proof.targets.contains(&target) {
                     proof.targets.push(target);
                 }
                 if let Some(owner) = f.bindings.get(slot) {
                     objects.push(owner.token);
                 }
+                objects.extend(result_site);
             }
             if proof.targets.len() > 1 {
                 output = output.with_sites(&objects);
@@ -510,7 +537,7 @@ impl Arrivals<'_> {
                 opposite,
                 extension: proof.extension.clone(),
                 targets: proof.targets.clone(),
-                moves: self.loss.dates(),
+                moves,
                 empty: self.loss.empty != 0,
             })));
             // Re-read a complete group of three link numbers for
@@ -545,13 +572,9 @@ impl Arrivals<'_> {
             let claim = match (self.loss.moved, self.loss.empty) {
                 (0, w) if w == self.ways => output.claim,
                 (0, _) => joined(Join::MaybeEmpty(name.clone())),
-                (m, e) => joined(Join::Unavailable {
+                (_, e) => joined(Join::Unavailable {
                     name: name.clone(),
-                    lines: self.loss.dates(),
-                    moved: Coverage {
-                        arrivals: self.ways,
-                        on: m,
-                    },
+                    moves: moves.context("no move at vacancy")?,
                     empty: e != 0,
                 }),
             };

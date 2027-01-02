@@ -68,18 +68,18 @@ pub(super) struct Links {
 impl Links {
     pub(super) fn draw(self, fig: &mut Figure, rows: &[Row], edits: &Edits) {
         let declarations = fig.declarations(rows, edits);
-        let mut switches = fig.switches(rows, edits);
-        switches.push(BTreeMap::new()); // the bare control column
-        let paint = |slot: Slot, y: usize, brush: Brush| {
-            if matches!(brush, Brush::Full | Brush::Double)
-                && switches[slot]
-                    .range(..=y)
-                    .next_back()
-                    .is_some_and(|(_, hide)| *hide)
-            {
-                Brush::Hidden
-            } else {
-                brush
+        let columns = &fig.body.columns;
+        let switches = |slot: Slot, ways| {
+            columns.get(slot).map_or_else(BTreeMap::new, |col| {
+                Figure::switches(col, rows, edits, ways)
+            })
+        };
+        let paint = |mask: &BTreeMap<usize, Ways>, y: usize, ways: Ways, brush: Brush| {
+            let hidden = mask.range(..=y).next_back().map_or(0, |(_, &on)| ways & on);
+            match brush {
+                Brush::Full | Brush::Double if hidden == ways => (Brush::Hidden, true),
+                Brush::Full | Brush::Double => (brush, hidden == 0),
+                _ => (brush, true),
             }
         };
         let branches = fig.body.branches.as_mut().unwrap();
@@ -95,7 +95,7 @@ impl Links {
         }
         for sign in &fig.signs {
             for word in &sign.item.words {
-                if let Fact::StartAt(_) = word.fact {
+                if let Fact::At(_, _, crate::steps::history::Op::Complete) = word.fact {
                     for (i, walk) in branches.walks.iter_mut().enumerate() {
                         if sign.ways & (1 << i) != 0 {
                             walk.measure(&[word.fact], sign.y);
@@ -118,9 +118,13 @@ impl Links {
             j.end = b.y(rows);
             for l in &mut j.legs {
                 if let Some(y) = j.start {
-                    l.before = l.before.map(|b| paint(j.slot, y, b));
+                    l.before = l
+                        .before
+                        .map(|b| paint(&switches(j.slot, l.ways), y, l.ways, b).0);
                 }
-                l.after = l.after.map(|b| paint(j.slot, j.end - 1, b));
+                l.after = l
+                    .after
+                    .map(|b| paint(&switches(j.slot, l.ways), j.end - 1, l.ways, b).0);
             }
             fig.junctions.push(j);
         }
@@ -135,6 +139,7 @@ impl Links {
         // The row start has to belong to this arm. A closing
         // brace can end one body and start the next on that row.
         let mut doubts = BTreeMap::new();
+        let mut selections = BTreeMap::new();
         for e in self.edges {
             let Edge {
                 x,
@@ -183,10 +188,12 @@ impl Links {
             // are still on the rows of the actual rings.
             let high = rows[pen.when.row].last;
             let low = end.y(rows);
+            let mask = selections
+                .entry((slot, pen.ways))
+                .or_insert_with(|| switches(slot, pen.ways));
             let mut cursor = a;
             let mut draw = |until: usize, ways: Ways, mut gap: Option<Interval>| {
                 while cursor < until {
-                    let mask = &switches[slot];
                     let above = match mask.range(..=cursor).next_back() {
                         Some((&y, _)) if y > high => {
                             rows[rows.partition_point(|r| r.last < y)].last
@@ -197,7 +204,10 @@ impl Links {
                         .range((Excluded(cursor), std::ops::Bound::Unbounded))
                         .next()
                         .map_or(low, |(&y, _)| low.min(y));
-                    let mut brush = paint(slot, cursor, brush);
+                    // A break may name only some of the visits on a
+                    // straight column. A connector across disagreeing
+                    // visits cannot offer a common permission.
+                    let (mut brush, uniform) = paint(mask, cursor, ways, brush);
                     let (to, purpose) = if let Some(g) = gap.take() {
                         debug_assert_eq!(g.actual.unwrap_or(g.brush), brush);
                         brush = g.brush;
@@ -212,10 +222,15 @@ impl Links {
                         let purpose = match kind {
                             Connection::Scope => Purpose::Scope,
                             Connection::Link(settled) => Purpose::Connection {
-                                settled,
+                                settled: settled && uniform,
                                 first: rows.partition_point(|r| r.last < cursor),
                                 last: rows.partition_point(|r| r.last < bottom),
-                                words: branches.words(slot, ways, rows, cursor, bottom),
+                                words: Figure::explain(
+                                    columns,
+                                    slot,
+                                    brush,
+                                    branches.words(slot, ways, rows, cursor, bottom),
+                                ),
                             },
                         };
                         (bottom, purpose)

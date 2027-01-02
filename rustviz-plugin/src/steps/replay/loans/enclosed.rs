@@ -34,13 +34,15 @@ impl Position {
 
 /// A single private place, even when it both carries a direct loan and
 /// has requirements from the lifetime positions of a selected value.
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Saved {
     pub(super) position: Holder,
+    // Which indices this particular evaluation can name. Keep the
+    // full set of compiler requirements separately for liveness.
+    pub(super) indices: BTreeSet<usize>,
 }
 
 impl Saved {
-    pub(super) fn supplier(self, events: &[Event]) -> Option<Holder> {
+    pub(super) fn supplier(&self, events: &[Event]) -> Option<Holder> {
         match self.position {
             Holder::Argument { operand, call } => {
                 let Input::From(source) = *Input::From(operand).address(events) else {
@@ -430,14 +432,14 @@ impl Walk<'_, '_> {
             if indices.is_empty() {
                 continue;
             }
-            if self.outline.named(local).is_some()
-                || self
-                    .saved
-                    .insert(local, Saved { position: by })
-                    .is_some_and(|other| other.position != by)
-            {
+            let saved = self.saved.entry(local).or_insert_with(|| Saved {
+                position: by,
+                indices: BTreeSet::new(),
+            });
+            if self.outline.named(local).is_some() || saved.position != by {
                 return Err(bad(i, "reused saved product"));
             }
+            saved.indices.extend(&indices);
             self.require(&mut h.shared, operand, by, last, indices.into_iter())?;
         }
         // The format reader already checked the transfer of every

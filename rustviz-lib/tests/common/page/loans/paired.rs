@@ -94,9 +94,11 @@ pub(in crate::common::page) fn read<'a, 'input>(
                     continue;
                 }
             }
-            assert!(["Event", "At", "StoreAt"]
-                .iter()
-                .any(|k| item.fact[*k].is_number()));
+            assert!(
+                item.fact["Event"].is_number()
+                    || item.fact["At"].is_array()
+                    || item.fact["StoreAt"].is_number()
+            );
             let links = dates::links(source, &d, item);
             assert!(item.pieces.iter().all(|&i| d.pieces[i - 1].len() == 1));
             let row = number(dot, "data-rv-line");

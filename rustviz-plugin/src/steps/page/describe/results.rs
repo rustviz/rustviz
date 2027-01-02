@@ -67,7 +67,7 @@ impl Book<'_> {
             unreachable!()
         };
         let (to, target) = self.receipt_of(call);
-        let (owners, alternatives) = result_inputs(&self.view.names().inputs[&path.start]);
+        let (owners, alternatives) = result_inputs(&self.view.names().inputs[&path.bounds()]);
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
             brackets: self.file.snippet(*path).starts_with('['),
@@ -155,7 +155,7 @@ impl Book<'_> {
             unreachable!()
         };
         let claim = Claim::CallBorrow {
-            argument: self.view.number(issue),
+            argument: self.view.borrow_input(issue),
             access,
             joined: false,
             as_slice: self.h.shared.slices.contains(&issue),
@@ -174,16 +174,6 @@ impl Book<'_> {
             Word::new(Fact::Event(issue), claim, source.token).also(*path),
             Word::also,
         )
-    }
-
-    pub(super) fn unused_result(&self, call: Id, issue: Id) -> bool {
-        matches!(self.to[call], Destination::Unused)
-            && self
-                .h
-                .shared
-                .results
-                .get(&call)
-                .is_some_and(|loans| loans.contains(&issue))
     }
 
     // A later slot can be a copy of the result, and only some of the

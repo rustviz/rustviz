@@ -36,6 +36,21 @@ impl<'a> View<'a> {
         self.table.history(self.row)
     }
 
+    // A declaration is entered on exactly the visits owing its
+    // lexical close, even when it never receives a value.
+    pub fn declared_on(self, slot: Slot) -> Ways {
+        self.table.crossing(self.table.structure.closing[&slot])
+    }
+
+    pub fn movement(self, id: Id, line: usize) -> Movement {
+        let on = self.table.crossing(self.date(id));
+        Movement {
+            lines: vec![line],
+            occurred: Coverage { arrivals: on, on },
+            vacant: on,
+        }
+    }
+
     pub fn conflict_visits(self, receipt: Id) -> Ways {
         self.table
             .crossing(self.table.payments.obstacles[&(self.row, receipt)])
@@ -61,13 +76,21 @@ impl<'a> View<'a> {
         &self.table.payments.until[self.row.0]
     }
 
-    pub fn sending(self, id: Id) -> bool {
+    fn expiry(self, id: Id) -> &'a payments::Expiry {
         let (at, n) = self.table.payments.placement[self.row.0][&id];
-        self.table.payments.ends[&at][n].arrows & self.row.bit() != 0
+        &self.table.payments.ends[&at][n]
     }
 
-    pub fn number(self, issue: Id) -> Option<usize> {
-        self.table.packing.numbers.get(&self.date(issue)).copied()
+    pub fn sending(self, id: Id) -> bool {
+        self.expiry(id).arrows & self.row.bit() != 0
+    }
+
+    pub fn discarded_result(self, id: Id) -> bool {
+        matches!(self.expiry(id).reason, payments::Reason::Unused)
+    }
+
+    pub fn borrow_input(self, issue: Id) -> Option<crate::steps::words::CallInput> {
+        self.table.packing.inputs.get(&self.date(issue)).copied()
     }
 
     pub fn arguments(self, id: Id) -> Option<crate::steps::words::CallInputs> {
@@ -156,8 +179,10 @@ impl<'a> View<'a> {
         self.table.packing.products.contains_key(&self.date(id))
     }
 
-    pub fn objects(self, id: Id) -> impl Iterator<Item = Option<Slot>> + 'a {
-        self.table.delivery.objects[&self.date(id)].keys().copied()
+    pub fn objects(self, id: Id) -> impl Iterator<Item = (Option<Slot>, Option<Site>)> + 'a {
+        self.table.delivery.objects[&self.date(id)]
+            .iter()
+            .map(|(&(slot, _), address)| (slot, address.call))
     }
 
     pub fn destinations(self) -> Vec<Destination> {
@@ -169,8 +194,8 @@ impl<'a> View<'a> {
                 Use::Call(i) => Destination::Argument(i),
                 Use::Selected(i) => Destination::ChosenArgument(i),
                 Use::Build(i, n) => Destination::Field(i, n),
-                Use::Save(s) => Destination::Saving(labels.places[&s.0]),
-                Use::Test(s) => match labels.tested.get(&s.0) {
+                Use::Save(s) => Destination::Saving(labels.places[&(s.0, s.1)]),
+                Use::Test(s) => match labels.tested.get(&(s.0, s.1)) {
                     Some(&place) => Destination::Testing(place),
                     None => Destination::Test,
                 },

@@ -225,7 +225,7 @@ impl<'a> Ink<'a> {
         ensure!(ways == due.ways, "wrong paths on dot");
         destruction::check(&due, &family.visits, f, s, fact, m.caption()?)
             .context("drop statement and visits")?;
-        let (row, words) = due.words(&family.visits, f, s, fact)?;
+        let (row, words) = due.words(family, f, s, fact)?;
         m.caption()?.verify(grid, &words)?;
         m.dates(row, row)?;
         let destruction = if due.destroyed == 0 {
@@ -379,7 +379,7 @@ impl<'a> Ink<'a> {
                 let r = coord("width")? / 2;
                 let x = coord("x")? + r;
                 let y = coord("y")? + coord("height")? / 2;
-                if matches!(fact, Fact::StartAt(_)) {
+                if matches!(fact, Fact::At(_, _, crate::steps::history::Op::Complete)) {
                     // A function sign can date a loss on a separate
                     // column. The ordinary sign check below spends
                     // the same independent obligation at this height.
@@ -802,7 +802,7 @@ pub(super) fn read(
             }
         }
     }
-    let mut lines = Lines::new(grid, &edits, &family.visits[0].c.columns)?;
+    let mut lines = Lines::new(grid, &edits, &family)?;
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;
         ink.route(bit, v, &family.forks)?;

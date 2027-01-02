@@ -34,6 +34,7 @@ pub(super) struct Expiry {
 pub(super) enum Reason {
     Last(Vec<Slot>),
     Call,
+    Unused,
     Element,
     Assembly,
     Tested,
@@ -46,7 +47,7 @@ pub(super) enum Reason {
 // Distinguish facts which could still require different words.
 // A continued restriction has a separate support, determined
 // after *all* of these payments.
-fn reason(h: &History, e: &history::LoanEnd) -> Reason {
+fn reason(h: &History, to: &[delivery::Use], e: &history::LoanEnd) -> Reason {
     let owner = h.shared.loans[&e.issue].owner;
     match &e.point {
         End::Entry { departed, .. } => Reason::Last(departed.iter().map(|d| d.slot).collect()),
@@ -57,6 +58,15 @@ fn reason(h: &History, e: &history::LoanEnd) -> Reason {
                 argument: None,
                 ..
             } => Reason::Last(vec![slot]),
+            Holder::Argument { call, .. }
+                if matches!(to[call], delivery::Use::Unused)
+                    && h.shared
+                        .results
+                        .get(&call)
+                        .is_some_and(|loans| loans.contains(&e.issue)) =>
+            {
+                Reason::Unused
+            }
             Holder::Argument { .. }
             | Holder::Lifetime {
                 argument: Some(_), ..
@@ -97,19 +107,23 @@ impl Table<'_> {
             }
             End::Use(u) => match u.by {
                 Holder::Named { slot, .. } => Some(Port::Binding(slot)),
-                Holder::Tested { .. } | Holder::Element { .. } => None,
+                Holder::Tested { .. } => None,
                 Holder::Contribution { build, .. } => {
                     Some(Port::Build(self.date(r, Local::Event(build))?))
                 }
-                Holder::Argument { operand, call } => {
-                    let Action::Borrow { access, .. } = h.events[e.issue].action else {
-                        bail!("end without issue")
-                    };
-                    if operand == e.issue && access.kind == history::BorrowKind::Shared {
-                        None
-                    } else {
-                        Some(Port::Function(self.date(r, Local::Event(call))?))
-                    }
+                // Every separate end paid by a call or a copy
+                // through Index has an issuing sign. Packing may
+                // still fold a direct end into the outward arrow.
+                Holder::Element { call }
+                    if !h
+                        .shared
+                        .required(&history::Origin::Result(call))
+                        .any(|k| k == e.issue) =>
+                {
+                    None
+                }
+                Holder::Element { call } | Holder::Argument { call, .. } => {
+                    Some(Port::Function(self.date(r, Local::Event(call))?))
                 }
                 Holder::Lifetime { .. }
                 | Holder::Storage { .. }
@@ -164,7 +178,7 @@ impl Table<'_> {
         self.date(row, Local::Event(id)).map(Some)
     }
 
-    pub(super) fn collect_payments(&mut self) -> Result<()> {
+    pub(super) fn collect_payments(&mut self, deliveries: &Deliveries) -> Result<()> {
         let sheets = order::sheets_for(
             self.arrivals.iter().map(|a| (a.history, a.first)),
             |i, _, e| {
@@ -174,7 +188,7 @@ impl Table<'_> {
                 };
                 self.dates[i][&local]
             },
-        );
+        )?;
         // Extend the local orders separately at each written
         // position. An earlier cost on just one arrival cannot
         // break a tie between unrelated releases at this one.
@@ -232,7 +246,7 @@ impl Table<'_> {
                     let owner = h.shared.loans[&b.issue].owner;
                     if matches!(
                         loss::activation(h, owner, call).0,
-                        super::super::Fact::StartAt(_)
+                        super::super::Fact::At(_, _, crate::steps::history::Op::Complete)
                     ) {
                         self.payments.starts.insert(at);
                     }
@@ -255,9 +269,10 @@ impl Table<'_> {
                 .chunk_by(|&i, &j| sheet.class(i).date == sheet.class(j).date)
             {
                 let date = sheet.class(group[0]).date;
+                let to = &deliveries.consumers[i];
                 let ordered = group
                     .iter()
-                    .map(|&id| ((sheet.class(id), reason(h, &h.shared.ends[id])), id))
+                    .map(|&id| ((sheet.class(id), reason(h, to, &h.shared.ends[id])), id))
                     .collect();
                 batches.entry(date).or_default().push((row, ordered));
             }

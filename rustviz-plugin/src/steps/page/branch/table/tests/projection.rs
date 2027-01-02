@@ -82,7 +82,7 @@ pub(super) fn row(t: &Table<'_>, r: Row, file: &File) {
         let mut ancestors = BTreeSet::from([end.issue]);
         while let Some(child) = ancestors.pop_last() {
             let pending = h.shared.arguments.get(&child);
-            for parent in h.shared.loans[&child].parent.into_iter().chain(
+            for parent in h.shared.loans[&child].parents.iter().copied().chain(
                 pending
                     .into_iter()
                     .flat_map(|a| a.issues.iter().copied().skip(1)),
@@ -286,23 +286,26 @@ pub(super) fn retirement(t: &Table<'_>, r: Row, s: Slot, ends: &storage::Retirem
     if let Some((_, reasons)) = actual {
         let obj = o.unwrap();
         assert!(obj.sources.keys().eq(reasons.keys()));
-        for (&k, ds) in reasons {
-            let mut i = k;
-            while let Some(p) = h.shared.loans[&i].parent {
-                i = p;
+        let mut places = BTreeSet::new();
+        for &k in reasons.keys() {
+            for i in h.shared.roots(k) {
+                let loan = &h.shared.loans[&i];
+
+                let owner = match h.shared.references.get(&loan.receipt) {
+                    Some(reference) => {
+                        let history::Origin::Parameter(s) = reference.origin else {
+                            panic!()
+                        };
+                        s
+                    }
+                    None => loan.owner,
+                };
+
+                places.insert((owner, loan.owner));
             }
-            let loan = &h.shared.loans[&i];
-            assert_eq!(loan.owner, obj.place);
-            let owner = match h.shared.references.get(&loan.receipt) {
-                Some(reference) => {
-                    let history::Origin::Parameter(s) = reference.origin else {
-                        panic!()
-                    };
-                    s
-                }
-                None => loan.owner,
-            };
-            assert_eq!(owner, obj.owner);
+        }
+        assert_eq!(places, obj.bases);
+        for (&k, ds) in reasons {
             let Action::Borrow { source, .. } = h.events[k].action else {
                 panic!()
             };

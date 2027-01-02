@@ -58,6 +58,62 @@ pub(super) fn altered(
 }
 
 #[test]
+fn one_reader_can_hold_both_loans_at_a_reservation() {
+    let example = "113/two_borrows";
+    for (wrong, words) in [
+        (1, "this immutable borrow ends"),
+        (3, "all 3 immutable borrows end"),
+    ] {
+        // Change the printed number alone, then change the claim
+        // on the arrow and dot to agree with the same wrong words.
+        reject_word_change(example, "both immutable borrows end", words);
+        altered(
+            example,
+            "add",
+            Fact::Event(11),
+            |w| {
+                let Claim::CallBorrow {
+                    readers: Some(crate::steps::words::Readers::Present { holders, loans, .. }),
+                    ..
+                } = &mut w.claim
+                else {
+                    panic!()
+                };
+                assert_eq!(holders, &["p"]);
+                assert_eq!(*loans, 2);
+                *loans = wrong;
+            },
+            words,
+            "wrong readers at reservation",
+        );
+    }
+}
+
+#[test]
+fn a_lifetime_already_required_when_a_new_loan_begins() {
+    use crate::steps::words::BorrowDate;
+    altered(
+        "112/at_generation",
+        "later",
+        Fact::Event(12),
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            // The last use through the new address alone misses
+            // the obligation for q, which was installed earlier.
+            assert_eq!(c.until, BorrowDate::End(17));
+            c.until = BorrowDate::End(16);
+        },
+        "so this borrow ends on L16.",
+        "wrong adjustment or date through result",
+    );
+}
+
+#[test]
 fn a_later_print_does_not_prolong_the_restriction_on_the_pointer() {
     use crate::steps::words::BorrowDate;
     altered(

@@ -766,7 +766,14 @@ impl Frame<'_> {
         let receipt = match dest.destination {
             Destination::Operand => return Ok(Some(result)),
             Destination::Temporary(choice) => {
-                let row = result.row.ok_or(Error::MissingResult)?;
+                // With no producing event the sign for a string
+                // literal belongs at its token, even for a late save.
+                let row = if ty.is_reference() && result.input == Input::Constant {
+                    result.arm_value.map(|(_, row)| row)
+                } else {
+                    result.row
+                }
+                .ok_or(Error::MissingResult)?;
                 let value = self.emit(
                     row,
                     Save {
@@ -1160,11 +1167,7 @@ impl Frame<'_> {
         }
         // An adjusted block fills a private place. Only the
         // reborrow reaches its destination.
-        let (inner, after_close) = if outer {
-            (dest, None)
-        } else {
-            dest.deferred(body.outgoing)
-        };
+        let (inner, mut after_close) = dest.deferred(body.outgoing);
         let owners = self.temporaries.len();
         let mut pending = if let Some(
             e @ Expr {
@@ -1200,14 +1203,14 @@ impl Frame<'_> {
             if unit_end.is_some() && result.input == Input::Constant {
                 result.row = unit_end;
             }
-            if let (true, Some(Outgoing::Reborrow(step))) = (outer, body.outgoing) {
-                let Input::From(operand) = result.input else {
-                    return Err(Error::Carrier);
-                };
-                self.forward(operand, step);
-            }
+
             self.deliver(result, inner, ty, body.tail.as_ref())?
         };
+        // The final adjustment of a function fills _0 before
+        // closing its body. Inner blocks adjust after closing.
+        if outer {
+            pending = self.resume(after_close.take(), pending, ty)?;
+        }
         if let Some(e) = &body.tail {
             self.finish_temporaries(owners, body.tail_extent().unwrap_or(e.site));
         }
