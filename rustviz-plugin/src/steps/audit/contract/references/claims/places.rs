@@ -5,8 +5,25 @@ use super::*;
 use crate::steps::words::{Delivery, Supply};
 
 impl Application<'_> {
-    fn address_source(&self, mut id: Id) -> Result<Id> {
+    fn address_source(
+        &self,
+        mut id: Id,
+        mut path: &[usize],
+        mut name: Option<String>,
+    ) -> Result<(Id, Option<String>)> {
         loop {
+            // Remove exactly the suffix supplied at this step. Its
+            // spelling belongs to the binding used at this step.
+            if let Some((source, field)) = self.h.events[id].action.selection() {
+                let m = &self.f.bindings[source.slot].members[field.index];
+                path = path
+                    .strip_suffix(m.path.as_slice())
+                    .context("different address path")?;
+                name = Some(match name {
+                    Some(rest) => crate::steps::audit::part(&m.name, &rest),
+                    None => m.name.clone(),
+                });
+            }
             let next = match self.h.events[id].action {
                 Action::Write {
                     input: Input::From(k),
@@ -21,7 +38,8 @@ impl Application<'_> {
                     access, receipt, ..
                 } if access.through => receipt,
                 Action::Borrow { .. } | Action::Enter { .. } | Action::Call { .. } => {
-                    return Ok(id)
+                    ensure!(path.is_empty(), "missing selection");
+                    return Ok((id, name));
                 }
                 _ => bail!("no source for this pointer"),
             };
@@ -52,7 +70,21 @@ impl Application<'_> {
             } => (source, receipt, field),
             _ => bail!("no pointer at this event"),
         };
-        let from = self.address_source(receipt)?;
+        let target = &h
+            .shared
+            .contents
+            .get(&id)
+            .context("missing reached place")?
+            .object;
+        let mut path = target.path.as_slice();
+        let mut name = None;
+        if let Some(field) = field {
+            path = path
+                .strip_suffix(field.path.as_slice())
+                .context("wrong final field")?;
+            name = Some(field.spelling.clone());
+        }
+        let (from, part) = self.address_source(receipt, path, name)?;
         let (owner, call) = match h.events[from].action {
             Action::Borrow { source, .. } => (Some(source.slot), None),
             Action::Call { path, .. } => (None, Some(path)),
@@ -69,12 +101,6 @@ impl Application<'_> {
                         .map(|s| crate::steps::audit::part(&p.pointer, &s.spelling)),
             "wrong name or owner behind pointer"
         );
-        let target = &h
-            .shared
-            .contents
-            .get(&id)
-            .context("missing reached place")?
-            .object;
         let root = target.root;
         let binding = &self.f.bindings[root];
         ensure!(
@@ -83,18 +109,7 @@ impl Application<'_> {
                 && target == &h.shared.targets[&receipt].clone().select(field.as_ref()),
             "wrong pointer target"
         );
-        let part = if target.path.is_empty() {
-            None
-        } else {
-            Some(
-                &binding
-                    .members
-                    .iter()
-                    .find(|m| m.path == target.path)
-                    .context("missing member of object")?
-                    .name,
-            )
-        };
+        let part = part.as_ref();
         let label = part.map_or_else(
             || binding.label.clone(),
             |x| crate::steps::audit::part(&binding.label, &x),
@@ -142,8 +157,19 @@ impl Application<'_> {
         let Fact::Event(k) = word.fact else {
             return Ok(());
         };
+        if let Claim::IndirectRead(_, usage) = &word.claim {
+            let tag = self
+                .h
+                .turns
+                .iter()
+                .any(|t| t.input == Input::From(k) && tag_test(t));
+            ensure!(
+                tag == matches!(usage, ReadFor::Discriminant),
+                "wrong purpose of indirect access"
+            );
+        }
         match &word.claim {
-            Claim::IndirectCopy(p, _)
+            Claim::IndirectRead(p, _)
             | Claim::Contribute {
                 from: Supply::Through(p),
                 ..

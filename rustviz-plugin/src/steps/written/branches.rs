@@ -17,20 +17,44 @@ fn binds(p: &hir::Pat<'_>) -> bool {
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
-    // A variant test inspects the tag of a named place or
-    // the temporary holding the return value of a call.
+    // The decision can look through a named reference. The
+    // pattern still starts at that reference. For example a
+    // final plain binding may receive the pointer itself.
     fn subject(
         &mut self,
         input: &hir::Expr<'tcx>,
         bad: (crate::steps::Reason, Span),
     ) -> Check<(Box<Expr>, Option<usize>)> {
-        let test = Box::new(self.expr(input)?);
-        let count = match *self.types.expr_ty(input).kind() {
+        let mut test = Box::new(self.expr(input)?);
+        let subject = self.types.expr_ty(input);
+        if subject.is_ref() {
+            let Form::Read {
+                source,
+                field: None,
+            } = test.form
+            else {
+                return Err(bad);
+            };
+            if !self.types.expr_adjustments(input).is_empty() {
+                return Err(bad);
+            }
+            let (Kind::Shared(inner) | Kind::Mutable(inner)) = &test.ty else {
+                return Err(bad);
+            };
+            test.ty = Kind::Value(inner.clone());
+            test.form = Form::Load {
+                source,
+                field: None,
+            };
+        }
+        let count = match *subject.peel_refs().kind() {
             ty::Bool => Some(2),
             ty::Int(..) | ty::Uint(..) | ty::Char => None,
             ty::Adt(d, _)
                 if d.is_enum()
                     && (matches!(test.form, Form::Read { field: None, .. })
+                        || (subject.is_ref()
+                            && matches!(test.form, Form::Load { field: None, .. }))
                         || (input.span.at_least_rust_2024()
                             && matches!(test.form, Form::Call { .. }))) =>
             {
@@ -48,10 +72,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         bad: (crate::steps::Reason, Span),
     ) -> Check<(Site, Selector)> {
         source(self.cx, pat.hir_id, pat.span)?;
-        let ty = self.types.expr_ty(input);
+        let ty = self.types.expr_ty(input).peel_refs();
         let pattern = self.file.written(pat.span)?;
         let mut test = pat;
-        while let P::Binding(_, _, _, Some(inner)) = test.kind {
+        while let P::Binding(_, _, _, Some(inner)) | P::Ref(inner, hir::Pinnedness::Not, _) =
+            test.kind
+        {
             test = inner;
             source(self.cx, test.hir_id, test.span)?;
         }

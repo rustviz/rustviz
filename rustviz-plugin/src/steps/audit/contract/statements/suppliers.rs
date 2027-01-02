@@ -96,7 +96,8 @@ impl Wording<'_> {
         let ty = &f.bindings[r.slot].ty;
         let address = h.shared.targets.get(&receipt);
         let object = address.map(|p| p.root);
-        if let Some((expected, _)) = h.referents.get(&receipt) {
+        if let Some(projection) = h.referents.get(&receipt) {
+            let expected = &projection.target;
             let place = address.context("missing projected referent")?;
             let base = match source {
                 Base::Place(s) => s == place.root && place.call.is_none(),

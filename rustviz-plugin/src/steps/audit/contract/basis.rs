@@ -38,6 +38,12 @@ struct Basis<'a> {
 
 type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 
+pub(in crate::steps::audit) struct Projection {
+    pub target: Referent,
+    pub part: String,
+    pub links: Vec<Site>,
+}
+
 // Only operations themselves are borrowed. The view has no way to
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
@@ -69,7 +75,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub barriers: BTreeSet<Id>,
     pub saved: BTreeSet<Id>,
     /// Names for projected addresses, reconstructed from all their selections.
-    pub referents: BTreeMap<Id, (Referent, Vec<Site>)>,
+    pub referents: BTreeMap<Id, Projection>,
     /// Which returned reference supplies this reborrow?
     pub returned_by: BTreeMap<Id, Id>,
     /// Consumer of each reference result in the written expression.
@@ -418,7 +424,7 @@ impl<'a> Basis<'a> {
             writable,
             referents,
             targets,
-        } = self.objects(&sources, &forwarded, &children, &slices)?;
+        } = self.objects(&sources, &forwarded, &children, &slices, &turns)?;
         let barriers = self.conflicts(&mut sources, &closes)?;
         let later = self.later(&turns, peers, &sources)?;
         let (all, caller_bound) = family::ancestors(self.f, peers, &sources)?;

@@ -279,6 +279,22 @@ fn whole(ty: &Kind) -> bool {
     matches!(ty, Kind::Value(Ground::String | Ground::Whole(_)))
 }
 
+// Recover the kind of inspection from the tested alternatives.
+fn tag_test(turn: &history::Turn) -> bool {
+    matches!(
+        turn.fork.arms.first().map(|a| a.label),
+        Some(
+            Label::Case {
+                selector: Selector::Variant(_),
+                ..
+            } | Label::Let {
+                selector: Selector::Variant(_),
+                ..
+            }
+        )
+    )
+}
+
 // A return and the sign of a saved literal have no named
 // binding at a join. Both mark their supplying expression,
 // including when the actual transfer follows an adjustment.
@@ -863,7 +879,7 @@ impl Contract {
                 ensure!(takes(&ty) == moves, "wrong transfer to pointee");
                 Claim::IndirectWrite(p.clone(), ty, src)
             } else if let Some((p, _)) = source {
-                Claim::IndirectCopy(p.clone(), ReadFor::Transfer(target))
+                Claim::IndirectRead(p.clone(), ReadFor::Transfer(target))
             } else {
                 match (from, moves) {
                     (Slot(_), true) => Claim::Move(who, target),
@@ -2147,18 +2163,7 @@ impl Contract {
                         } => {
                             let (column, name, kind) = c.operand(*source, field.as_ref());
                             let kind = &kind;
-                            let tag = matches!(
-                                turn.fork.arms.first().map(|a| a.label),
-                                Some(
-                                    Label::Case {
-                                        selector: Selector::Variant(_),
-                                        ..
-                                    } | Label::Let {
-                                        selector: Selector::Variant(_),
-                                        ..
-                                    }
-                                )
-                            );
+                            let tag = tag_test(turn);
                             ensure!(
                                 if tag {
                                     *mode == Mode::Discriminant && whole(kind)
@@ -2185,13 +2190,26 @@ impl Contract {
                             ..
                         } => {
                             let test = turn.fork.test;
+                            let tag = tag_test(turn);
                             ensure!(
-                                scalar(result)
-                                    && test.start <= source.token.start
+                                (if tag {
+                                    matches!(result, Kind::Value(Ground::Whole(_)))
+                                } else {
+                                    scalar(result)
+                                }) && test.start <= source.token.start
                                     && source.token.end <= test.end,
                                 "wrong read for test"
                             );
-                            c.load(h, k, ReadFor::Test, None)?;
+                            c.load(
+                                h,
+                                k,
+                                if tag {
+                                    ReadFor::Discriminant
+                                } else {
+                                    ReadFor::Test
+                                },
+                                None,
+                            )?;
                         }
                         Call { result, .. } if !scalar(result) => {
                             ensure!(

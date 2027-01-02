@@ -286,11 +286,11 @@ impl Loans<'_> {
         let r = h.shared.references.get(&receipt).context("no supplier")?;
         ensure!(r.slot == slot, "wrong reference receipt");
         let origin = self.supplier(r.origin);
-        let target = if let Some((name, tokens)) = h.referents.get(&receipt) {
-            links.extend(tokens);
-            match name {
+        let target = if let Some(projection) = h.referents.get(&receipt) {
+            links.extend(&projection.links);
+            match &projection.target {
                 Referent::Local(label) if b.ty == Kind::STR => Referent::LocalSlice(label.clone()),
-                _ => name.clone(),
+                other => other.clone(),
             }
         } else {
             match origin {

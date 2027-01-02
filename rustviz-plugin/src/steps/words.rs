@@ -712,6 +712,7 @@ fn replacement(owner: Option<&str>, transfer: String) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum ReadFor {
     Transfer(To),
+    Discriminant,
     Test,
     Calculation,
     Assignment,
@@ -1300,7 +1301,7 @@ pub enum Claim {
     Between(String, Stretch),
     Possible(String, Stretch),
     AtBreak(Line, Permissions),
-    IndirectCopy(Pointee, ReadFor),
+    IndirectRead(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
     ForAssignment(String, bool),
     BorrowForAssignment(String, Borrowing),
@@ -2365,7 +2366,15 @@ impl Claim {
             OtherBinding(x) => format!("Here {x} means another variable."),
             Between(x, fact) => fact.say(x),
             Possible(x, fact) => fact.possible(x),
-            IndirectCopy(purpose, use_of_copy) => match use_of_copy {
+            IndirectRead(purpose, usage) => match usage {
+                ReadFor::Discriminant => {
+                    let p=&purpose.pointer;
+                    let target=match &purpose.owner {
+                        Some(x)=>format!("{x} through {p}"),
+                        None=>format!("what {p} points to{}",purpose.options()),
+                    };
+                    format!("Rust reads the discriminant of {target}.")
+                }
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
                 }

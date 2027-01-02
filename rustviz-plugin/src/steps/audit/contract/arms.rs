@@ -48,7 +48,7 @@ fn pattern_link(
     ensure!(
         linked.first().is_some_and(|t| t.1 == p.start)
             && linked.last().is_some_and(|t| t.2 == p.end)
-            && !matches!(prior, Some(K::Minus | K::Colon | K::At)),
+            && !matches!(prior, Some(K::Minus | K::Colon | K::At | K::And)),
         "partial pattern link"
     );
     let rest = after.as_slice();
@@ -92,7 +92,25 @@ fn pattern_link(
     };
     let mut tests = linked.split(|&(k, _, _)| k == K::At);
     let last = tests.next_back().context("missing terminal pattern")?;
-    ensure!(tests.all(binding), "wrong binding prefix");
+    // At most one explicit reference pattern can enclose a
+    // selector. It may also enclose an @ binding.
+    let mut reference = false;
+    let mut peel = |ts: &[(K, usize, usize)]| {
+        if reference || !matches!(ts.first(), Some((K::And, _, _))) {
+            return 0;
+        }
+        reference = true;
+        if matches!(ts.get(1),Some((K::Ident,l,r)) if &file.text[*l..*r]=="mut") {
+            2
+        } else {
+            1
+        }
+    };
+    ensure!(
+        tests.all(|p| binding(&p[peel(p)..])),
+        "wrong binding prefix"
+    );
+    let last = &last[peel(last)..];
     let ok = match (choice, last) {
         (Selector::Rest, ts) if binding(ts) => true,
         (Selector::Variant(_), ts) => ts.iter().any(|t| matches!(t.0, K::Ident | K::RawIdent)),

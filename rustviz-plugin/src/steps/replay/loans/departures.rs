@@ -71,7 +71,7 @@ impl Index {
                 .ok_or(bad(step, "pointer use before entry"))?;
             for k in groups.get(&at).cloned().unwrap_or(at..=at) {
                 let p = m.path[k];
-                if live.uses(v.local, p) {
+                if let Some(p) = live.use_site(v.local, p) {
                     self.tokens
                         .entry((p, slot))
                         .or_default()

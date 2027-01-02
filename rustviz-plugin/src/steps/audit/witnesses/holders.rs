@@ -103,10 +103,70 @@ fn event(proof: &Proof, date: usize, test: impl Fn(&Action) -> bool) -> Result<I
     Ok(one)
 }
 
+// Compute the pointer use dates independently of the event
+// boundaries. An exhaustive enum test reaches its end at the
+// switch. Only its two preceding instructions use the pointer
+// on this path. The impossible suffix is off this path.
+fn access_dates(proof: &Proof) -> Result<Vec<usize>> {
+    use history::{Label, Selector};
+    let h = &proof.observed;
+    let d = &proof.loans.instructions;
+    let mut dates = d.points.clone();
+    for (n, turn) in h.turns.iter().enumerate() {
+        let Input::From(k) = turn.input else { continue };
+        let Load { source, .. } = h.events.get(k).context("unknown inspection")?.action else {
+            continue;
+        };
+        let case = |label| {
+            matches!(
+                label,
+                Label::Case {
+                    selector: Selector::Variant(_),
+                    ..
+                }
+            )
+        };
+        let arms = &turn.fork.arms;
+        if !arms.first().is_some_and(|a| {
+            case(a.label)
+                || matches!(
+                    a.label,
+                    Label::Let {
+                        selector: Selector::Variant(_),
+                        ..
+                    }
+                )
+        }) {
+            continue;
+        }
+        let [first, _] = *d.switches.get(n).context("missing tag test")?;
+        let local = d.named.get(&source.slot).context("unknown tag input")?;
+        let uses = d.uses.get(local).context("missing tag use")?;
+        let from = first.checked_sub(3).context("no tag instructions")?;
+        let instructions = d.path.get(from..first).context("missing switch")?;
+        ensure!(
+            instructions
+                .windows(2)
+                .all(|p| p[0][0] == p[1][0] && p[0][1].checked_add(1) == Some(p[1][1]))
+                && uses.binary_search(&(first - 2)).is_ok()
+                && uses.binary_search(&(first - 1)).is_ok()
+                && uses.binary_search(&first).is_err(),
+            "wrong uses at tag inspection"
+        );
+        let full = arms.iter().all(|a| case(a.label));
+        ensure!(
+            dates[k] == first - usize::from(!full),
+            "wrong end of tag inspection"
+        );
+        dates[k] = first - 1;
+    }
+    ensure!(dates.is_sorted(), "reordered pointer uses");
+    Ok(dates)
+}
+
 // Several uses can be paid by one instruction, e.g. a dereference
 // on each side of a copy. Read it from the last effect backwards.
-fn last_use(proof: &Proof, date: usize, slot: Slot, receipt: Id) -> Result<Id> {
-    let points = &proof.loans.instructions.points;
+fn last_use(proof: &Proof, points: &[usize], date: usize, slot: Slot, receipt: Id) -> Result<Id> {
     let first = points.partition_point(|&n| n < date);
     let next = points.partition_point(|&n| n <= date);
     (first..next)
@@ -259,6 +319,7 @@ fn names(
     let mut seen = BTreeSet::new();
     let mut locals = BTreeMap::<usize, Value>::new();
     let dates = &proof.loans.instructions;
+    let accesses = access_dates(proof)?;
     for (ptr, next) in dates.pointers.iter().zip(periods(dates)?) {
         let at = ptr.defined;
         let mut slice = false;
@@ -381,7 +442,7 @@ fn names(
                 });
             }
             let end = if let Some(date) = ptr.used.filter(|&d| d > at) {
-                last_use(proof, date, slot, receipt)?
+                last_use(proof, &accesses, date, slot, receipt)?
             } else {
                 receipt
             };

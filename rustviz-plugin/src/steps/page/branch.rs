@@ -23,6 +23,7 @@ pub(super) struct Address {
     pub root: Slot,
     pub call: Option<(usize, usize)>,
     pub path: Vec<usize>,
+    pub part: Option<String>,
 }
 
 pub(super) struct Arm {

@@ -2109,8 +2109,21 @@ impl Reader<'_> {
                 }
             }
             Function(f) => return self.take(f),
-            IndirectCopy(p, purpose) => {
+            IndirectRead(p, ReadFor::Discriminant) => {
+                ensure!(p.field.is_none(), "projected tag");
+                self.take("Rust reads the discriminant of ")?;
+                if let Some(owner) = &p.owner {
+                    self.take(owner)?;
+                    self.take(" through ")?;
+                    self.take(&p.pointer)?;
+                } else {
+                    self.target(&p.pointer, true)?;
+                }
+                self.targets(p)?;
+            }
+            IndirectRead(p, purpose) => {
                 let (dest, rest) = match purpose {
+                    ReadFor::Discriminant => unreachable!(),
                     ReadFor::Transfer(to) => (Some(to), ""),
                     ReadFor::Test => (None, " for this test"),
                     ReadFor::Calculation => (None, " for this calculation"),

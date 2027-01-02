@@ -2,73 +2,6 @@
 //! arrow attached to it carries the pointee, never the pointer.
 use super::*;
 
-// Keep a written trail through projections only. A pointer not
-// selecting any part has its ordinary parameter or result history.
-pub(super) fn addresses(f: &Function, h: &History) -> BTreeMap<Id, (Referent, Vec<Site>)> {
-    let mut out = BTreeMap::<Id, (Referent, Vec<Site>)>::new();
-    for (&id, object) in &h.shared.targets {
-        if object.path.is_empty() {
-            continue;
-        }
-        let root = &f.bindings[object.root];
-        let Write {
-            ref input, target, ..
-        } = h.events[id].action
-        else {
-            unreachable!()
-        };
-        let Input::From(k) = *input.address(&h.events) else {
-            unreachable!()
-        };
-        let (Read {
-            receipt,
-            source,
-            field,
-            ..
-        }
-        | Borrow {
-            receipt,
-            source,
-            field,
-            ..
-        }) = &h.events[k].action
-        else {
-            unreachable!()
-        };
-        let (prefix, mut steps) = out.get(receipt).cloned().unwrap_or_else(|| {
-            let name = if object.call.is_none()
-                && (!root.ty.is_reference() || !root.mutable && source.slot == object.root)
-            {
-                Referent::Local(root.label.clone())
-            } else {
-                referent(root)
-            };
-            (name, vec![root.token])
-        });
-        let name = if let Some(selection) = field {
-            steps.extend([source.token, selection.token]);
-            if let Referent::Local(base) = prefix {
-                let component = &f.bindings[source.slot].members[selection.index];
-                Referent::Local(crate::steps::words::part(&base, &component.name))
-            } else {
-                let (Kind::Mutable(t) | Kind::Shared(t)) = &f.bindings[target.slot].ty else {
-                    unreachable!()
-                };
-                Referent::External(t.clone(), root.label.clone())
-            }
-        } else if let Referent::External(_, name) = prefix {
-            let (Kind::Mutable(t) | Kind::Shared(t)) = &f.bindings[target.slot].ty else {
-                unreachable!()
-            };
-            Referent::External(t.clone(), name)
-        } else {
-            prefix
-        };
-        out.insert(id, (name, steps));
-    }
-    out
-}
-
 impl Book<'_> {
     fn object_name(&self, object: &super::super::branch::Address) -> Referent {
         let root = &self.f.bindings[object.root];
@@ -78,12 +11,7 @@ impl Book<'_> {
             }
             return referent(root);
         }
-        let name = &root
-            .members
-            .iter()
-            .find(|m| m.path == object.path)
-            .unwrap()
-            .name;
+        let name = object.part.as_ref().expect("projected address");
         if root.ty.is_reference() {
             Referent::Projected {
                 base: object.call.map_or_else(
@@ -159,6 +87,17 @@ impl Book<'_> {
                 (ReadFor::Assignment, Some(p.token))
             }
             Destination::Calculation => (ReadFor::Calculation, None),
+            Destination::Test
+                if matches!(
+                    &self.h.events[id].action,
+                    Load {
+                        result: Kind::Value(crate::steps::words::Ground::Whole(_)),
+                        ..
+                    }
+                ) =>
+            {
+                (ReadFor::Discriminant, None)
+            }
             Destination::Test => (ReadFor::Test, None),
             Destination::Unused => (ReadFor::Unused, None),
             _ => return None,
@@ -166,7 +105,7 @@ impl Book<'_> {
         let from = self.pointed(id);
         let mut word = Word::new(
             Fact::Event(id),
-            Claim::IndirectCopy(from, usage),
+            Claim::IndirectRead(from, usage),
             source.token,
         );
         word = self.link_field(id, word);

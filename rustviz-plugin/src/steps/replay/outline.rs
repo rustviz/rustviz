@@ -360,7 +360,9 @@ impl<'tcx> Route<'tcx> {
     }
 
     fn fallback(mut p: &hir::Pat<'tcx>) -> bool {
-        while let hir::PatKind::Binding(_, _, _, Some(q)) = p.kind {
+        while let hir::PatKind::Binding(_, _, _, Some(q))
+        | hir::PatKind::Ref(q, hir::Pinnedness::Not, _) = p.kind
+        {
             p = q;
         }
         matches!(
@@ -378,7 +380,9 @@ impl<'tcx> Route<'tcx> {
         let (Label::Case { selector, .. } | Label::Let { selector, .. }) = label else {
             return Err(Error::Choices);
         };
-        if let hir::PatKind::Binding(_, _, _, Some(inner)) = p.kind {
+        if let hir::PatKind::Binding(_, _, _, Some(inner))
+        | hir::PatKind::Ref(inner, hir::Pinnedness::Not, _) = p.kind
+        {
             return Self::pattern(types, inner, label);
         }
         if let hir::PatKind::TupleStruct(ref path, ..) | hir::PatKind::Struct(ref path, ..) = p.kind

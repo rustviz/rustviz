@@ -132,6 +132,12 @@ pub(in crate::steps) struct Switch {
 }
 
 impl Switch {
+    // The checked table omits otherwise only after consuming
+    // the isolated FakeRead and Unreachable of a full tag test.
+    pub fn impossible_default(&self) -> bool {
+        self.cases.iter().all(Option::is_some)
+    }
+
     /// On an ordinary Boolean test, which value of the compiler
     /// operand leads into the first written arm?
     pub fn then_value(&self) -> Option<bool> {

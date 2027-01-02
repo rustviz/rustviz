@@ -565,13 +565,21 @@ impl Book<'_> {
             match answer.state {
                 State::Full(receipt) if var.ty.is_reference() => {
                     let direct = h.shared.references[&receipt].origin;
-                    let target = if let Some((address, steps)) = self.addresses.get(&receipt) {
+                    let target = if let Some((part, named, steps)) = self.view.projection(receipt) {
                         links.extend_from_slice(steps);
-                        match address {
-                            Referent::Local(x) if var.ty == Kind::STR => {
-                                Referent::LocalSlice(x.clone())
+                        let owner = &f.bindings[h.shared.targets[&receipt].root];
+                        if named {
+                            let name = crate::steps::words::part(&owner.label, part);
+                            if var.ty == Kind::STR {
+                                Referent::LocalSlice(name)
+                            } else {
+                                Referent::Local(name)
                             }
-                            _ => address.clone(),
+                        } else {
+                            let (Kind::Shared(base) | Kind::Mutable(base)) = &var.ty else {
+                                unreachable!()
+                            };
+                            Referent::External(base.clone(), owner.label.clone())
                         }
                     } else {
                         match supplier(self.h, direct) {
@@ -663,7 +671,6 @@ struct Book<'a> {
     file: &'a File,
     f: &'a Function,
     h: &'a History,
-    addresses: BTreeMap<Id, (Referent, Vec<Site>)>,
     body: Body,
     to: Vec<Destination>,
     view: branch::View<'a>,
@@ -977,7 +984,6 @@ pub(super) fn body(
     let mut book = Book {
         file,
         releases: view.releases(),
-        addresses: indirect::addresses(f, h),
         f,
         h,
         body: b,
@@ -1651,7 +1657,7 @@ impl Book<'_> {
                     Claim::IndirectWrite(self.pointed(w), ty.clone(), src)
                 }
                 (None, Port::Column(_)) if load => {
-                    Claim::IndirectCopy(self.pointed(id), ReadFor::Transfer(to))
+                    Claim::IndirectRead(self.pointed(id), ReadFor::Transfer(to))
                 }
                 (None, Port::Column(s)) => {
                     let name = self.operand_name(id, s);

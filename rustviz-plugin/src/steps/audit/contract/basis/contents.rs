@@ -9,7 +9,7 @@ pub(super) struct Objects {
     pub contents: BTreeMap<Id, Contents>,
     pub writable: BTreeMap<Id, Vec<Contents>>,
     pub targets: BTreeMap<Id, Object>,
-    pub referents: BTreeMap<Id, (Referent, Vec<Site>)>,
+    pub referents: BTreeMap<Id, Projection>,
 }
 
 impl Basis<'_> {
@@ -20,7 +20,7 @@ impl Basis<'_> {
         s: &Sources,
         slices: &BTreeSet<Id>,
         mut next: Id,
-    ) -> Result<(Object, Referent, Vec<Site>)> {
+    ) -> Result<(Object, Option<Projection>)> {
         use Action::*;
         let b = &self.f.bindings;
         let mut steps = vec![];
@@ -111,23 +111,37 @@ impl Basis<'_> {
         let input_selected = call.is_none()
             && !b[root].mutable
             && steps.last().is_some_and(|step| step.2.slot == root);
-        let mut name = b[root].label.clone();
+        let mut part: Option<String> = None;
         let mut links = vec![b[root].token];
         let mut path = vec![];
         for (index, member, base, token) in steps.into_iter().rev() {
-            name = crate::steps::audit::part(&name, member);
+            part = Some(match part {
+                Some(p) => crate::steps::audit::part(&p, member),
+                None => member.clone(),
+            });
             path.extend_from_slice(index);
             links.extend([base.token, token]);
         }
-        let referent = if reference(&b[root].ty) && !input_selected {
+        let object = Object { root, call, path };
+        let Some(part) = part else {
+            return Ok((object, None));
+        };
+        let target = if reference(&b[root].ty) && !input_selected {
             let (Kind::Shared(t) | Kind::Mutable(t)) = &b[result].ty else {
                 bail!("no external object")
             };
             Referent::External(t.clone(), b[root].label.clone())
         } else {
-            Referent::Local(name)
+            Referent::Local(crate::steps::audit::part(&b[root].label, &part))
         };
-        Ok((Object { root, call, path }, referent, links))
+        Ok((
+            object,
+            Some(Projection {
+                target,
+                part,
+                links,
+            }),
+        ))
     }
 
     pub(super) fn objects(
@@ -136,12 +150,13 @@ impl Basis<'_> {
         forwarded: &BTreeMap<Id, Vec<Forward>>,
         children: &[Vec<members::Child>],
         slices: &BTreeSet<Id>,
+        turns: &[history::Turn],
     ) -> Result<Objects> {
         let f = self.f;
         use Action::*;
 
         let mut latest = BTreeMap::new();
-        let mut first = BTreeMap::new();
+        let mut installed = BTreeMap::new();
         let mut opaque = BTreeMap::<Object, Id>::new();
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
@@ -149,9 +164,9 @@ impl Basis<'_> {
         let mut referents = BTreeMap::new();
         for (&receipt, r) in &sources.references {
             if r.origin != Origin::Literal {
-                let (p, name, links) = self.trace(sources, slices, receipt)?;
-                if !p.path.is_empty() {
-                    referents.insert(receipt, (name, links));
+                let (p, projection) = self.trace(sources, slices, receipt)?;
+                if let Some(projection) = projection {
+                    referents.insert(receipt, projection);
                 }
                 targets.insert(receipt, p);
             }
@@ -165,13 +180,21 @@ impl Basis<'_> {
                 let root = object.root;
                 let last = *latest.get(&object.base()).context("no current contents")?;
                 let since = if !object.path.is_empty() {
-                    let base = if reference(&f.bindings[root].ty) {
-                        *first.get(&object.base()).context("external root")?
+                    // The first owner can have stopped at an
+                    // opaque enum. Check the longest prefix of this
+                    // address it tracks. Each further component has
+                    // been proved on its own typed pointer above.
+                    let owned = f.bindings[root].owned();
+                    let base = if owned.is_empty() {
+                        *installed
+                            .get(&object.base())
+                            .context("uninstalled address root")?
                     } else {
-                        let index = f.bindings[root]
-                            .members
+                        let (index, _) = owned
                             .iter()
-                            .position(|m| m.path == object.path)
+                            .enumerate()
+                            .rev()
+                            .find(|(_, m)| object.path.starts_with(&m.path))
                             .context("unknown addressed field")?;
                         let c = children[root].get(index).context("missing field")?;
                         let (State::Full(k) | State::Partial(k)) = c.before(id)? else {
@@ -196,13 +219,13 @@ impl Basis<'_> {
             match &e.action {
                 Enter { slot } => {
                     latest.insert((*slot, None), id);
-                    first.insert((*slot, None), id);
+                    installed.insert((*slot, None), id);
                 }
                 Write { target, input, .. } if reference(&f.bindings[target.slot].ty) => {
                     if let Input::From(k) = *input.address(self.events) {
                         if matches!(self.events[k].action, Call { .. }) {
                             let base = (target.slot, Some(k));
-                            ensure!(first.insert(base, id).is_none(), "two first deliveries");
+                            ensure!(installed.insert(base, id).is_none(), "two first deliveries");
                             latest.insert(base, id);
                         }
                     }
@@ -211,6 +234,9 @@ impl Basis<'_> {
                     if !reference(&f.bindings[target.slot].ty) =>
                 {
                     latest.insert((target.slot, None), id);
+                    if matches!(e.action, Write { .. }) {
+                        installed.insert((target.slot, None), id);
+                    }
                     if let WriteField { field, .. } = &e.action {
                         opaque.insert(
                             Object {
@@ -262,7 +288,22 @@ impl Basis<'_> {
                     };
                     match &e.action {
                         Load { result, direct, .. } => {
-                            ensure!(!takes(&ty) && *result == ty, "indirect move");
+                            // A tag test takes no value out of the enum. It
+                            // consumes the tag at the very next switch.
+                            let inspect = turns
+                                .iter()
+                                .any(|t| t.input == Input::From(id) && tag_test(t));
+                            ensure!(
+                                *result == ty
+                                    && if inspect {
+                                        direct.is_none()
+                                            && field.is_none()
+                                            && matches!(ty, Kind::Value(Ground::Whole(_)))
+                                    } else {
+                                        !takes(&ty)
+                                    },
+                                "indirect move"
+                            );
                             let named = match self.events.get(id + 1).map(|e| &e.action) {
                                 Some(Write {
                                     target,
@@ -484,13 +525,30 @@ pub(super) fn joint(file: &File, f: &Function, visits: &mut [Facts<'_>]) -> Resu
                 } else {
                     None
                 };
-                owners.entry(key(source)).or_default().insert(
-                    (
-                        root.root,
-                        result.as_ref().map(|(path, _)| path.bounds()),
-                        root.path,
-                    ),
-                    result,
+                let prefix = v.referents.get(&receipt).map(|p| &p.part);
+                let part = match (prefix, field) {
+                    (p, None) => p.cloned(),
+                    (Some(p), Some(f)) => Some(crate::steps::audit::part(p, &f.spelling)),
+                    (None, Some(f)) => Some(f.spelling.clone()),
+                };
+                ensure!(
+                    root.path.is_empty() == part.is_none(),
+                    "missing address selection"
+                );
+                let name = (result, part);
+                let address = (
+                    root.root,
+                    name.0.as_ref().map(|(p, _)| p.bounds()),
+                    root.path,
+                );
+                ensure!(
+                    owners
+                        .entry(key(source))
+                        .or_default()
+                        .entry(address)
+                        .or_insert_with(|| name.clone())
+                        == &name,
+                    "different name for one address"
                 );
             }
             if let Store {
@@ -565,20 +623,10 @@ pub(super) fn joint(file: &File, f: &Function, visits: &mut [Facts<'_>]) -> Resu
                 owner: None,
                 alternatives: vec![],
             };
-            for (&(root, _, ref path), result) in roots {
+            for (&(root, _, _), (result, part)) in roots {
                 use crate::steps::words::Referent;
                 let b = &f.bindings[root];
-                let part = if path.is_empty() {
-                    None
-                } else {
-                    Some(
-                        &b.members
-                            .iter()
-                            .find(|m| m.path == *path)
-                            .context("unknown reached component")?
-                            .name,
-                    )
-                };
+                let part = part.as_ref();
                 let local = || {
                     part.map_or_else(
                         || b.label.clone(),

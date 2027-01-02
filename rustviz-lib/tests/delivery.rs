@@ -1641,6 +1641,21 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "inspect_option",
+            include_str!("../../rustviz-plugin/steps/131/inspect_option.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "reached",
+            include_str!("../../rustviz-plugin/steps/131/reached.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "scrutinize",
+            include_str!("../../rustviz-plugin/steps/131/scrutinize.rs"),
+            (7, 0, 0),
+        ),
+        (
             "beside",
             include_str!("../../rustviz-plugin/steps/130/beside.rs"),
             (6, 0, 0),

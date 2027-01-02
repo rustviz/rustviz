@@ -46,7 +46,7 @@ impl Contract {
             bail!("missing indirect read")
         };
         let (p, link) = h.indirect.get(&id).context("missing pointer")?;
-        let word = Sentence::event(id, Claim::IndirectCopy(p.clone(), usage), source.token)
+        let word = Sentence::event(id, Claim::IndirectRead(p.clone(), usage), source.token)
             .to(field.as_ref().map(|f| f.token))
             .to(target.map(|t| t.0))
             .to(target.and_then(|t| t.1))

@@ -42,6 +42,7 @@ pub(super) fn locations(
     w: &Walk<'_, '_>,
     raw: &PoloniusInput,
     table: &PoloniusLocationTable,
+    program: &crate::steps::lowered::Program,
 ) -> Check<Live> {
     let mut accesses = Census::default();
     accesses.visit_body(&w.facts.body);
@@ -65,6 +66,7 @@ pub(super) fn locations(
     let body = &w.facts.body;
     let mut expected = Vec::new();
     let mut twins = BTreeMap::new();
+    let mut exhaustive = BTreeMap::new();
     let mut next = BTreeMap::new();
     let mut back = BTreeMap::<Location, Vec<Location>>::new();
     for (bb, block) in body.basic_blocks.iter_enumerated() {
@@ -80,32 +82,24 @@ pub(super) fn locations(
         {
             twins.insert(other.start_location(), target.start_location());
         }
-        // The matched scalar's PlaceMention and the immediately
-        // following SwitchInt use one written pointer token. The
-        // former does not copy the value. Keep both in liveness.
-        if let mir::TerminatorKind::SwitchInt {
-            discr: mir::Operand::Copy(p),
-            ..
-        } = block.terminator().kind
-        {
-            if !p.projection.is_empty() {
-                let before = block
-                    .statements
-                    .len()
-                    .checked_sub(1)
-                    .ok_or(bad(0, "missing mention"))?;
-                if !matches!(&block.statements[before].kind,
-                    mir::StatementKind::PlaceMention(q) if **q == p)
-                {
-                    return Err(bad(0, "wrong test place"));
+        // Use exactly the groups proved in lowered::flow::cases.
+        // The token is at the inspection, even when the test ends
+        // at the subsequent dispatch. Keep every use in liveness.
+        if let Some(switch) = program.switches.get(&bb) {
+            if let Some(test) = &switch.matching {
+                let dispatch = body.terminator_loc(bb);
+                let mut read = dispatch;
+                read.statement_index -= usize::from(test.tag.is_some());
+                let mut mention = read;
+                mention.statement_index -= 1;
+                twins.insert(mention, read);
+                if switch.impossible_default() {
+                    let mir::TerminatorKind::SwitchInt { targets, .. } = &block.terminator().kind
+                    else {
+                        return Err(bad(0, "missing dispatch"));
+                    };
+                    exhaustive.insert(dispatch, targets.otherwise().start_location());
                 }
-                twins.insert(
-                    Location {
-                        block: bb,
-                        statement_index: before,
-                    },
-                    body.terminator_loc(bb),
-                );
             }
         }
         for statement_index in 0..=block.statements.len() {
@@ -194,6 +188,7 @@ pub(super) fn locations(
     propagate(mentions, &mut needed);
     Ok(Live {
         twins,
+        exhaustive,
         without_mentions,
         needed,
         uses: accesses.uses,
@@ -205,6 +200,7 @@ pub(super) fn locations(
 #[derive(Default)]
 pub(super) struct Live {
     twins: BTreeMap<Location, Location>,
+    exhaustive: BTreeMap<Location, Location>,
     without_mentions: Option<Accesses>,
     needed: Accesses,
     uses: Accesses,
@@ -213,10 +209,12 @@ pub(super) struct Live {
 }
 
 impl Live {
-    pub fn uses(&self, local: Local, at: Location) -> bool {
-        self.uses.contains(&(local, at))
+    pub fn use_site(&self, local: Local, mut at: Location) -> Option<Location> {
+        if self.exhaustive.contains_key(&at) {
+            at.statement_index -= 1;
+        }
+        self.uses.contains(&(local, at)).then_some(at)
     }
-
     pub fn requires_value(&self, l: Local, at: Location) -> bool {
         self.without_mentions
             .as_ref()
@@ -278,12 +276,17 @@ impl Live {
         Ok((end > first).then(|| end - 1))
     }
 
-    // A matched *p can use p at the switch itself. Only later
-    // uses keep a carrier across dispatch.
-    pub fn across(&self, local: Local, dispatch: Location) -> bool {
+    // A use in the impossible suffix extends the test through
+    // dispatch. It cannot by itself demand a carrier in an arm.
+    fn entries(&self, dispatch: Location) -> impl Iterator<Item = Location> + '_ {
         self.next[&dispatch]
             .iter()
-            .any(|&p| self.needed.contains(&(local, p)))
+            .copied()
+            .filter(move |p| self.exhaustive.get(&dispatch) != Some(p))
+    }
+    pub fn across(&self, local: Local, dispatch: Location) -> bool {
+        self.entries(dispatch)
+            .any(|p| self.needed.contains(&(local, p)))
     }
 
     // Follow only edges along which the current carrier is
@@ -291,7 +294,7 @@ impl Live {
     pub fn after(&self, local: Local, dispatch: Location) -> BTreeSet<Location> {
         let mut uses = BTreeSet::new();
         let mut seen = BTreeSet::new();
-        let mut pending = self.next[&dispatch].clone();
+        let mut pending: Vec<_> = self.entries(dispatch).collect();
         while let Some(p) = pending.pop() {
             if seen.insert(p) && self.needed.contains(&(local, p)) {
                 if self.uses.contains(&(local, p)) {
@@ -299,7 +302,7 @@ impl Live {
                     uses.insert(self.twins.get(&p).copied().unwrap_or(p));
                 }
                 if !self.defs.contains(&(local, p)) {
-                    pending.extend(&self.next[&p]);
+                    pending.extend(self.entries(p));
                 }
             }
         }

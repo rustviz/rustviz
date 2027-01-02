@@ -604,6 +604,17 @@ moved? Compare the [closing dot in `replace`](rustviz-plugin/steps/100-fields.md
 A field can also have a [number](rustviz-plugin/steps/74-numbers.md) or
 [fields of its own](rustviz-plugin/steps/74-paths.md).
 
+A [pattern](rustviz-plugin/steps/110-bindings.md) can give a field
+to a new name. In a [match arm](rustviz-plugin/steps/111-arms.md),
+when does that name go out of scope? Compare `Some(s)` in
+[three functions](rustviz-plugin/steps/131/inspect_option.rs).
+Where does the String move? In which function can you
+[change it through a reference](rustviz-plugin/steps/131-indirect.md)?
+In [label](rustviz-plugin/steps/113/envelopes.rs) a single
+pattern copies a number, takes a String and borrows another.
+Follow the arrows from `mail`. Which String does Rust still
+[drop](rustviz-plugin/steps/113-variants.md) when `mail` is replaced?
+
 Functions using loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a function leaves out its

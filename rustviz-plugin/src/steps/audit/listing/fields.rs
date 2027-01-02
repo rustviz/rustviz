@@ -803,6 +803,7 @@ fn choice<'tcx>(
     e: &'tcx hir::Expr<'tcx>,
     types: &ty::TypeckResults<'tcx>,
     t: &history::Turn,
+    loads: &mut BTreeMap<(usize, usize), (Site, usize, usize)>,
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<Option<(&'tcx hir::Expr<'tcx>, Site)>> {
     let fork = &t.fork;
@@ -856,6 +857,24 @@ fn choice<'tcx>(
         _ => bail!("no written choice"),
     };
     ensure!(locate(test.span) == Some(fork.test), "incomplete test");
+    // The mentioned place is the pointer. Scalar and tag
+    // switches read its referent at the same written name.
+    if types.expr_ty(test).is_ref() {
+        let E::Path(hir::QPath::Resolved(None, path)) = test.kind else {
+            bail!("unnamed subject")
+        };
+        let [segment] = path.segments else {
+            bail!("qualified subject")
+        };
+        let id = locate(segment.ident.span).context("unlocated pointer")?;
+        let (place, row, k) = loads
+            .remove(&id.bounds())
+            .context("missing inspection through pointer")?;
+        ensure!(
+            place == id && row == id.last && t.input == Input::From(k) && t.start == k + 1,
+            "wrong pointer inspection"
+        );
+    }
     result_source(types, e, selected, locate)
 }
 
@@ -1319,9 +1338,12 @@ fn visit<'tcx>(
             } => {
                 ensure!(
                     loads
-                        .insert(source.token.bounds(), (source.token, event.row, index))
+                        .insert(
+                            source.occurrence().bounds(),
+                            (source.token, event.row, index)
+                        )
                         .is_none(),
-                    "two reads through one star"
+                    "two reads at one occurrence"
                 );
                 continue;
             }
@@ -1442,7 +1464,7 @@ fn visit<'tcx>(
                         }
                     }
                 }
-                choice(e, types, t, locate)?
+                choice(e, types, t, &mut loads, locate)?
             };
             if let Some((value, s)) = value {
                 // In a function returning a reference a choice can

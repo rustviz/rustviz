@@ -63,6 +63,7 @@ pub(super) fn receipt_row(file: &File, h: &History, id: Id) -> usize {
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub consumers: Vec<Vec<Use>>,
+    pub projections: Vec<BTreeMap<Id, Projection>>,
     pub objects: BTreeMap<Date, BTreeMap<Address, On<Id>>>,
     pub results: BTreeMap<Span, Waiting>,
     // A horizontal arrow commits both columns at one height.
@@ -122,6 +123,71 @@ impl Waiting {
     }
 }
 
+// An enum can be opaque in the owner's inventory and opened
+// only by a pattern on a pointer. Spell the path in the order
+// of the actual selections, each on the type of its own input.
+#[derive(Clone)]
+pub(super) struct Projection {
+    pub part: String,
+    pub links: Vec<Site>,
+    // Only the first selection can establish that a field is
+    // denoted by the owner's written name. An input may since
+    // have been moved, and a result has no stable owner name.
+    pub named: bool,
+}
+fn paths(f: &Function, h: &History) -> Result<BTreeMap<Id, Projection>> {
+    let mut names = BTreeMap::<Id, Projection>::new();
+    for (&id, target) in &h.shared.targets {
+        if target.path.is_empty() {
+            continue;
+        }
+        let Action::Write { ref input, .. } = h.events[id].action else {
+            bail!("missing address delivery")
+        };
+        let Input::From(k) = *input.address(&h.events) else {
+            bail!("missing address input")
+        };
+        let (Action::Read {
+            receipt,
+            source,
+            ref field,
+            ..
+        }
+        | Action::Borrow {
+            receipt,
+            source,
+            ref field,
+            ..
+        }) = h.events[k].action
+        else {
+            bail!("missing address selection")
+        };
+        let base = names.get(&receipt);
+        let root = &f.bindings[target.root];
+        let named = base.map_or_else(
+            || {
+                target.call.is_none()
+                    && (!root.ty.is_reference() || !root.mutable && source.slot == target.root)
+            },
+            |p| p.named,
+        );
+        let part = extend(base.map(|p| &p.part), field.as_ref()).context("missing field name")?;
+        let mut links = base.map_or_else(|| vec![root.token], |p| p.links.clone());
+        if let Some(field) = field {
+            links.extend([source.token, field.token]);
+        }
+        names.insert(id, Projection { part, links, named });
+    }
+    Ok(names)
+}
+fn extend(prefix: Option<&String>, field: Option<&history::Selection>) -> Option<String> {
+    match (prefix, field) {
+        (base, None) => base.cloned(),
+        (None, Some(s)) => Some(s.spelling.clone()),
+        (Some(base), Some(s)) => Some(crate::steps::words::part(base, &s.spelling)),
+    }
+}
+
 impl Deliveries {
     // A result sign names the supplier at delivery. It has
     // no continuing column to update at the earlier use.
@@ -141,11 +207,12 @@ impl Deliveries {
 
     // References can end for different reasons at the same call.
     // Record their destinations before collecting those payments.
-    pub fn trace(t: &Table<'_>) -> Result<Self> {
+    pub fn trace(f: &Function, t: &Table<'_>) -> Result<Self> {
         use Action::*;
         let mut d = Self::default();
         for (row, a) in t.rows() {
             let h = a.history;
+            let names = paths(f, h)?;
             let mut to = vec![Use::Unused; h.events.len()];
             for turn in &h.turns {
                 if let Input::From(k) = turn.input {
@@ -153,7 +220,13 @@ impl Deliveries {
                 }
             }
             for (i, e) in h.events.iter().enumerate().skip(a.first) {
-                if let Load { receipt, .. } | Store { receipt, .. } = e.action {
+                if let Load {
+                    receipt, ref field, ..
+                }
+                | Store {
+                    receipt, ref field, ..
+                } = e.action
+                {
                     let at = t.date(row, Local::Event(i))?;
                     let contents = &h.shared.contents[&i];
                     let p = &contents.object;
@@ -163,7 +236,7 @@ impl Deliveries {
                         .get(&receipt)
                         .context("missing address at access")?;
                     ensure!(
-                        base.base() == p.base() && p.path.starts_with(&base.path),
+                        *p == base.clone().select(field.as_ref()),
                         "different target at access"
                     );
                     let call = match p.call {
@@ -179,6 +252,7 @@ impl Deliveries {
                         root: p.root,
                         call,
                         path: p.path.clone(),
+                        part: extend(names.get(&receipt).map(|p| &p.part), field.as_ref()),
                     };
                     d.objects
                         .entry(at)
@@ -276,6 +350,7 @@ impl Deliveries {
                     _ => {}
                 }
             }
+            d.projections.push(names);
             d.consumers.push(to);
         }
         Ok(d)

@@ -156,7 +156,7 @@ impl<'h> Table<'h> {
             labels: Labels::default(),
         };
         table.structure = Structure::collect(&table)?;
-        let deliveries = Deliveries::trace(&table)?;
+        let deliveries = Deliveries::trace(f, &table)?;
         table.collect_payments(&deliveries)?;
         table.questions = Questions::collect(f, &table)?;
         table.delivery = deliveries.place(file, f, &table)?;

@@ -9,6 +9,8 @@ use crate::steps::history::{Label, Selector};
 pub(in crate::steps) struct Match {
     pub span: Span,
     pub tag: Option<mir::Local>,
+    // The switch inspects *p where the mention names p.
+    pub through: Option<mir::Local>,
     boolean: bool,
     // The switch on an if let is attributed to the one pattern.
     predicate: Option<Site>,
@@ -59,6 +61,7 @@ pub(super) struct Markers {
 
 struct Scrutinee<'tcx> {
     place: Place<'tcx>,
+    mentioned: Place<'tcx>,
     span: Span,
     tag: Option<mir::Local>,
 }
@@ -103,8 +106,9 @@ impl Markers {
         self.order(tcx, file, b, bb, subject, entries)
     }
 
-    // Scalar tests copy the mentioned place directly. An enum
-    // switch consumes the result of one intervening discriminant.
+    // A decision can apply one built-in dereference to the
+    // mentioned local. A scalar switch copies the selected place.
+    // A variant switch consumes the intervening discriminant.
     fn subject<'tcx>(
         &mut self,
         tcx: TyCtxt<'tcx>,
@@ -127,11 +131,16 @@ impl Markers {
                     return Err(bad);
                 };
                 if pair.0 != *p
-                    || !input.projection.is_empty()
+                    || p.as_local().is_none()
+                    || !(input.projection.is_empty()
+                        || matches!(input.projection.as_ref(), [mir::PlaceElem::Deref]))
                     || dst.is_user_variable()
                     || p.local.index() <= b.arg_count
                     || counts[p.local.index()] != 2
-                    || dst.ty != b.local_decls[input.local].ty.discriminant_ty(tcx)
+                    || dst.ty
+                        != place_type(tcx, b, input, false)
+                            .ok_or(bad)?
+                            .discriminant_ty(tcx)
                 {
                     return Err(bad);
                 }
@@ -144,7 +153,15 @@ impl Markers {
         let start = end.checked_sub(1 + usize::from(tag.is_some())).ok_or(bad)?;
         let mention = &block.statements[start];
         let span = mention.source_info.span;
-        if !matches!(&mention.kind,S::PlaceMention(p) if **p==place_read) || span.from_expansion() {
+        let S::PlaceMention(p) = &mention.kind else {
+            return Err(bad);
+        };
+        let mentioned = **p;
+        if span.from_expansion()
+            || (mentioned != place_read
+                && !(mentioned.as_local() == Some(place_read.local)
+                    && matches!(place_read.projection.as_ref(), [mir::PlaceElem::Deref])))
+        {
             return Err(bad);
         }
         for statement_index in start..end {
@@ -159,6 +176,7 @@ impl Markers {
         }
         Ok(Scrutinee {
             place: place_read,
+            mentioned,
             span,
             tag,
         })
@@ -174,6 +192,7 @@ impl Markers {
     ) -> Check<Entries> {
         let Scrutinee {
             place: place_read,
+            mentioned,
             span,
             tag,
         } = *subject;
@@ -216,7 +235,7 @@ impl Markers {
             let [read] = &dead.statements[..] else {
                 return Err(bad);
             };
-            if !matches!(&read.kind,S::FakeRead(pair) if matches!(pair.0,mir::FakeReadCause::ForMatchedPlace(None)) && pair.1==place_read)
+            if !matches!(&read.kind,S::FakeRead(pair) if matches!(pair.0,mir::FakeReadCause::ForMatchedPlace(None)) && pair.1==mentioned)
                 || !matches!(dead.terminator().kind, T::Unreachable)
                 || read.source_info.span != span
                 || dead.terminator().source_info.span != span
@@ -255,7 +274,12 @@ impl Markers {
         subject: Scrutinee<'tcx>,
         mut table: Entries,
     ) -> Check<Switch> {
-        let Scrutinee { place, span, tag } = subject;
+        let Scrutinee {
+            place,
+            mentioned,
+            span,
+            tag,
+        } = subject;
         let head = b[bb].terminator().source_info.span;
         let bad = (Branch, head);
         // Match starts before its subject and ends with it. The
@@ -310,6 +334,7 @@ impl Markers {
             matching: Some(Match {
                 span,
                 tag,
+                through: (place != mentioned).then_some(place.local),
                 boolean: place_type(tcx, b, place, false).ok_or(bad)?.is_bool(),
                 predicate,
                 labels,

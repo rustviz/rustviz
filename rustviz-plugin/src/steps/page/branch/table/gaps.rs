@@ -414,34 +414,57 @@ impl Table<'_> {
                     let subject = match target {
                         Target::Name(slot) => {
                             let owner = &f.bindings[*slot];
-                            match &entries.get(r).context("missing reference")?.word.claim {
-                                Claim::AtBreak(
-                                    Line::Reference(_, address)
-                                    | Line::MutableReference(_, address),
-                                    _,
-                                ) => address.clone(),
-                                _ if owner.ty.is_reference() && *slot >= f.parameters => {
-                                    // A restriction can supply this line's local
-                                    // sentence. The address still came from a call.
-                                    let h = self.history(r);
-                                    let direct = h.shared.references[&id].origin;
-                                    let history::Origin::Result(call) =
-                                        describe::supplier(h, direct)
-                                    else {
-                                        bail!("missing result behind restricted address")
+                            let h = self.history(r);
+                            let selection = self.delivery.projections[r.0].get(&id);
+                            if let Some(p) = selection.filter(|p| !p.named) {
+                                // A noun can describe one address. For alternatives
+                                // retain the projection as well as its external base.
+                                let from = h.shared.targets[&id].call;
+                                let base = if let Some(k) = from {
+                                    let Action::Call { path, .. } = h.events[k].action else {
+                                        bail!("missing projected call")
                                     };
-                                    let Action::Call { path, .. } = h.events[call].action else {
-                                        bail!("missing supplying call")
-                                    };
-                                    let label = self.labels.calls[&path.start].clone();
                                     origins.push(path);
-                                    if matches!(direct, history::Origin::Issue(_)) {
-                                        Referent::Reborrow(label)
-                                    } else {
-                                        Referent::Result(label)
-                                    }
+                                    self.labels.calls[&path.start].clone()
+                                } else {
+                                    owner.label.clone()
+                                };
+                                Referent::Projected {
+                                    base,
+                                    field: p.part.clone(),
+                                    input: from.is_none(),
                                 }
-                                _ => describe::referent(owner),
+                            } else {
+                                match &entries.get(r).context("missing reference")?.word.claim {
+                                    Claim::AtBreak(
+                                        Line::Reference(_, address)
+                                        | Line::MutableReference(_, address),
+                                        _,
+                                    ) => address.clone(),
+                                    _ if owner.ty.is_reference() && *slot >= f.parameters => {
+                                        // A restriction can supply this line's local
+                                        // sentence. The address still came from a call.
+                                        let h = self.history(r);
+                                        let direct = h.shared.references[&id].origin;
+                                        let history::Origin::Result(call) =
+                                            describe::supplier(h, direct)
+                                        else {
+                                            bail!("missing result behind restricted address")
+                                        };
+                                        let Action::Call { path, .. } = h.events[call].action
+                                        else {
+                                            bail!("missing supplying call")
+                                        };
+                                        let label = self.labels.calls[&path.start].clone();
+                                        origins.push(path);
+                                        if matches!(direct, history::Origin::Issue(_)) {
+                                            Referent::Reborrow(label)
+                                        } else {
+                                            Referent::Result(label)
+                                        }
+                                    }
+                                    _ => describe::referent(owner),
+                                }
                             }
                         }
                         Target::Literal => Referent::Literal,

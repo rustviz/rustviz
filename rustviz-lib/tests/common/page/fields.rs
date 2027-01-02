@@ -354,6 +354,7 @@ impl<'a> Places<'a> {
         // A shared link need occur only once in the final caption.
         let mut selected = BTreeSet::new();
         let mut names = BTreeSet::new();
+        let mut unnamed = false;
         for (base, steps) in addresses {
             let root = self.declarations[base];
             assert!(links.contains(&vec![*base]), "missing {root} in {sentence}");
@@ -373,6 +374,11 @@ impl<'a> Places<'a> {
                 path.push(field);
             }
             let external = self.pointees.contains_key(base);
+            let path = path
+                .into_iter()
+                .map(str::to_string)
+                .reduce(|a, b| append(&a, &b))
+                .unwrap_or_default();
             names.insert(if path.is_empty() {
                 if external {
                     format!("what {root} pointed to on entry")
@@ -388,21 +394,25 @@ impl<'a> Places<'a> {
                         .contains(&(source.bytes(*base).start - offset))
                 })
             {
-                // A pointer supplied by the caller can have moved
-                // before the selection. Its type survives the move.
-                let ty = &self.pointees[&links[0][0]];
-                let noun = match ty.as_str() {
-                    "()" => "unit value",
-                    "str" => "string slice",
-                    t => t,
-                };
-                let (article, given) = what.split_once(' ').unwrap();
-                assert!(matches!(article, "a" | "an"));
-                assert_eq!(given, noun);
-                what.to_owned()
+                unnamed = true;
+                format!("{path} of what {root} pointed to on entry")
             } else {
-                append(root, &path.join("."))
+                append(root, &path)
             });
+        }
+        // One address behind a moved input is described by the
+        // pointee type. Several addresses owe the distinct paths.
+        if unnamed && names.len() == 1 {
+            let ty = &self.pointees[&links[0][0]];
+            let noun = match ty.as_str() {
+                "()" => "unit value",
+                "str" => "string slice",
+                t => t,
+            };
+            let (article, given) = what.split_once(' ').unwrap();
+            assert!(matches!(article, "a" | "an"));
+            assert_eq!(given, noun);
+            names = BTreeSet::from([what.to_owned()]);
         }
         for (i, link) in links.iter().enumerate() {
             if let Some((key, _)) = self.selected.get(&link[0]) {

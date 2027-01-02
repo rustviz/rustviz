@@ -252,7 +252,7 @@ fn the_result_and_its_reborrows_do_not_identify_a_local() {
         "shared",
         Fact::Event(9),
         |w| {
-            let Claim::IndirectCopy(p, ..) = &mut w.claim else {
+            let Claim::IndirectRead(p, ..) = &mut w.claim else {
                 panic!()
             };
             assert_eq!(p.owner, None);

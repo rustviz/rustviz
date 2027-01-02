@@ -752,7 +752,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
     };
-    walk.suppliers(h, input)?;
+    walk.suppliers(h, input, m.program)?;
     walk.contents(h)?;
     walk.activations(h)?;
     let first = walk.first_conflicts(h, input)?;
@@ -1181,7 +1181,12 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok((index, vid.as_usize(), Some(k)))
     }
 
-    fn suppliers(&mut self, h: &mut History, input: &PoloniusInput) -> Check<()> {
+    fn suppliers(
+        &mut self,
+        h: &mut History,
+        input: &PoloniusInput,
+        program: &crate::steps::lowered::Program,
+    ) -> Check<()> {
         let tcx = self.tcx;
         let b = &self.facts.body;
         let table = self
@@ -1189,7 +1194,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .location_table
             .as_ref()
             .ok_or(bad(0, "locations"))?;
-        self.live = relations::locations(self, input, table)?;
+        self.live = relations::locations(self, input, table, program)?;
         let regions = Regions::new(input);
         let map = self.facts.borrow_set.location_map();
         let issues: BTreeSet<_> = input
@@ -2098,11 +2103,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                 });
             }
             if departed.is_empty() {
-                // A switch can itself copy through a pointer. Its
-                // final use is then on the test, before the fork.
+                // The switch can itself be the end of a pointer
+                // inspection. That is a use before the fork.
                 if i == switch
                     && matches!(h.turns[turn].input, Input::From(k)
-                    if self.events(i).contains(&k) && matches!(h.events[k].action, Load{..}))
+                        if self.events(i).contains(&k) && matches!(h.events[k].action, Load{..}))
                 {
                     break;
                 }

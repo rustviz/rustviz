@@ -325,3 +325,78 @@ fn a_save_can_wait_for_a_pattern_frame_to_close() {
         }
     }
 }
+
+#[test]
+fn indirect_pattern_checks_the_tag_before_receiving_a_part() {
+    let rows = checked("131/inspect_option");
+    assert!(
+        rows.iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    let paths = |name: &str| {
+        rows.iter().find(|r| r["name"] == name).unwrap()["values"]["Ok"]
+            .as_array()
+            .unwrap()
+    };
+    for name in ["read", "append", "explicit"] {
+        let ways = paths(name);
+        assert_eq!(ways.len(), 2);
+        for (i, way) in ways.iter().enumerate() {
+            let e = &way["value"]["events"];
+            let turn = &way["value"]["turns"][0];
+            assert_eq!(turn["start"], 2);
+            assert_eq!(turn["input"], json!({"From":1}));
+            assert_eq!(e[1]["op"], "Load");
+            assert_eq!(e[1]["source"]["token"], turn["fork"]["test"]);
+            assert_eq!(e[1]["result"]["Whole"]["name"], "Option<String>");
+            if i == 0 {
+                assert_eq!(e[2]["field"]["path"], json!([1, 0]));
+                assert_eq!(e[2]["source"]["receiver"], e[3]["target"]["token"]);
+                assert_eq!(e[2]["source"]["token"], e[1]["source"]["token"]);
+                if name == "read" {
+                    assert_eq!(e[2]["op"], "Read");
+                    assert_eq!(e[2]["mode"], "Share");
+                } else {
+                    assert_eq!(e[2]["op"], "Borrow");
+                    assert_eq!(e[2]["access"], json!({"kind":"Mutable","through":true}));
+                }
+            } else {
+                assert_eq!(e.as_array().unwrap().len(), 2);
+            }
+        }
+    }
+    let ends = &paths("later")[1]["value"]["shared"]["ends"];
+    assert_eq!(ends[0]["turn"], 0);
+    assert_eq!(ends[0]["departed"][0]["slot"], 1);
+}
+
+#[test]
+fn indirect_pattern_separates_the_real_arm_demands_from_the_default() {
+    let rows = checked("131/scrutinize");
+    assert!(
+        rows.iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    for name in ["complete", "open"] {
+        for way in rows.iter().find(|r| r["name"] == name).unwrap()["values"]["Ok"]
+            .as_array()
+            .unwrap()
+        {
+            let h = &way["value"];
+            assert_eq!(h["events"][4]["op"], "Load");
+            assert_eq!(h["shared"]["ends"][0]["after"], 4);
+            assert!(h["shared"]["ends"][0].get("turn").is_none());
+        }
+    }
+    let number =
+        &rows.iter().find(|r| r["name"] == "number").unwrap()["values"]["Ok"][1]["value"]["events"];
+    assert_eq!(number[1]["op"], "Load");
+    assert_eq!(number[2]["op"], "Load");
+    assert_eq!(number[1]["source"]["token"], number[2]["source"]["token"]);
+    assert_ne!(
+        number[1]["source"]["receiver"],
+        number[2]["source"]["receiver"]
+    );
+}

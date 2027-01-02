@@ -179,6 +179,10 @@ impl<'a> View<'a> {
         self.table.packing.products.contains_key(&self.date(id))
     }
 
+    pub fn projection(self, id: Id) -> Option<(&'a str, bool, &'a [Site])> {
+        let p = self.table.delivery.projections[self.row.0].get(&id)?;
+        Some((&p.part, p.named, &p.links))
+    }
     pub fn objects(self, id: Id) -> impl Iterator<Item = &'a super::super::Address> + 'a {
         self.table.delivery.objects[&self.date(id)].keys()
     }

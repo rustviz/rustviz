@@ -813,3 +813,92 @@ fn a_private_empty_case_prevents_the_ring_even_on_a_single_way() {
         }
     });
 }
+
+#[test]
+fn indirect_pattern_needs_the_actual_inspection_and_the_complete_path() {
+    with_compiler("131/inspect_option", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let record = records.iter_mut().find(|r| r.name == "read").unwrap();
+        let proposal = record
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        let proof = record
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        for h in [proposal, &mut proof.observed] {
+            assert_eq!(h.turns[0].input, history::Input::From(1));
+            h.turns[0].input = history::Input::From(2);
+        }
+        assert!(listing::inspect(tcx, &file, &records).is_err());
+    });
+    with_compiler("131/reached", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let make = || page::render(&file, &records);
+        publish(tcx, &file, &records, make()).unwrap();
+        for (from, to) in [
+            (
+                "(Some) of what left pointed to on entry",
+                "what left pointed to on entry",
+            ),
+            (
+                "name of what right pointed to on entry",
+                "name of what left pointed to on entry",
+            ),
+            ("p.left (Some)", "p.right (Some)"),
+            ("Rust reads the discriminant of", "Rust moves"),
+        ] {
+            let mut p = make();
+            assert!(p.timeline_panel.contains(from), "{from}");
+            p.timeline_panel = p.timeline_panel.replace(from, to);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
+        }
+    });
+}
+
+#[test]
+fn indirect_pattern_checks_pointer_uses_even_before_a_later_reborrow() {
+    with_compiler("131/scrutinize", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = records.iter().position(|r| r.name == "use_in_one").unwrap();
+        let d = &mut records[r]
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap()
+            .loans
+            .instructions;
+        let [at, _] = d.switches[1];
+        let local = d.named[&2];
+        let uses = d.uses.get_mut(&local).unwrap();
+        assert!(uses.last() > Some(&at));
+        let k = uses.binary_search(&(at - 1)).unwrap();
+        uses.remove(k);
+        let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong uses at tag inspection"),
+            "{err:#}"
+        );
+    });
+}

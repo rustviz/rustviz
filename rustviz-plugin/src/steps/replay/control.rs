@@ -103,7 +103,37 @@ impl<'tcx> Machine<'_, 'tcx> {
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
         let next = switch.target(targets, edge).ok_or(Error::Choices)?;
         let input = if let Some(test) = &switch.matching {
-            if let Some(local) = test.tag {
+            if let Some(local) = test.through {
+                let slot = self.outline.named(local).ok_or(Error::Binding)?;
+                let pointer = &self.body.local_decls[local];
+                let (Kind::Shared(inner) | Kind::Mutable(inner)) =
+                    lowered::classify(self.tcx, self.file, pointer.ty, test.span)
+                        .map_err(|_| Error::Operand)?
+                else {
+                    return Err(Error::Operand);
+                };
+                let token = token(self.file, test.span, false)?;
+                let id = self.record(
+                    token.end,
+                    token.last,
+                    Load {
+                        source: Place::named(slot, token),
+                        field: None,
+                        result: Kind::Value(inner),
+                        receipt: self.named[slot].ok_or(Error::Ownership)?,
+                        implicit: false,
+                        base_end: token.end,
+                        direct: None,
+                    },
+                );
+                // An ordinary tag test finishes at Discriminant.
+                // On a full tag table borrowck still needs the
+                // pointer at dispatch for the default FakeRead.
+                if test.tag.is_some() && !switch.impossible_default() {
+                    self.points[id] -= 1;
+                }
+                Input::From(id)
+            } else if let Some(local) = test.tag {
                 // The switch moved its private integer. The
                 // discriminant read leaves the enum itself in place.
                 if let Some(slot) = self.outline.named(local) {

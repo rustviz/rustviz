@@ -264,7 +264,25 @@ impl Arrivals<'_> {
             {
                 if let State::Full(r) = a.state {
                     let mut result_site = None;
-                    let target = if let Some(root) = h.shared.targets.get(&r).map(|p| p.root) {
+                    let target = if let Some(p) = h
+                        .referents
+                        .get(&r)
+                        .filter(|p| matches!(p.target, Referent::External(..)))
+                    {
+                        let address = &h.shared.targets[&r];
+                        let base = if let Some(k) = address.call {
+                            let (name, site) = &visits[bit.trailing_zeros() as usize].1.calls[&k];
+                            result_site = Some(*site);
+                            name.clone()
+                        } else {
+                            f.bindings[address.root].label.clone()
+                        };
+                        Referent::Projected {
+                            base,
+                            field: p.part.clone(),
+                            input: address.call.is_none(),
+                        }
+                    } else if let Some(root) = h.shared.targets.get(&r).map(|p| p.root) {
                         let owner = &f.bindings[root];
                         match line(w)? {
                             Line::Reference(_, value) | Line::MutableReference(_, value) => {
