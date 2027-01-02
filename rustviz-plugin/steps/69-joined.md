@@ -122,6 +122,15 @@ issue already present. It cannot repeat the anchor, by the
 difference of rows. Thus the rule for splitting a payment list
 still applies.
 
+An endpoint identifies a role as well as a token. For
+example, the brace on L6 of [choose](69/whole_initializer.rs)
+closes the second arm and ends the initializer. Only the
+second arm can pay a local destruction at that brace. Every
+visit inspects the new reference there. In the second use
+of the token, follow the supplying write to the end of the
+whole right operand. Classifying that link by the smallest
+block containing its last byte would lose the first arm.
+
 There are two more applications of this rule.
 
 * A promise of the next receipt has its own write. All

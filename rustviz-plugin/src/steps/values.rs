@@ -241,7 +241,13 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn load(&mut self, source: Place, result: Kind, row: usize, base_end: Option<usize>) -> Check<Id> {
+    fn load(
+        &mut self,
+        source: Place,
+        result: Kind,
+        row: usize,
+        base_end: Option<usize>,
+    ) -> Check<Id> {
         let receipt = self.receipt(source.slot)?;
         Ok(self.emit(
             row,
