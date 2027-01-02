@@ -158,19 +158,19 @@ impl Basis<'_> {
         let mut storage = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate() {
             match &e.action {
-                Save {
-                    choice,
-                    input: Input::From(k),
-                    ..
-                } => {
-                    ensure!(
-                        *k < i && shapes[i].invariant == shapes[*k].invariant,
-                        "different lifetime positions in a selected value"
-                    );
+                Save { choice, input, .. } => {
+                    if let Input::From(k) = *input {
+                        ensure!(
+                            k < i && shapes[i].invariant == shapes[k].invariant,
+                            "different lifetime positions in a selected value"
+                        );
+                    }
                     for (n, &both) in shapes[i].invariant.iter().enumerate() {
                         let cell = Selected(choice.start, n);
                         graph.connect(Operand(i, n), cell, true);
-                        graph.connect(cell, Operand(*k, n), both);
+                        if let Input::From(k) = *input {
+                            graph.connect(cell, Operand(k, n), both);
+                        }
                     }
                 }
                 Compute { result, .. } if reference(result) => {

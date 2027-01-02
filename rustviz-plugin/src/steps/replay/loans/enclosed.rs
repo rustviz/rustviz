@@ -32,6 +32,30 @@ impl Position {
     }
 }
 
+/// A single private place, even when it both carries a direct loan and
+/// has requirements from the lifetime positions of a selected value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Saved {
+    pub(super) position: Holder,
+}
+
+impl Saved {
+    pub(super) fn supplier(self, events: &[Event]) -> Option<Holder> {
+        match self.position {
+            Holder::Argument { operand, call } => {
+                let Input::From(source) = *Input::From(operand).address(events) else {
+                    return None;
+                };
+                Some(Holder::Argument {
+                    operand: source,
+                    call,
+                })
+            }
+            other => Some(other),
+        }
+    }
+}
+
 pub(super) struct Period {
     pub local: Local,
     pub first: usize,
@@ -409,8 +433,8 @@ impl Walk<'_, '_> {
             if self.outline.named(local).is_some()
                 || self
                     .saved
-                    .insert(local, by)
-                    .is_some_and(|other| other != by)
+                    .insert(local, Saved { position: by })
+                    .is_some_and(|other| other.position != by)
             {
                 return Err(bad(i, "reused saved product"));
             }
@@ -504,7 +528,7 @@ impl Walk<'_, '_> {
                     receipt
                 } else if let Some(
                     Holder::Argument { operand, .. } | Holder::Contribution { operand, .. },
-                ) = self.saved.get(&period.local)
+                ) = self.saved.get(&period.local).map(|s| &s.position)
                 {
                     *operand
                 } else {

@@ -127,7 +127,10 @@ impl Walk<'_, '_> {
     pub(super) fn activations(&mut self, h: &History) -> Check<()> {
         let set = &self.facts.borrow_set;
         let mut expected = BTreeMap::<usize, Location>::new();
-        for (&local, &holder) in &self.saved {
+        for (&local, saved) in &self.saved {
+            let Some(holder) = saved.supplier(&h.events) else {
+                continue;
+            };
             let operand = match holder {
                 Holder::Argument { operand, .. } | Holder::Contribution { operand, .. } => operand,
                 _ => return Err(bad(0, "unsaved operand")),

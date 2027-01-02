@@ -512,10 +512,10 @@ impl<'tcx> Walk<'_, 'tcx> {
             if !formal.is_ref() {
                 continue;
             }
-            let input = inputs
+            let entry = inputs
                 .get(argument)
-                .ok_or(bad(i, "missing reference argument"))?
-                .address(&h.events);
+                .ok_or(bad(i, "missing reference argument"))?;
+            let input = entry.address(&h.events);
             // A literal can occupy the operand directly. It has its
             // own region, but no variable access and no owner.
             let (actual, origin, from, carrier) = match &arg.node {
@@ -658,6 +658,15 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Input::From(operand) = *input else {
                 return Err(bad(i, "lost argument"));
             };
+            let Input::From(position) = *entry else {
+                return Err(bad(i, "missing argument position"));
+            };
+            let saved = super::enclosed::Saved {
+                position: Holder::Argument {
+                    operand: position,
+                    call,
+                },
+            };
             if c.operand != Some(operand)
                 || end.is_none_or(|k| operand >= k)
                 || self.points[operand] > c.first
@@ -684,11 +693,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             ))
                         }) =>
                 {
-                    if self
-                        .saved
-                        .insert(local, Holder::Argument { operand, call })
-                        .is_some()
-                    {
+                    if self.saved.insert(local, saved).is_some() {
                         return Err(bad(i, "two users of a temporary"));
                     }
                     self.evidence.arguments.insert(operand, local.index());
@@ -711,11 +716,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             // even if its present origin has no local borrow.
             if let Some(all) = self.origins.get(&local) {
                 self.last_operand.record(call, operand, all);
-                if self
-                    .saved
-                    .insert(local, Holder::Argument { operand, call })
-                    .is_some()
-                {
+                if self.saved.insert(local, saved).is_some() {
                     return Err(bad(i, "reused operand"));
                 }
             }

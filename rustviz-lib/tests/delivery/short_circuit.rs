@@ -56,6 +56,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/choosing_a_seat", 4),
         lesson!("84/two_checks", 6),
         lesson!("84/copy_the_title", 4),
+        lesson!("84/another_title", 27),
         lesson!("84/passing_a_title", 9),
         lesson!("84/reading_a_slice", 12),
         lesson!("84/last_lookup", 9),

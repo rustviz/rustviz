@@ -308,3 +308,65 @@ fn two_promoted_sums_still_occupy_distinct_positions() {
         "wrong format argument",
     );
 }
+
+#[test]
+fn a_literal_also_occupies_the_saved_position() {
+    paths::refused(
+        "84/another_title",
+        "print_after",
+        |visit, h| {
+            if visit == 1 {
+                let literal = h
+                    .events
+                    .iter()
+                    .position(|e| {
+                        matches!(
+                            e.action,
+                            history::Action::Save {
+                                input: history::Input::Constant,
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                let held = h.shared.enclosed.remove(&literal).unwrap();
+                assert_eq!(held.issues.len(), 2);
+            }
+            None
+        },
+        "wrong lifetime requirements",
+    );
+}
+
+#[test]
+fn the_direct_borrow_does_not_replace_the_selected_position() {
+    paths::refused(
+        "84/another_title",
+        "next_use",
+        |visit, h| {
+            if visit == 1 {
+                let (saved, source) = h
+                    .events
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, e)| match e.action {
+                        history::Action::Save {
+                            input: history::Input::From(k),
+                            ..
+                        } => Some((i, k)),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(h.shared.arguments.contains_key(&source));
+                let held = h.shared.enclosed.get_mut(&saved).unwrap();
+                let history::Holder::Argument { operand, .. } = &mut held.by else {
+                    panic!()
+                };
+                assert_eq!(*operand, saved);
+                *operand = source;
+            }
+            None
+        },
+        "wrong lifetime requirements",
+    );
+}

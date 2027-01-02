@@ -69,14 +69,16 @@ impl Walk<'_, '_> {
                 } else if let Some(operand) = self.carriers.at(local, i).and_then(|c| c.operand) {
                     // The first scratch of a block result can still be
                     // live before the final adjustment to the formal.
-                    let Some(&actual) = self.saved.iter().find_map(|(l, by)| match by {
-                        Holder::Argument { operand: k, .. }
-                        | Holder::Contribution { operand: k, .. }
-                            if *k == operand =>
-                        {
-                            Some(l)
+                    let Some(&actual) = self.saved.iter().find_map(|(l, saved)| {
+                        match saved.supplier(&h.events)? {
+                            Holder::Argument { operand: k, .. }
+                            | Holder::Contribution { operand: k, .. }
+                                if k == operand =>
+                            {
+                                Some(l)
+                            }
+                            _ => None,
                         }
-                        _ => None,
                     }) else {
                         continue;
                     };

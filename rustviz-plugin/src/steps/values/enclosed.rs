@@ -179,7 +179,7 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
             }
             Save {
                 choice,
-                input: Input::From(k),
+                input,
                 result,
             } => {
                 value = if let Some(place) = flow.selected.get(&choice.start) {
@@ -189,7 +189,9 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                     flow.selected.insert(choice.start, place.clone());
                     place
                 };
-                flow.transfer(&values[*k].cells, &value.cells)?;
+                if let Input::From(k) = *input {
+                    flow.transfer(&values[k].cells, &value.cells)?;
+                }
             }
             Compute { result, .. } if result.is_reference() => {
                 let call = e.action.reference_element().ok_or(Error::Carrier)?;

@@ -657,9 +657,20 @@ struct Saved {
 }
 
 impl Saved {
-    fn read(h: &History, operand: Id, call: Id) -> Check<Self> {
+    fn read(h: &History, operand: Id, call: Id, enclosed: bool) -> Check<Self> {
         let path = match &h.events[call].action {
-            Call { path, args, .. } if args.contains(&Input::From(operand)) => *path,
+            Call { path, args, .. }
+                if args.iter().any(|entry| {
+                    let input = if enclosed {
+                        entry
+                    } else {
+                        entry.address(&h.events)
+                    };
+                    *input == Input::From(operand)
+                }) =>
+            {
+                *path
+            }
             Build { shape, .. }
                 if matches!(h.events[operand].action,
                 PrepareList { head } if head == shape.head) =>
@@ -747,7 +758,7 @@ impl Witnesses {
                     if !enclosed {
                         return Err(Error::Ownership);
                     }
-                    Keeping::Waiting(Saved::read(h, operand, build)?)
+                    Keeping::Waiting(Saved::read(h, operand, build, true)?)
                 }
                 Holder::Named { slot, receipt } => {
                     if !enclosed
@@ -777,7 +788,7 @@ impl Witnesses {
                         {
                             return Err(Error::Operand);
                         }
-                        Some(Saved::read(h, operand, call)?)
+                        Some(Saved::read(h, operand, call, false)?)
                     } else {
                         None
                     };
@@ -791,7 +802,7 @@ impl Witnesses {
                     {
                         return Err(Error::Ownership);
                     }
-                    Keeping::Waiting(Saved::read(h, operand, call)?)
+                    Keeping::Waiting(Saved::read(h, operand, call, enclosed)?)
                 }
             };
             if a.state != State::Full(receipt)

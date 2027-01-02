@@ -72,3 +72,19 @@ Move a book inside the other arm, in a later argument and after
 the call. Separately change which position purports to need a
 borrow and which expression is offered as supplier. Neither
 counterfeit can stand even if the date of the end is unchanged.
+
+Two examples need an additional check. When title is a name of
+type `&String`, the compiler records the conversion on that
+read in `measure(if ready { books[0] } else { title })`.
+The old page check compared the unadjusted kind of the name to
+the saved slice. It accepted the same checked conversion on a
+copy through brackets. First read the supplier's own type and
+source, then apply the conversion already proven at that event.
+This does not select the event that owns the conversion.
+
+An editable block in a later argument also asks the prefix
+check for the waiting operand. It used to ask for the saved
+position even for a direct loan. On such a loan require the
+actual supplier of the argument. For the requirements of its
+type require the position itself. Compare their source sites
+across continuations only after that check.

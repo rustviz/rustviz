@@ -629,7 +629,7 @@ struct Walk<'a, 'tcx> {
     origins: BTreeMap<Local, BTreeSet<usize>>,
     // The compiler can save an address that carries no local loan.
     contributions: BTreeMap<Local, enclosed::Position>,
-    saved: BTreeMap<Local, Holder>,
+    saved: BTreeMap<Local, enclosed::Saved>,
     interior: BTreeMap<Local, BTreeSet<usize>>,
     lifetimes: Vec<enclosed::Period>,
     writes: BTreeMap<Id, Vec<Object>>,
@@ -2116,11 +2116,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         local: Local,
         issue: Id,
     ) -> Option<Holder> {
-        match self.saved.get(&local) {
-            Some(&Holder::Argument { operand, call }) => {
+        match self.saved.get(&local)?.supplier(events) {
+            Some(Holder::Argument { operand, call }) => {
                 self.argument_holder(shared, events, operand, call, issue)
             }
-            Some(&by @ Holder::Contribution { operand, .. })
+            Some(by @ Holder::Contribution { operand, .. })
                 if shared
                     .enclosed
                     .get(&operand)
@@ -2139,7 +2139,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 receipt: p.receipt?,
             })
         } else {
-            self.saved.get(&p.local).copied()
+            self.saved.get(&p.local).map(|s| s.position)
         }
     }
 
@@ -2412,8 +2412,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             // A direct &x can still be forwarded through a private
             // reborrow before the next argument starts. Its final
             // operand has already been saved at the insertion.
-            for (&local, &by) in &self.saved {
-                let (operand, last) = match by {
+            for (&local, saved) in &self.saved {
+                let (operand, last) = match saved.position {
                     Holder::Argument { operand, call } => (operand, call - 1),
                     Holder::Contribution { operand, build } => (operand, build),
                     _ => unreachable!(),

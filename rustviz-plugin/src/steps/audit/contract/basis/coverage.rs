@@ -487,6 +487,12 @@ impl Basis<'_> {
                             };
                             path
                         }
+                        Save {
+                            input: Input::Constant,
+                            ..
+                        } => self.events[source]
+                            .arm_value
+                            .context("missing literal source")?,
                         _ => bail!("argument without a source"),
                     };
                     held.entry((call, d.issue))

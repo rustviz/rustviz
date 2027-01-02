@@ -339,19 +339,21 @@ fn supply<'h>(
             Action::Build { shape, result, .. } => (result, shape.head),
             Action::Compute {
                 site, result: kind, ..
-            } if h.readings.contains_key(&k) => {
-                let supplied = if h.shared.slices.contains(&k) {
-                    ensure!(
-                        *kind == Kind::Shared(Ground::String) && *result == Kind::STR,
-                        "wrong slice input"
-                    );
-                    result
-                } else {
-                    kind
-                };
-                (supplied, *site)
-            }
+            } if h.readings.contains_key(&k) => (kind, *site),
             _ => bail!("wrong supplier"),
+        };
+        // Borrow already has the expected reference kind. For a typed
+        // supplier apply the conversion certified at this very event.
+        let kind = if h.shared.slices.contains(&k)
+            && !matches!(h.events[k].action, Action::Borrow { .. })
+        {
+            ensure!(
+                *kind == Kind::Shared(Ground::String) && *result == Kind::STR,
+                "wrong slice input"
+            );
+            result
+        } else {
+            kind
         };
         ensure!(
             kind == result && leaf.start <= source.start && source.end <= leaf.end,
