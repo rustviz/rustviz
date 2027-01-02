@@ -11,6 +11,7 @@ mod loans;
 mod outline;
 mod parameters;
 mod places;
+mod promoted;
 mod questions;
 mod runtime;
 
@@ -1243,7 +1244,9 @@ impl<'tcx> Machine<'_, 'tcx> {
             Role::Private | Role::Leave => {}
             Role::Address(i) => {
                 let input = &op.addresses[i];
-                let event = if let Some(slot) = self.outline.named(input.source) {
+                let event = if self.program.formats.promotions.contains_key(&input.source) {
+                    self.printed_constant(input.source, input.token, loc)?
+                } else if let Some(slot) = self.outline.named(input.source) {
                     let source = Place {
                         slot,
                         token: input.token,

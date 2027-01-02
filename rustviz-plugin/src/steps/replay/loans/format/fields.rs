@@ -34,6 +34,32 @@ impl<'tcx> Walk<'_, 'tcx> {
         let start = slots.steps[&at];
         let events = self.events(start);
         let temporary = self.formats.temporaries.get(&input.source);
+        if let Some(value) = self.formats.promotions.get(&input.source) {
+            let load = slots.definitions[&input.source];
+            let Some(S::Assign(assignment)) = b[load.block]
+                .statements
+                .get(load.statement_index)
+                .map(|s| &s.kind)
+            else {
+                return Err(bad(start, "promoted load"));
+            };
+            let Rvalue::Use(Operand::Constant(c)) = &assignment.1 else {
+                return Err(bad(start, "promoted constant"));
+            };
+            if load != value.load
+                || at != value.address
+                || slots.steps[&load] + 1 != start
+                || events.len() != value.steps.len()
+                || events.end != k + 1
+                || self.facts.borrow_set.location_map().contains_key(&at)
+                || !matches!(h.events[k].action, Compute{site,..} if site == input.token)
+            {
+                return Err(bad(start, "promoted input"));
+            }
+            let region = slots.one(input.source)?;
+            slots.link(proof, input.source, literal(c.const_.ty())?, region)?;
+            return slots.copy(proof, input.local, &[region]);
+        }
         let mut needed = Vec::new();
         let mut from = Vec::new();
         let mut regions = Vec::new();

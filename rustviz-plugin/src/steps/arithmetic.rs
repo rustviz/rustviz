@@ -1,6 +1,8 @@
 //! Recognize compiler checks as closed sequences on the normal path.
 //! Only the last assignment produces a value for the lesson. Earlier
 //! statements in the same sequence are evidence, never extra reads.
+pub(super) mod promoted;
+
 use super::{history::Operator as Op, lowered, Check, Kind, Reason::UnsupportedValue};
 use rustc_middle::{
     mir::{
@@ -289,9 +291,13 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
                 _ => None,
             };
         }
-        let checks = self.checks;
+        self.direct(first.value, false)
+    }
+
+    fn direct(&self, value: &R<'tcx>, promoted: bool) -> Option<Group<'tcx>> {
+        let checks = self.checks && !promoted;
         let boolean = self.tcx.types.bool;
-        let (operator, input, result) = match first.value {
+        let (operator, input, result) = match value {
             R::UnaryOp(UnOp::Not, v) if self.ty(v)? == boolean => (Op::Not, boolean, boolean),
             R::UnaryOp(UnOp::Neg, v) => {
                 let t = self.ty(v)?;
@@ -309,11 +315,14 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
                 }
                 let direct = t.is_floating_point() || (t.is_integral() && !checks);
                 let (op, result) = match code {
+                    B::AddWithOverflow if promoted && t.is_integral() => (Op::Add, t),
+                    B::SubWithOverflow if promoted && t.is_integral() => (Op::Sub, t),
+                    B::MulWithOverflow if promoted && t.is_integral() => (Op::Mul, t),
                     B::Add if direct => (Op::Add, t),
                     B::Sub if direct => (Op::Sub, t),
                     B::Mul if direct => (Op::Mul, t),
-                    B::Div if t.is_floating_point() => (Op::Div, t),
-                    B::Rem if t.is_floating_point() => (Op::Rem, t),
+                    B::Div if t.is_floating_point() || promoted && numeric => (Op::Div, t),
+                    B::Rem if t.is_floating_point() || promoted && numeric => (Op::Rem, t),
                     B::Eq => (Op::Eq, boolean),
                     B::Ne => (Op::Ne, boolean),
                     B::Lt => (Op::Lt, boolean),
@@ -344,6 +353,9 @@ pub(super) fn read<'tcx>(
     body: &Body<'tcx>,
     normal: &[usize],
     counts: &[usize],
+    file: &super::File,
+    formats: &super::formatting::instructions::Program,
+    visits: &super::Paths<Vec<usize>>,
 ) -> Check<Program> {
     let mut plan = Program::default();
     let path: Vec<_> = normal
@@ -368,7 +380,14 @@ pub(super) fn read<'tcx>(
         counts,
         path: &path,
     };
+    let checks = promoted::diagnostics(&d, file, &formats.promotions)?;
+    lowered::same_visits(body, visits, checks.iter().map(|(&a, &b)| (a, b)))?;
     while let Some(&point) = d.path.first() {
+        if checks.contains_key(&point) {
+            plan.steps.insert(point, Step::Diagnostic);
+            d.path = &d.path[1..];
+            continue;
+        }
         let at = body.source_info(point).span;
         let invalid = (UnsupportedValue, at);
         if let Some(first) = d.set(0) {

@@ -3,6 +3,7 @@
 //! order. No fixed local or basic block number has a meaning.
 mod inputs;
 use super::{Format, Sink};
+use crate::steps::arithmetic::promoted::Promotion;
 use crate::steps::lowered::invocation::{constructor, Invocation, Tokens};
 use crate::steps::vectors::instructions::Program as Vectors;
 use crate::steps::{lowered, words::Ground, Check, File, Kind, Reason::*, Site};
@@ -81,6 +82,7 @@ pub(crate) struct Program {
     pub calls: Vec<Expansion>,
     pub private: BTreeMap<Local, usize>,
     pub temporaries: BTreeMap<Local, Temporary>,
+    pub promotions: BTreeMap<Local, Promotion>,
     pub bindings: BTreeSet<Local>,
     pub results: BTreeSet<Local>,
     pub support: BTreeSet<Location>,
@@ -156,6 +158,7 @@ struct Reader<'a, 'tcx> {
     ctx: SyntaxContext,
     private: BTreeSet<Local>,
     temporaries: BTreeMap<Local, Temporary>,
+    promoted: BTreeMap<Local, (Location, Location)>,
     bindings: BTreeSet<Local>,
 }
 
@@ -376,7 +379,25 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 ));
                 continue;
             }
-            let (token, producers) = self.input(source, address, &storage)?;
+            let (token, producers) = if matches!(storage, InputStorage::Element)
+                && self.before.last().is_some_and(|&p| {
+                    matches!(assigned(self.body,p),
+                    Some((dst, R::Use(O::Constant(_)))) if dst == source)
+                }) {
+                // Through a freshly loaded constant address. Demand the
+                // entire promoted body before accepting the expansion.
+                let (&load, rest) = self.before.split_last()?;
+                self.before = rest;
+                if !self.private.insert(source)
+                    || self.promoted.insert(source, (load, loc)).is_some()
+                {
+                    return None;
+                }
+                (self.file.original_site(address)?, None)
+            } else {
+                let (s, producers) = self.input(source, address, &storage)?;
+                (s, Some(producers))
+            };
             inputs.push((
                 position,
                 Address {
@@ -386,20 +407,22 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                     before_call,
                 },
             ));
-            if source == mir::RETURN_PLACE
-                || self
-                    .temporaries
-                    .insert(
-                        source,
-                        Temporary {
-                            producers,
-                            borrow: loc,
-                            storage,
-                        },
-                    )
-                    .is_some()
-            {
-                return None;
+            if let Some(producers) = producers {
+                if source == mir::RETURN_PLACE
+                    || self
+                        .temporaries
+                        .insert(
+                            source,
+                            Temporary {
+                                producers,
+                                borrow: loc,
+                                storage,
+                            },
+                        )
+                        .is_some()
+                {
+                    return None;
+                }
             }
             before_call = true;
             if i != 0 {
@@ -537,9 +560,13 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         let (to, result) = self.delivery(output.dest, deliver)?;
         format.inlined = self.tokens.inlined(
             self.file,
-            inputs
-                .iter()
-                .map(|(_, a)| (a.token, self.temporaries.contains_key(&a.source))),
+            inputs.iter().map(|(_, a)| {
+                (
+                    a.token,
+                    self.temporaries.contains_key(&a.source)
+                        || self.promoted.contains_key(&a.source),
+                )
+            }),
         )?;
         let (issues, addresses) = inputs.into_iter().unzip();
         let site = self.file.written(self.inv.span).ok()?;
@@ -624,6 +651,7 @@ impl Program {
                 ctx: at.ctxt(),
                 private: BTreeSet::new(),
                 temporaries: BTreeMap::new(),
+                promoted: BTreeMap::new(),
                 bindings: BTreeSet::new(),
             };
             // A block can destroy arguments in between. Claim each
@@ -648,6 +676,15 @@ impl Program {
             for (l, value) in reader.temporaries {
                 if program.temporaries.insert(l, value).is_some() {
                     return Err((Name, at));
+                }
+            }
+            for (source, (load, address)) in reader.promoted {
+                let p = Promotion::read(tcx, file, facts, load, address, source)
+                    .ok_or((UnsupportedValue, b.source_info(load).span))?;
+                if program.promotions.insert(source, p).is_some()
+                    || program.steps.insert(load, (index, Role::Private)).is_some()
+                {
+                    return Err((UnsupportedOperand, at));
                 }
             }
             program.bindings.extend(reader.bindings);
@@ -751,14 +788,15 @@ impl Program {
         use mir::visit::Visitor;
         if self.calls.iter().any(|op| {
             self.private.contains_key(&op.to)
-                || op
-                    .addresses
-                    .iter()
-                    .any(|input| self.private.contains_key(&input.source))
+                || op.addresses.iter().any(|input| {
+                    self.private.contains_key(&input.source)
+                        && !self.promotions.contains_key(&input.source)
+                })
         }) {
             return Err((Name, b.span));
         }
         let owned = |l: &Local| self.private.contains_key(l) || self.temporaries.contains_key(l);
+        let mut promoted = BTreeSet::new();
         let mut uses = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut live = BTreeSet::new();
@@ -785,6 +823,9 @@ impl Program {
                         if owned(&l) || self.results.contains(&l) =>
                     {
                         if owned(&l) {
+                            if self.promotions.contains_key(&l) {
+                                return Err((UnsupportedStatement, at));
+                            }
                             let valid = if matches!(s.kind, S::StorageLive(_)) {
                                 seen.insert(l) && live.insert(l)
                             } else {
@@ -895,14 +936,21 @@ impl Program {
                     }
                 }
                 if let Some(i) = self.private.get(l) {
-                    if !live.contains(l) || self.steps.get(&loc).map(|v| &v.0) != Some(i) {
+                    let available = match self.promotions.get(l) {
+                        Some(p) => {
+                            (loc == p.load || loc == p.address) && promoted.insert((*l, loc))
+                        }
+                        None => live.contains(l),
+                    };
+                    if !available || self.steps.get(&loc).map(|v| &v.0) != Some(i) {
                         return Err((UnsupportedOperand, at));
                     }
                 }
             }
         }
         if !live.is_empty()
-            || seen.len() != self.private.len() + self.temporaries.len()
+            || promoted.len() != 2 * self.promotions.len()
+            || seen.len() + self.promotions.len() != self.private.len() + self.temporaries.len()
             || uses.len()
                 != self
                     .temporaries

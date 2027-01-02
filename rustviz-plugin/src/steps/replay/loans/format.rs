@@ -515,7 +515,7 @@ fn formatting_needs_every_private_loan_and_each_argument_path() {
 }
 
 #[test]
-fn each_formatted_scalar_needs_its_own_issue() {
+fn each_formatted_stack_scalar_needs_its_own_issue() {
     use super::{prove, Error, Machine};
     use crate::steps::{compiler_test::with_compiler, lowered};
     with_compiler("everyday/printing_calls", |tcx, file| {
@@ -612,5 +612,41 @@ fn two_format_calls_share_a_destination_but_never_a_package() {
             proof.values_mut().nth(i).unwrap().loans.formatting[0].array = array;
         }
         coverage(tcx, &facts, &mut proof).unwrap();
+    });
+}
+
+#[test]
+fn the_constant_and_the_local_need_different_evidence() {
+    use super::{prove, Error, Machine};
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("84/printing_constants", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "with_a_number")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let mut h = machine.trace().unwrap();
+        let raw = machine.facts.input_facts.as_deref().unwrap();
+        let evidence = prove(&machine, raw, &mut h).unwrap();
+        let print = &evidence.formatting[0];
+        // Only the calculation with n has a stack loan.
+        assert_eq!(print.scalars.len(), 1);
+        let table = machine.facts.location_table.as_ref().unwrap();
+        for (&l, value) in &chain.formats.promotions {
+            assert!(print.transfers.iter().any(|v| v.into == l.index()));
+            // Lose the reborrow on one occurrence only.
+            let mut broken = raw.clone();
+            let point = table.mid_index(value.address);
+            broken.subset_base.retain(|(_, _, p)| *p != point);
+            h.shared = Shared::default();
+            assert!(matches!(
+                prove(&machine, &broken, &mut h),
+                Err(Error::Loan {
+                    reason: "format transfer",
+                    ..
+                })
+            ));
+        }
     });
 }

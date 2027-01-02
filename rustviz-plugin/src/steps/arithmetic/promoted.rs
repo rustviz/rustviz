@@ -1,0 +1,300 @@
+//! A closed scalar expression whose address is in a promoted body.
+//! See 84-promoted.md. There is no evaluation of Rust constants here.
+use super::*;
+use crate::steps::{File, Site};
+use rustc_borrowck::consumers::BodyWithBorrowckFacts;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(in crate::steps) struct Promotion {
+    pub load: Location,
+    pub address: Location,
+    pub token: Site,
+    pub steps: Vec<Calculation>,
+}
+
+pub(in crate::steps) struct Calculation {
+    pub site: Site,
+    pub operator: Op,
+    pub kind: Kind,
+    pub result: Kind,
+    /// None for a literal, otherwise the earlier calculation it consumes.
+    pub args: Vec<Option<usize>>,
+}
+
+fn scalar<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<Kind> {
+    lowered::scalar(tcx, t).filter(|k| *k != Kind::UNIT)
+}
+
+fn set<'a, 'tcx>(s: &'a mir::Statement<'tcx>) -> Option<(Local, &'a R<'tcx>)> {
+    let S::Assign(pair) = &s.kind else {
+        return None;
+    };
+    Some((pair.0.as_local()?, &pair.1))
+}
+
+impl Promotion {
+    pub(in crate::steps) fn read<'tcx>(
+        tcx: TyCtxt<'tcx>,
+        file: &File,
+        facts: &BodyWithBorrowckFacts<'tcx>,
+        load: Location,
+        address: Location,
+        expected: Local,
+    ) -> Option<Self> {
+        let outer = &facts.body;
+        let (dest, R::Use(O::Constant(c))) =
+            set(outer[load.block].statements.get(load.statement_index)?)?
+        else {
+            return None;
+        };
+        let mir::Const::Unevaluated(u, ty) = c.const_ else {
+            return None;
+        };
+        let body = facts.promoted.get(u.promoted?)?;
+        let at = outer.source_info(address).span;
+        let token = file.original_site(at)?;
+        let same = |t| tcx.erase_and_anonymize_regions(t) == tcx.erase_and_anonymize_regions(ty);
+        if u.def != outer.source.def_id()
+            || !u.args.is_empty()
+            || c.user_ty.is_some()
+            || body.arg_count != 0
+            || body.basic_blocks.len() != 1
+            || dest != expected
+            || outer.local_decls[dest].is_user_variable()
+            || dest.index() <= outer.arg_count
+            || !same(outer.local_decls[dest].ty)
+            || !same(body.return_ty())
+            || file.original_site(body.span)? != token
+            || file.original_site(outer.source_info(load).span)? != token
+        {
+            return None;
+        }
+        let ty::Ref(_, result, mir::Mutability::Not) = *ty.kind() else {
+            return None;
+        };
+        let block = &body[mir::START_BLOCK];
+        let (last, values) = block.statements.split_last()?;
+        let (output, R::Ref(_, mir::BorrowKind::Shared, borrowed)) = set(last)? else {
+            return None;
+        };
+        let root = borrowed.as_local()?;
+        if output != mir::RETURN_PLACE
+            || !matches!(block.terminator().kind, T::Return)
+            || body.local_decls.len() != block.statements.len()
+            || file.original_site(last.source_info.span)? != token
+            || body.local_decls[root].ty != result
+        {
+            return None;
+        }
+        let decoder = Decoder {
+            tcx,
+            body,
+            counts: &[],
+            checks: false,
+            path: &[],
+        };
+        let mut fresh = BTreeSet::from([output]);
+        let mut unused = BTreeMap::new();
+        let mut steps = Vec::new();
+        let mut values = values.iter();
+        while let Some(stmt) = values.next() {
+            let site = file.original_site(stmt.source_info.span)?;
+            if site.start < token.start || site.end > token.end {
+                return None;
+            }
+            let (mut local, value) = set(stmt)?;
+            if !fresh.insert(local) {
+                return None;
+            }
+            let mut take = |arg: &O<'tcx>| match arg {
+                O::Constant(c)
+                    if c.user_ty.is_none() && matches!(c.const_, mir::Const::Val(..)) =>
+                {
+                    Some(None)
+                }
+                O::Move(place) | O::Copy(place) => unused.remove(&place.as_local()?).map(Some),
+                _ => None,
+            };
+            let (operator, kind, result, args) = match value {
+                R::Use(arg @ O::Constant(c)) if local == root && steps.is_empty() => {
+                    (Op::Literal, c.const_.ty(), c.const_.ty(), vec![take(arg)?])
+                }
+                R::UnaryOp(_, arg) => {
+                    let g = decoder.direct(value, true)?;
+                    (g.operator, g.input, g.result, vec![take(arg)?])
+                }
+                R::BinaryOp(code, pair) => {
+                    let g = decoder.direct(value, true)?;
+                    if matches!(
+                        code,
+                        B::AddWithOverflow | B::SubWithOverflow | B::MulWithOverflow
+                    ) {
+                        let part = values.next()?;
+                        let (next, R::Use(v)) = set(part)? else {
+                            return None;
+                        };
+                        if !fresh.insert(next)
+                            || !field(v, local, 0, g.result)
+                            || body.local_decls[local].ty
+                                != Ty::new_tup(tcx, &[g.result, tcx.types.bool])
+                            || part.source_info.span != stmt.source_info.span
+                        {
+                            return None;
+                        }
+                        local = next;
+                    }
+                    (
+                        g.operator,
+                        g.input,
+                        g.result,
+                        vec![take(&pair.0)?, take(&pair.1)?],
+                    )
+                }
+                _ => return None,
+            };
+            if body.local_decls[local].ty != result {
+                return None;
+            }
+            unused.insert(local, steps.len());
+            steps.push(Calculation {
+                site,
+                operator,
+                args,
+                kind: scalar(tcx, kind)?,
+                result: scalar(tcx, result)?,
+            });
+        }
+        if unused.len() != 1
+            || unused.remove(&root)? + 1 != steps.len()
+            || steps.last()?.site != token
+        {
+            return None;
+        }
+        Some(Self {
+            load,
+            address,
+            token,
+            steps,
+        })
+    }
+}
+
+/// rustc leaves checks in the original graph even when it has
+/// promoted the last numerical result. Check closure under all uses
+/// and definitions. No private value may cross between two inputs.
+pub(super) fn diagnostics(
+    d: &Decoder<'_, '_>,
+    file: &File,
+    promotions: &BTreeMap<Local, Promotion>,
+) -> Check<BTreeMap<Location, Location>> {
+    use mir::visit::{PlaceContext, Visitor};
+    #[derive(Default)]
+    struct Touches(Vec<Local>);
+    impl<'tcx> Visitor<'tcx> for Touches {
+        fn visit_local(&mut self, l: Local, _: PlaceContext, _: Location) {
+            self.0.push(l);
+        }
+    }
+    let b = d.body;
+    let mut paid = BTreeMap::new();
+    if promotions.is_empty() {
+        return Ok(paid);
+    }
+    let sites = promotions
+        .values()
+        .map(|p| (p.token.start, p))
+        .collect::<BTreeMap<_, _>>();
+    if sites.len() != promotions.len() {
+        return Err((UnsupportedValue, b.span));
+    }
+    let mut used = BTreeMap::new();
+    let mut storage = BTreeMap::new();
+    let mut defined = BTreeMap::new();
+    let mut loaded = BTreeSet::new();
+    let mut seen = Touches::default();
+    for &loc in d.path {
+        let at = b.source_info(loc).span;
+        let invalid = (UnsupportedValue, at);
+        let bb = &b[loc.block];
+        let statement = bb.statements.get(loc.statement_index);
+        if let Some(S::StorageLive(l) | S::StorageDead(l)) = statement.map(|s| &s.kind) {
+            *storage.entry(*l).or_insert(0) += 1;
+            continue;
+        }
+        let Some(site) = file.original_site(at) else {
+            continue;
+        };
+        let Some((_, &input)) = sites.range(..=site.start).next_back() else {
+            continue;
+        };
+        if site.end > input.token.end {
+            continue;
+        }
+        if input.load == loc {
+            loaded.insert(loc);
+            continue;
+        }
+        if input.address == loc || at.from_expansion() {
+            continue;
+        }
+        seen.0.clear();
+        let dest = if let Some(s) = statement {
+            let (local, value) = set(s).ok_or(invalid)?;
+            if !matches!(value, R::UnaryOp(..) | R::BinaryOp(..) | R::Use(_)) {
+                return Err(invalid);
+            }
+            let t = b.local_decls[local].ty;
+            if local.index() <= b.arg_count
+                || b.local_decls[local].is_user_variable()
+                || !(scalar(d.tcx, t).is_some()
+                    || matches!(t.kind(),ty::Tuple(ts) if ts.len()==2 && ts[0].is_integral() && ts[1].is_bool()))
+            {
+                return Err(invalid);
+            }
+            // Visit the sources before declaring this assignment.
+            seen.visit_rvalue(value, loc);
+            Some(local)
+        } else {
+            let term = bb.terminator();
+            let T::Assert {
+                msg,
+                expected: false,
+                ..
+            } = &term.kind
+            else {
+                return Err(invalid);
+            };
+            if !matches!(
+                **msg,
+                A::Overflow(..) | A::OverflowNeg(_) | A::DivisionByZero(_) | A::RemainderByZero(_)
+            ) {
+                return Err(invalid);
+            }
+            seen.visit_terminator(term, loc);
+            None
+        };
+        if loaded.contains(&input.load) {
+            return Err(invalid);
+        }
+        for &local in &seen.0 {
+            if defined.get(&local) != Some(&input.load) {
+                return Err(invalid);
+            }
+            *used.entry(local).or_insert(0) += 1;
+        }
+        if let Some(l) = dest {
+            if defined.insert(l, input.load).is_some() {
+                return Err(invalid);
+            }
+            used.insert(l, 1);
+        }
+        paid.insert(loc, input.load);
+    }
+    if used
+        .into_iter()
+        .any(|(l, n)| n + storage.get(&l).copied().unwrap_or(0) != d.counts[l.index()])
+    {
+        return Err((UnsupportedValue, b.span));
+    }
+    Ok(paid)
+}

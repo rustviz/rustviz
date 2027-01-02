@@ -73,3 +73,19 @@ operations, a comparison after a sum, an ordinary variable
 between promotions, and choices containing the whole print.
 Changing the source of a sum, replacing a literal by a copy
 of a local or citing the adjacent argument must lose the proof.
+
+## Trial
+
+On nightly-2026-05-01 in edition 2024 I tried 43 such functions
+with overflow checks both enabled and disabled. All draw in both
+settings. A neighbouring addition on a reference has a distinct
+signature. It also needs evidence for that overload. The first
+trial of a literal on its own line found a date error. The end
+of grouping is the end of the input, while the literal itself
+finishes on its own line. As for a sum, reserve those two dates
+for their separate uses.
+
+The tests with the altered inputs include a copy of the caller's
+parameter substituted for a constant in an overflow guard. The
+ordinary calculation in the middle still needs a stack loan.
+Erasing either surrounding reborrow loses a region path.

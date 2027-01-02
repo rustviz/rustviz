@@ -235,6 +235,8 @@ pub(super) use super::words::Logical;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Operator {
+    /// One scalar literal materialised to give a formatter its address.
+    Literal,
     /// Read the entire element through the private address returned by Index.
     CopyElement,
     Logical(Logical),

@@ -282,3 +282,29 @@ fn the_operand_before_the_plus_cannot_pay_for_the_one_after_it() {
         "wrong call or operand producer",
     );
 }
+
+#[test]
+fn two_promoted_sums_still_occupy_distinct_positions() {
+    paths::refused(
+        "84/printing_constants",
+        "same_number_twice",
+        |_, h| {
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    history::Action::Call {
+                        format: Some(_),
+                        args,
+                        ..
+                    } => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            assert_ne!(args[0], args[1]);
+            args.swap(0, 1);
+            None
+        },
+        "wrong format argument",
+    );
+}

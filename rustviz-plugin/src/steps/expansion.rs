@@ -61,6 +61,7 @@ pub(super) fn visit_written_inputs<'tcx>(
             } else if matches!(
                 e.kind,
                 E::Call(..)
+                    | E::Lit(_)
                     | E::MethodCall(..)
                     | E::Binary(..)
                     | E::AddrOf(..)

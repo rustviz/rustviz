@@ -39,6 +39,7 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
             e.kind,
             E::If(..)
                 | E::Match(..)
+                | E::Lit(_)
                 | E::Struct(..)
                 | E::Call(..)
                 | E::MethodCall(..)
@@ -830,6 +831,24 @@ fn visit<'tcx>(
                     matches!(events.get(call).map(|e| &e.action),
                     Some(Action::Call {path,..}) if Some(*path)==locate(brackets)),
                     "copy from another subscript"
+                );
+                continue;
+            }
+            if let Action::Compute {
+                operator: Operator::Literal,
+                args,
+                kind,
+                result,
+                ..
+            } = action
+            {
+                ensure!(
+                    (matches!(e.kind, E::Lit(_))
+                        || matches!(e.kind, E::Unary(hir::UnOp::Neg, arg) if matches!(arg.kind, E::Lit(_))))
+                        && args.as_slice() == [Input::Constant]
+                        && kind == result
+                        && event.row == end_row(file, at, leading(file, at)?.0)?,
+                    "missing printed literal"
                 );
                 continue;
             }

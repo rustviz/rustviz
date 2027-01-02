@@ -1138,7 +1138,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     )?;
     interfaces.insert(id.local_def_index.as_u32(), own);
     let definitions = transfers::read(b, &routes.paths, &formats)?;
-    let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
+    let arithmetic =
+        super::arithmetic::read(tcx, b, &normal, &counts, file, &formats, &routes.paths)?;
     Ok(Program {
         interfaces,
         temporaries,
@@ -1156,6 +1157,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         size,
     })
 }
+
+#[cfg(test)]
+mod printed_checks;
 
 #[cfg(test)]
 mod tests {
@@ -1363,7 +1367,16 @@ mod tests {
                     &BTreeSet::new(),
                 )
                 .is_ok()
-                    && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()
+                    && arithmetic::read(
+                        tcx,
+                        body,
+                        &normal,
+                        &counts(body).1,
+                        file,
+                        &Formats::default(),
+                        &Paths::straight(normal.clone()),
+                    )
+                    .is_ok()
             }
             assert!(accepts(tcx, &file, &facts.body));
             for change in [

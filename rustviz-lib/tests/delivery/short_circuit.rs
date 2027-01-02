@@ -45,6 +45,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/printing_a_test", 14),
         lesson!("84/printing_calls", 18),
         lesson!("84/printing_sums", 13),
+        lesson!("84/printing_constants", 20),
         lesson!("84/printing_a_title", 19),
         lesson!("84/printing_an_element", 13),
         lesson!("84/decisions_on_lists", 16),

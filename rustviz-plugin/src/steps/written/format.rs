@@ -147,14 +147,30 @@ impl<'tcx> Reader<'_, 'tcx> {
             inputs.push(match arg.kind {
                 E::Path(..) => FormatInput::Variable(self.place(arg)?),
                 E::Index(..) => FormatInput::Produced(Box::new(self.printed_element(arg)?)),
-                E::Call(..)
+                E::Lit(_)
+                | E::Call(..)
                 | E::MethodCall(..)
                 | E::Binary(..)
                 | E::AddrOf(..)
                 | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
                 | E::Tup(..)
                 | E::Struct(..) => {
-                    let value = self.expr(arg)?;
+                    let mut value = self.expr(arg)?;
+                    let actual = self.types.expr_ty(arg);
+                    if matches!(value.form, Form::Literal(_))
+                        && (actual.is_integral() || actual.is_floating_point()
+                            || actual.is_bool() || actual == self.cx.types.char)
+                    {
+                        value = Expr {
+                            site: value.site,
+                            ungrouped: value.ungrouped,
+                            ty: value.ty.clone(),
+                            form: Form::Calculate {
+                                op: Operator::Literal,
+                                args: vec![value],
+                            },
+                        };
+                    }
                     if value.ty.is_mutable_reference()
                         || !(value.logical().is_some()
                             || matches!(

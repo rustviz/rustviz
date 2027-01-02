@@ -29,9 +29,17 @@ pub(super) struct SiteOfBuild {
 // expression. E.g. ((A)(x)) reaches depth one between A and x.
 // A tuple needs one of those pairs for its own list of positions.
 pub(super) fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
-    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let span = e.span;
-    let text = file.original_text(site(file, span)?).ok_or(Error::Source)?;
+    site(file, span)?;
+    inner_span(file, span, matches!(e.kind, E::Tup(_)))
+}
+
+pub(super) fn inner_span(file: &File, span: Span, tuple: bool) -> Check<Span> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let text = file
+        .original_site(span)
+        .and_then(|s| file.original_text(s))
+        .ok_or(Error::Source)?;
     if !text.starts_with('(') {
         return Ok(span);
     }
@@ -65,7 +73,7 @@ pub(super) fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
     if depth != right {
         return Err(Error::Source);
     }
-    if matches!(e.kind, E::Tup(_)) {
+    if tuple {
         least = least.checked_sub(1).ok_or(Error::Source)?;
     }
     let body = &tokens[least..tokens.len() - least];
