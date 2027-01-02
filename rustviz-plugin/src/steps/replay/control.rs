@@ -271,15 +271,26 @@ impl<'tcx> Machine<'_, 'tcx> {
         if t.input != Input::From(value) {
             return Err(Error::Operand);
         }
+        // A jump has removed its open turns. Its selected arm
+        // still identifies the scope of this exact tested local.
+        let early = self.departure.filter(|d| {
+            t.end == d.first
+                && t.fork.arms[t.arm]
+                    .body
+                    .is_some_and(|b| b.start < d.site.start && d.site.end <= b.end)
+        });
         let scope = match t.fork.arms[0].label {
             Label::Let { .. } => {
-                if self.open.last() != Some(&i) {
+                if !early.is_some_and(|_| t.arm == 0) && self.open.last() != Some(&i) {
                     return Err(Error::Choices);
                 }
                 t.fork.arms[0].body.ok_or(Error::Choices)?
             }
             Label::Case { .. } => {
-                if self.visits[i].join != bb || self.open.contains(&i) || self.events.len() != t.end
+                if early.is_none()
+                    && (self.visits[i].join != bb
+                        || self.open.contains(&i)
+                        || self.events.len() != t.end)
                 {
                     return Err(Error::Choices);
                 }
@@ -299,7 +310,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let completed = self.outline.completion(scope);
         self.record(
             completed.end,
-            completed.last,
+            early.map_or(completed.last, |jump| jump.site.first),
             Drop {
                 value,
                 cause: Cause::Test { turn: i, completed },

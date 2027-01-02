@@ -99,12 +99,32 @@ impl Machine<'_, '_> {
         };
         let p = self.program.iteration.as_ref().ok_or(Error::Choices)?;
         d.end = d.first + self.parts[d.first..].partition_point(|&at| p.syntax.in_body(at));
+        // A lexical position equal to the end of a block belongs
+        // *after* its local closes. A tested input can be the next
+        // thing dropped on that same departure.
+        let includes_input = |k: usize, i: usize, scope: Site| {
+            self.events.get(k).is_some_and(|e| {
+                matches!(e.action,
+                    Drop { cause: Cause::Test { turn, completed }, .. }
+                    if turn == i && completed == scope
+                )
+            })
+        };
+        if p.syntax.test.is_some() && includes_input(d.end, 0, p.syntax.body) {
+            d.end += 1;
+        }
         for (i, t) in self.turns.iter_mut().enumerate() {
             if !(t.fork.extent.start <= d.site.start && d.site.end <= t.fork.extent.end) {
                 continue;
             }
             let arm = t.fork.arms[t.arm].body.ok_or(Error::Choices)?;
             t.end = d.first + self.parts[d.first..d.end].partition_point(|&at| at < arm.end);
+            if t.end < d.end
+                && matches!(t.fork.arms[0].label, Label::Let { .. })
+                && includes_input(t.end, i, arm)
+            {
+                t.end += 1;
+            }
             if t.end > d.first {
                 self.visits[i].after = self.points[t.end - 1];
             }

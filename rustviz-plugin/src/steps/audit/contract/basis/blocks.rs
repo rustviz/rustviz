@@ -387,11 +387,24 @@ impl Scan<'_> {
                 );
                 let first = self.basis.cut(|&at| at <= e.site.start);
                 self.boundary(first, None)?;
+                let mut end = self.basis.cut(|&at| at < s.body.end);
+                // The storage in the body has closed. A while-let
+                // temporary enclosing the jump can end immediately
+                // afterwards, before control leaves that test.
+                if s.test.is_some()
+                    && self.basis.events.get(end).is_some_and(|e| {
+                        matches!(e.action, Action::Drop {
+                        cause: Cause::Test {turn:0,completed},..
+                    } if completed == s.body)
+                    })
+                {
+                    end += 1;
+                }
                 self.result.departure = Some(history::Departure {
                     site: e.site,
                     target: s.keyword,
                     first,
-                    end: self.basis.cut(|&at| at < s.body.end),
+                    end,
                 });
                 return Ok(None);
             }

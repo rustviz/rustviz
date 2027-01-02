@@ -66,7 +66,10 @@ impl Frame<'_> {
                     return Ok(result);
                 }
             }
-            if let Some(d) = self.departing.take() {
+            if let Some(mut d) = self.departing.take() {
+                // A while-let input closes after its block, still
+                // before taking either kind of jump.
+                d.end = self.events.len();
                 if d.target != keyword {
                     return Err(Error::Choices);
                 }
