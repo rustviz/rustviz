@@ -5,9 +5,9 @@ use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, CallInputs, Change,
-    Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Need,
-    NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining, Restriction, ResultForm,
-    Supply, Survival, To, WriteFrom,
+    Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Movement,
+    Need, NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining, Restriction,
+    ResultForm, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -129,6 +129,18 @@ fn partial(Coverage { arrivals, on }: Coverage) -> Result<bool> {
         "clause without matching arrivals"
     );
     Ok(on.count_ones() < arrivals.count_ones())
+}
+
+// An uncertain absence after a certain move requires an assignment
+// on a nonempty subset. Testing the later state alone cannot decide
+// whether the move needs a qualifier.
+fn refill(m: &Movement) -> Result<bool> {
+    let uncertain = partial(m.occurred)?;
+    ensure!(
+        m.vacant != 0 && m.vacant & !m.occurred.on == 0,
+        "loss without move"
+    );
+    Ok(!uncertain && m.vacant != m.occurred.arrivals)
 }
 
 struct Reader<'a>(&'a str);
@@ -897,27 +909,63 @@ impl Reader<'_> {
         self.take(" is dropped")
     }
 
-    fn leaves(&mut self, t: &Kind, why: &Exit) -> Result<()> {
+    fn movement(&mut self, moves: &Movement, empty: bool) -> Result<()> {
+        if empty {
+            ensure!(
+                partial(moves.occurred)?,
+                "empty despite a move on every visit"
+            );
+            self.take(" may have no value yet or")?;
+        }
+        if partial(moves.occurred)? {
+            self.take(" may have")?;
+        }
+        self.take(" moved")?;
+        self.dates(&moves.lines)?;
+        if refill(moves)? {
+            self.take(" and may not have a new value")?;
+        }
+        Ok(())
+    }
+
+    fn leaves(&mut self, name: Option<&str>, t: &Kind, why: &Exit) -> Result<()> {
         self.take(" goes out of scope")?;
         match why {
             Exit::Plain => Ok(()),
-            Exit::MaybeDropped { still } => {
+            Exit::MaybeDropped { still, moves } => {
                 self.take(". ")?;
+                if let Some(m) = moves {
+                    ensure!(
+                        drops(t) && m.vacant != m.occurred.arrivals,
+                        "no possible drop"
+                    );
+                    if refill(m)? {
+                        ensure!(*still, "initially empty after a move");
+                        self.take(name.context("no name for new value")?)?;
+                        self.take(" moved")?;
+                        self.dates(&m.lines)?;
+                        return self.take(". If it has a new value, that value is dropped here");
+                    }
+                } else {
+                    ensure!(!*still, "partial drop without a reason");
+                }
                 self.possible_drop("it", t, *still)?;
                 self.take(" here")
             }
-            Exit::Departed { lines, moved } => {
+            Exit::Departed(m) => {
                 ensure!(takes(t), "move on a Copy type");
-                self.take(if string(t) {
-                    ". Its String"
+                if refill(m)? {
+                    ensure!(!drops(t), "missing possible drop");
+                    self.take(". ")?;
+                    self.take(name.context("no name for new value")?)?;
                 } else {
-                    ". Its value"
-                })?;
-                if partial(*moved)? {
-                    self.take(" may have")?;
+                    self.take(if string(t) {
+                        ". Its String"
+                    } else {
+                        ". Its value"
+                    })?;
                 }
-                self.take(" moved")?;
-                self.dates(lines)
+                self.movement(m, false)
             }
             Exit::Dropped => {
                 ensure!(drops(t), "drop on a plain type");
@@ -1165,23 +1213,9 @@ impl Reader<'_> {
                 ))?;
                 self.offer(" until you assign it a new value", allowed)?;
             }
-            Join::Unavailable {
-                name,
-                lines,
-                moved,
-                empty,
-            } => {
+            Join::Unavailable { name, moves, empty } => {
                 self.take(name)?;
-                if *empty {
-                    self.take(" may have no value yet or")?;
-                }
-                let may = partial(*moved)?;
-                ensure!(!*empty || may, "empty despite a move on every visit");
-                if may {
-                    self.take(" may have")?;
-                }
-                self.take(" moved")?;
-                self.dates(lines)?;
+                self.movement(moves, *empty)?;
                 if !hidden {
                     self.take(format!(", so you can’t use {name}"))?;
                     self.offer(" until you assign it a new value", allowed)?;
@@ -1564,12 +1598,16 @@ impl Reader<'_> {
             }
             Building => self.take(format!("The value for {x} is still being built")),
             Empty => self.take(format!("{x} has no value yet")),
-            Moved { lines, call } => {
+            Moved { moves, call } => {
+                ensure!(
+                    !refill(moves)? && !partial(moves.occurred)?,
+                    "qualified loss on a whole stroke"
+                );
                 self.take(format!("{x} moved"))?;
                 if let Some(name) = call {
                     self.take(format!(" into {name}"))?;
                 }
-                self.dates(lines)?;
+                self.dates(&moves.lines)?;
                 self.take(". It has no value here")
             }
             Borrow { access, until } => {
@@ -1629,9 +1667,13 @@ impl Reader<'_> {
             Possible(name, fact) => {
                 use crate::steps::words::Stretch;
                 match fact {
-                    Stretch::Moved { lines, .. } => {
-                        self.take(format!("{name} may have moved"))?;
-                        self.dates(lines)?;
+                    Stretch::Moved { moves, .. } => {
+                        ensure!(
+                            moves.vacant != moves.occurred.arrivals,
+                            "whole stroke qualified"
+                        );
+                        self.take(name)?;
+                        self.movement(moves, false)?;
                     }
                     Stretch::Empty => self.take(format!("{name} may have no value yet"))?,
                     Stretch::Borrow { access, until } => {
@@ -1974,11 +2016,11 @@ impl Reader<'_> {
             }
             Leaves(x, t, why) => {
                 self.take(x)?;
-                self.leaves(t, why)?;
+                self.leaves(Some(x), t, why)?;
             }
             TemporaryEnd(t, n) => {
                 self.take(format!("The temporary {}{}", spelled(t), suffix(*n)))?;
-                self.leaves(t, &Exit::Dropped)?;
+                self.leaves(None, t, &Exit::Dropped)?;
             }
             ReferenceResult {
                 call,

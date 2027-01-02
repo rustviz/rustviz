@@ -7,6 +7,7 @@ use crate::steps::words::Stretch;
 pub(super) struct Readings<'a> {
     f: &'a Function,
     visits: &'a [Visit<'a>],
+    occurrences: &'a Occurrences,
     forks: &'a BTreeMap<usize, Fork>,
     columns: BTreeMap<(usize, Slot), Inside<'a>>,
 }
@@ -16,6 +17,7 @@ impl<'a> Readings<'a> {
         Self {
             f,
             visits: &family.visits,
+            occurrences: &family.occurrences,
             forks: &family.forks,
             columns: BTreeMap::new(),
         }
@@ -56,6 +58,7 @@ impl<'a> Readings<'a> {
             let mut fact = w.clone();
             let mut dates = std::collections::BTreeSet::new();
             let mut acts = Vec::new();
+            let mut losses = family::Losses::default();
             let Claim::Between(_, mut summary) = w.claim.clone() else {
                 bail!("missing line fact")
             };
@@ -64,8 +67,13 @@ impl<'a> Readings<'a> {
                     bail!("missing line fact")
                 };
                 match (&mut summary, part) {
-                    (Stretch::Moved { call, .. }, Stretch::Moved { lines, call: into }) => {
-                        dates.extend(lines.iter().copied());
+                    (Stretch::Moved { call, .. }, Stretch::Moved { call: into, .. }) => {
+                        let Fact::Between(s, id) = other.fact else {
+                            bail!("no movement between marks")
+                        };
+                        ensure!(s == slot, "movement on a different track");
+                        let visit = &self.visits[bit.trailing_zeros() as usize];
+                        losses.observe(*bit, &visit.history, slot, history::State::Moved(id))?;
                         if call != into {
                             *call = None;
                         }
@@ -94,9 +102,13 @@ impl<'a> Readings<'a> {
                 fact = fact.with_sites(&other.sites);
             }
             match &mut summary {
-                Stretch::Moved { lines, .. } | Stretch::Borrow { until: lines, .. } => {
-                    *lines = dates.into_iter().collect()
+                Stretch::Moved { moves, .. } => {
+                    *moves = losses
+                        .moves(ways, self.visits.len(), self.forks, self.occurrences)?
+                        .context("absent move")?;
+                    ensure!(moves.vacant == support, "wrong witnesses on a stroke");
                 }
+                Stretch::Borrow { until: lines, .. } => *lines = dates.into_iter().collect(),
                 Stretch::Conflict(reason) => {
                     reason.arrivals = ways;
                     reason.acts = acts;

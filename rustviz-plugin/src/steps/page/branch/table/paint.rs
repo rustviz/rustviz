@@ -1,7 +1,7 @@
 //! Assemble levels by key. The local descriptions supply wording,
 //! links and colours. Neither their list order nor equality of
 //! sentences determines what is present at a position.
-use super::super::{describe, entrance, port, project, Arm, Branches, Stage, States, Trail, Walk};
+use super::super::{describe, entrance, port, project, Arm, Branches, Stage, Trail, Walk};
 use super::*;
 use crate::steps::page::model::*;
 use crate::steps::words::{Claim, EndCause, Exit};

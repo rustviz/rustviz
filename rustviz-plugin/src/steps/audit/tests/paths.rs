@@ -889,15 +889,27 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
         let Claim::AtBreak(_, rights) = *facts[0] else {
             panic!()
         };
-        let summary = |winner, possible| {
+        let check = |claim: &Claim| {
+            contract::check_conclusion(
+                b,
+                claim,
+                &facts,
+                &contract::JointEvidence {
+                    arrivals: 3,
+                    moved: 1,
+                    ..Default::default()
+                },
+            )
+        };
+        let summary = |winner, on, vacant| {
             Claim::AtBreak(
                 Line::Joined(
                     Join::Unavailable {
                         name: b.label.clone(),
-                        lines: vec![7],
-                        moved: crate::steps::words::Coverage {
-                            arrivals: 3,
-                            on: if possible { 1 } else { 3 },
+                        moves: crate::steps::words::Movement {
+                            lines: vec![7],
+                            occurred: crate::steps::words::Coverage { arrivals: 3, on },
+                            vacant,
                         },
                         empty: false,
                     },
@@ -907,14 +919,15 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
             )
         };
         let actual = Some(("draft".into(), "draft₂".into()));
-        conclusion(b, &summary(actual.clone(), true), &facts).unwrap();
+        check(&summary(actual.clone(), 1, 1)).unwrap();
         for claim in [
-            summary(None, true),
-            summary(Some(("draft".into(), "draft₁".into())), true),
-            summary(actual, false),
+            summary(None, 1, 1),
+            summary(Some(("draft".into(), "draft₁".into())), 1, 1),
+            summary(actual.clone(), 3, 3),
+            summary(actual, 3, 1),
         ] {
             speech::check(&claim, &claim.say()).unwrap();
-            assert!(conclusion(b, &claim, &facts).is_err());
+            assert!(check(&claim).is_err());
         }
     });
 }
@@ -2382,6 +2395,42 @@ fn an_example_is_no_proof_of_an_unconditional_action() {
                 "a was borrowed immutably on L11, so r may no longer be usable",
                 "a was borrowed immutably on L11, so r is no longer usable",
             ),
+        ],
+    );
+}
+
+#[test]
+fn a_move_and_a_refill_have_distinct_witnesses() {
+    refuse_phrases(
+        "71/after_a_move",
+        &[(
+            "s moved on L7 and may not have a new value, so",
+            "s may have moved on L7, so",
+        )],
+    );
+    // Every common interval in again is a statement break.
+    // The call show leaves an intervening stretch in borrowed.
+    refuse_phrases(
+        "71/another_value",
+        &[
+            (
+                "s moved on L7 and may not have a new value.",
+                "s moved on L7. It has no value here.",
+            ),
+            (
+                "s moved on L7 and may not have a new value",
+                "s may have moved on L7",
+            ),
+            (
+                "s moved on L19 and may not have a new value",
+                "s may have moved on L19",
+            ),
+            ("s may have moved on L19", "s moved on L19"),
+            (
+                "s moved on L29 or L33 and may not have a new value",
+                "s moved on L29 and may not have a new value",
+            ),
+            ("s may have moved on L41", "s moved on L41"),
         ],
     );
 }

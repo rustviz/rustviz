@@ -82,6 +82,27 @@ impl Occurrences {
         Ok(result)
     }
 
+    /// The last unsupplied loss identifies a token. Count *every*
+    /// visit containing that move, including arrivals with a later
+    /// assignment. Check the event census against the enclosing arms.
+    pub fn moved(
+        &self,
+        token: usize,
+        n: usize,
+        forks: &BTreeMap<usize, marks::Fork>,
+    ) -> Result<u64> {
+        let hits = self
+            .actions
+            .get(&(token, Change::Move))
+            .context("missing move")?;
+        let actual = hits.iter().fold(0, |mask, (i, _)| mask | (1 << i));
+        ensure!(
+            actual != 0 && actual == domain(token, n, forks),
+            "wrong visits for a move"
+        );
+        Ok(actual)
+    }
+
     /// The local contract proves the name, meaning and date. The
     /// action at that token is the same operation on every visit
     /// containing it. A replacement names the installation even
@@ -185,23 +206,25 @@ pub(super) fn scope(e: &Extension, forks: &BTreeMap<usize, marks::Fork>) -> Resu
 // Independently, a written action must run on all and only the
 // visits entering its containing arms. A disjunction can cover a
 // whole question even when each of its alternatives is conditional.
+fn domain(site: usize, n: usize, forks: &BTreeMap<usize, marks::Fork>) -> u64 {
+    let mut expected = u64::MAX >> (64 - n);
+    for fork in forks.values() {
+        for (arm, mask) in fork.syntax.arms.iter().zip(&fork.choices) {
+            if arm.body.is_some_and(|b| (b.start..b.end).contains(&site)) {
+                expected &= *mask;
+            }
+        }
+    }
+    expected
+}
+
 pub(super) fn verify(
     act: &Act,
     arrivals: u64,
     n: usize,
     forks: &BTreeMap<usize, marks::Fork>,
 ) -> Result<()> {
-    let mut expected = u64::MAX >> (64 - n);
-    for fork in forks.values() {
-        for (arm, mask) in fork.syntax.arms.iter().zip(&fork.choices) {
-            if arm
-                .body
-                .is_some_and(|b| (b.start..b.end).contains(&act.site))
-            {
-                expected &= *mask;
-            }
-        }
-    }
+    let expected = domain(act.site, n, forks);
     ensure!(
         act.visits == expected && expected != 0,
         "wrong witnesses for an action"

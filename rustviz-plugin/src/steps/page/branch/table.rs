@@ -5,7 +5,9 @@
 //! otherwise unvarying operation. A witness always belongs to one
 //! row. Its local number has no meaning on any other row.
 use super::{history, order, Action, File, Function, History, Id, Paths, Site, Slot, Ways};
+use crate::steps::words::{Coverage, Movement};
 use anyhow::{bail, ensure, Context, Result};
+use history::State;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod consequences;
@@ -188,5 +190,55 @@ impl<'h> Table<'h> {
         self.columns[at]
             .visits
             .unanimous(|r, &k| proposal(r, self.history(r), k))
+    }
+}
+
+// Explanations are about the last unsupplied loss on each visit.
+// An earlier move followed by a refill has no place in this set.
+#[derive(Default)]
+struct States {
+    full: bool,
+    empty: bool,
+    losses: BTreeMap<usize, Site>,
+    vacant: Ways,
+    occurred: Ways,
+}
+
+impl States {
+    fn add(&mut self, t: &Table<'_>, r: Row, state: State) -> Result<()> {
+        match state {
+            State::Full(_) => self.full = true,
+            State::Empty => self.empty = true,
+            State::Moved(k) => {
+                let Action::Read {
+                    source,
+                    mode: history::Mode::Move,
+                    ..
+                } = t.history(r).events[k].action
+                else {
+                    unreachable!()
+                };
+                self.losses.insert(source.token.start, source.token);
+                self.vacant |= r.bit();
+                self.occurred |= t.crossing(t.date(r, Local::Event(k))?);
+            }
+        }
+        Ok(())
+    }
+
+    fn moves(&self, arrivals: Ways) -> Option<Movement> {
+        if self.losses.is_empty() {
+            return None;
+        }
+        let mut lines: Vec<_> = self.losses.values().map(|s| s.first).collect();
+        lines.dedup();
+        Some(Movement {
+            lines,
+            occurred: Coverage {
+                arrivals,
+                on: self.occurred & arrivals,
+            },
+            vacant: self.vacant,
+        })
     }
 }

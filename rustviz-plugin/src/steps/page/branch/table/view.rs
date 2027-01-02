@@ -36,6 +36,15 @@ impl<'a> View<'a> {
         self.table.history(self.row)
     }
 
+    pub fn movement(self, id: Id, line: usize) -> Movement {
+        let on = self.table.crossing(self.date(id));
+        Movement {
+            lines: vec![line],
+            occurred: Coverage { arrivals: on, on },
+            vacant: on,
+        }
+    }
+
     pub fn conflict_visits(self, receipt: Id) -> Ways {
         self.table
             .crossing(self.table.payments.obstacles[&(self.row, receipt)])

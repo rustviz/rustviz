@@ -225,7 +225,7 @@ impl<'a> Ink<'a> {
         ensure!(ways == due.ways, "wrong paths on dot");
         destruction::check(&due, &family.visits, f, s, fact, m.caption()?)
             .context("drop statement and visits")?;
-        let (row, words) = due.words(&family.visits, f, s, fact)?;
+        let (row, words) = due.words(family, f, s, fact)?;
         m.caption()?.verify(grid, &words)?;
         m.dates(row, row)?;
         let destruction = if due.destroyed == 0 {

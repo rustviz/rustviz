@@ -81,7 +81,7 @@ impl Book<'_> {
                     (
                         source.slot,
                         Stretch::Moved {
-                            lines: vec![source.token.first],
+                            moves: self.view.movement(id, source.token.first),
                             call,
                         },
                         source.token,
