@@ -666,7 +666,14 @@ impl Frame<'_> {
         let receipt = match dest.destination {
             Destination::Operand => return Ok(Some(result)),
             Destination::Temporary(choice) => {
-                let row = result.row.ok_or(Error::MissingResult)?;
+                // With no producing event the sign for a string
+                // literal belongs at its token, even for a late save.
+                let row = if ty.is_reference() && result.input == Input::Constant {
+                    result.arm_value.map(|(_, row)| row)
+                } else {
+                    result.row
+                }
+                .ok_or(Error::MissingResult)?;
                 let value = self.emit(
                     row,
                     Save {

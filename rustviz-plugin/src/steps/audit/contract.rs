@@ -269,6 +269,20 @@ fn whole(ty: &Kind) -> bool {
     matches!(ty, Kind::Value(Ground::String | Ground::Whole(_)))
 }
 
+// A return and the sign of a saved literal have no named
+// binding at a join. Both mark their supplying expression,
+// including when the actual transfer follows an adjustment.
+fn marks_supplier(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Return { .. }
+            | Action::Save {
+                input: Input::Constant,
+                ..
+            }
+    )
+}
+
 fn supply<'a>(f: &'a Function, events: &'a [history::Event], id: Id) -> Result<&'a Kind> {
     Ok(match &events.get(id).context("unknown producer")?.action {
         Action::Read { source, .. } => &f.bindings[source.slot].ty,
@@ -1259,9 +1273,7 @@ impl Contract {
                         stamp.0 <= i && h.positions[i] >= leaf.end,
                         "address delivered before its supplier"
                     );
-                    // A return has no binding at the join. Its public mark
-                    // names the arm's producer, including a string literal.
-                    if h.positions[i] == leaf.end || matches!(e.action, Return { .. }) {
+                    if h.positions[i] == leaf.end || marks_supplier(&e.action) {
                         ensure!(date == row, "wrong arm value date");
                     } else {
                         let end = h.positions[i];

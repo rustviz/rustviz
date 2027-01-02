@@ -1980,6 +1980,75 @@ fn a_shared_borrow_cannot_explain_a_refused_read() {
 }
 
 #[test]
+fn a_saved_literal_has_a_source_even_when_the_arm_has_no_read() {
+    refused(
+        "96/say_number",
+        "x",
+        |_, h| {
+            let t = &mut h.turns[0];
+            if t.arm == 0 {
+                assert!(matches!(
+                    h.events[t.end].action,
+                    Action::Save {
+                        input: history::Input::Constant,
+                        ..
+                    }
+                ));
+                t.end += 1;
+            }
+            None
+        },
+        "wrong dispatch, selected body or control cut",
+    );
+    refused(
+        "96/say_number",
+        "braced",
+        |_, h| {
+            let t = &mut h.turns[0];
+            if t.arm == 0 {
+                assert!(matches!(
+                    h.events[t.end - 1].action,
+                    Action::Save {
+                        input: history::Input::Constant,
+                        ..
+                    }
+                ));
+                t.end -= 1;
+            }
+            None
+        },
+        "wrong dispatch, selected body or control cut",
+    );
+    refused(
+        "96/say_part",
+        "part",
+        |_, h| {
+            let t = &h.turns[0];
+            if t.arm == 0 {
+                let save = &mut h.events[t.end];
+                assert_ne!(save.row, t.fork.join);
+                save.row = t.fork.join;
+            }
+            None
+        },
+        "wrong deferred installation",
+    );
+    refused(
+        "96/add_name",
+        "append",
+        |_, h| {
+            let t = &h.turns[0];
+            if t.arm == 0 {
+                let save = &mut h.events[t.end];
+                save.arm_value = t.fork.arms[1].body;
+            }
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+}
+
+#[test]
 fn an_address_argument_keeps_its_saved_value_and_its_actual_supplier() {
     use history::Input;
 

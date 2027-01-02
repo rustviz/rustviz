@@ -177,6 +177,12 @@ impl Arrival<'_> {
             if let Some(op) = event(h, k)? {
                 let at = match (e.arm_value, &e.action) {
                     (Some(leaf), Action::Return { .. }) => supplied(leaf),
+                    // A saved reference occupies the supplying
+                    // position on every arm, even when only a
+                    // literal needs a visible sign there.
+                    (Some(leaf), Action::Save { result, .. }) if result.is_reference() => {
+                        supplied(leaf)
+                    }
                     _ => (k, usize::MAX, 0),
                 };
                 sequence.push((at, op, Local::Event(k)));

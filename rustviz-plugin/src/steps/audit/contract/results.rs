@@ -431,7 +431,18 @@ pub(super) fn argument(
             && (i < turn.end
                 || (i == turn.end
                     && reference(kind)
-                    && source.is_some_and(|k| turn.start <= k && k < turn.end)
+                    && match source {
+                        Some(k) => turn.start <= k && k < turn.end,
+                        None =>
+                            *kind == Kind::STR
+                                && matches!(
+                                    h.events[i].action,
+                                    Action::Save {
+                                        input: Input::Constant,
+                                        ..
+                                    }
+                                ),
+                    }
                     && h.positions[i] == choice.end))
             && turn.end <= call
             && seen.insert(i)

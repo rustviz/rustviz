@@ -105,7 +105,7 @@ impl Scan<'_> {
                 "wrong receiver of chosen reference"
             );
             if let Some(wait) = delay {
-                let row = if matches!(event.action, Action::Return { .. }) {
+                let row = if marks_supplier(&event.action) {
                     match supplied {
                         Some(id) => self.basis.events[id].row,
                         None => literals::result(self.file, leaf)?.first,
@@ -191,8 +191,9 @@ impl Scan<'_> {
         }
         if matches!(value.form, Form::Choose { .. }) {
             let saved = self.need(At::Save(value.site))?;
+            let site = self.selected_tail(value)?;
             ensure!(
-                self.basis.events[saved].arm_value == Some(self.selected_tail(value)?),
+                self.basis.events[saved].arm_value == Some(site),
                 "wrong selected tail"
             );
             ensure!(
