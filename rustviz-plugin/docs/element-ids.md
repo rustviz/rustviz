@@ -1,211 +1,98 @@
-# Element ids: the `data-rv-*` attributes
+# Page and history formats
 
-Every element of a figure that shows a tooltip on hover, and every
-numbered line of the code panel, carries structured `data-rv-*`
-attributes. They let a client say exactly which element a reader
-hovered (a telemetry event, a replay of a session) without parsing the
-tooltip's English, which changes between versions. They change nothing
-that is drawn and no tooltip text.
+`cargo rv-plugin` and `cargo rv-plugin --lesson page` emit the same JSON.
+`cargo rv-plugin --lesson checked` exposes the compiler comparison.
+Install matching builds of the plugin and the clients.
 
-The plugin only writes these attributes. It records and sends nothing.
+## Checked input
 
-```svg
-<circle cx="70" cy="215" r="5" data-hash="4" class="tooltip-trigger"
-        data-tooltip-text="…"
-        data-rv-id="s@L9:dot:move" data-rv-kind="dot" data-rv-event="move"
-        data-rv-var="s" data-rv-line="9"/>
-```
+An array in file order, one record per function body. `name` is a qualified Rust name. `owner` is rustc's numeric local definition index and is the unique key within one crate. `heading` is a Site. All Sites have first and last physical row (one-based, both included), start and end UTF-8 byte offsets (zero-based, end excluded) in rustc's normalized file. The leading BOM and CR in CRLF are gone. A last newline gives one additional blank row.
 
-## Attributes
+Before the page the decision tag is one of Inside, Outside, Unchecked, Crowded and TooLarge. Size refusals carry the failed comparison. The author projection and aggregate limits affect only the page. `written` and `lowered` are tagged Result values. For Inside records, `written.Ok` gives block Site, result Kind, count of parameters, bindings in slot order, typed statements and optional tail. A binding has compiler name, token Site, ty and mutable. The printed identifier is rustc's display spelling, e.g. r#type retains its required prefix but r#ordinary is ordinary. `lowered` records admission evidence. An Inside record also has `values`, and if evaluation succeeded, `proof`. A positive proof has event, gap and answer counts plus the MIR blocks of retained drops in order. An Err records a failed check.
 
-| Attribute | On | Value |
-|---|---|---|
-| `data-rv-id` | every element below | The element's id. Unique within one figure (one timeline panel, or one code panel). See [Ids](#ids). |
-| `data-rv-kind` | every element | One of the [kinds](#kinds). |
-| `data-rv-event` | `dot`, `call`, `fn`, `arrow` | The ownership events drawn there, space-separated, in the order they happen. See [Events](#events). |
-| `data-rv-state` | `line`, `branch_line`, `bracket` | The column's state over those rows. See [States](#states). |
-| `data-rv-var` | all but `code_line` | The column, by the name its header shows (`s`, `s₂`, `p.x`, `String::from`). For an arrow or `fn`, the column it starts at. |
-| `data-rv-to` | `arrow`, `fn` | The column an arrow points to. `caller` for a value returned to the function's caller. |
-| `data-rv-line` | all but `header` | The source line, as numbered in the code panel's gutter. For a segment, its first line. |
-| `data-rv-line-end` | segments covering several lines | The segment's last line. |
-| `data-rv-part` | some nodes of a `branch_line` or `stop_bar` | The node is part of an element drawn as several nodes. See [Parts](#parts). |
-| `data-rv-drop` | `dot` | `true` on a dot drawn with the drop mark: the column's value is dropped there. |
-| `data-rv-invalid` | the timeline's root `<svg>` | Only when something went wrong: each stretch of a column whose state the plugin couldn't compute (`State::Invalid`), as `var@L<line>[-<end>]`, space-separated. Nothing is drawn there. The corpus invariant checks (`rustviz-lib/tests/common/invariants.rs`) fail on it. |
+`values.Ok` is History. See [history.rs](../src/steps/history.rs) for every field. Id and Slot are zero-based usize indices. Place is {slot,token}. The simple value kinds are I8, I16, I32, I64, I128, Isize, U8, U16, U32, U64, U128, Usize, F32, F64, Char, Bool, String and Unit. Whole carries a printable type name, a vector of local definition indices and a transfer mode (Copy, Move or MoveWithDrop). The row is physical. Each event has an op tag plus the fields of its variant at top level. Other enums follow default Serde JSON, a string for a unit variant (e.g. "Constant"), a single-key object otherwise (e.g. {"From":3}). An input From references the Read, Load, Borrow, Call or Build supplying the operand. Computed references a Compute event. A Build lists contributions in source order with their field positions, including constants. A state Full references the Enter or Write receipt, Moved the consuming read. A gap cut is the number of events performed. Slot answers follow the slot indices in `active`, which is omitted for the sequence 0, 1, … in order. An ordinary gap permits insertion immediately before any physical row from first through last. When `inline` is present, first and last are equal. Insert on that row at the indicated UTF-8 byte offset in the normalized file, immediately after the left statement. Two gaps can share a cut and row. Exit is the state before ordinary scope destruction. Slot labels for discarded temporaries occur only on the page, following the bindings.
 
-Values are XML-escaped like any attribute (`String::from<T>` is written
-`String::from&lt;T&gt;`); read them with `getAttribute` / `dataset`,
-which decodes them.
+A shared reference kind wraps the referent, for example `{"Shared":"String"}` or `{"Shared":"Str"}`. Borrow records a place and its receipt. Inspect follows completion of a reference initializer. The optional shared object maps each reference slot to its installation, origin and first loss, and each loan to its owner, receipt, final obligation and last holder. An outstanding demand names the issue and its holder. An invalid reference carries the earlier move, write or scope end. The checked proof records the borrow set indices, first and last MIR locations and region paths in loans. See [the shared reference rules](../steps/10-shared.md).
 
-Lines are those of the code panel's gutter. They match the source file's
-except in a file with `// rustviz: hide` functions, whose hidden lines
-the gutter skips. Rows the plugin adds to make room (blank rows around a
-one-line conditional or before a function, rows arrows are stacked on)
-have no number; an element on one takes the line above it.
+A mutable reference has a kind such as `{"Mutable":"String"}`. A Borrow can have an access record giving the kind Shared, Mutable or Reserved and whether it borrows through a pointer. Omitted access means a shared borrow of the slot. A mutable pointer's gap answer adds `through` with separate read and write decisions. Assignment affects the pointer itself. A reference can also become unusable at an immediate mutable Borrow or at the Activation of a reservation. In `proof.Ok.loans`, `forwarded` gives the compiler's additional issues on temporary pointers and `activations` pairs a compiler loan index with its actual call location. The [rules for calls](../steps/16-exclusive.md) explain which phases share a mark.
 
-## Kinds
+A [reborrow](../steps/17-reborrows.md) of `*r` also names a parent issue when r has a local supplier. Follow `shared.loans` through `parent`, including across a move of a pointer. The `ancestor` on a reference identifies a first conflict higher in this chain. A read, shared borrow, compound update or reservation can already obstruct extending a mutable loan. `Retire` dates the end of storage for a local mutable pointer. A restriction on its dereference ending at this instruction has a `Storage` witness. The two locations of that transition coincide. On the pointer's closing dot a `Storage` fact gives the first index in `shared.ends` and the number of such restrictions. Private forwards that can end before the last demand record the storage end of their base in `storage`.
 
-| `data-rv-kind` | What |
-|---|---|
-| `header` | A column's name at the top of its column. |
-| `dot` | An event dot on a column: one dot for every event on that line of that column (its tooltip has a bullet per event). Includes drop dots (`data-rv-drop="true"`) and a dot with a call icon on it. |
-| `call` | A function-call icon (`f`) on a column where no event dot is drawn (the call reads from or writes to the variable). |
-| `fn` | A function's logo at the end of an arrow to or from a function (`String::from`, `takes`, a function returning to its caller). |
-| `arrow` | An arrow between two columns, or between a column and a function or the caller. |
-| `line` | A stretch of a column in one state (solid, hollow, or dotted while mutably lent out). |
-| `branch_line` | A stretch of a conditional arm's column, including the diagonals from the split and to the join. |
-| `stop_bar` | The bar ending the column of an arm that never reaches the join (`return`, `panic!`, `break`, `continue`). |
-| `bracket` | The bracket beside a reference's column while it holds a borrow. |
-| `code_line` | A numbered line of the code panel (`<text class="code">`). Only `data-rv-id`, `data-rv-kind` and `data-rv-line`. |
+A [dereference](../steps/18-dereference.md) uses the pointer slot and its receipt. Load gives a copied result, `implicit` distinguishes the target read in a compound update, and `direct` names a binding initialized at the very same instruction when present. DropThrough and Store give the indirect destination. They leave the pointer initialized. The optional `shared.contents` maps an event to a root slot and the event since which its contents have been current. A normal read or drop needs an entry only when that date differs from the slot's receipt. An external root is identified by the parameter that supplied the address. The optional `shared.writable` lists those observations for each call's effective mutable inputs, in argument order. On return describe their contents by the call event. There need not have been a write.
 
-## Ids
+A shared reference obtained by borrowing through another shared reference can have a Read with mode Share. It keeps the supplier's origin. A [mutable block result](../steps/19-pointers.md) can travel through private reborrows before installation. Both `shared.forwarded` and `proof.Ok.loans.forwarded` are indexed by the operand event, including a Read for a move. The optional `shared.at_reservation` maps each public reservation that overlaps earlier shared loans of its place to the receipts of their current users, in binding order. Two receipts can have one origin.
 
-```text
-id      := element [ "/" part ]
-element := base [ "#" n ]                 n >= 2
-base    := "hdr:" var                                        (header)
-         | "code:L" line                                     (code_line)
-         | var [ ">" to ] "@L" line [ "-" end ] ":" kind [ ":" detail ]
-detail  := event { "+" event }            (dot, call, fn, arrow)
-         | state                          (line, branch_line, bracket)
-```
+For a drawing, the [page reader](../steps/19-answers.md) starts
+from the agreed operations and their positions in the typed
+program. It reconstructs the other history fields before checking
+the marks. The operation positions used for this check are private.
+The checked trace alone does not certify a delivered page.
 
-Examples:
+## Delivered output
 
-| Id | Element |
-|---|---|
-| `hdr:s` | `s`'s column header |
-| `code:L5` | line 5 of the code panel |
-| `s@L6:dot:acquire` | `let s = String::from("hi");`: s gets its value |
-| `s>t@L9:arrow:move` | `let t = s;`: the move arrow from s to t |
-| `r@L8:dot:static_lend+static_reacquire+static_die+pass_by_static_reference` | `println!("{}", r);`, r's last use: one dot, four events |
-| `r@L7-8:bracket:partial_privilege` | r's borrow bracket, lines 7 to 8 |
-| `s@L4-7:line:full_privilege` | s's column, lines 4 to 7 |
-| `t@L8:branch_line:full_privilege#2` | the second of two arm columns of t that would both get `t@L8:branch_line:full_privilege` |
-| `t@L8:branch_line:full_privilege_gray` | an arm column of t drawn dashed (another arm runs on line 8) |
-| `t@L8:branch_line:full_privilege/side1` | one side line of a hollow arm column (a part) |
+One object with inventory, optional notes, optional `author_warnings`, integer height, code_panel and timeline_panel. Author warnings refer to physical lines and go to the author separately. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record gives owner, name, heading and the flattened publication decision. Author carries the directive line and a hidden flag. It is true exactly when a [helper](../steps/19-hide.md) also loses its code. Page limits can change an Inside record to TooLarge. A [failure in a drawing](../steps/19-errors.md) gives the page decision and notice InternalError with drawn set to false. The original decision stays in the checked trace. The record also has drawn and a nullable [notice](../src/steps/words.rs). The notes array contains the visible notices in groups.
 
-When two elements would get the same base, the first in document order
-keeps it and the next ones get `#2`, `#3`, … (two columns both named `s`
-give `hdr:s` and `hdr:s#2`). Document order is deterministic, so the same
-program rendered by the same plugin version always gets the same ids.
-Treat an id as opaque outside one `(snippet, rustviz version)`: a later
-version may draw an extra dot, or merge two, and renumber.
+The roots carry width and height in px, viewBox, xml:space and data-rv-panel. The embedded stylesheet includes the palette. The source layer has id code. Each numbered source row has one text element, a leading space and a tspan with class line-number followed by the code itself. Row numbers on **both panels** count every source row. In place of each maximal run of omitted helpers and their comments there is one unnumbered text element with `data-rv-kind="omission"`. It gives the original range and helper names in source order, in the colour of comments. It has no data-rv-id, data-rv-line or tracks. Find a source row by its data-rv-line, since the numbers can jump. Elsewhere a directive removes its comment suffix and keeps the row. Classes var and fn mark linked identifiers. For var, data-hash is the list of stable subject keys, space-separated. For fn, hash is that list and data-hash starts at 0 before hover. Repeated input prevents the timeline of either occurrence. Classes kw, comment and string style static tokens. Unstyled non-ASCII tokens have a plain tspan for direction isolation. Browser offsets exclude the entire gutter. Forbidden XML controls are rendered as control pictures, U+FFFE and U+FFFF as U+FFFD. If any character needs such a substitution, the entire file is withheld from drawing.
 
-An id has no whitespace (a space in a name becomes `_` in the id, not in
-`data-rv-var`) and is at most 128 characters: a base longer than 112
-characters is cut before the `#n` is added, so it stays unique (the full
-event list is still in `data-rv-event`).
+The timeline has one group per drawn owner, including an empty body. `data-rv-owner` gives its number. A confirmed group can be empty, including after an [excerpt](../steps/15-excerpts.md). The children with data-rv-kind are groups. Read the actual shapes inside them. The subject key in data-rv-var and data-hash is v{owner}-{slot}, f{owner}-{call event}, d{owner}-{build event}, caller or literal. The name is data-rv-label. Marks carry a style setting the ink. data-rv-kind is header, temporary, line, scope, connector, dot, arrow, build or fn. Only a temporary heading lacks a tooltip. All lengths of a column, including both rails of a double line, are interactive.
 
-### Parts
+An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. On continuation lines the range skips indentation. Whitespace inside a literal or comment stays part of that token. A [fact](../src/steps/page/model.rs) is an externally tagged variant Heading(slot), Fixed(slot), Scope(slot), End(slot), Gap([gap index,slot]), Between([slot,event index]), Departure(slot), Event(event index), Direct([issue event,end index]), Element([build event,source ordinal]), ResultType(build event), Release(end index), Storage([end index,length]) or Function(call index). The end index refers to `shared.ends`. Storage covers a run of ends at an intermediate pointer's closing dot. The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
 
-Most elements are one SVG node. A conditional arm's column is several:
-each segment has a transparent hover polygon (the element, no `part`)
-and its visible line(s) on which the pointer can also land. Those nodes
-get the element's id plus `/part`, and `data-rv-part`:
+The text baseline is 5 below the midpoint of the first and last
+tracks of that source row. `data-rv-tracks` counts them. Exactly
+when the count exceeds one, `data-rv-spread` gives the distance
+from first to last. The steps in between can differ. Read the
+positions from the marks. Within a row allow at least 22 units,
+at least 28 immediately above a track with a star and between
+[adjacent dots in one column](../steps/delivery-proof.md).
+Between rows allow at least 36. A heading needs another 36 above the
+first track.
 
-| `data-rv-part` | Node |
-|---|---|
-| `line` | a solid or dotted segment's line |
-| `side1`, `side2` | the two lines of a hollow segment |
-| `bevel1`, `bevel2` | the short connectors where a hollow segment bends |
-| `hit` | a stop bar's hover polygon |
+Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. Unfaded vertical lines carry data-rv-state. Their geometry encodes full_privilege, partial_privilege, hidden or full_privilege_uninit. Only a `line` answers an insertion question. Its `Gap` names the exact gap and slot. For a run of ordinary breaks, data-rv-line gives the row before the first break and data-rv-line-end gives the row of the final break. Equal row numbers denote an [inline edit](../steps/19-strokes.md). The last source range then identifies the terminator of the preceding statement. A `connector` is unfaded where its state is [settled](../steps/delivery-proof.md). Every other `connector` and each `scope` has opacity 0.32 and no data-rv-state. A connector's `Between` names the column and witness operation, or `Departure` identifies an outer binding as the function returns. Its dates bound the stroke. Neither fact offers an edit. A scope hover names the binding and the row of the semicolon after which it comes into scope. Its dates are the bounds of the `let` statement. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. An end arrow carries no value. A construction sign has a hit rectangle, a diamond and its number. Its label is ◇ followed by the number. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
 
-To count hovers per element, strip `/part` from the id.
+A [result passed directly on](../steps/19-arrows.md) can have a call event at both ends of an arrow. The source is the supplying call and the destination is the call with that argument. Match their keys even when the names coincide. Each sign names one call. Two arrows may meet at a sign and several signs may have the same key. The result sentence and both source links belong to the arrow. An unused result without a drop can have its own sign with no arrow.
 
-## Events
+On a dot, a six-ray star above and to the right of the circle means a value access through that pointer. The path is a child of the dot after the circle and optional triangle. A triangle here belongs to the old contents of the pointed-to place. Match an arrow's endpoint to its dot by subject and occurrence, since a transfer into a star does not install a reference. An indirect read saved before a loan ends and the subsequent receipt can be two separately dated dots with links to both uses.
 
-`data-rv-event` names the plugin's own event types in snake_case:
-`Event` (one column's side) on `dot`; `ExternalEvent` (between two
-columns) on `arrow`, `fn` and `call`. The same word can mean different
-things on the two: a `move` dot is the column moving its value out,
-while the receiving column's dot is `acquire`; a `move` arrow is the
-transfer itself. A dot with a call icon also lists the call's
-`pass_by_static_reference` / `pass_by_mutable_reference`.
+In [swap](../steps/19/swap.rs) the thin arrow on line 5
+and both starred dots share the load's `Event`. Follow that
+index to the store consuming the load. The links name the
+source pointer and then the destination pointer, followed by
+the local owners in that order when present. When a copy
+needs both stars in one column or on opposite sides of a
+release, the dots have separate `Event` indices and no copy
+arrow.
 
-On dots (`Event`):
+Indices in `shared.ends` keep issue order for ties. Read
+separate marks at one operation from top to bottom, children
+before parents. In [append](../steps/19/call_ends.rs) on
+line 4, `Release(1)` precedes `Release(0)`. Both date the
+same return. In a multiline print the borrow dot is on the
+last row of the invocation. The reason for an earlier reference
+becoming unusable cites the row of the underlined operand.
 
-| Event | Meaning on that column |
-|---|---|
-| `acquire` | gets a new value: from a constructor, a function, or moved from another variable |
-| `copy` | gets a copy of another variable's value (a `Copy` type) |
-| `duplicate` | its value is copied to another variable or function (a `Copy` type, or `.clone()`) |
-| `move` | its value moves out (to a variable or function); the column ends unless it gets a new value |
-| `static_lend` / `mutable_lend` | it is borrowed (`&` / `&mut`) |
-| `static_borrow` / `mutable_borrow` | it (a reference) takes a borrow (`&` / `&mut`) |
-| `static_reacquire` / `mutable_reacquire` | a borrow of it ends |
-| `static_die` / `mutable_die` | its (a reference's) borrow ends |
-| `ref_die` | a reference's borrow ends (not drawn as a dot today) |
-| `owner_go_out_of_scope` | an owner's scope ends (dropped if it still holds a resource: `data-rv-drop`) |
-| `ref_go_out_of_scope` | a reference's (or a non-owning variable's) scope ends; nothing dropped |
-| `owner_drop_at_reassign` | the old value is dropped when a new one is assigned |
-| `owner_drop_if_try_returns` | dropped here only if the `?` returns early |
-| `owner_drop_unless_returned` | dropped here on the paths that don't return it |
-| `manually_drop_by_hand` | `ManuallyDrop::drop`: the value inside is dropped by hand |
-| `temporary_drop` | a temporary is dropped |
-| `tuple_temp_drop` | the tuple a `match (x, y)` / `if let (x, y)` scrutinee builds is dropped, with what's left of x in it |
-| `loop_iterator_drop` | the `for` loop's iterator, moved out of this column, is dropped |
-| `loop_maybe_init` | in a loop, may or may not hold a value at this point |
-| `loop_exit_kept` | at the end of a bare `loop`: holds a value at every `break` |
-| `loop_exit_move` | after the loop, may have been moved by a branch that `break`s |
-| `branch` | the split of a conditional (`if`, `match`, `if let`, loop) the column takes part in |
-| `branch_join` | the join of that conditional (not an enum variant: the join dot of `branch`) |
-| `or_alt_move` / `or_alt_lend` / `or_alt_borrow` | one of several places an or-pattern (`A(x) \| B(x)`) may bind from |
-| `chain_fail_assign` / `chain_fail_use` | what a let-chain condition did before it failed |
-| `tied_param_note` / `dead_else_note` / `dead_loan_note` / `resliced_in_place` / `pass_rest_drop` | notes: nothing about ownership changes (`pass_rest_drop`: what a `for` pattern leaves of each element is dropped at the end of each pass) |
-| `init_ref_param` | a function parameter gets its value from the caller |
-| `closure_call` | an `FnOnce` closure is moved into its call |
+On a public reservation with earlier readers, both the dot and the arrow link the place, the call and each reader's declaration. Read the item's piece indices in order. The dot can also carry an earlier item with links of its own. A transfer through a block can have a sending dot and a later receiving dot. Follow the links to the supplier, binding and closing brace on both dots.
 
-On arrows, call icons and function logos (`ExternalEvent`):
+The [drawing key](../../rustviz-lib/src/key/key.html) uses crops of these same groups.
+A dashed arrow includes the dot on the borrowed column. The two
+outgoing samples reflect the whole crop to keep this dot on the left.
+See [what the signs promise](../steps/19-key.md).
+The [page tests](../steps/page/key.rs) check the visible shapes against the
+named examples, look for a key entry for every mark and check the
+words of each row. Each of the four kinds of line has a faded
+sample in the row about joins. An unfaded join looks like an answer
+and needs no row of its own. After a drawing
+changes, run `RV_UPDATE_KEY=1 cargo test -p rustviz-plugin --test steps page::key::key_samples_match_rendered_marks`
+from the workspace and check the viewBoxes in both clients.
 
-| Event | Arrow |
-|---|---|
-| `move` | a value moves from `var` to `to` (`to` = `caller`: returned) |
-| `copy` | a value is copied from `var` to `to` |
-| `static_borrow` / `mutable_borrow` | `to` borrows `var` (`&` / `&mut`) |
-| `static_die` / `mutable_die` | the borrow ends: the arrow returns from the reference `var` to the lender `to` |
-| `pass_by_static_reference` / `pass_by_mutable_reference` | a function borrows the variable for a call (a `call` icon, or on a `dot`) |
-| `init_ref_param` | a parameter's value comes from the caller (`var` = `caller`) |
-| `bind`, `go_out_of_scope`, `ref_die`, `closure_call`, the drop and note events, `branch` | not drawn as arrows today; listed so the mapping is complete |
+## Reading an id
 
-For coarse analysis, these groups are a reasonable start:
-
-| Group | Events |
-|---|---|
-| move | `move`, `acquire` (from a move), `closure_call`, `or_alt_move`, `loop_exit_move` |
-| copy | `copy`, `duplicate` |
-| borrow | `static_borrow`, `static_lend`, `pass_by_static_reference` |
-| mut_borrow | `mutable_borrow`, `mutable_lend`, `pass_by_mutable_reference` |
-| borrow end | `static_die`, `mutable_die`, `static_reacquire`, `mutable_reacquire`, `ref_die` |
-| scope end / drop | `owner_go_out_of_scope`, `ref_go_out_of_scope`, the `*_drop*` events (a drop is drawn where `data-rv-drop="true"`) |
-| control flow | `branch`, `branch_join`, `loop_*`, `chain_fail_*` |
-
-## States
-
-`data-rv-state` is the column's `State` in snake_case, plus `_gray` for a
-conditional arm that isn't the one running on those rows (drawn dashed)
-or `_uninit` for a variable with no value yet:
-
-| State | Column |
-|---|---|
-| `full_privilege` | holds its value and can use it (solid if `mut`, hollow if not) |
-| `partial_privilege` | holds its value but it is borrowed (`&`), so it can only read (hollow) |
-| `revoked_privilege` | mutably lent out (`&mut`): can't be used until the borrow ends (dotted) |
-| `resource_moved` | a `&mut` reference that was moved (thin dashed) |
-
-On a `bracket`, the state where the reference's borrow starts:
-`full_privilege` (a `&mut` reference, or a `&` one the only reader) or
-`partial_privilege`.
-
-## Stability and tests
-
-- `rustviz-lib/tests/corpus.rs`: every fixture's panels pass
-  `common::svg::rv_problems` (every hover target has an id, ids are
-  unique, each kind has the attributes it needs); `rv_ids_are_stable_across_runs`
-  renders several fixtures twice and compares their ids;
-  `rv_ids_pin_a_simple_program` pins the ids of `rv_element_ids.rs`.
-  `rustviz-lib/tests/book.rs` runs the same check over the Book snippets.
-- The attributes are written in `rustviz-plugin/src/svg_generator/svg_frontend/rv_attrs.rs`.
-  A new `Event` / `ExternalEvent` variant must be named there (the
-  match is exhaustive) and in the tables above.
-- `scripts/probe-diff.sh` with `STRIP=' data-rv-[a-z-]+="[^"]*"'` checks
-  that a change to these attributes changes nothing else.
+Treat ids as opaque outside the current page. A code row has id
+`code:L5` for visible row 5. A timeline mark such as `b3m8` belongs
+to owner 3 and has ordinal 8 within that owner. Ordinals count
+interactive groups in document order from zero. Find the containing
+group with `closest('[data-rv-id]')` when the pointer hits a path
+or a glyph. Use the subject keys and the caption's evidence to
+identify transfers. Different marks may refer to the same event.
+The hover event format groups `scope` and `connector` with `line`.
+Use the SVG group's own kind to distinguish an insertion answer.

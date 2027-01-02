@@ -6,29 +6,24 @@ crash: students believe it. Check every message you add or change against
 real Rust semantics (moves vs copies, references never own, `&T` is `Copy`,
 writes through `&mut` mutate the referent, drops happen at scope end).
 
-## Tests must pin correct behaviour, not current output
+## Tests must pin correct behaviour
 
-- Corpus tests live in `rustviz-lib/tests/corpus.rs` (fixtures in
-  `rustviz-plugin/tests/*.rs`). When you add an `EXPECTED_TOOLTIPS` entry,
-  include `must_not_contain` for the false text the bug produced, and
-  confirm the new assertions **fail on the old plugin** before claiming a
-  fix. Never copy whatever the plugin prints into `must_contain` without
-  reading it as a Rust teacher would.
-- If a fixture deliberately pins known-wrong output, say so in a comment
-  next to it.
-- The Rust Book corpus (`rustviz-lib/tests/book.rs`, snippets in
-  `rustviz-plugin/tests/book/`) tracks what main gets right and wrong on
-  127 Book-style programs; a fix PR moves its snippets' `known_wrong`
-  strings to `must_not_contain` (see `rustviz-plugin/tests/book/README.md`).
-- Corpus tests run the *installed* plugin (`cargo rv-plugin` on PATH), not
-  the source tree. Reinstall after plugin changes:
-  `cargo install --locked --path rustviz-plugin`, or the tests silently
-  exercise a stale build.
-  Cargo resolves `cargo rv-plugin` from `$CARGO_HOME/bin` *before* `PATH`,
-  so with the per-clone `.envrc` (`CARGO_HOME=.cargo-home`) a plugin
-  installed there shadows one you put on `PATH`. To test a specific build,
-  also use a `CARGO_HOME` whose `bin` has no plugin (or `--root` into it),
-  and check `cargo rv-plugin --version` / `which`.
+- Start from the behaviour Rust requires. For a regression, assert the
+  correct claim and rule out the original mistake. Check that the new
+  assertions fail on the old plugin. Include a case that must be drawn
+  so a blanket refusal cannot pass.
+- See [fixture coverage](rustviz-plugin/tests/README.md). The main
+  collection, Book and issue tests check both panels and the reason
+  for each omission. An example outside the [current lesson](rustviz-plugin/steps/1-membership.md)
+  can have a notice and no timeline marks. That tests the omission
+  only. Put a precise assertion in the relevant suite or in
+  [the plugin's page tests](rustviz-plugin/steps/page.rs).
+- These library suites run the **installed** plugin. After changes, use
+  `cargo install --locked --path rustviz-plugin` and
+  `RV_RUNNER=local RV3_ORACLE=1 cargo test --locked -p rustviz-lib`.
+  To select a specific build, install with `--root <dir>` and set
+  `CARGO_INSTALL_ROOT=<dir>` for the test. Otherwise a plugin in
+  `$CARGO_HOME/bin` can take precedence over one on `PATH`.
 
 ## Known gaps are issues; the README and panel are short summaries
 
@@ -61,9 +56,8 @@ panic on valid Rust gets an issue labelled `crash` (minimal repro, and
 the file:line of the panic); the README and the panel just link to
 [that issue search](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Acrash).
 A PR that fixes a crash closes its issue ("Fixes #N") and adds the repro as
-a fixture in `rustviz-plugin/tests/` with a corpus entry in
-`rustviz-lib/tests/corpus.rs`, so the crash stays fixed. If the program
-then renders with something wrong, that's a new `limitation` issue (and a
+a fixture in `rustviz-plugin/tests/`, where the corpus test picks it up.
+If the program then renders with something wrong, that's a new `limitation` issue (and a
 panel entry, if students would hit it).
 
 ## Bumping the toolchain
@@ -102,9 +96,8 @@ syntax (e.g. `if let` guards), which the visitor may not handle yet.
 
 1. Build the old plugin from `main` and the new one into separate roots
    (`cargo install --locked --path rustviz-plugin --root <dir>`), then
-   `CARGO_HOME=$(mktemp -d) PATH=<new>/bin:$PATH cargo test --workspace
-   --locked` (corpus tests run the *installed* plugin, and `$CARGO_HOME/bin`
-   beats `PATH`; see the note under "Tests must pin correct behaviour").
+   `CARGO_INSTALL_ROOT=<new> PATH=<new>/bin:$PATH cargo test --workspace
+   --locked` (the corpus tests run the installed plugin).
 2. Check exit codes: a snippet that doesn't compile must make
    `cargo rv-plugin` exit non-zero with rustc's diagnostic on stderr
    (`compile_errors_are_reported_not_swallowed` covers this).
@@ -127,11 +120,11 @@ syntax (e.g. `if let` guards), which the visitor may not handle yet.
 
 ## Practicalities
 
-- Every plugin PR appends to the tail of `EXPECTED_TOOLTIPS`, so parallel
-  PRs conflict there. Resolve by keeping both sides. A new fixture needs no
-  list entry to be run: the well-formedness test renders every file in
-  `rustviz-plugin/tests/` (minus `SKIP_WELL_FORMED`, which gives a reason
-  per entry).
+- The collection discovers every `.rs` file in `rustviz-plugin/tests/`,
+  `edition2024/`, `known_bugs/` and `geometry_1907/`. The Book and
+  issue suites cover `book/` and `rv3_issues/` separately. To run one
+  main collection example, set `RV_INVARIANTS_ONLY` to its name prefix
+  and run `cargo test --locked -p rustviz-lib --test corpus -- corpus_all_fixtures_produce_well_formed_svg --exact`.
 - The playground's compile API runs on Google Cloud Run (project
   `rustviz-playground`), deployed by the `deploy-cloudrun` CI job on every
   push to `main`; see `playground/cloudrun/` and `playground/SECURITY.md`.

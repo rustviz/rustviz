@@ -1,0 +1,31 @@
+
+[data-rv-panel] { background:var(--rv-bg); color:var(--rv-code); overflow:visible; }
+[data-rv-panel] text {
+    fill:var(--rv-code);
+    white-space:pre;
+    font:14px "DejaVu Sans Mono", "Liberation Mono", monospace;
+    font-variant-ligatures:none;
+    tab-size:4;
+}
+/* Rust tokens stay in file order. Only the inside of a token can
+   read right to left, even when the whitespace has direction marks. */
+[data-rv-panel] text.code { direction:ltr; unicode-bidi:isolate-override; }
+[data-rv-panel] text.code > tspan { unicode-bidi:isolate; }
+[data-rv-panel] .line-number { fill:var(--rv-line-number); }
+[data-rv-panel] .kw { font-weight:bold; }
+[data-rv-panel] .comment { fill:var(--rv-comment); font-style:italic; }
+[data-rv-panel] .string { fill:var(--rv-string); }
+[data-rv-panel] .fn[data-hash="0"] { fill:var(--rv-code); }
+[data-rv-panel] .fn:not([data-hash="0"]), [data-rv-panel] .var,
+[data-rv-panel] .label { fill:var(--ink); font-weight:bold; }
+[data-rv-panel] .var, [data-rv-panel] .label { paint-order:stroke; stroke:var(--ink); stroke-width:.2; }
+[data-rv-panel] .emph { stroke:var(--rv-underline); stroke-width:1.5; }
+[data-rv-panel] .tooltip-trigger { cursor:default; }
+@media screen {
+    [data-rv-panel] .tooltip-trigger.rv-hover { filter:url(#rv-mark-glow); }
+}
+[data-rv-panel] .shaft { stroke:var(--rv-arrow); fill:none; stroke-linejoin:round; }
+[data-rv-panel] .arrow-head { fill:var(--rv-arrow); }
+[data-rv-panel] .notch { fill:var(--rv-drop-notch); }
+[data-rv-panel] .fn-sign { font:bold italic 21px Georgia, serif; stroke:var(--ink); fill:var(--rv-bg); stroke-width:1.25; }
+[data-rv-panel] .hit { stroke:transparent; fill:none; pointer-events:stroke; }

@@ -1,0 +1,158 @@
+/* A single popover per page. Native light dismissal, Escape and focus
+   return also work when several book figures share the same key. */
+.rv-key-open, .rv-key-title button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg);
+  background: var(--bg-panel, var(--theme-popup-bg));
+  border: 1px solid var(--border-strong, var(--theme-popup-border));
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  min-height: 34px;
+  padding: 0 9px;
+  gap: 6px;
+}
+.rv-key-open::before {
+  content: '?' / '';
+  color: var(--rv-c3);
+  font: bold 12px/16px system-ui, sans-serif;
+  width: 16px;
+  border: 1.5px solid;
+  box-sizing: content-box;
+  border-radius: 50%;
+}
+.rv-key-open:hover, .rv-key-title button:hover {
+  border-color: currentColor;
+  background: var(--bg-toolbar, var(--theme-hover));
+}
+.rv-key-open:focus-visible, .rv-key button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.rv-key {
+  box-sizing: border-box;
+  position: fixed;
+  inset: auto 0 8px;
+  margin: 0 auto;
+  width: min(520px, 100% - 16px);
+  max-height: 48dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  padding: 0 16px 14px;
+  background: var(--bg-panel, var(--theme-popup-bg));
+  color: var(--fg);
+  border: 1px solid var(--border-strong, var(--theme-popup-border));
+  border-radius: 12px;
+  box-shadow: 0 5px 28px #0003;
+  font-size: 15px;
+  line-height: 1.4;
+  text-align: left;
+}
+.rv-key-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  padding: 10px 0 6px;
+  background: inherit;
+  font-size: 18px;
+}
+.rv-key-title button {
+  flex: none;
+  border-color: transparent;
+  font: 24px/1 system-ui, sans-serif;
+  width: 36px;
+  padding: 0;
+}
+.rv-key p { margin: 0; }
+.rv-key dl {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  margin: 10px 0 12px;
+  background: none;
+  color: inherit;
+  --ink: var(--rv-c3);
+}
+.rv-key dt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  margin: 0;
+  gap: 4px;
+  background: var(--rv-bg);
+  padding: 3px 0;
+}
+.rv-key dd { margin: 0; padding: 4px 0 4px 12px; }
+.rv-key svg { display: block; width: 48px; height: 28px; overflow: hidden; min-width: 0; }
+.rv-key svg[data-sample="header"],
+.rv-key svg[data-sample="star"],
+.rv-key svg[data-sample="star-drop"] { width: 24px; }
+/* Keep the borrowed dot in the same place and colour in all four samples. */
+.rv-key .rv-key-back { flex-direction: column; gap: 0; }
+.rv-key .rv-key-back svg { height: 20px; }
+.rv-key svg[data-sample="build"] { height: 32px; }
+.rv-key dt:not(.rv-key-back) svg + svg { --ink: var(--rv-c12); }
+.rv-key ul { margin: 6px 0 0; padding-left: 1.3em; }
+.rv-key li + li { margin-top: 5px; }
+.rv-key code { padding: 1px 2px; font-size: .93em; white-space: nowrap; }
+@media screen and (max-width: 540px) {
+  .rv-key { padding-inline: 12px; }
+  .rv-key dd { padding-block: 7px; }
+}
+@media screen and (max-height: 520px) {
+  .rv-key { max-height: 68dvh; }
+}
+@media (pointer: coarse) {
+  .rv-key-open, .rv-key-title button { min-height: 44px; }
+  .rv-key-title button { width: 44px; }
+}
+/* On a phone keep the drawing visible under or above the key. On
+   wide screens use the unoccupied side of the drawing instead. */
+.rv-key.rv-key-above { inset: 8px 0 auto; }
+@media screen and (min-width: 1100px) {
+  .rv-key.rv-key-side {
+    inset: 54px 12px 10px;
+    margin: auto auto auto 0;
+    max-height: calc(100dvh - 64px);
+    width: min(500px, var(--key-room, 100%));
+  }
+}
+@supports not selector(:popover-open) {
+  .rv-key, .rv-key-open { display: none; }
+}
+/* Print even a closed key, once, without requiring background inks.
+   Give the notch and the diamond their paper colour in dark themes too. */
+@media print {
+  .rv-key-open, .rv-key-title button { display: none; }
+  .rv-key {
+    display: block;
+    position: static;
+    width: auto;
+    max-height: none;
+    overflow: visible;
+    margin: 1em auto;
+    border: 1px solid #888;
+    box-shadow: none;
+    break-inside: avoid;
+    font-size: 11pt;
+    --rv-bg: white;
+    --rv-arrow: black;
+    --rv-drop-notch: white;
+    --rv-c3: black;
+    --rv-c12: black;
+  }
+  .rv-key, .rv-key code { color: black; background: white; }
+  .rv-key code { padding: 0; }
+  .rv-key-title { position: static; }
+  .rv-key dd, .rv-key li { break-inside: avoid; }
+}

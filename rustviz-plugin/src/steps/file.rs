@@ -1,0 +1,434 @@
+//! Addresses always refer to the same normalized file rustc compiled.
+//! Row numbers start at one. Byte ranges are half-open UTF-8 offsets.
+use super::{inputs::Identity, *};
+use rustc_hir::def_id::CRATE_DEF_ID;
+use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+use rustc_span::{BytePos, FileName, RelativeBytePos, SourceFile};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub(super) struct File {
+    starts: Vec<BytePos>,
+    // The instruction reader uses rustc's own byte and row index.
+    original: Arc<SourceFile>,
+    pub inputs: Vec<Identity>,
+    pub identity: Option<Identity>,
+    pub path: Option<std::path::PathBuf>,
+    pub listing: Listing,
+    pub names: BTreeMap<u32, Option<whole::Title>>,
+    // Last non-trivia token end before each written closing brace.
+    before_close: BTreeMap<usize, usize>,
+    // Opening parenthesis to (end of pair, end of contents).
+    parentheses: BTreeMap<usize, (usize, usize)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct Site {
+    pub first: usize,
+    pub last: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+// XML 1.0 forbids some code points. The listing puts one
+// visible character in their place. Such a listing cannot be
+// the source of an ownership explanation.
+pub(super) fn xml_char(c: char) -> char {
+    match c {
+        '\t' | '\n' | '\r' => c,
+        '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)).unwrap(),
+        '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        _ => c,
+    }
+}
+
+impl File {
+    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>, inputs: Vec<Identity>) -> Option<Self> {
+        let map = tcx.sess.source_map();
+        let file = match wanted {
+            None => map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo()),
+            Some(path) => {
+                let path = Identity::of(path.as_ref()).ok()?;
+                map.files()
+                    .iter()
+                    .find(|f| {
+                        if f.is_imported() || f.src.is_none() {
+                            return false;
+                        }
+                        let FileName::Real(real) = &f.name else {
+                            return false;
+                        };
+                        real.local_path()
+                            .and_then(|p| Identity::of(p).ok())
+                            .as_ref()
+                            == Some(&path)
+                    })?
+                    .clone()
+            }
+        };
+        let text = file.src.as_deref()?.clone();
+        let mut lines = vec![0];
+        lines.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let path = match &file.name {
+            FileName::Real(real) => real.local_path().map(|p| p.to_owned()),
+            _ => None,
+        };
+        // Two module paths can allocate different SourceFiles for
+        // the same bytes. Normalize every matching range. Refuse a
+        // selection whose contents changed between those readings.
+        let mut starts = vec![file.start_pos];
+        let identity = path.as_deref().map(Identity::of).transpose().ok()?;
+        if let Some(selected) = &identity {
+            if !inputs.contains(selected) {
+                return None;
+            }
+            for other in map.files().iter() {
+                if other.start_pos == file.start_pos || other.is_imported() {
+                    continue;
+                }
+                if let FileName::Real(real) = &other.name {
+                    if real
+                        .local_path()
+                        .and_then(|p| Identity::of(p).ok())
+                        .as_ref()
+                        == Some(selected)
+                    {
+                        if other.src.as_deref() != Some(&text) {
+                            return None;
+                        }
+                        starts.push(other.start_pos);
+                    }
+                }
+            }
+        }
+        starts.sort_unstable();
+        let mut selected = Self {
+            starts,
+            original: file,
+            path,
+            inputs,
+            identity,
+            listing: Listing {
+                text,
+                lines,
+                author: Default::default(),
+            },
+            names: BTreeMap::new(),
+            before_close: BTreeMap::new(),
+            parentheses: BTreeMap::new(),
+        };
+        selected.index();
+        Some(selected)
+    }
+
+    // Lex once, even when the last expression of a block contains
+    // many more blocks. Comments cannot supply a brace or a value.
+    fn index(&mut self) {
+        let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
+        let mut last = offset;
+        let mut opens = Vec::new();
+        for token in tokenize(&self.listing.text[offset..], FrontmatterAllowed::Yes) {
+            let end = offset + token.len as usize;
+            match token.kind {
+                K::CloseBrace => {
+                    self.before_close.insert(offset, last);
+                }
+                K::OpenParen => opens.push(offset),
+                K::CloseParen => {
+                    if let Some(open) = opens.pop() {
+                        self.parentheses.insert(open, (end, last));
+                    }
+                }
+                _ => (),
+            }
+            match token.kind {
+                K::Whitespace | K::BlockComment { .. } | K::LineComment { .. } => (),
+                _ => last = end,
+            }
+            offset = end;
+        }
+    }
+
+    // An expression owns its arguments, field list or tuple delimiters.
+    // Peel only pairs enclosing the entire expression. A tuple, including
+    // (), keeps its innermost enclosing pair. The lexical extent elsewhere
+    // still includes all the grouping, e.g. for a statement or field.
+    pub fn ungrouped(&self, e: &rustc_hir::Expr<'_>) -> Check<Site> {
+        let site = self.written(e.span)?;
+        let tuple = matches!(e.kind, rustc_hir::ExprKind::Tup(_));
+        let missing = (Reason::MissingSource, e.span);
+        let mut pair = None;
+        let mut at = site.start;
+        let mut end = site.end;
+        for t in tokenize(self.snippet(site), FrontmatterAllowed::No) {
+            if at >= end {
+                break;
+            }
+            let start = at;
+            at += t.len as usize;
+            if matches!(
+                t.kind,
+                K::Whitespace | K::BlockComment { .. } | K::LineComment { .. }
+            ) {
+                continue;
+            }
+            let here = self.range(start, end).ok_or(missing)?;
+            if let Some(&(close, last)) = self.parentheses.get(&start) {
+                if close == end {
+                    pair = Some(here);
+                    end = last;
+                    continue;
+                }
+            }
+            if !tuple {
+                return Ok(here);
+            }
+            break;
+        }
+        pair.filter(|_| tuple).ok_or(missing)
+    }
+
+    // Expansion gives the invocation, without parentheses around
+    // it. The last token of a right operand is also the last token
+    // of the ungrouped assignment. Recover its matching opening.
+    pub fn right_operand(&self, assignment: Site, input: Site) -> Option<Site> {
+        if assignment.start >= input.start || input.end > assignment.end {
+            return None;
+        }
+        if assignment.end == input.end {
+            return Some(input);
+        }
+        let (&start, _) = self
+            .parentheses
+            .range(assignment.start..input.start)
+            .find(|&(_, &(end, _))| end == assignment.end)?;
+        self.range(start, assignment.end)
+    }
+
+    pub fn site(&self, span: Span) -> Option<Site> {
+        if span.is_dummy() {
+            return None;
+        }
+        let n = self.starts.partition_point(|&b| b <= span.lo());
+        let base = self.starts.get(n.checked_sub(1)?)?.0;
+        let start = span.lo().0.checked_sub(base)? as usize;
+        let end = span.hi().0.checked_sub(base)? as usize;
+        self.range(start, end)
+    }
+
+    pub fn reused(&self) -> bool {
+        self.starts.len() > 1
+            || self.identity.as_ref().is_some_and(|selected| {
+                self.inputs
+                    .iter()
+                    .filter(|id| *id == selected)
+                    .nth(1)
+                    .is_some()
+            })
+    }
+
+    pub fn written(&self, span: Span) -> Check<Site> {
+        if span.from_expansion() {
+            return Err((Reason::Expansion, span));
+        }
+        self.site(span).ok_or((Reason::MissingSource, span))
+    }
+
+    pub fn statements(&self, span: Span) -> Check<Statements<'_>> {
+        let block = self.written(span)?;
+        Ok(Statements {
+            file: self,
+            span,
+            block,
+            start: block.start + 1,
+        })
+    }
+
+    // The replay only runs on a single occurrence. Use the
+    // compiler's original source and line table, independently of
+    // the editable ranges and slices of the source proposal.
+    pub fn original_site(&self, span: Span) -> Option<Site> {
+        let source = &self.original;
+        if span.is_dummy() || !source.contains(span.lo()) || !source.contains(span.hi()) {
+            return None;
+        }
+        let first = source.relative_position(span.lo());
+        let end = source.relative_position(span.hi());
+        let last = RelativeBytePos(end.0.saturating_sub(1).max(first.0));
+        let site = Site {
+            start: first.0 as usize,
+            end: end.0 as usize,
+            first: source.lookup_line(first)? + 1,
+            last: source.lookup_line(last)? + 1,
+        };
+        self.original_text(site)?;
+        Some(site)
+    }
+
+    pub fn original_text(&self, site: Site) -> Option<&str> {
+        self.original.src.as_ref()?.get(site.start..site.end)
+    }
+
+    // Read the actual MIR operand. Its enclosing parentheses have been
+    // kept in the span. For an identifier or a literal we need just the
+    // first meaningful token. For a callee retain the whole path.
+    pub fn token(&self, span: Span, path: bool) -> Check<Site> {
+        if span.from_expansion() {
+            return Err((Reason::Expansion, span));
+        }
+        let missing = (Reason::MissingSource, span);
+        let exact = |s| self.original_site(s).ok_or(missing);
+        let text = self.original_text(exact(span)?).ok_or(missing)?;
+        let mut at = span.lo();
+        let mut range: Option<Span> = None;
+        for t in tokenize(text, FrontmatterAllowed::No) {
+            let here = span.with_lo(at).with_hi(at + BytePos(t.len));
+            at = here.hi();
+            if matches!(
+                t.kind,
+                K::Whitespace
+                    | K::LineComment { .. }
+                    | K::BlockComment { .. }
+                    | K::OpenParen
+                    | K::CloseParen
+            ) {
+                continue;
+            }
+            if t.kind == K::Ident && self.original_text(exact(here)?) == Some("mut") {
+                continue;
+            }
+            if !path {
+                return exact(here);
+            }
+            range = Some(range.map_or(here, |s| s.to(here)));
+        }
+        exact(range.ok_or(missing)?)
+    }
+}
+
+// Everything a drawing can read. In particular nobody catching a
+// panic has access to rustc's interior-mutable SourceFile caches.
+pub(super) struct Listing {
+    pub text: String,
+    pub lines: Vec<usize>,
+    pub author: author::Plan,
+}
+
+impl std::ops::Deref for File {
+    type Target = Listing;
+
+    fn deref(&self) -> &Listing {
+        &self.listing
+    }
+}
+
+impl Listing {
+    fn line(&self, byte: usize) -> usize {
+        self.lines.partition_point(|&start| start <= byte)
+    }
+
+    pub fn range(&self, start: usize, end: usize) -> Option<Site> {
+        self.text.get(start..end)?;
+        Some(Site {
+            first: self.line(start),
+            last: self.line(end.saturating_sub(1).max(start)),
+            start,
+            end,
+        })
+    }
+
+    pub fn snippet(&self, s: Site) -> &str {
+        &self.text[s.start..s.end]
+    }
+}
+
+/// Statement boundaries in one block. The cursor advances over
+/// statements, never over the producers of their values.
+pub(super) struct Statements<'a> {
+    file: &'a File,
+    span: Span,
+    pub block: Site,
+    start: usize,
+}
+
+impl Statements<'_> {
+    pub fn next(&mut self, s: &rustc_hir::Stmt<'_>) -> Check<Site> {
+        let mut span = s.span.source_callsite();
+        // An expanded statement can retain just the invocation.
+        // The drop of an unkept String needs the actual semicolon.
+        if s.span.from_expansion() && matches!(s.kind, rustc_hir::StmtKind::Semi(_)) {
+            let from = self.file.written(span)?.end;
+            let mut hi = span.hi();
+            for t in tokenize(&self.file.text[from..], FrontmatterAllowed::No) {
+                hi = hi + BytePos(t.len);
+                match t.kind {
+                    K::Whitespace
+                    | K::BlockComment { .. }
+                    | K::LineComment { .. }
+                    | K::CloseParen => continue,
+                    K::Semi => span = span.with_hi(hi),
+                    _ => (),
+                }
+                break;
+            }
+        }
+        let site = self.file.written(span)?;
+        self.start = site.end;
+        Ok(site)
+    }
+
+    // HIR tells us whether there is a tail. Take its full extent
+    // from the suffix of the block, independently of its expression
+    // form and of any grouping lost during expansion.
+    pub fn tail(self) -> Check<Site> {
+        let error = (Reason::MissingSource, self.span);
+        let &end = self
+            .file
+            .before_close
+            .get(&(self.block.end - 1))
+            .ok_or(error)?;
+        let suffix = self.file.text.get(self.start..end).ok_or(error)?;
+        let mut start = self.start;
+        for token in tokenize(suffix, FrontmatterAllowed::No) {
+            if !matches!(
+                token.kind,
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } | K::Semi
+            ) {
+                break;
+            }
+            start += token.len as usize;
+        }
+        if start >= end {
+            return Err(error);
+        }
+        self.file.range(start, end).ok_or(error)
+    }
+}
+
+#[test]
+fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
+    compiler_test::with_compiler("12/formatting", |tcx, mut file| {
+        // The cursor now includes the newline and indentation up to
+        // each brace. For the unit tail this loses a valid insertion.
+        // For the String result no line changes. Both extents are wrong.
+        for (&brace, end) in &mut file.before_close {
+            *end = brace;
+        }
+        for name in ["label", "together"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let written = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let history = values::evaluate(&written).unwrap();
+            assert!(matches!(
+                replay::check(tcx, &file, def, &written, &history, &chain),
+                Err(replay::Error::Different {
+                    section: "closes",
+                    ..
+                })
+            ));
+        }
+    });
+}

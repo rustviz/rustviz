@@ -29,6 +29,8 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: 1
+  # Every test and example build must report a missing drawing as a failure.
+  RUSTVIZ_STRICT: '1'
 
 jobs:
   # Cross-platform build + test. Verifies that `cargo xtask setup` and the
@@ -105,27 +107,23 @@ jobs:
 
       # The rustc oracle compiles probe programs; its verdicts are cached
       # by source + toolchain hash, so keep the cache between runs.
-      - name: Cache the fact oracle's rustc verdicts
+      - name: Cache compiler checks of the uses offered on each timeline
         if: runner.os == 'Linux'
         uses: actions/cache@v5
         with:
           path: target/tmp/rv-oracle-cache
-          key: rv-fact-oracle-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: rv-fact-oracle-${{ hashFiles('rust-toolchain.toml') }}-
+          key: rv-moves-oracle-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: rv-moves-oracle-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: cargo test (workspace minus rustviz)
         env:
-          # Corpus tests use the in-process plugin path (faster than
-          # spinning up a fresh runner container per case, and we're
-          # not testing sandboxing here). The plugin itself was
-          # installed by xtask setup.
+          # Use the plugin installed by xtask setup for each test crate.
           RV_RUNNER: local
-          # RustViz 3: rustc checks the fact layer's states over the whole
-          # corpus (`corpus_facts_oracle_holds`), on the renders the other
-          # corpus tests make anyway. Linux only: once is enough.
+          # On Linux, also compile an immutable and a mutable borrow in
+          # separate crates at every source break advertised by a line.
           RV3_ORACLE: ${{ runner.os == 'Linux' && '1' || '' }}
-          # RustViz 3: the issue cases (rv3_issues.rs) fail on a case that
-          # fails without `xfail` or passes with one.
+          # Every issue program must produce a checked page. The former
+          # xfail / known_crash fields grant no exemptions.
           RV3_ISSUES_STRICT: '1'
           # Compare the installed release plugin with the explicit workspace
           # debug binary built above, including on Windows.
@@ -186,7 +184,8 @@ jobs:
           curl -fsS -X POST http://127.0.0.1:8080/submit-code \
             -H 'Content-Type: application/json' \
             -d '{"code":"fn main(){let s=String::from(\"hi\");let t=s;println!(\"{}\",t);}"}' \
-            | grep -q '"code_panel"'
+            | jq -e '(.code_panel | startswith("<svg ")) and
+                     (.timeline_panel | contains("s moves into t.")) and .notes == []'
 
       - name: Smoke test rate limit (expects 429 after burst exhausted)
         if: runner.os == 'Linux'
@@ -322,8 +321,12 @@ jobs:
           cargo +stable build --locked -p rustviz-cli
           printf 'fn main() {\n    let s = String::from("hi");\n    let t = s;\n    println!("{}", t);\n}\n' \
             > "$RUNNER_TEMP/smoke.rs"
-          target/debug/rustviz svg "$RUNNER_TEMP/smoke.rs" -o "$RUNNER_TEMP/smoke-out"
-          grep -q 'Move from' "$RUNNER_TEMP/smoke-out/smoke.timeline.svg"
+          printf 'fn transfer() { let s = String::from("hi"); let t = s; }\n' >> "$RUNNER_TEMP/smoke.rs"
+          target/debug/rustviz svg "$RUNNER_TEMP/smoke.rs" -o "$RUNNER_TEMP/smoke-out" \
+            --notes-json > "$RUNNER_TEMP/smoke-notes.json"
+          grep -Fq 's moves into t.' "$RUNNER_TEMP/smoke-out/smoke.timeline.svg"
+          grep -Fq 'println! borrows t immutably until it returns.' "$RUNNER_TEMP/smoke-out/smoke.timeline.svg"
+          grep -Fxq '[]' "$RUNNER_TEMP/smoke-notes.json"
 
       - name: Build and push by digest
         if: github.event_name == 'push'

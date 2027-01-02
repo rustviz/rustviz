@@ -1,7 +1,9 @@
 # rustviz
 
-[RustViz](https://github.com/rustviz/rustviz) draws ownership and borrow
-timelines for Rust programs, aimed at students learning Rust.
+[RustViz](https://github.com/rustviz/rustviz) draws timelines of straight-line
+moves and copies in Rust. Use a plugin built from the same revision.
+HTML shows notices for functions the lesson cannot cover. The SVG command
+writes those notices to stderr, or as JSON on stdout with `--notes-json`.
 
 ```sh
 cargo install rustviz
@@ -15,6 +17,7 @@ As a library, `rustviz` re-exports [`rustviz-lib`](https://crates.io/crates/rust
 
 ```rust
 let rv = rustviz::Rustviz::new(code)?;
+for note in rv.notes() { eprintln!("{note}"); }
 std::fs::write("code.svg", rv.code_panel_string())?;
 std::fs::write("timeline.svg", rv.timeline_panel_string())?;
 ```

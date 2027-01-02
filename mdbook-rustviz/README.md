@@ -12,6 +12,11 @@ full-scale book built this way;
 [`test-book/`](https://github.com/rustviz/rustviz/tree/main/mdbook-rustviz/test-book)
 in the repository is a small worked example.
 
+This branch shows straight-line moves, copies, shared borrows and
+construction of whole values. It lists the functions
+outside this lesson above the two panels. Author omissions stay silent.
+Use a plugin built from the same revision.
+
 ## Setup
 
 The preprocessor needs the rustc plugin (`cargo rv-plugin`) installed
@@ -52,15 +57,25 @@ use another tag):
 ````markdown
 ```rv
 fn main() {
-    let mut s = String::from("hello");
-    s.push_str(" world");
+    let b = Box::new(7);
+    let c = b;
+    let r = &c;
+    println!("{r}");
 }
 ```
 ````
 
+### Drawing key
+
+Select **Drawing key** under a drawing to see the same illustrated key
+as in the playground. Scroll inside it on a phone. Close it with ×,
+Escape or a tap outside. The key follows the book theme and prints
+once per document, even when closed. Turning off the playground links
+leaves the key available.
+
 ### "Open in Playground" links
 
-Under every figure the preprocessor adds a small right-aligned
+For every nonempty code block the preprocessor adds a small right-aligned
 "Open in Playground" link. It opens the [RustViz playground](https://rustviz.github.io/)
 with that figure's code (the full text of the ` ```rv ` block, including any
 `// rustviz: hide` / `skip` markers) loaded and visualized. To point at a
@@ -82,7 +97,7 @@ on each figure, again whenever they switch. A book opened from `file://`
 can't reach into its figures, so they stay light (navy if the system
 prefers dark). The colours are CSS custom properties (`--rv-*`), selected
 by `data-rv-theme` on the SVG's root; see
-[`themes.rs`](https://github.com/rustviz/rustviz/blob/main/rustviz-plugin/src/svg_generator/svg_frontend/themes.rs).
+[`themes.rs`](https://github.com/rustviz/rustviz/blob/main/rustviz-plugin/src/steps/themes.rs).
 
 ### Usage logging (off by default)
 
@@ -132,17 +147,19 @@ your browser (no name, IP address or cookies). See
 Two comment markers, written at the end of the line an item starts on, work
 in ` ```rv ` blocks (the marker is stripped from the displayed code):
 
-- `// rustviz: skip` on a `let` or `fn` line: the item stays in the source
-  but is left out of the trace.
-- `// rustviz: hide` removes the whole item from the code panel; the
-  following lines move up. Supported items: `fn` (free fns and methods),
-  `struct`, `enum`, `union`, `impl` (the whole block; its methods aren't
-  traced), `trait`, `use`, `type`, `const` and `static`. For an item with
-  attributes, put the marker on the item line or on an attribute line
-  (`#[derive(..)]`); the attributes are hidden with it. Calls into a
-  hidden fn still draw their arrows, and a hidden struct's fields still get
-  columns where an instance is used. On any other line (a `let`, a `mod`)
-  `hide` hides nothing.
+- `// rustviz: skip` on a function keeps its code and omits its drawing.
+  On a `let` it requests omission of those variables. Variables needed
+  for any remaining explanation stay. To omit a whole group, mark each
+  declaration in it.
+- `// rustviz: hide` on a [simple helper at the crate
+  root](../rustviz-plugin/steps/19-hide.md) omits its code and
+  drawing. Give the function separate lines. Later lines keep
+  their numbers. Calls to it still refer to the original helper.
+  If RustViz cannot establish that the omission is safe, it keeps
+  the code and handles the drawing as usual.
+
+Ineffective requests give the author a build diagnostic. The full source
+is always checked. See the [excerpt rules](../rustviz-plugin/steps/15-excerpts.md).
 
 Run `mdbook build` (or `mdbook serve`) as usual. For verbose logs, set
 `RUST_LOG=info`.

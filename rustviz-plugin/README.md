@@ -1,14 +1,15 @@
 # rustviz-plugin
 
 The compiler-integrated heart of [RustViz](https://github.com/rustviz/rustviz).
-A `rustc_private` plugin that walks HIR/MIR for one source file of a crate
-and prints a code panel + timeline panel SVG on stdout, as one JSON object
-that [`rustviz-lib`](https://crates.io/crates/rustviz-lib) parses. Built on Will
+This `rustc_private` plugin checks straight-line moves, copies and borrows
+against rustc. It emits two SVGs, their height, an inventory of the functions
+in the selected file and any notices as one JSON object for
+[`rustviz-lib`](https://crates.io/crates/rustviz-lib). Built on Will
 Crichton's [`rustc_plugin`](https://crates.io/crates/rustc_plugin) /
 [`rustc_utils`](https://crates.io/crates/rustc_utils) crates (same
 family as Flowistry / Aquascope).
 
-End users typically don't touch this crate directly — they use one of:
+These clients use the same plugin.
 
 - the **`rustviz` CLI** in [`rustviz`](https://crates.io/crates/rustviz) (`rustviz svg foo.rs`, `rustviz html foo.rs`),
 - the **`mdbook-rustviz` preprocessor** in [`mdbook-rustviz`](https://crates.io/crates/mdbook-rustviz) (` ```rv ` fenced blocks),
@@ -18,7 +19,74 @@ End users typically don't touch this crate directly — they use one of:
 Each of those routes calls into the binaries this crate produces
 (`cargo-rv-plugin`, `rv-plugin-driver`).
 
-![A RustViz visualization: the code panel on the left, the ownership and borrow timeline on the right](https://raw.githubusercontent.com/rustviz/rustviz/main/rustviz-plugin/src/svg_generator/rv2_example.png)
+## What the page covers
+
+This lesson shows calls, moves, copies, reassignments and drops for
+`String`, [integers, `f32`, `f64`, `char`](steps/7-scalars.md), `bool`
+and `()`. It tracks [whole values](steps/13-wholes.md) including tuples,
+local structs and enums, `Option`, `Box` and `Vec`. Follow the inputs of
+[a constructor](steps/14-construction.md) or start with an
+[empty vector](steps/15-vectors.md).
+
+The lesson also covers [immutable references and their copies](steps/10-shared.md),
+[borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md),
+[printing whole values](steps/15-printing.md),
+[mutable borrows in calls](steps/16-exclusive.md)
+and [local reborrows](steps/17-reborrows.md). Try
+`change(&mut text)`, `text.push_str("!")` or `values.push(values.len())`.
+A thick dashed arrow starts a mutable borrow or reserves it for a
+call. In [leave_space](steps/16/reservations.rs), hover over the
+double line for `words` just above line 11. Can you still read
+`words` while `push` waits?
+
+With `r: &mut String`, compare `let q = r;` with `let q: &mut String = r;`.
+The first moves the reference. The second borrows through it. You
+can use r again after q's last use in the second example. See
+[the two timelines](steps/17/handoff.rs).
+
+A star on a dot shows an [access through a reference](steps/18-dereference.md).
+In `*r = y;`, the star is on r's column. The value of y goes into
+the place r points to. The triangle inside that dot means Rust drops
+the previous value first. Compare [two replacements](steps/18/through.rs)
+and try [a copy through r](steps/18/copy_out.rs). In the
+[swap](steps/19/swap.rs), follow the thin arrow from star to
+star on line 5. The number is copied and both references stay
+where they are.
+
+The [pointer examples](steps/19-pointers.md) include `let q = &*r;`,
+`r.len()` and `println!("{r}")`. Compare [passing r and passing {r}](steps/19/braces.rs)
+in a call that takes a mutable reference. In `let r = &v; v.push(r.len());`,
+hover over the reservation to see [why r can still be used](steps/19/activation.rs).
+
+[Compare two functions named `drop`](steps/19/which_calls.rs).
+The standard `drop` gets an explanation. A call to the lesson's own
+`drop` can have a drawing. The same example compares `vec![]` with
+a list of elements.
+
+RustViz compiles the example without running it. Read each operation
+on the assumption that execution reaches it and each result on a normal
+return. A body using field access, branches or other features beyond
+the lesson gets a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
+to leave out a function's drawing. On a `let`, the directive asks
+to omit its variables when every other drawing can still be read.
+Use `// rustviz: hide` on the first line of a [simple helper at
+the crate root](steps/19-hide.md) to leave out both its code and
+drawing. Consecutive ordinary `//` lines immediately above the helper
+leave with it. A blank line separates a note you want to keep.
+One row identifies each gap. Later lines keep their numbers.
+If a name could be ambiguous, including in code removed by `cfg`,
+RustViz keeps the helper and tells the author why.
+See the [rules for excerpts](steps/15-excerpts.md).
+
+Start with [membership](steps/1-membership.md), then [follow each value](steps/2-values.md),
+[compare the instructions](steps/3-instructions.md),
+[draw the transfers](steps/4-page.md) and
+[check the delivered panels](steps/5-delivery.md). The
+[comparison argument](steps/15-checks.md) lists what each reading
+establishes and what they share. See [which answers the page reader
+derives](steps/19-answers.md) for the checks on every place where a
+statement fits. [Source and arrival](steps/source-and-arrival.md)
+covers the commands, book and playground.
 
 ## Installing
 
@@ -57,54 +125,35 @@ the crate directory:
 cargo rv-plugin --file src/shapes.rs
 ```
 
-The file must be one the crate compiles, e.g. `src/shapes.rs` declared with
-`mod shapes;`. Only the functions in that file are drawn, and the code panel
-shows that file. Otherwise the plugin exits 1 with
-`src/foo.rs isn't compiled as part of this crate (check its `mod` declaration)`.
+The file must be compiled by the selected crate. A unique library
+target takes precedence over a unique binary. If several candidates
+remain the plugin reports the ambiguity. A failed build produces no
+page. With `--write-to-cwd` the plugin saves `vis_code.svg` and
+`vis_timeline.svg` beside the selected source and prints notices on
+standard error. Without that switch the result goes to standard output.
 
-## RustViz 3 facts (`RV3_FACTS`)
+## Inspect a decision
 
-The RustViz 3 fact layer (`src/facts/`) computes, from rustc's MIR and
-borrow checker only, each column's state after each row (owns / moved /
-maybe moved / partly moved / unassigned, and the loans that restrict it)
-and the row's events (moves, borrows and their ends per path, drops,
-temporaries, closure captures). It runs only when asked:
+| Command | Result |
+|---|---|
+| `cargo rv-plugin --lesson membership` | One decision per function, including reasons and sites |
+| `cargo rv-plugin --lesson values` | The decisions plus proposed histories |
+| `cargo rv-plugin --lesson checked` | The histories with the result of checking each against compiler instructions |
+| `cargo rv-plugin --lesson page` | The same checked page as `cargo rv-plugin` |
 
-```sh
-RV3_FACTS=1 cargo rv-plugin              # adds "facts" to the JSON on stdout
-RV3_FACTS=facts.json cargo rv-plugin     # ... and writes it to facts.json
-```
+The old `RV3_FACTS` dump and `vis_facts.json` are retired. The
+[wire format](docs/element-ids.md) describes the new inventory,
+history and SVG fields. Identifiers are local to one output.
 
-With `--write-to-cwd` it writes `vis_facts.json` beside the SVGs. The
-schema is `src/facts/schema.rs` (`version` 2). Nothing it computes is
-drawn yet.
+## If verification fails
 
-## Element ids
+A failed compiler comparison stays visible in the inventory. If a
+single drawing fails, RustViz names the function in a notice, reports
+the error on standard error and [checks the page again](steps/19-errors.md)
+without that drawing. A verified page exits successfully. Set
+`RUSTVIZ_STRICT=1` to fail the command on any such internal error.
+A failure of the whole page always stops publication.
 
-Every hoverable element of the timeline, and every numbered code line,
-carries `data-rv-*` attributes (`data-rv-id="s@L9:dot:move"`,
-`data-rv-kind`, `data-rv-event`, `data-rv-var`, `data-rv-line`, …), so a
-client can tell which element was hovered without parsing tooltip text.
-They change nothing that is drawn. See
-[docs/element-ids.md](https://github.com/rustviz/rustviz/blob/main/rustviz-plugin/docs/element-ids.md)
-for the id grammar and the kind, event and state vocabularies.
-
-## When the plugin crashes
-
-A panic inside the visitor is reported as a single rustc error line,
-
-```text
-error: rustviz: unsupported: RustViz can't visualize this program yet (internal error at visitor.rs:628: <panic message>). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.
-```
-
-which `rustviz-lib` turns into an "unsupported" error (the playground,
-CLI and mdbook preprocessor show it to the user). To get the stock panic
-output with a backtrace while debugging, set `RUSTVIZ_DEBUG=1` or
-`RUST_BACKTRACE=1`.
-
-## Limitations
-
-What RustViz can't draw correctly yet is tracked as [issues labelled
-`limitation`](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Alimitation);
-known crashes are [issues labelled
-`crash`](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Acrash).
+Report a failure with the source, toolchain and command. For the
+original panic diagnostics when debugging the plugin, set
+`RUSTVIZ_DEBUG=1` or `RUST_BACKTRACE=1`.

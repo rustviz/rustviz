@@ -1,0 +1,425 @@
+//! One constructor for text, source references and their SVG marks.
+//! The caller supplies every word before this module assigns any ink.
+use super::{layout::*, model::*, *};
+use std::fmt::Write;
+
+mod code;
+
+type Panels = (String, String, Vec<(usize, u32)>);
+
+pub(super) fn draw(file: &File, scene: &Scene) -> anyhow::Result<Panels> {
+    let css = crate::steps::style::stylesheet();
+    // A shared token has one colour in the source. Keep every
+    // occurrence's identity, including distinct event numbers when
+    // the same file is compiled in different modules.
+    let mut links: Links = BTreeMap::new();
+    for fig in &scene.figures {
+        for &(s, p) in &fig.body.tokens {
+            links
+                .entry((s.start, s.end))
+                .or_default()
+                .push((fig.body.owner, p));
+        }
+    }
+    let (source, first) = code::panel(file, scene, &css, &links);
+    let mut panel = open("timeline", scene.width, scene.height, &css);
+    let index = Index::new(file, first);
+    let mut bytes = Vec::new();
+    for fig in &scene.figures {
+        let start = panel.len();
+        write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
+        let content = panel.len();
+        let links = &links;
+        let index = &index;
+        panel = drawing::one(fig.body.owner, move || {
+            let mut a = Artist {
+                links,
+                out: &mut panel,
+                index,
+                fig,
+                serial: 0,
+            };
+            a.paint();
+            Ok(panel)
+        })?;
+        let nonempty = panel.len() > content;
+        panel.push_str("</g>");
+        if nonempty {
+            bytes.push((panel.len() - start, fig.body.owner));
+        }
+    }
+    panel.push_str("</svg>");
+    Ok((source, panel, bytes))
+}
+
+fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
+    format!(
+        r#"<svg width="{width}px" height="{height}px" xmlns="http://www.w3.org/2000/svg" data-rv-panel="{kind}" viewBox="0 0 {width} {height}" xml:space="preserve"><style><![CDATA[{css}]]></style>"#
+    )
+}
+
+fn xml(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars().map(crate::steps::file::xml_char) {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn hash(owner: u32, p: Port) -> String {
+    match p {
+        Port::Column(s) => format!("v{owner}-{s}"),
+        Port::Function(i) => format!("f{owner}-{i}"),
+        Port::Build(i, _) => format!("d{owner}-{i}"),
+        Port::Caller => "caller".into(),
+        Port::Literal => "literal".into(),
+    }
+}
+
+fn ink(p: Port) -> usize {
+    1 + match p {
+        Port::Column(s) => s % 12,
+        Port::Function(i) => (i + 3) % 12,
+        Port::Build(_, n) => [5, 11, 3, 4][(n - 1) % 4],
+        _ => 0,
+    }
+}
+
+// UTF-8 offsets in the trace, UTF-16 offsets in the browser. Index
+// the difference once, including non-BMP characters on long rows.
+struct Index<'a> {
+    file: &'a File,
+    first: Vec<usize>,
+    extra: Vec<(usize, usize)>,
+}
+
+impl<'a> Index<'a> {
+    fn new(file: &'a File, first: Vec<usize>) -> Self {
+        let mut extra = vec![(0, 0)];
+        let mut n = 0;
+        for (start, c) in file.text.char_indices() {
+            if !c.is_ascii() {
+                n += c.len_utf8() - c.len_utf16();
+                extra.push((start + c.len_utf8(), n));
+            }
+        }
+        Self { file, first, extra }
+    }
+
+    fn offset(&self, at: usize) -> usize {
+        at - self.extra[self.extra.partition_point(|p| p.0 <= at) - 1].1
+    }
+
+    fn ranges(&self, site: Site) -> Vec<[usize; 3]> {
+        let mut ranges = vec![];
+        for line in site.first..=site.last {
+            let start = self.file.lines[line - 1];
+            let end = self
+                .file
+                .lines
+                .get(line)
+                .map_or(self.file.text.len(), |n| n - 1);
+            let lo = site.start.max(self.first[line - 1]);
+            let hi = site
+                .end
+                .min(end)
+                .min(self.file.author.limit(line, start).unwrap_or(end));
+            if lo < hi {
+                let base = self.offset(start);
+                ranges.push([line, self.offset(lo) - base, self.offset(hi) - base]);
+            }
+        }
+        ranges
+    }
+}
+
+#[derive(Serialize)]
+struct Details {
+    pieces: Vec<Vec<[usize; 3]>>,
+    items: Vec<Item>,
+}
+
+#[derive(Serialize)]
+struct Item {
+    text: String,
+    pieces: Vec<usize>,
+    fact: Fact,
+}
+
+impl Details {
+    fn new(index: &Index<'_>, words: &[Word]) -> Self {
+        let mut details = Self {
+            pieces: vec![],
+            items: vec![],
+        };
+        let mut used = BTreeMap::new();
+        for word in words {
+            let pieces = word
+                .pieces
+                .iter()
+                .map(|site| {
+                    *used.entry((site.start, site.end)).or_insert_with(|| {
+                        details.pieces.push(index.ranges(*site));
+                        details.pieces.len()
+                    })
+                })
+                .collect();
+            details.items.push(Item {
+                text: word.claim.say(),
+                pieces,
+                fact: word.fact,
+            });
+        }
+        details
+    }
+}
+
+type Links = BTreeMap<(usize, usize), Vec<(u32, Port)>>;
+
+struct Artist<'a> {
+    links: &'a Links,
+    out: &'a mut String,
+    index: &'a Index<'a>,
+    fig: &'a Figure,
+    serial: usize,
+}
+
+impl Artist<'_> {
+    fn attributes(&mut self, kind: &str, first: usize, last: usize, words: &[Word]) -> String {
+        let details = Details::new(self.index, words);
+        let text = xml(&details
+            .items
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "));
+        let json = xml(&serde_json::to_string(&details).unwrap());
+        let owner = self.fig.body.owner;
+        let id = self.serial;
+        self.serial += 1;
+        let extra = if kind == "fn" { " fn-trigger" } else { "" };
+        format!(
+            r#"class="tooltip-trigger{extra}" data-rv-id="b{owner}m{id}" data-rv-kind="{kind}" data-rv-body="{owner}" data-rv-line="{first}" data-rv-line-end="{last}" data-rv-details="{json}" data-tooltip-text="{text}""#
+        )
+    }
+
+    fn label(&self, p: Port) -> String {
+        match p {
+            Port::Column(s) => self.fig.body.columns[s].label.clone(),
+            Port::Function(i) => self.fig.body.calls[&i].0.clone(),
+            Port::Build(_, n) => format!("◇{n}"),
+            Port::Caller => "caller".into(),
+            Port::Literal => "literal".into(),
+        }
+    }
+
+    fn subject(&self, p: Port) -> String {
+        let id = hash(self.fig.body.owner, p);
+        let label = xml(&self.label(p));
+        let color = match p {
+            Port::Function(i) => {
+                let site = self.fig.body.calls[&i].1;
+                ink(self.links[&(site.start, site.end)][0].1)
+            }
+            _ => ink(p),
+        };
+        format!(
+            r#"data-rv-var="{id}" data-rv-label="{label}" data-hash="{id}" style="--ink:var(--rv-c{color})""#
+        )
+    }
+
+    fn paint(&mut self) {
+        let fig = self.fig;
+        for (slot, column) in fig.body.columns.iter().enumerate() {
+            if fig.body.omitted.contains(&slot) {
+                continue;
+            }
+            let x = fig.x[slot];
+            let y = fig.header + 5;
+            let name = xml(&column.label);
+            let who = self.subject(Port::Column(slot));
+            let attrs = if column.heading.is_empty() {
+                "data-rv-kind=\"temporary\"".into()
+            } else {
+                self.attributes("header", fig.body.top, fig.body.top, &column.heading)
+            };
+            write!(self.out,r#"<g {attrs} {who}><text class="label" x="{x}" y="{y}" text-anchor="middle">{name}</text></g>"#).unwrap();
+        }
+        for s in &fig.lines {
+            self.stroke(s);
+        }
+        for a in &fig.arrows {
+            self.arrow(a);
+        }
+        for d in &fig.dots {
+            self.dot(d);
+        }
+        for s in &fig.signs {
+            self.sign(s);
+        }
+    }
+
+    fn stroke(&mut self, s: &Stroke) {
+        let x = self.fig.x[s.slot];
+        let (a, b) = (s.start, s.end);
+        let who = self.subject(Port::Column(s.slot));
+        let (state, dash) = match s.brush {
+            Brush::Full => ("full_privilege", ""),
+            Brush::Double => ("partial_privilege", ""),
+            Brush::Hidden => ("hidden", ""),
+            Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
+        };
+        let attrs = match &s.purpose {
+            Purpose::Answer(g) => self.attributes(
+                "line",
+                if g.inline.is_some() {
+                    g.first
+                } else {
+                    g.first - 1
+                },
+                g.last,
+                std::slice::from_ref(&g.word),
+            ),
+            Purpose::Scope => {
+                let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
+                self.attributes("scope", site.first, site.last, std::slice::from_ref(word))
+            }
+            Purpose::Connection {
+                first, last, word, ..
+            } => self.attributes("connector", *first, *last, std::slice::from_ref(word)),
+        };
+        let ink = if matches!(
+            s.purpose,
+            Purpose::Answer(_) | Purpose::Connection { settled: true, .. }
+        ) {
+            format!(r#"data-rv-state="{state}""#)
+        } else {
+            r#"opacity="0.32""#.into()
+        };
+        write!(
+            self.out,
+            r#"<g {attrs} {who} {ink} stroke="var(--ink)" fill="none">"#
+        )
+        .unwrap();
+        write!(
+            self.out,
+            r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#
+        )
+        .unwrap();
+        if s.brush == Brush::Hidden {
+            write!(
+                self.out,
+                r#"<polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="{x},{a} {x},{b}"/>"#
+            ).unwrap();
+        } else if s.brush == Brush::Full {
+            write!(
+                self.out,
+                r#"<polyline stroke-width="5" points="{x},{a} {x},{b}"/>"#
+            )
+            .unwrap();
+        } else {
+            for xx in [x - 2, x + 2] {
+                write!(
+                    self.out,
+                    r#"<polyline stroke-width="1.6"{dash} points="{xx},{a} {xx},{b}"/>"#
+                )
+                .unwrap();
+            }
+        }
+        self.out.push_str("</g>");
+    }
+
+    fn dot(&mut self, d: &At<Dot>) {
+        let (x, y) = (d.x, d.y);
+        let who = self.subject(Port::Column(d.item.slot));
+        let attrs = self.attributes("dot", d.row, d.row, &d.item.words);
+        let drop = d
+            .item
+            .drop
+            .map(|id| format!(r#" data-rv-drop="true" data-rv-destruction="{id}""#))
+            .unwrap_or_default();
+        write!(
+            self.out,
+            r#"<g {attrs} {who}{drop}><circle cx="{x}" cy="{y}" r="6" fill="var(--ink)"/>"#
+        )
+        .unwrap();
+        if d.item.drop.is_some() {
+            write!(
+                self.out,
+                r#"<polygon class="notch" points="{},{} {},{} {},{}"/>"#,
+                x - 4,
+                y - 2,
+                x + 4,
+                y - 2,
+                x,
+                y + 4
+            )
+            .unwrap();
+        }
+        if d.item.through {
+            // Entirely above the arrow and beside the stem. Use
+            // strokes so the symbol never depends on font metrics.
+            let (cx, cy) = (x + 10, y - 10);
+            write!(self.out,r#"<path d="M {cx} {} v 8 M {} {} l 7 4 M {} {} l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>"#,cy-4,cx-3,cy-2,cx-3,cy+2).unwrap();
+        }
+        self.out.push_str("</g>");
+    }
+
+    fn sign(&mut self, s: &At<Sign>) {
+        let who = self.subject(s.item.port);
+        if let Port::Build(_, n) = s.item.port {
+            let attrs = self.attributes("build", s.row, s.row, &s.item.words);
+            let (x, y, r) = (s.x, s.y, radius(s.item.port));
+            write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="{}" height="28" fill="transparent"/><polygon points="{x},{} {},{y} {x},{} {},{y}" fill="var(--rv-bg)" stroke="var(--ink)" stroke-width="2"/><text class="label" style="font-size:12px" text-anchor="middle" x="{x}" y="{}">{n}</text></g>"#,x-r,y-14,2*r,y-13,x+r-2,y+13,x-r+2,y+4).unwrap();
+            return;
+        }
+        let attrs = self.attributes("fn", s.row, s.row, &s.item.words);
+        write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="20" height="26" fill="transparent"/><text class="fn-sign" text-anchor="middle" x="{}" y="{}">ƒ</text></g>"#,s.x-10,s.y-13,s.x,s.y+6).unwrap();
+    }
+
+    fn arrow(&mut self, a: &At<Route>) {
+        let arrow = &a.item.arrow;
+        let who = self.subject(arrow.from);
+        let to = hash(self.fig.body.owner, arrow.to);
+        let label = xml(&self.label(arrow.to));
+        let attrs = self.attributes("arrow", a.row, a.row, std::slice::from_ref(&arrow.word));
+        let loan = arrow.loan();
+        let event = match arrow.from {
+            _ if matches!(arrow.word.fact, Fact::Release(_)) => "end_borrow",
+            _ if loan.is_some() => "borrow",
+            Port::Caller => "init_ref_param",
+            _ if arrow.moved => "move",
+            _ => "copy",
+        };
+        let dash = if loan.is_some() {
+            r#" stroke-dasharray="5 3""#
+        } else {
+            ""
+        };
+        let exclusive = loan.is_some_and(|a| a.kind != crate::steps::words::BorrowKind::Shared);
+        let width = if arrow.moved || exclusive { 4 } else { 2 };
+        let points = a.item.points(a.y);
+        let path = points
+            .iter()
+            .map(|(x, y)| format!("{x},{y}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let n = points.len();
+        let (x, y) = points[n - 1];
+        let (u, v) = points[n - 2];
+        let angle = ((y as f64) - (v as f64))
+            .atan2((x as f64) - (u as f64))
+            .to_degrees();
+        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/></g>"#).unwrap();
+    }
+}

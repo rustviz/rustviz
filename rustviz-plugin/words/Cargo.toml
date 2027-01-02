@@ -1,0 +1,13 @@
+[package]
+name = "rustviz-words"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Test the exact files shipped in the plugin, with no compiler crates.
+[lib]
+path = "lib.rs"
+
+[dependencies]
+serde = {version = "1", features = ["derive", "rc"]}

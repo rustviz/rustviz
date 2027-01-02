@@ -14,14 +14,8 @@ use std::fs;
 
 use rustviz_lib::{error_kind, ErrorKind, Rustviz, DOES_NOT_COMPILE_INTRO, UNSUPPORTED_PREFIX};
 
-// Historical error cases now render: calling a closure with a &mut argument
-// (#210), writing through a reference in both arms (#264), shadowing a
-// moved binding (#253), moving in a guard (#247), and repointing an outer
-// reference in a guard outside a loop (#603).
-
-/// Active refusal. A guard in a loop assigns a new reference to an outer
-/// binding. Loans from an iteration can reach the guard again, and the
-/// renderer does not work out where those loans end yet.
+// A valid program that once triggered the plugin's panic hook.
+// It should now reach the reader as an explained omission.
 const GUARD_ASSIGNS_REFERENCE_IN_LOOP: &str = r#"fn main() {
     let s = String::from("a");
     let t = String::from("b");
@@ -85,46 +79,20 @@ fn run_plugin_raw(src: &str) -> (bool, String) {
 }
 
 #[test]
-fn plugin_panic_prints_one_clean_unsupported_line() {
+fn a_valid_loop_guard_has_one_notice_and_no_panic() {
     let (ok, stderr) = run_plugin_raw(GUARD_ASSIGNS_REFERENCE_IN_LOOP);
-    assert!(!ok, "the loop guard now renders; update the active error fixture");
-    let lines: Vec<&str> = stderr.lines().filter(|l| l.contains(UNSUPPORTED_PREFIX)).collect();
-    assert_eq!(lines.len(), 1, "expected one unsupported line in:\n{stderr}");
-    let line = lines[0];
-    assert!(
-        line.contains("RustViz can't visualize this program yet (internal error at ")
-            && line.contains(".rs:")
-            && line.ends_with(
-                "Please report it at https://github.com/rustviz/rustviz/issues with your snippet."
-            ),
-        "unexpected line {line:?}"
-    );
-    for noise in ["panicked at", "RUST_BACKTRACE", "Caused by", "process didn't exit", "rv-plugin-driver"] {
+    assert!(ok, "{stderr}");
+    for noise in [UNSUPPORTED_PREFIX, "panicked at", "RUST_BACKTRACE", "Caused by", "process didn't exit", "rv-plugin-driver"] {
         assert!(!stderr.contains(noise), "{noise:?} leaked into stderr:\n{stderr}");
     }
-
-    let err = render(GUARD_ASSIGNS_REFERENCE_IN_LOOP).expect_err("the loop guard now renders");
-    assert_eq!(error_kind(err.as_ref()), ErrorKind::Unsupported, "{err}");
-    assert!(err.to_string().starts_with("RustViz can't visualize this program yet"), "{err}");
-}
-
-#[test]
-fn plugin_internal_errors_give_a_readable_reason() {
-    let (ok, stderr) = run_plugin_raw(GUARD_ASSIGNS_REFERENCE_IN_LOOP);
-    assert!(!ok, "the loop guard now renders; update the active error fixture");
-    let line = stderr
-        .lines()
-        .find(|l| l.contains(UNSUPPORTED_PREFIX))
-        .unwrap_or_else(|| panic!("no unsupported line in:\n{stderr}"));
-    let reason = "match guards that assign a new reference to a variable declared outside the guard";
-    assert!(line.contains(reason), "reason {reason:?} missing from {line:?}");
-    // The panic reason is part of the student-facing diagnostic (#134).
-    for bad in ["not possible", "Not possible", "Option::unwrap", "Result::unwrap", "internal state:", "panicked at"] {
-        assert!(!stderr.contains(bad), "{bad:?} leaked into:\n{stderr}");
-    }
-    let err = render(GUARD_ASSIGNS_REFERENCE_IN_LOOP).expect_err("the loop guard now renders");
-    assert_eq!(error_kind(err.as_ref()), ErrorKind::Unsupported, "{err}");
-    assert!(err.to_string().contains(reason), "{err}");
+    let page = render(GUARD_ASSIGNS_REFERENCE_IN_LOOP).unwrap();
+    assert_eq!(page.notes(), &["Not drawn, because RustViz doesn't cover everything used here yet: `main`."]);
+    assert_eq!(page.inventory().len(), 1);
+    let main = &page.inventory()[0];
+    assert_eq!(main.name, "main");
+    assert_eq!(main.decision, rustviz_lib::Decision::Outside);
+    assert!(!main.drawn);
+    assert!(!page.timeline_panel_string().contains("data-rv-owner="));
 }
 
 #[test]
@@ -151,4 +119,35 @@ fn type_error_reads_as_does_not_compile() {
     let err = render(TYPE_ERROR).expect_err("type error rendered");
     assert_eq!(error_kind(err.as_ref()), ErrorKind::DoesNotCompile, "{}", err);
     assert!(err.to_string().contains("error[E0308]: mismatched types\n --> your code:2:18"), "{}", err);
+}
+
+#[test]
+fn snippets_with_a_resolved_entry_are_checked_as_programs() {
+    for (src, code) in [
+        ("fn main() -> i32 { let n = 5; n }", "E0277"),
+        ("fn main(name: String) {}", "E0580"),
+        ("fn r#main() -> String { String::new() }", "E0277"),
+        ("mod m { pub fn start(x: u8) {} } use m::start as main;", "E0580"),
+        ("macro_rules! app { () => { fn main(x: i32) {} } } app!();", "E0580"),
+        ("#[cfg(not(any()))] fn main(x: bool) {}", "E0580"),
+    ] {
+        let err=render(src).expect_err("invalid entry was drawn");
+        assert_eq!(error_kind(err.as_ref()),ErrorKind::DoesNotCompile,"{src}: {err}");
+        assert!(err.to_string().contains(code),"{src}: {err}");
+    }
+    for src in [
+        "#![deny(warnings)]\nfn main() {}",
+        "fn main() -> Result<(), ()> { Ok(()) }",
+        "mod nested { pub fn main(x: i32) {} }",
+        "#[cfg(any())] fn main(x:i32) {} fn visible() {}",
+        "fn example(){ let text = r#\"fn main(x: i32) {}\"#; }",
+        "fn f() {} // fn main()",
+        "const main: i32 = 3; fn f() {}",
+    ] {
+        let rv=render(src).unwrap_or_else(|e|panic!("{src}: {e}"));
+        assert!(!rv.inventory().is_empty(),"{src}");
+    }
+    // No target selection when the author chose a real Cargo library.
+    let (ok, stderr)=run_plugin_raw("pub fn main(arg:String) {}");
+    assert!(ok,"{stderr}");
 }

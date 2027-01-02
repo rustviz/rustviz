@@ -62,6 +62,9 @@ enum Commands {
         /// `<stem>.code.svg` and `<stem>.timeline.svg`.
         #[arg(short, long, value_name = "DIR")]
         output: Option<PathBuf>,
+        /// Print the page's notice list as JSON on stdout.
+        #[arg(long)]
+        notes_json: bool,
     },
     /// Write a single self-contained HTML page with both SVGs +
     /// tooltip JS inlined.
@@ -108,7 +111,7 @@ enum Commands {
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Commands::Svg { input, output } => render_svg(&input, output.as_deref()),
+        Commands::Svg { input, output, notes_json } => render_svg(&input, output.as_deref(), notes_json),
         Commands::Html { input, output, title } => {
             render_html(&input, output.as_deref(), title.as_deref())
         }
@@ -141,14 +144,18 @@ fn render(input: &Path) -> Result<Rustviz> {
     let result = Rustviz::new(&code);
     // rustviz-lib shows the generated crate's file as "your code"; here
     // there is a real file, so point the diagnostics at it.
-    result.map_err(|e| {
+    let rv = result.map_err(|e| {
         anyhow!(e
             .to_string()
             .replace("--> your code:", &format!("--> {}:", input.display())))
-    })
+    })?;
+    for (row, why) in rv.internal_errors().iter().chain(rv.author_warnings()) {
+        eprintln!("rustviz: {}:{row}: {why}", input.display());
+    }
+    Ok(rv)
 }
 
-fn render_svg(input: &Path, output_dir: Option<&Path>) -> Result<()> {
+fn render_svg(input: &Path, output_dir: Option<&Path>, notes_json: bool) -> Result<()> {
     let rv = render(input)?;
     let stem = stem(input)?;
     let dir = match output_dir {
@@ -165,6 +172,13 @@ fn render_svg(input: &Path, output_dir: Option<&Path>) -> Result<()> {
     fs::write(&tl_path, rv.timeline_panel_string())
         .with_context(|| format!("failed to write {}", tl_path.display()))?;
 
+    if notes_json {
+        println!("{}", serde_json::to_string(rv.notes())?);
+    } else {
+        for note in rv.notes() {
+            eprintln!("{note}");
+        }
+    }
     eprintln!("wrote {}", code_path.display());
     eprintln!("wrote {}", tl_path.display());
     Ok(())
@@ -197,14 +211,21 @@ fn render_html(input: &Path, output: Option<&Path>, title: Option<&str>) -> Resu
     html.push_str(&html_escape(title));
     html.push_str("</title>\n  <style>\n");
     html.push_str(STYLE_CSS);
-    html.push_str("  </style>\n</head>\n<body>\n  <div class=\"vis-container\" style=\"height: ");
+    html.push_str("  </style>\n</head>\n<body>\n");
+    for note in rv.notes() {
+        html.push_str("<p class=\"rv-note\">");
+        html.push_str(&rustviz_lib::note_html(note));
+        html.push_str("</p>\n");
+    }
+    html.push_str("  <div class=\"vis-container\" style=\"height: ");
     html.push_str(&height.to_string());
-    html.push_str("px\" onmouseenter=\"helpers('example-1')\">\n");
+    html.push_str("px\">\n");
     html.push_str(&code_panel);
     html.push_str("\n");
     html.push_str(&tl_panel);
     html.push_str("\n  </div>\n  <script>\n");
     html.push_str(HELPERS_JS);
+    html.push_str("\nhelpers('example-1');");
     html.push_str("\n  </script>\n</body>\n</html>\n");
 
     fs::write(&out_path, html)
@@ -240,7 +261,8 @@ fn html_escape(s: &str) -> String {
 const STYLE_CSS: &str = r#"
     body { margin: 1em; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
     .vis-container { display: flex; align-items: flex-start; gap: 1em; }
-    .vis-container > svg { background: var(--rv-bg); }
+    .vis-container > svg { background: var(--rv-bg); flex: none; }
+    .rv-note { max-width: 82ch; overflow-wrap: anywhere; }
     /* The panels switch to their navy palette when the system prefers
        dark (no data-rv-theme set); match the page to it. */
     @media (prefers-color-scheme: dark) {

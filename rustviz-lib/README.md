@@ -11,14 +11,20 @@ let code = r#"
 fn main() {
     let s = String::from("hello");
     let t = s;
-    println!("{}", t);
+    let _last = t;
 }
 "#;
 
 let rv = Rustviz::new(code).expect("plugin invocation failed");
+for note in rv.notes() { eprintln!("{note}"); }
 std::fs::write("code.svg", rv.code_panel_string())?;
 std::fs::write("timeline.svg", rv.timeline_panel_string())?;
 ```
+
+This branch draws straight-line moves and copies. `rv.inventory()` reports
+each function's decision and whether it has a timeline. Show `rv.notes()`
+as plain text alongside both panels, even when the timeline is empty.
+The old loan fact format is retired. Use a plugin from the same revision.
 
 The plugin runs out-of-process. By default the lib shells out to
 `cargo rv-plugin` against a generated tempdir crate (the `local`

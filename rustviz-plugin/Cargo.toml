@@ -10,23 +10,22 @@ authors = ["Cyrus Omar <comar@umich.edu>",
            "Yifan Liu"]
 repository = "https://github.com/rustviz/rustviz"
 license = "MIT"
-description = "A tool that allows users to generate an interactive timeline depicting ownership and borrowing events for variables in a Rust code example"
+description = "A tool that allows users to generate an interactive timeline depicting checked moves and copies in Rust source"
 readme = "README.md"
 
-exclude = [
-    "tests/"
-]
+include = ["/src/**", "/steps/**", "/docs/element-ids.md", "/README.md", "/rust-toolchain.toml"]
+
+[[test]]
+name = "steps"
+path = "steps/check.rs"
 
 [dependencies]
+roxmltree = "0.20"
+unicode-width = "0.2"
 clap = {version = "4.4", features = ["derive"]}
-serde = {version = "1", features = ["derive"]}
+serde = {version = "1", features = ["derive", "rc"]}
 serde_json = "1"
 anyhow = "1.0.0"
-log = "0.4"
 rustc_utils = {version = "0.15.2-nightly-2026-05-01"}
 rustc_plugin = {version = "0.15.2-nightly-2026-05-01"}
-simplelog = "0.11"
-handlebars = "3.0.1"
-
-
-
+tempfile = "3"

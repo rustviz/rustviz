@@ -1,0 +1,69 @@
+<!-- Edit the rows and viewBoxes here. rustviz-plugin/steps/page/key.rs
+     generates and verifies the contents of each SVG. -->
+<div class="rv-key" id="rv-drawing-key" popover="auto" role="dialog" tabindex="-1" aria-labelledby="rv-drawing-key-title" aria-describedby="rv-drawing-key-intro">
+  <div class="rv-key-title">
+    <strong role="heading" aria-level="2" id="rv-drawing-key-title">How to read a drawing.</strong>
+    <button type="button" aria-label="Close drawing key" popovertarget="rv-drawing-key" popovertargetaction="hide" autofocus="autofocus">×</button>
+  </div>
+  <p id="rv-drawing-key-intro">Each variable that's drawn has a column. Where you can add a statement, an unfaded line tells you what <b>that one statement</b> can do with the variable. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why.</p>
+  <dl data-rv-panel="key">
+    <dt><svg role="img" aria-label="Thick line" data-sample="full_privilege" viewBox="40 68 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="5" points="64,64 64,100"/></g></svg></dt>
+    <dd>You can read the variable, change it or <b>borrow it mutably</b>.</dd>
+    <dt><svg role="img" aria-label="Double line" data-sample="partial_privilege" viewBox="144 68 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="1.6" points="166,64 166,100"/><polyline stroke-width="1.6" points="170,64 170,100"/></g></svg></dt>
+    <dd>You can read the variable, but <b>not</b> borrow the variable itself mutably. You can't move it while it's borrowed or still needed later. Where you can add a statement, the hover says whether you can write through a <code>&amp;mut</code> reference.</dd>
+    <dt><svg role="img" aria-label="Dotted line" data-sample="hidden" viewBox="40 139 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="64,136 64,172"/></g></svg></dt>
+    <dd>The variable has a value, but here its name means <b>another variable</b>.</dd>
+    <dt><svg role="img" aria-label="Short dashes" data-sample="full_privilege_uninit" viewBox="248 136 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="1.6" stroke-dasharray="4 3" points="270,136 270,172"/><polyline stroke-width="1.6" stroke-dasharray="4 3" points="274,136 274,172"/></g></svg></dt>
+    <dd>You <b>can't use the variable</b> here. Where you can add a statement, the hover says why. You may still be able to give it a new value.</dd>
+    <dt aria-label="Faded line">
+      <svg role="img" aria-label="Faded thick line" data-sample="faded" data-example="2/dates" data-label="u" viewBox="58 244 12 28"><g fill="none" stroke="var(--ink)" opacity="0.32"><polyline stroke-width="5" points="64,244 64,272"/></g></svg>
+      <svg role="img" aria-label="Faded double line" data-sample="faded" data-example="15/lines" data-label="price" viewBox="58 212 12 28"><g fill="none" stroke="var(--ink)" opacity="0.32"><polyline stroke-width="1.6" points="62,208 62,244"/><polyline stroke-width="1.6" points="66,208 66,244"/></g></svg>
+      <svg role="img" aria-label="Faded dotted line" data-sample="faded" data-example="15/key" data-label="name₁" viewBox="58 1140 12 28"><g fill="none" stroke="var(--ink)" opacity="0.32"><polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="64,1136 64,1172"/></g></svg>
+      <svg role="img" aria-label="Faded short dashes" data-sample="faded" data-example="15/lines" data-label="total" viewBox="58 1256 12 28"><g fill="none" stroke="var(--ink)" opacity="0.32"><polyline stroke-width="1.6" stroke-dasharray="4 3" points="62,1252 62,1288"/><polyline stroke-width="1.6" stroke-dasharray="4 3" points="66,1252 66,1288"/></g></svg>
+    </dt>
+    <dd>This just joins the marks. It says nothing about using the variable here.</dd>
+    <dt><svg role="img" aria-label="Dot" data-sample="dot" viewBox="40 50 48 28"><g><circle cx="64" cy="64" r="6" fill="var(--ink)"/></g></svg></dt>
+    <dd>Something happens here.</dd>
+    <dt><svg role="img" aria-label="Thick arrow" data-sample="move" data-example="15/key" data-label="b" viewBox="234 374 48 28"><g><polyline class="shaft arrow-shaft" points="174,388 278,388" stroke-width="4"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(278 388) rotate(0.000)"/></g></svg></dt>
+    <dd>A value <b>moves</b>, for example a <code>String</code>.</dd>
+    <dt><svg role="img" aria-label="Thin arrow" data-sample="copy" viewBox="326 86 48 28"><g><polyline class="shaft arrow-shaft" points="174,100 370,100" stroke-width="2"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(370 100) rotate(0.000)"/></g></svg></dt>
+    <dd>A value that can be <b>copied</b>, such as a number, is passed on.</dd>
+    <dt><svg role="img" aria-label="Thick dashed arrow from a dot" data-sample="borrow_mut" data-example="16/reservations" data-label="values" viewBox="35 168 48 28"><g transform="translate(118 0) scale(-1 1)"><g><polyline class="shaft arrow-shaft" points="70,182 36,182" stroke-width="4" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(36 182) rotate(180.000)"/></g><g><circle cx="76" cy="182" r="6" fill="var(--ink)"/></g></g></svg></dt>
+    <dd>A <b>mutable borrow</b> starts here, or is reserved for a call. The arrow leads away from what was borrowed.</dd>
+    <dt><svg role="img" aria-label="Thin dashed arrow from a dot" data-sample="borrow" data-example="16/reservations" data-label="values" viewBox="35 196 48 28"><g transform="translate(118 0) scale(-1 1)"><g><polyline class="shaft arrow-shaft" points="70,210 36,210" stroke-width="2" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(36 210) rotate(180.000)"/></g><g><circle cx="76" cy="210" r="6" fill="var(--ink)"/></g></g></svg></dt>
+    <dd>A variable, or what it points to, is <b>borrowed immutably</b>. The arrow leads away from it.</dd>
+    <dt class="rv-key-back">
+      <svg role="img" aria-label="Thick dashed arrow back to a dot" data-sample="end_borrow_mut" data-example="16/reservations" data-label="push" viewBox="69 228 48 20"><g><g><polyline class="shaft arrow-shaft" points="116,238 82,238" stroke-width="4" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(82 238) rotate(180.000)"/></g><g><circle cx="76" cy="238" r="6" fill="var(--ink)"/></g></g></svg>
+      <svg role="img" aria-label="Thin dashed arrow back to a dot" data-sample="end_borrow" data-example="19/activation" data-label="len" viewBox="69 236 48 20"><g><g><polyline class="shaft arrow-shaft" points="116,246 82,246" stroke-width="2" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(82 246) rotate(180.000)"/></g><g><circle cx="76" cy="246" r="6" fill="var(--ink)"/></g></g></svg>
+    </dt>
+    <dd>That borrow <b>ends</b>. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns.</dd>
+    <dt><svg role="img" aria-label="Dot with a triangle" data-sample="drop" data-example="15/key" data-label="c" viewBox="260 590 48 28"><g><circle cx="284" cy="604" r="6" fill="var(--ink)"/><polygon class="notch" points="280,602 288,602 284,608"/></g></svg></dt>
+    <dd>A value is <b>dropped</b>, for example a <code>String</code>.</dd>
+    <dt>
+      <svg role="img" aria-label="Star at a dot" data-sample="star" data-example="18/stars" data-label="r" viewBox="160 190 24 28"><g><circle cx="168" cy="208" r="6" fill="var(--ink)"/><path d="M 178 194 v 8 M 175 196 l 7 4 M 175 200 l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/></g></svg>
+      <svg role="img" aria-label="Star at a dot with a triangle" data-sample="star-drop" data-example="18/through" data-label="r" viewBox="300 190 24 28"><g><circle cx="308" cy="208" r="6" fill="var(--ink)"/><polygon class="notch" points="304,206 312,206 308,212"/><path d="M 318 194 v 8 M 315 196 l 7 4 M 315 200 l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/></g></svg>
+    </dt>
+    <dd>The value is read or changed <b>through the reference</b>: <code>*r</code>.</dd>
+    <dt>
+      <svg role="img" aria-label="Arrow coming in from above" data-sample="from-caller" viewBox="66 50 36 21"><g><polyline class="shaft arrow-shaft" points="98,55 98,64 70,64" stroke-width="4"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(70 64) rotate(180.000)"/></g></svg>
+      <svg role="img" aria-label="Arrow turning up" data-sample="to-caller" viewBox="336 191 36 21"><g><polyline class="shaft arrow-shaft" points="371,208 342,208 342,194" stroke-width="2"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(342 194) rotate(-90.000)"/></g></svg>
+    </dt>
+    <dd>A value comes from the <b>caller</b> or goes back to it.</dd>
+    <dt><svg role="img" aria-label="Italic f" data-sample="fn" viewBox="594 158 48 28"><g><rect x="608" y="159" width="20" height="26" fill="transparent"/><text class="fn-sign" text-anchor="middle" x="618" y="178">ƒ</text></g></svg></dt>
+    <dd>A function call. One call can have several signs. A ƒ without an arrow means the result isn't kept.</dd>
+    <dt><svg role="img" aria-label="Numbered diamond, 1" data-sample="build" data-example="14/fields" data-label="◇1" viewBox="7 896 48 32"><g><rect x="16" y="898" width="30" height="28" fill="transparent"/><polygon points="31,899 44,912 31,925 18,912" fill="var(--rv-bg)" stroke="var(--ink)" stroke-width="2"/><text class="label" style="font-size:12px" text-anchor="middle" x="31" y="916">1</text></g></svg></dt>
+    <dd>A value that's being <b>put together</b>, for example a struct or a tuple.</dd>
+    <dt>
+      <svg role="img" aria-label="x subscript 1" data-sample="header" data-label="x₁" viewBox="52 14 24 28"><g><text class="label" x="64" y="33" text-anchor="middle">x₁</text></g></svg>
+      <svg role="img" aria-label="x subscript 2" data-sample="header" data-label="x₂" viewBox="468 14 24 28"><g><text class="label" x="480" y="33" text-anchor="middle">x₂</text></g></svg>
+    </dt>
+    <dd>Two variables with the <b>same name</b>, numbered in the order of their declarations.</dd>
+  </dl>
+  <strong role="heading" aria-level="3">What isn't drawn</strong>
+  <ul>
+    <li>An arrow for a number, <code>bool</code> or <code>char</code> read only in a calculation or comparison: <code>next(x)</code> has an arrow from <code>x</code>, <code>next(x + 1)</code> has none.</li>
+    <li>An arrow when a value leaves on one row and arrives on a later one. You see two dots; point at each to read where the value goes. The same happens on one row in <code>let b = &amp;a; a = *b;</code>: first the copy, then the borrow ends, then the write.</li>
+    <li>Numbers, <code>bool</code>, <code>char</code> and <code>()</code> that go straight from one call into another.</li>
+    <li>A call that neither takes nor gives back anything the drawing shows, such as <code>hello()</code>.</li>
+  </ul>
+</div>

@@ -1,36 +1,22 @@
-//! RustViz 3 issue tests: every open `bug` issue with a runnable repro,
-//! as facts the RustViz 3 fact layer must get right (states, loans,
-//! borrow ends, drops, event order), independent of tooltip wording.
+//! Keep the issue collection, the assertion format, the evidence
+//! checks and the source-only oracle generator. The retired loan and
+//! branch expectations describe a wider contract. Their xfail and
+//! known_crash fields confer no exemption from the page checks.
+//! `rv3_issue_cases_against_pages` runs every file through the real
+//! plugin and checks the actual page, including its omissions.
 //!
-//! A case is `rustviz-plugin/tests/rv3_issues/<issue>_<slug>.rs` (the
-//! repro) plus `<same>.expect.toml` (format: `rustviz-plugin/tests/rv3_issues/README.md`).
-//! Its assertions are either derived from rustc (`[oracle]`, written by
-//! `RV3_ISSUES_GEN=1`) or hand-written from the issue and checked against
-//! rustc / MIR (`src = "issue"`).
-//!
-//! Tests:
-//! - `rv3_issue_cases_well_formed` (always): every case parses, uses the
-//!   vocabulary, and its `[oracle]` block was generated from the `.rs` as
-//!   it is now.
-//! - `rv3_issue_cases_against_facts`: runs each case's program through
-//!   the installed plugin with `RV3_FACTS=<file>` (or reads
-//!   `$RV3_FACTS_DIR/<case>.facts.json`), checks every assertion and
-//!   prints "N of M issue tests pass". A plugin that writes no fact dump
-//!   (2.x) skips it. Report-only unless `RV3_ISSUES_STRICT=1`, which
-//!   fails on a case that fails without `xfail` or passes with one, on
-//!   any case whose facts couldn't be read (a missing `RV3_FACTS_DIR` or
-//!   dump, a plugin failure), and when no case was checked at all.
 //! - `rv3_issue_cases_gen` (`RV3_ISSUES_GEN=1`): (re)derives the
 //!   `[oracle]` block of each case (`RV3_ISSUES_ONLY=<prefix>,..` narrows)
 //!   and reports hand-written states rustc contradicts.
 // Every hand-written assertion cites its evidence in `why`.
 #![allow(dead_code)]
 
+#[path = "common/oracle.rs"]
+mod oracle;
 mod common;
+use common::rustc;
 
 use serde::Deserialize;
-use serde_json::Value;
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -72,14 +58,10 @@ struct Case {
     places: Vec<String>,
     /// Additional reviewed statement boundaries in nested expression blocks.
     #[serde(default)]
-    probe: Vec<common::oracle::IssueProbe>,
+    probe: Vec<oracle::IssueProbe>,
     /// RustViz 3 doesn't pass this yet: the PLAN.md phase that should.
     xfail: Option<String>,
-    /// The plugin as a whole panics on this program (a drawing-path crash)
-    /// but the fact layer still writes its dump. Strict mode passes the
-    /// case only if the plugin fails with `panic_at` in its stderr AND the
-    /// dump satisfies the assertions; if the crash stops, it fails so the
-    /// marker gets removed. Never covers a missing or unreadable dump.
+    /// Historical crash attribution for the previous implementation.
     #[serde(default)]
     known_crash: Option<KnownCrash>,
     #[serde(default)]
@@ -231,10 +213,6 @@ struct DropA {
 enum DropRoute {
     Normal,
     Unwind,
-}
-
-fn is_unwind(f: &Value) -> bool {
-    f["drop_route"] == "unwind"
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -577,6 +555,13 @@ fn problems(name: &str, src: &str, text: &str) -> Vec<String> {
 fn rv3_issue_cases_well_formed() {
     let mut bad = String::new();
     let all = cases();
+    assert!(!all.is_empty(), "no issue cases selected");
+    if std::env::var_os("RV3_ISSUES_ONLY").is_none() {
+        let programs=std::fs::read_dir(cases_dir()).unwrap().map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|ext| ext=="rs")).count();
+        assert_eq!(programs,all.len(),"every Rust issue needs its expectation file");
+        assert!(programs>=276,"fixture collection shrank to {programs}");
+    }
     for (name, src, text) in &all {
         for p in problems(name, src, text) {
             let _ = writeln!(bad, "{name}: {p}");
@@ -609,362 +594,147 @@ fn rv3_issue_case_freshness_accepts_crlf() {
     );
 }
 
-// ─── Facts (adapter) ────────────────────────────────────────────────
-//
-// The harness reads the fact dump through this adapter, so the dump's
-// shape can change without touching the cases. Two shapes are read:
-// the RustViz 3 fact layer's (`{"version": 1, "bodies": [..]}`,
-// `rustviz-plugin/src/facts/schema.rs`) and the spike's (a bare array of
-// bodies whose `lent` is keyed by lender with "kind:L<n>->holder" strings,
-// branch spike/rustviz3).
-
-#[derive(Debug, Clone)]
-struct Lent {
-    loan: usize,
-    /// Normalised row kind, or None for a legacy two-phase loan with no phase.
-    kind: Option<String>,
-    /// One loan can have several holders (a copied reference: "r|h").
-    holders: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct RowF {
-    state: BTreeMap<String, String>,
-    /// column -> (fields moved on every path, fields moved on some paths)
-    parts: BTreeMap<String, (Vec<String>, Vec<String>)>,
-    lent: BTreeMap<String, Vec<Lent>>,
-    /// column -> loans its value keeps borrowed (v4 `holds`).
-    holds: BTreeMap<String, Vec<usize>>,
-    /// Whether the dump gives `holds` on this row (v4 and later).
-    has_holds: bool,
-    /// column -> why it is "maybe" ("moved" | "unassigned" | "imaginary"),
-    /// if the dump says.
-    cause: BTreeMap<String, String>,
-    facts: Vec<Value>,
-    /// The row's arms (several arms of branches on one row): each one's
-    /// branch and its parent arm, if nested.
-    arms: Vec<(usize, Option<usize>)>,
-}
-
-#[derive(Debug, Clone)]
-struct LoanF {
-    id: usize,
-    line: u32,
-    col: Option<u32>,
-    lender: String,
-    kind: String,
-    two_phase: bool,
-    holders: Vec<String>,
-    /// The loan record's end rows, when the dump gives them.
-    end_lines: Option<Vec<u32>>,
-    /// A loan of rustc's borrow set (v3 `source` "borrow" / "temporary"; every
-    /// loan of an older dump). `[[loan]]` speaks about these only: a reference
-    /// parameter's, a constant's or an untracked shared reborrow's loan isn't
-    /// one rustc's borrow checker has.
-    tracked: bool,
-}
-
-#[derive(Debug, Clone)]
-struct BodyF {
-    func: String,
-    rows: BTreeMap<u32, RowF>,
-    loans: Vec<LoanF>,
-    /// (loan, row, the next row of that path) of every `BorrowEnd`.
-    ends: Vec<(usize, u32, u32, u32)>,
-    /// None for the spike, whose facts have no arm or loan-phase information.
-    version: Option<u64>,
-}
-
-/// The producer's borrow kind, normalised: `mut(two-phase)` is mut, a
-/// closure's `unique(..)` stays unique (not mut), `reserved` (a two-phase
-/// `&mut` before its activation, v2) stays reserved.
-fn norm_kind(k: &str) -> String {
-    let k = k.trim().to_ascii_lowercase();
-    for base in ["shared", "mut", "unique", "reserved", "shallow"] {
-        if k.starts_with(base) {
-            return base.into();
-        }
-    }
-    k
-}
-
-/// "r|h" -> [r, h].
-fn holder_set(s: &str) -> Vec<String> {
-    s.split('|').map(str::trim).filter(|h| !h.is_empty()).map(str::to_owned).collect()
-}
-
-fn strs(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect()
-}
-
-fn nums(v: &Value) -> Vec<u32> {
-    v.as_array().into_iter().flatten().filter_map(|x| x.as_u64().map(|n| n as u32)).collect()
-}
-
-/// Whether a loan of `lender` restricts column `col` (spike dumps only:
-/// RustViz 3's are keyed by column already). One is a field path of the
-/// other; `v[_]` restricts `v`. `*b` / `**r` restrict the root only when
-/// every dereference goes through a Box or a `&mut` (`ty_of`: the root's
-/// type); a loan of the referent of a shared reference leaves the
-/// reference free (`&**r` with `r: &mut &String` doesn't restrict r).
-fn overlaps(lender: &str, col: &str, ty_of: &dyn Fn(&str) -> Option<String>) -> bool {
-    let derefs = lender.len() - lender.trim_start_matches('*').len();
-    let l = lender.trim_start_matches('*');
-    if derefs > 0 {
-        let root = l.split(['.', '[']).next().unwrap_or(l);
-        if !ty_of(root).is_some_and(|t| derefs_restrict(&t, derefs)) {
-            return lender == col;
-        }
-    }
-    let l = l.split('[').next().unwrap_or(l);
-    l == col || l.starts_with(&format!("{col}.")) || col.starts_with(&format!("{l}."))
-}
-
-/// Whether dereferencing a value of type `ty` `n` times goes through `&mut`
-/// or `Box` only (a loan there restricts the value itself).
-fn derefs_restrict(ty: &str, n: usize) -> bool {
-    let mut t = ty.trim().to_owned();
-    for _ in 0..n {
-        if let Some(rest) = t.strip_prefix('&') {
-            let rest = rest.trim_start();
-            // A lifetime: `&'a mut T`.
-            let rest = if rest.starts_with('\'') { rest.split_once(' ').map_or("", |x| x.1) } else { rest };
-            match rest.strip_prefix("mut ") {
-                Some(inner) => t = inner.trim().to_owned(),
-                None => return false,
+/// Match the part of the old state evidence that a page still claims.
+/// An order at the end of a physical row does not describe a gap in a
+/// different function, inside a multi-line expression, or on a hidden row.
+fn compare_states(case: &Case, report: &common::page::Report) -> usize {
+    let mut matched = 0;
+    for a in assertions(case) {
+        let Check::State { row, place, is } = a.check else { continue };
+        for g in &report.gaps {
+            // This fixture language specifies the break after the
+            // whole row. The compiler oracle tests the inline edits too.
+            if g.inline.is_some() || g.function != a.func || g.row != row as usize || g.name != place {
+                continue;
             }
-        } else if let Some(at) = t.find("Box<").filter(|&a| t[..a].chars().all(|c| c.is_alphanumeric() || c == ':' || c == '_')) {
-            let inner = &t[at + 4..];
-            let inner = inner.rsplit_once('>').map_or(inner, |x| x.0);
-            // `Box<T, A>`: the first argument.
-            t = inner.split(", std::alloc").next().unwrap_or(inner).trim().to_owned();
+            let full = match is.as_str() {
+                "own" => true,
+                "mut" => {
+                    assert!(g.borrowed_mutably && !g.exclusive, "{}", a.what);
+                    false
+                }
+                "moved" | "moved*" | "unassigned" | "unassigned*" => false,
+                _ => panic!("unexpected state for a simple binding: {}", a.what),
+            };
+            assert_eq!(g.full, full, "{} in {} ({})", a.what, a.func, a.src);
+            matched += 1;
+        }
+    }
+    matched
+}
+
+/// #1620. Read the events in *visual* order. Three receipts, two
+/// replacements and the final scope drop must all be distinguishable.
+fn same_line(case: &Case, rv: &rustviz_lib::Rustviz) {
+    assert_eq!(rv.inventory().len(), 1);
+    assert!(rv.inventory()[0].drawn);
+    let order = &case.order[0];
+    let last = &case.drop[0];
+    assert_eq!((&*last.how, &*last.place, last.absent), ("definite", "s", false));
+    let panel = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&panel).unwrap();
+    let mut dots: Vec<_> = doc.descendants().filter(|n|
+        n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-label") == Some("s")
+    ).map(|n| {
+        let circle = n.children().find(|c| c.has_tag_name("circle")).unwrap();
+        let y: usize = circle.attribute("cy").unwrap().parse().unwrap();
+        (y, n)
+    }).collect();
+    dots.sort_by_key(|&(y, _)| y);
+    assert_eq!(dots.len(), 4);
+    assert!(dots.windows(2).all(|p| p[0].0 < p[1].0));
+    let mut events = vec![];
+    for (i, (_, dot)) in dots.iter().enumerate() {
+        let row: u32 = dot.attribute("data-rv-line").unwrap().parse().unwrap();
+        assert_eq!(row, if i < 3 { order.row } else { last.row });
+        let drop = dot.attribute("data-rv-drop") == Some("true");
+        assert_eq!(drop, i != 0);
+        let words = dot.attribute("data-tooltip-text").unwrap();
+        if i == 3 {
+            assert_eq!(words, "s goes out of scope. The String it owns is dropped here.");
+        } else if drop {
+            assert_eq!(words, "The String that s owned is dropped here. String::from moves a String into s.");
+            events.extend(["drop s", "reassign s"]);
         } else {
-            return false;
+            assert_eq!(words, "String::from moves a String into s.");
+            events.push("init s");
         }
     }
-    true
+    assert_eq!(events, order.events);
 }
 
-/// Column names are the 2.x ones, which mark a variable that can't share a
-/// column with a same-named one (the `iter` of a `for` desugaring) with
-/// invisible `SCOPE_MARK`s (U+E000); cases name what is shown. A body's
-/// marks are dropped only when that keeps its columns apart (two columns
-/// that differ only by marks keep them, and a case can't name the marked
-/// one).
-fn unmark(v: &Value) -> Result<Value, String> {
-    const MARK: char = '\u{E000}';
-    let Some(bodies) = v.get("bodies").and_then(Value::as_array) else { return Ok(v.clone()) };
-    let mut out = v.clone();
-    for (k, b) in bodies.iter().enumerate() {
-        let names: Vec<&str> = b["columns"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str())
-            .chain(b["vars"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str()))
-            .collect();
-        let mut plain: Vec<String> = names.iter().map(|n| n.replace(MARK, "")).collect();
-        let mut raw: Vec<&str> = names.clone();
-        raw.sort();
-        raw.dedup();
-        plain.sort();
-        plain.dedup();
-        if plain.len() == raw.len() {
-            out["bodies"][k] = serde_json::from_str(&b.to_string().replace(MARK, "")).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(out)
-}
-
-fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
-    let unmarked = unmark(v)?;
-    let v = &unmarked;
-    let version = v.get("version").and_then(Value::as_u64);
-    let (bodies, spike) = match v {
-        Value::Array(a) => (a.clone(), true),
-        Value::Object(o) => match (version, o.get("bodies")) {
-            (Some(1..=4), Some(Value::Array(b))) => {
-                // A body the producer failed on has no facts: that's a
-                // failure to read, never an expected (xfail) result.
-                let errs = o.get("errors").map(strs).unwrap_or_default();
-                if !errs.is_empty() {
-                    return Err(format!("the fact producer failed: {errs:?}"));
-                }
-                // No body: nothing to check is a failure to read, too.
-                if b.is_empty() {
-                    return Err("the fact dump has no bodies".into());
-                }
-                (b.clone(), false)
-            }
-            (ver, _) => return Err(format!("fact dump version {ver:?}: teach load_facts this shape")),
-        },
-        _ => return Err("fact dump is neither an object nor an array".into()),
+/// #1621. The vector is unavailable during both calls. The two
+/// loans through r overlap while the length is read. Only the
+/// reservation must reach the closing parenthesis of push.
+fn two_phase(case: &Case, rv: &rustviz_lib::Rustviz) {
+    let panel = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&panel).unwrap();
+    let arrows: Vec<_> = doc.descendants().filter(|n| matches!(
+        n.attribute("data-rv-event"), Some("borrow" | "end_borrow")
+    )).collect();
+    let edge = |from: &str, to: &str, event: &str, width: &str, words: &str| {
+        let mut matches = arrows.iter().filter(|n|
+            n.attribute("data-rv-label") == Some(from)
+                && n.attribute("data-rv-to-label") == Some(to)
+                && n.attribute("data-rv-event") == Some(event));
+        let arrow = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        assert!(arrow.attribute("data-tooltip-text").unwrap().contains(words));
+        let shaft = arrow.children().find(|n|
+            n.attribute("class") == Some("shaft arrow-shaft")).unwrap();
+        assert_eq!(shaft.attribute("stroke-width"), Some(width));
+        arrow.attribute("data-rv-line").unwrap().parse::<u32>().unwrap()
     };
-    let mut out = Vec::new();
-    for b in &bodies {
-        // Variables' types (spike dumps: which `*x` loans restrict x).
-        let types: Vec<(String, String)> = b["vars"].as_array().into_iter().flatten()
-            .filter_map(|v| Some((v["name"].as_str()?.to_owned(), v["ty"].as_str()?.to_owned())))
-            .collect();
-        let ty_of = |root: &str| types.iter().find(|(n, _)| n == root).map(|(_, t)| t.clone());
-        let mut rows = BTreeMap::new();
-        for r in b["rows"].as_array().into_iter().flatten() {
-            let line = r["line"].as_u64().unwrap_or(0) as u32;
-            let state: BTreeMap<String, String> = r["state"].as_object().into_iter().flatten()
-                .filter_map(|(k, s)| s.as_str().map(|s| (k.clone(), s.to_owned()))).collect();
-            let mut lent: BTreeMap<String, Vec<Lent>> = BTreeMap::new();
-            for (k, ls) in r["lent"].as_object().into_iter().flatten() {
-                for l in ls.as_array().into_iter().flatten() {
-                    if spike {
-                        // "shared:L0->c"
-                        let s = l.as_str().unwrap_or("");
-                        let (kind, rest) = s.split_once(':').unwrap_or(("", s));
-                        let (id, holder) = rest.split_once("->").unwrap_or((rest, ""));
-                        let lt = Lent {
-                            loan: id.trim_start_matches('L').parse().unwrap_or(usize::MAX),
-                            kind: (kind != "mut(two-phase)").then(|| norm_kind(kind)),
-                            holders: holder_set(holder),
-                        };
-                        let mut cols: Vec<String> = state.keys().filter(|c| overlaps(k, c, &ty_of)).cloned().collect();
-                        cols.push(k.clone());
-                        cols.sort();
-                        cols.dedup();
-                        for c in cols {
-                            lent.entry(c).or_default().push(lt.clone());
-                        }
-                    } else {
-                        lent.entry(k.clone()).or_default().push(Lent {
-                            loan: l["loan"].as_u64().unwrap_or(u64::MAX) as usize,
-                            // `mut(two-phase)` names the loan's kind, not its phase.
-                            kind: l["kind"].as_str().filter(|k| *k != "mut(two-phase)").map(norm_kind),
-                            holders: holder_set(l["holder"].as_str().unwrap_or("")),
-                        });
-                    }
-                }
+    assert_eq!(arrows.len(), 5);
+    assert_eq!(edge("v", "r", "borrow", "4", "borrows v mutably"), 3);
+    assert_eq!(case.loan.len(), 2);
+    for l in &case.loan {
+        assert_eq!(l.lender, "*r");
+        match l.kind.as_deref() {
+            Some("shared") => {
+                let row = edge("r", "len", "borrow", "2", "until it returns");
+                assert_eq!(row, l.row);
+                assert!(matches!(l.ends.as_deref(), Some([EndSpec::Row(end)]) if *end == row));
             }
-            let parts = r["parts"].as_object().into_iter().flatten()
-                .map(|(k, p)| (k.clone(), (strs(&p["moved"]), strs(&p["maybe"])))).collect();
-            let facts = r["facts"].as_array().cloned().unwrap_or_default();
-            let arms = r["arms"].as_array().into_iter().flatten()
-                .map(|a| (a["branch"].as_u64().unwrap_or(0) as usize, a["parent"].as_u64().map(|p| p as usize))).collect();
-            let cause = r["cause"].as_object().into_iter().flatten()
-                .filter_map(|(k, c)| c.as_str().map(|c| (k.clone(), c.to_owned()))).collect();
-            let holds = r["holds"].as_object().into_iter().flatten()
-                .map(|(k, v)| (k.clone(), v.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|x| x as usize).collect())).collect();
-            let has_holds = r["holds"].is_object();
-            rows.insert(line, RowF { state, parts, lent, cause, holds, has_holds, facts, arms });
-        }
-        let loans: Vec<LoanF> = b["loans"].as_array().into_iter().flatten().map(|l| LoanF {
-            id: l["loan"].as_u64().unwrap_or(u64::MAX) as usize,
-            line: l["line"].as_u64().unwrap_or(0) as u32,
-            col: l["col"].as_u64().map(|c| c as u32),
-            lender: l["lender"].as_str().unwrap_or("").into(),
-            kind: norm_kind(l["kind"].as_str().unwrap_or("")),
-            two_phase: l["two_phase"] == true || l["kind"] == "mut(two-phase)",
-            holders: strs(&l["holders"]).iter().flat_map(|h| holder_set(h)).collect(),
-            end_lines: l.get("end_lines").map(nums),
-            tracked: l.get("source").and_then(Value::as_str).is_none_or(|s| s == "borrow" || s == "temporary"),
-        }).collect();
-        // A spike row says `mut` for a closure's unique capture: its `lent`
-        // entries take the kind from the loan's record. RustViz 3 rows
-        // (v2 to v4: shared | mut | unique | reserved) are kept as they are, so a
-        // row that contradicts its record is caught.
-        if !matches!(version, Some(2..=4)) {
-            for r in rows.values_mut() {
-                for ls in r.lent.values_mut() {
-                    for lt in ls.iter_mut() {
-                        if let Some(x) = loans.iter().find(|x| x.id == lt.loan) {
-                            if x.two_phase {
-                                lt.kind = None;
-                            } else if x.kind == "unique" {
-                                lt.kind = Some(x.kind.clone());
-                            }
-                        }
-                    }
-                }
+            Some("mut") => {
+                assert_eq!(edge("r", "push", "borrow", "4", "reserves"), l.row);
+                let end = edge("push", "r", "end_borrow", "4", "push borrows what r points to mutably for the call. That borrow ends when push returns.");
+                assert_eq!(l.ends_include, [end]);
+                assert!(!l.ends_exclude.contains(&end));
+                assert_eq!(edge("push", "v", "end_borrow", "4", "has returned"), end);
             }
+            _ => panic!("unexpected loan {l:?}"),
         }
-        let mut ends = Vec::new();
-        for (line, r) in &rows {
-            for f in &r.facts {
-                if f["ev"] == "BorrowEnd" {
-                    ends.push((
-                        f["loan"].as_u64().unwrap_or(u64::MAX) as usize,
-                        *line,
-                        f["to_line"].as_u64().map_or(0, |t| t as u32),
-                        f["to_col"].as_u64().map_or(0, |t| t as u32),
-                    ));
-                }
-            }
-        }
-        out.push(BodyF { func: b["func"].as_str().unwrap_or("").into(), rows, loans, ends, version });
-    }
-    Ok(out)
-}
-
-/// Whether the plugin's exit may be accepted. A failure is accepted only
-/// for a `known_crash` whose `panic_at` is in stderr (the dump is then
-/// still read and checked); a case that no longer crashes must drop the
-/// marker.
-fn crash_verdict(crash: Option<&KnownCrash>, ok: bool, stderr: &str) -> Result<(), String> {
-    match (crash, ok) {
-        (None, true) => Ok(()),
-        (None, false) => Err(format!("cargo rv-plugin failed: {}", stderr.chars().take(600).collect::<String>())),
-        (Some(k), true) => Err(format!("known_crash (#{}, {}) but the plugin no longer fails: remove known_crash", k.issue, k.panic_at)),
-        (Some(k), false) if stderr.contains(&k.panic_at) => Ok(()),
-        (Some(k), false) => Err(format!(
-            "known_crash expects a panic at {:?} but the plugin failed differently: {}",
-            k.panic_at,
-            stderr.chars().take(600).collect::<String>()
-        )),
     }
 }
 
-/// The fact dump of `src`: `<dir>/<name>.facts.json` when a dump
-/// directory is given (`RV3_FACTS_DIR`; a missing directory or file is an
-/// error), else from the installed plugin (`cargo rv-plugin` with
-/// `RV3_FACTS`). Ok(None) only when the plugin ran and wrote no dump (a
-/// build without the fact layer).
-fn facts_of(dir: Option<&str>, name: &str, src: &str, crash: Option<&KnownCrash>) -> Result<Option<Value>, String> {
-    if let Some(dir) = dir {
-        if !Path::new(dir).is_dir() {
-            return Err(format!("RV3_FACTS_DIR {dir:?} is not a directory"));
-        }
-        let p = Path::new(dir).join(format!("{name}.facts.json"));
-        // issue-facts.sh keeps a failing plugin's stderr in `<name>.err`.
-        let err = std::fs::read_to_string(Path::new(dir).join(format!("{name}.err"))).ok();
-        if crash.is_some() {
-            crash_verdict(crash, err.is_none(), err.as_deref().unwrap_or(""))?;
-        }
-        let t = std::fs::read_to_string(&p).map_err(|e| format!("no dump {p:?}: {e}"))?;
-        return serde_json::from_str(&t).map(Some).map_err(|e| format!("{p:?}: {e}"));
+#[test]
+fn rv3_issue_cases_against_pages() {
+    let all = cases();
+    if common::enabled("RV3_ISSUES_STRICT") {
+        assert_eq!(all.len(), common::files("rv3_issues").len(), "CI needs every issue");
     }
-    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let proj = tmp.path().join("user-code");
-    std::fs::create_dir_all(proj.join("src")).map_err(|e| e.to_string())?;
-    std::fs::write(proj.join("Cargo.toml"), "[package]\nname = \"user-code\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").map_err(|e| e.to_string())?;
-    std::fs::write(proj.join("rust-toolchain.toml"), include_str!("../../rust-toolchain.toml")).map_err(|e| e.to_string())?;
-    std::fs::write(proj.join("src/lib.rs"), src).map_err(|e| e.to_string())?;
-    let dump = tmp.path().join("facts.json");
-    let out = common::plugin::command()
-        .current_dir(&proj)
-        .env("CARGO_TERM_COLOR", "never")
-        .env("RV3_FACTS", &dump)
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .output()
-        .map_err(|e| format!("run cargo rv-plugin: {e}"))?;
-    crash_verdict(crash, out.status.success(), &String::from_utf8_lossy(&out.stderr))?;
-    match std::fs::read_to_string(&dump) {
-        Ok(t) => {
-            // `RV3_FACTS_SAVE=<dir>` keeps the dumps (for `RV3_FACTS_DIR`).
-            if let Ok(save) = std::env::var("RV3_FACTS_SAVE") {
-                let _ = std::fs::create_dir_all(&save);
-                let _ = std::fs::write(Path::new(&save).join(format!("{name}.facts.json")), &t);
+    common::run("issues", &all, "RV3_JOBS", |name, text, rv, report| {
+        let case: Case = toml::from_str(text).unwrap();
+        let matched = compare_states(&case, report);
+        match name {
+            "1620_same_var_assign_oneline" => {
+                assert!(matched > 0, "missing evidence for the final value of s");
+                same_line(&case, rv);
             }
-            serde_json::from_str(&t).map(Some).map_err(|e| format!("fact dump: {e}"))
+            "1621_two_phase_push_len_b" => {
+                assert_eq!(matched, 5);
+                two_phase(&case, rv);
+            }
+            "1781_user_string_from" => {
+                let main = rv.inventory().iter().find(|f| f.name == "main").unwrap();
+                assert_eq!(main.decision, rustviz_lib::Decision::Outside);
+                assert!(!rv.timeline_panel_string().contains("String::from moves"));
+            }
+            _ => {}
         }
-        Err(_) => Ok(None),
-    }
+    });
 }
-
-// ─── Checking ───────────────────────────────────────────────────────
 
 /// An event pattern: `<kind> <place>[ -> <target>]`; `_` matches any.
 struct Pat {
@@ -988,555 +758,6 @@ impl Pat {
         }
         Ok(Pat { kind: kind.into(), place: place.into(), target })
     }
-
-    fn matches(&self, f: &Value) -> bool {
-        let s = |k: &str| f[k].as_str().unwrap_or("");
-        let eq = |want: &str, got: &str| want == "_" || want == got;
-        // A target is one of a set ("r|h": both hold the loan).
-        let tgt = |got: &str| self.target.as_deref().is_none_or(|t| t == "_" || holder_set(got).iter().any(|g| g == t));
-        let kind = norm_kind(s("kind"));
-        match (self.kind.as_str(), s("ev")) {
-            ("init", "Init") => f["reassign"] != Value::Bool(true) && eq(&self.place, s("path")),
-            ("reassign", "Init") => f["reassign"] == Value::Bool(true) && eq(&self.place, s("path")),
-            ("move", "Move") | ("copy", "Copy") => eq(&self.place, s("path")) && tgt(s("to")),
-            ("borrow", "Borrow") => eq(&self.place, s("lender")) && tgt(s("holder")),
-            ("borrow-shared", "Borrow") => kind == "shared" && eq(&self.place, s("lender")) && tgt(s("holder")),
-            ("borrow-mut", "Borrow") => kind == "mut" && eq(&self.place, s("lender")) && tgt(s("holder")),
-            ("borrow-unique", "Borrow") => kind == "unique" && eq(&self.place, s("lender")) && tgt(s("holder")),
-            ("end", "BorrowEnd") => eq(&self.place, s("lender")) && tgt(s("holder")),
-            ("repoint", "Repoint") => eq(&self.place, s("holder")),
-            // A `Drop` with nothing to drop runs no destructor.
-            ("drop", "Drop") => s("how") != "nothing_to_drop" && eq(&self.place, s("path")),
-            ("scope-end", "ScopeEnd") => eq(&self.place, s("path")),
-            ("tempdrop", "TempDrop") => self.place == "_" || s("what").contains(self.place.as_str()),
-            _ => false,
-        }
-    }
-}
-
-/// The body named `func`: exactly (`main`, `A::run`), or the one body
-/// whose path ends in `::func`; two such bodies (`A::run`, `B::run`) are
-/// an error, never a guess.
-fn body<'a>(facts: &'a [BodyF], func: &str) -> Result<&'a BodyF, String> {
-    if let Some(b) = facts.iter().find(|b| b.func == func) {
-        return Ok(b);
-    }
-    let one = |hits: Vec<&'a BodyF>, how: &str| -> Option<Result<&'a BodyF, String>> {
-        match hits[..] {
-            [b] => Some(Ok(b)),
-            [] => None,
-            _ => Some(Err(format!("`{func}` names several bodies ({how}): {:?}", hits.iter().map(|b| &b.func).collect::<Vec<_>>()))),
-        }
-    };
-    let c = canon_fn(func);
-    if let Some(r) = one(facts.iter().filter(|b| canon_fn(&b.func) == c).collect(), "same canonical name") {
-        return r;
-    }
-    let suffix = format!("::{c}");
-    one(facts.iter().filter(|b| canon_fn(&b.func).ends_with(&suffix)).collect(), "same path suffix")
-        .unwrap_or_else(|| Err(format!("no body `{func}` in the dump")))
-}
-
-/// A function path without generic arguments; in a qualified self type
-/// the trait is shortened to its last segment, the type keeps its module
-/// path: `<D<'_> as std::ops::Drop>::drop` -> `<D as Drop>::drop`,
-/// `<a::D as Drop>::drop` stays apart from `<b::D as Drop>::drop`;
-/// `a::Foo::<T>::bar` -> `a::Foo::bar`.
-fn canon_fn(s: &str) -> String {
-    // Drop `<..>` right after a name or `::` (generic arguments); keep a
-    // leading `<` (a qualified self type).
-    let mut out = String::new();
-    let mut depth = 0usize;
-    for c in s.chars() {
-        if depth > 0 {
-            match c {
-                '<' => depth += 1,
-                '>' => depth -= 1,
-                _ => {}
-            }
-            continue;
-        }
-        if c == '<' && out.chars().last().is_some_and(|p| p.is_alphanumeric() || p == '_' || p == ':') {
-            if out.ends_with("::") {
-                out.truncate(out.len() - 2);
-            }
-            depth = 1;
-            continue;
-        }
-        out.push(c);
-    }
-    if let Some(rest) = out.strip_prefix('<') {
-        if let Some((inner, tail)) = rest.split_once('>') {
-            let inner = match inner.split_once(" as ") {
-                Some((ty, tr)) => format!("{} as {}", ty.trim(), tr.rsplit("::").next().unwrap_or(tr).trim()),
-                None => inner.trim().to_owned(),
-            };
-            return format!("<{inner}>{tail}");
-        }
-    }
-    out
-}
-
-/// The state after row `row`, as the producer gives it for that row. A
-/// row without a state of its own has none here: carrying a textually
-/// earlier row would take a state from another path (a loop body, a
-/// sibling arm).
-fn row_after(b: &BodyF, row: u32) -> Option<&RowF> {
-    b.rows.get(&row).filter(|r| !r.state.is_empty())
-}
-
-/// Events with a position on a specific exit carry that exit row's arm.
-/// Older dumps can identify a shared MIR drop only by `also_on_exits`.
-/// Such a summary has no position in the exit's evaluation order.
-#[derive(Default)]
-struct RowFacts<'a> {
-    located: Vec<&'a Value>,
-    shared_drops: Vec<&'a Value>,
-    /// A v3 producer gives every exit that drops a value its own positioned
-    /// event (an exit whose value already moved has none), so a shared
-    /// summary says nothing more about whether this exit drops.
-    resolved: bool,
-}
-
-impl<'a> RowFacts<'a> {
-    /// A definite drop at a shared site runs on every listed exit. A drop
-    /// flag at that site does not say which exit actually drops the value.
-    fn events(&self) -> impl Iterator<Item = &'a Value> + '_ {
-        self.located.iter().copied().chain(self.shared_drops.iter().copied().filter(|f| f["how"] == "drops"))
-    }
-
-    fn may_drop(&self, place: &str) -> bool {
-        !self.resolved && self.shared_drops.iter().any(|f| matches!(f["how"].as_str(), Some("drops_if_init" | "drops_rest"))
-            && (place == "_" || f["path"] == place))
-    }
-}
-
-fn row_facts(b: &BodyF, row: u32) -> RowFacts<'_> {
-    let mut out = RowFacts { resolved: matches!(b.version, Some(3 | 4)), ..Default::default() };
-    for (l, r) in &b.rows {
-        for f in &r.facts {
-            let exit = f["early_exit"].as_u64().map(|e| e as u32);
-            // The scope-end summary is not the exit's own drop, even when the
-            // exit and the closing brace share a source row.
-            let summary = f["ev"] == "Drop" && exit.is_none() && nums(&f["also_on_exits"]).contains(&row);
-            if !summary && exit.unwrap_or(*l) == row {
-                out.located.push(f);
-            } else if f["ev"] == "Drop" && nums(&f["also_on_exits"]).contains(&row) {
-                out.shared_drops.push(f);
-            }
-        }
-    }
-    out
-}
-
-/// The paths through a row's arms: sets of arms that run together. One arm
-/// of each branch whose parent arm runs (or that has none); sequential
-/// branches on one row combine.
-fn arm_paths(arms: &[(usize, Option<usize>)]) -> Vec<Vec<usize>> {
-    let mut branches: Vec<(usize, Option<usize>)> = arms.iter().map(|&(b, p)| (b, p)).collect();
-    branches.sort();
-    branches.dedup();
-    let mut paths: Vec<Vec<usize>> = vec![Vec::new()];
-    // Branches in order of nesting: a branch is decided once its parent is.
-    let mut done: Vec<(usize, Option<usize>)> = Vec::new();
-    while done.len() < branches.len() {
-        let before = done.len();
-        for &(br, parent) in &branches {
-            if done.contains(&(br, parent)) || parent.is_some_and(|p| !done.iter().any(|&(b2, _)| arms.get(p).is_some_and(|a| a.0 == b2))) {
-                continue;
-            }
-            let members: Vec<usize> = (0..arms.len()).filter(|&k| arms[k] == (br, parent)).collect();
-            let mut next = Vec::new();
-            for path in &paths {
-                if parent.is_some_and(|p| !path.contains(&p)) {
-                    next.push(path.clone());
-                    continue;
-                }
-                for &m in &members {
-                    let mut q = path.clone();
-                    q.push(m);
-                    next.push(q);
-                }
-            }
-            paths = next;
-            done.push((br, parent));
-        }
-        if done.len() == before {
-            break;
-        }
-    }
-    paths
-}
-
-/// Match the successor's MIR span exactly, including a backward edge or
-/// the unit value at a join brace with no events.
-fn end_fits(want: EndSpec, (row, to, col): (u32, u32, u32)) -> bool {
-    match want {
-        EndSpec::Row(r) => r == row,
-        EndSpec::Edge([r, n]) => (r, n) == (row, to),
-        EndSpec::EdgeCol([r, n, c]) => (r, n, c) == (row, to, col),
-    }
-}
-
-/// Whether the dump's ends match `want` one to one (a multiset: two
-/// edges ending on one row are two ends), in any order (a bipartite
-/// matching, so overlapping specs can't steal each other's edge).
-fn ends_match(want: &[EndSpec], got: &[(u32, u32, u32)]) -> bool {
-    if want.len() != got.len() {
-        return false;
-    }
-    fn augment(w: usize, want: &[EndSpec], got: &[(u32, u32, u32)], seen: &mut [bool], owner: &mut [Option<usize>]) -> bool {
-        for g in 0..got.len() {
-            if !seen[g] && end_fits(want[w], got[g]) {
-                seen[g] = true;
-                if owner[g].is_none_or(|o| augment(o, want, got, seen, owner)) {
-                    owner[g] = Some(w);
-                    return true;
-                }
-            }
-        }
-        false
-    }
-    let mut owner = vec![None; got.len()];
-    (0..want.len()).all(|w| augment(w, want, got, &mut vec![false; got.len()], &mut owner))
-}
-
-fn kind_ok(want: &Option<String>, got: &str) -> bool {
-    match want.as_deref() {
-        None => true,
-        Some("exclusive") => got == "mut" || got == "unique",
-        Some(k) => k == got,
-    }
-}
-
-/// Ok(()) or what the facts say instead.
-fn check(a: &Assertion, facts: &[BodyF]) -> Result<(), String> {
-    let b = body(facts, &a.func)?;
-    match &a.check {
-        Check::State { row, place, is } => {
-            let r = row_after(b, *row);
-            let st = r.and_then(|r| r.state.get(place)).map(String::as_str);
-            let lent: Vec<&Lent> = r.and_then(|r| r.lent.get(place)).into_iter().flatten().collect();
-            let parts = r.and_then(|r| r.parts.get(place));
-            let any_parts = parts.is_some_and(|(m, may)| !m.is_empty() || !may.is_empty());
-            // `reserved` (a two-phase `&mut` before activation) lets others
-            // read: not exclusive. `mut` and `unique` are.
-            let excl = lent.iter().any(|l| matches!(l.kind.as_deref(), Some("mut" | "unique")));
-            let readable = lent.iter().all(|l| matches!(l.kind.as_deref(), Some("shared" | "reserved" | "shallow")));
-            let cause = match st {
-                Some("maybe-moved") => Some("moved"),
-                Some("maybe-unassigned") => Some("unassigned"),
-                Some("maybe") => r.and_then(|r| r.cause.get(place)).map(String::as_str),
-                _ => None,
-            };
-            let maybe = matches!(st, Some("maybe" | "maybe-moved" | "maybe-unassigned"));
-            if maybe && cause.is_none() && matches!(is.as_str(), "moved*" | "unassigned*" | "maybe-moved" | "maybe-unassigned" | "maybe-imaginary") {
-                return Err(format!("`maybe` without a cause after row {row}: the dump must distinguish moved from unassigned for {place}"));
-            }
-            let ok = match is.as_str() {
-                "own" => st == Some("own") && lent.is_empty() && !any_parts,
-                "shared" => st == Some("own") && !lent.is_empty() && readable,
-                "mut" => matches!(st, Some("own" | "partly")) && excl,
-                "moved" => st == Some("moved"),
-                "maybe-moved" => maybe && cause == Some("moved"),
-                // Moved only on an edge borrowck checks but that never runs
-                // (an or-pattern's unreachable alternative): the dump must say
-                // so itself. rustc's own verdict is the same as for a maybe-move.
-                "maybe-imaginary" => maybe && cause == Some("imaginary"),
-                "moved*" => st == Some("moved") || (maybe && matches!(cause, Some("moved" | "imaginary"))),
-                "partly" => st == Some("partly"),
-                "partly*" => st == Some("partly") || any_parts,
-                "unassigned" => st == Some("unassigned"),
-                "maybe-unassigned" => maybe && cause == Some("unassigned"),
-                "unassigned*" => st == Some("unassigned") || (maybe && cause == Some("unassigned")),
-                "absent" => st.is_none(),
-                _ => false,
-            };
-            let got = format!("{} lent {:?} parts {:?}", st.unwrap_or("(no state for this row)"),
-                lent.iter().map(|l| format!("{}:L{}->{}", l.kind.as_deref().unwrap_or("phase unknown"), l.loan, l.holders.join("|"))).collect::<Vec<_>>(), parts);
-            if ok { Ok(()) } else { Err(got) }
-        }
-        Check::Lent { row, place, kind, holder, lender, absent } => {
-            let r = row_after(b, *row);
-            let lent: Vec<&Lent> = r.and_then(|r| r.lent.get(place)).into_iter().flatten().collect();
-            if r.is_none() {
-                return Err("(no state for this row)".into());
-            }
-            let lender_of = |l: &Lent| b.loans.iter().find(|x| x.id == l.loan).map(|x| x.lender.as_str());
-            let candidates = lent.iter().filter(|l| {
-                holder.as_deref().is_none_or(|h| h == "_" || l.holders.iter().any(|x| x == h))
-                    && lender.as_deref().is_none_or(|w| lender_of(l) == Some(w))
-            });
-            let two_phase = |l: &Lent| b.loans.iter().find(|x| x.id == l.loan).is_some_and(|x| x.two_phase);
-            // Only a two-phase loan can be reserved: the loan record must agree with the row.
-            let hit = candidates.clone().any(|l| kind.is_none()
-                || l.kind.as_deref().is_some_and(|k| kind_ok(kind, k) && (k != "reserved" || two_phase(l))));
-            if !hit && matches!(kind.as_deref(), Some("reserved" | "exclusive" | "mut"))
-                && candidates.clone().any(|l| l.kind.is_none())
-            {
-                return Err("the dump has no phase for this two-phase loan".into());
-            }
-            let got = format!("lent {:?}", lent.iter().map(|l| format!("{}:L{}->{}", l.kind.as_deref().unwrap_or("phase unknown"), l.loan, l.holders.join("|"))).collect::<Vec<_>>());
-            if hit != *absent { Ok(()) } else { Err(got) }
-        }
-        Check::Holds { row, place, lender, absent } => {
-            let Some(r) = row_after(b, *row) else { return Err("(no state for this row)".into()) };
-            if !r.has_holds {
-                return Err("(the dump has no `holds` on this row: v4 or later needed)".into());
-            }
-            let ids = r.holds.get(place).cloned().unwrap_or_default();
-            // Every id must name a loan of the body: a dangling one is a
-            // broken dump, not "holds nothing".
-            if let Some(id) = ids.iter().find(|id| !b.loans.iter().any(|x| x.id == **id)) {
-                return Err(format!("holds L{id}, which isn't a loan of the body"));
-            }
-            let held: Vec<&LoanF> = ids.iter().filter_map(|id| b.loans.iter().find(|x| x.id == *id)).collect();
-            let hit = held.iter().any(|x| lender == "_" || x.lender == *lender);
-            let got = format!("holds {:?}", held.iter().map(|x| format!("L{} {}", x.id, x.lender)).collect::<Vec<_>>());
-            if hit != *absent { Ok(()) } else { Err(got) }
-        }
-        Check::Loan(l) => {
-            let cands: Vec<&LoanF> = b.loans.iter()
-                .filter(|x| x.tracked && x.line == l.row && x.lender == l.lender && kind_ok(&l.kind, &x.kind)
-                    && l.col.is_none_or(|c| x.col == Some(c))
-                    && l.holder.as_deref().is_none_or(|h| h == "_" || x.holders.iter().any(|y| y == h)))
-                .collect();
-            // Ends per CFG edge, from the dump's BorrowEnd facts: (row, next row).
-            let edges = |x: &LoanF| -> Vec<(u32, u32, u32)> { b.ends.iter().filter(|e| e.0 == x.id).map(|e| (e.1, e.2, e.3)).collect() };
-            let fits = |x: &&LoanF| {
-                // One end per (row, next row, column): MIR can have two CFG edges
-                // between the same rows (a false edge), one path end.
-                let mut e = edges(x);
-                e.sort();
-                e.dedup();
-                // The loan record's end rows must agree too (a consumer of
-                // the summary sees those).
-                let summary_ok = |want: &Vec<EndSpec>| x.end_lines.as_ref().is_none_or(|el| {
-                    let mut a: Vec<u32> = want.iter().map(|w| w.row()).collect();
-                    let mut g = el.clone();
-                    a.sort();
-                    a.dedup();
-                    g.sort();
-                    g.dedup();
-                    a == g
-                });
-                let rec = |r: &u32| x.end_lines.as_ref().is_none_or(|el| el.contains(r));
-                let not_rec = |r: &u32| x.end_lines.as_ref().is_none_or(|el| !el.contains(r));
-                l.ends.as_ref().is_none_or(|want| ends_match(want, &e) && summary_ok(want))
-                    && l.ends_include.iter().all(|r| e.iter().any(|g| g.0 == *r) && rec(r))
-                    && !l.ends_exclude.iter().any(|r| e.iter().any(|g| g.0 == *r) || !not_rec(r))
-            };
-            let hit = cands.iter().any(fits);
-            let show = |x: &LoanF| format!("{} {} (col {:?}) -> {:?} ends (row, next) {:?}, record {:?}", x.kind, x.lender, x.col, x.holders, edges(x), x.end_lines);
-            let got = if cands.is_empty() {
-                format!("loans on row {}: {:?}", l.row, b.loans.iter().filter(|x| x.line == l.row).map(show).collect::<Vec<_>>())
-            } else {
-                format!("{:?}", cands.iter().map(|x| show(x)).collect::<Vec<_>>())
-            };
-            if l.absent { if cands.is_empty() { Ok(()) } else { Err(got) } } else if hit { Ok(()) } else { Err(got) }
-        }
-        Check::Drop { row, place, how, route, absent } => {
-            let fs = row_facts(b, *row);
-            let drops: Vec<&Value> = fs.events().filter(|f| {
-                let ev = f["ev"].as_str().unwrap_or("");
-                (ev == "Drop" || ev == "ScopeEnd") && f["path"].as_str() == Some(place.as_str())
-            }).collect();
-            let hit = drops.iter().any(|f| {
-                if route.is_some_and(|r| matches!(r, DropRoute::Unwind) != is_unwind(f)) {
-                    return false;
-                }
-                let h = f["how"].as_str().unwrap_or("");
-                let scope_end = f["ev"] == "ScopeEnd";
-                match how.as_str() {
-                    "definite" => h == "drops",
-                    "conditional" => h == "drops_if_init",
-                    "rest" => h == "drops_rest",
-                    "none" => scope_end || h == "nothing_to_drop",
-                    _ => !scope_end && h != "nothing_to_drop",
-                }
-            });
-            if *absent && !hit && !matches!(route, Some(DropRoute::Unwind)) && fs.may_drop(place) {
-                return Err(format!("shared drop of {place} has no drop kind for this exit"));
-            }
-            let got = format!("{:?}", drops.iter().map(|f| f.to_string()).collect::<Vec<_>>());
-            if hit != *absent { Ok(()) } else { Err(got) }
-        }
-        Check::Event { row, ev, absent } => {
-            let p = Pat::parse(ev)?;
-            let row = row_facts(b, *row);
-            let fs: Vec<_> = row.events().collect();
-            let hit = fs.iter().any(|f| p.matches(f));
-            if *absent && !hit && p.kind == "drop" && row.may_drop(&p.place) {
-                return Err(format!("shared drop of {} may run on this exit", p.place));
-            }
-            if hit != *absent { Ok(()) } else { Err(format!("row facts: {}", brief(&fs))) }
-        }
-        Check::Order { row, events, exact_drops } => {
-            if b.version.is_none() {
-                return Err("spike dumps sort events by kind and have no arm membership to prove order on one path".into());
-            }
-            let pats: Vec<Pat> = events.iter().map(|e| Pat::parse(e)).collect::<Result<_, _>>()?;
-            // Unwind drops have a call's row and arm, but they cannot be
-            // ordered with that call's normal continuation by row and arm.
-            let fs: Vec<_> = row_facts(b, *row).located.into_iter().filter(|f| !is_unwind(f)).collect();
-            // A v1 producer moved an early-exit drop to the exit row but took
-            // its `arm` at the original cleanup location.
-            if b.version == Some(1) && fs.iter().any(|f| f["early_exit"].is_u64()) {
-                return Err("a v1 early-exit drop's arm is not the exit's: order cannot be proved on one path".into());
-            }
-            // One sequence per path through the row: facts outside any arm
-            // plus those of one choice of arms (one arm per branch whose
-            // parent arm runs; sequential branches on one row combine).
-            let arms = b.rows.get(row).map_or(&[][..], |r| &r.arms[..]);
-            let in_order = |path: &[usize]| {
-                let mut k = 0;
-                let mut drops = 0;
-                for f in &fs {
-                    let arm = f["arm"].as_u64().map(|a| a as usize);
-                    if arm.is_none_or(|a| path.contains(&a)) {
-                        drops += (f["ev"] == "Drop") as usize;
-                        if k < pats.len() && pats[k].matches(f) {
-                            k += 1;
-                        }
-                    }
-                }
-                // `exact_drops`: the path runs no destructor the order doesn't name.
-                k == pats.len() && (!*exact_drops || drops == pats.iter().filter(|p| p.kind == "drop").count())
-            };
-            if arm_paths(arms).iter().any(|p| in_order(p)) { Ok(()) } else { Err(format!("row facts in order: {}", brief(&fs))) }
-        }
-    }
-}
-
-fn brief(fs: &[&Value]) -> String {
-    fs.iter().map(|f| {
-        let s = |k: &str| f[k].as_str().unwrap_or("").to_owned();
-        match s("ev").as_str() {
-            "Move" | "Copy" => format!("{} {} -> {}", s("ev").to_lowercase(), s("path"), s("to")),
-            "Borrow" => format!("borrow {} {} -> {}", s("kind"), s("lender"), s("holder")),
-            "BorrowEnd" => format!("end {} -> {}", s("lender"), s("holder")),
-            "Init" => format!("init {}", s("path")),
-            "Drop" => format!("drop {} [{}]", s("path"), s("how")),
-            "Repoint" => format!("repoint {}", s("holder")),
-            e => format!("{} {}", e, s("path")),
-        }
-    }).collect::<Vec<_>>().join("; ")
-}
-
-#[test]
-fn rv3_issue_cases_against_facts() {
-    let all = cases();
-    let strict = std::env::var("RV3_ISSUES_STRICT").is_ok_and(|v| v == "1");
-    let jobs: usize = std::env::var("RV3_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let results = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|sc| {
-        for _ in 0..jobs {
-            sc.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some((name, src, text)) = all.get(i) else { break };
-                let case: Case = match toml::from_str(text) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        results.lock().unwrap().push((name.clone(), None, Err(format!("parse: {e}"))));
-                        continue;
-                    }
-                };
-                let dir = std::env::var("RV3_FACTS_DIR").ok();
-                let r = facts_of(dir.as_deref(), name, src, case.known_crash.as_ref()).and_then(|v| v.map(|v| load_facts(&v)).transpose());
-                results.lock().unwrap().push((name.clone(), Some(case), r));
-            });
-        }
-    });
-    let mut results = results.into_inner().unwrap();
-    results.sort_by(|a, b| a.0.cmp(&b.0));
-    if results.is_empty() || results.iter().all(|(_, _, r)| matches!(r, Ok(None))) {
-        let why = if results.is_empty() { "no cases (RV3_ISSUES_ONLY / RV3_JOBS?)" } else { "the installed plugin writes no RV3_FACTS dump (no fact layer)" };
-        assert!(!strict, "RV3_ISSUES_STRICT=1 but no facts were checked: {why}");
-        eprintln!("rv3_issue_cases_against_facts: skipped: {why}");
-        return;
-    }
-    let mut report = String::new();
-    let (mut pass, mut total) = (0, 0);
-    let (mut a_pass, mut a_total) = (BTreeMap::<String, (usize, usize)>::new(), 0);
-    let mut by_phase: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    let mut unexpected = Vec::new();
-    let mut checked = 0;
-    for (name, case, r) in &results {
-        total += 1;
-        let Some(case) = case else {
-            let _ = writeln!(report, "FAIL {name}: {}", r.as_ref().err().unwrap());
-            unexpected.push(name.clone());
-            continue;
-        };
-        // No facts for a case (a plugin failure, an unreadable or missing
-        // dump) checks nothing: never an expected failure.
-        let facts = match r {
-            Ok(Some(f)) => f,
-            Ok(None) => {
-                let _ = writeln!(report, "FAIL {name}: no fact dump (while other cases have one)");
-                unexpected.push(format!("{name} (no dump)"));
-                continue;
-            }
-            Err(e) => {
-                let _ = writeln!(report, "FAIL {name}: {e}");
-                unexpected.push(format!("{name} (no facts read)"));
-                continue;
-            }
-        };
-        checked += 1;
-        let mut fails = Vec::new();
-        for a in assertions(case) {
-            a_total += 1;
-            let e = a_pass.entry(a.src.clone()).or_default();
-            e.1 += 1;
-            match check(&a, facts) {
-                Ok(()) => e.0 += 1,
-                Err(got) => fails.push(format!("    [{}] {}: got {}", a.src, a.what, got)),
-            }
-        }
-        let ok = fails.is_empty();
-        let phase = case.xfail.clone().unwrap_or_else(|| "-".into());
-        let ph = by_phase.entry(phase.clone()).or_default();
-        ph.1 += 1;
-        if ok {
-            pass += 1;
-            ph.0 += 1;
-        }
-        let tag = match (ok, &case.xfail) {
-            (true, None) => "pass",
-            (true, Some(_)) => {
-                unexpected.push(format!("{name} (passes: remove xfail)"));
-                "PASS (xfail)"
-            }
-            (false, Some(_)) => "xfail",
-            (false, None) => {
-                unexpected.push(name.clone());
-                "FAIL"
-            }
-        };
-        let crash = case.known_crash.as_ref().map_or(String::new(), |k| format!(", known_crash {} at {}", k.phase, k.panic_at));
-        let _ = writeln!(report, "{tag} {name} (#{}, {}, xfail {phase}{crash})", case.issue, case.cluster);
-        for f in fails {
-            let _ = writeln!(report, "{f}");
-        }
-    }
-    let _ = writeln!(report, "\n{pass} of {total} issue tests pass");
-    for (src, (p, t)) in &a_pass {
-        let _ = writeln!(report, "  {src} assertions: {p} of {t} hold");
-    }
-    let _ = writeln!(report, "  ({a_total} assertions)");
-    for (ph, (p, t)) in &by_phase {
-        let _ = writeln!(report, "  xfail {ph}: {p} of {t} pass");
-    }
-    if let Ok(out) = std::env::var("RV3_ISSUES_REPORT") {
-        std::fs::write(&out, &report).unwrap();
-    }
-    eprintln!("{report}");
-    if strict {
-        assert!(checked > 0, "RV3_ISSUES_STRICT=1 but no case's facts were read");
-        assert!(unexpected.is_empty(), "RV3 issue tests: unexpected results:\n  {}", unexpected.join("\n  "));
-    }
 }
 
 // ─── Generating the oracle block ────────────────────────────────────
@@ -1545,21 +766,6 @@ fn rv3_issue_cases_against_facts() {
 fn compatible(hand: &str, rustc: &str) -> bool {
     hand == rustc
         || matches!((hand, rustc), ("moved" | "maybe-moved" | "maybe-imaginary", "moved*") | ("partly", "partly*") | ("unassigned" | "maybe-unassigned", "unassigned*"))
-}
-
-#[test]
-fn known_crash_verdicts() {
-    let k = KnownCrash { issue: 1, panic_at: "data.rs:5179".into(), phase: "P2".into() };
-    let panic = "error: internal error at data.rs:5179: boom";
-    assert!(crash_verdict(None, true, "").is_ok());
-    assert!(crash_verdict(None, false, panic).is_err(), "an unmarked crash fails");
-    assert!(crash_verdict(Some(&k), false, panic).is_ok(), "the marked crash is accepted");
-    assert!(crash_verdict(Some(&k), false, "internal error at data.rs:9: x").unwrap_err().contains("failed differently"), "another panic site fails");
-    assert!(crash_verdict(Some(&k), true, "").unwrap_err().contains("remove known_crash"), "a fixed crash flags the marker");
-    // Format: known_crash and xfail are exclusive, phase and issue are checked.
-    let toml = "issue = 7\ncluster = \"C01\"\ntitle = \"t\"\nxfail = \"P2\"\n[known_crash]\nissue = 8\npanic_at = \"x\"\nphase = \"P9\"\n";
-    let p = problems("7_x", "fn f() {}\n", toml).join(";");
-    assert!(p.contains("phase") && p.contains("known_crash issue 8") && p.contains("use one"), "{p}");
 }
 
 #[test]
@@ -1604,7 +810,7 @@ fn gen_one(name: &str, src: &str, text: &str) -> String {
     let tc = toolchain();
     let mut block = format!("{GEN_MARK}\n[oracle]\ntoolchain = {:?}\nsource_hash = {:?}\n", tc, source_hash(src, &case, &tc));
     let mut note = String::new();
-    match common::oracle::derive_states(src, &case.places, &case.probe) {
+    match oracle::derive_states(src, &case.places, &case.probe) {
         Ok(states) => {
             for p in &case.probe {
                 if !states.iter().any(|d| d.line == p.row && d.place == p.place && d.func == p.func) {
@@ -1642,325 +848,9 @@ fn gen_one(name: &str, src: &str, text: &str) -> String {
     note
 }
 
-/// The checker itself: facts with 2.x's #1675 mistake (x still lent to c
-/// after the re-point, one end) fail the case's hand-written assertions;
-/// the right facts pass them. Both dumps are in the RustViz 3 (v1) shape.
-#[test]
-fn rv3_harness_catches_wrong_facts() {
-    let text = std::fs::read_to_string(cases_dir().join("1675_repoint_in_arm.expect.toml")).unwrap();
-    let case: Case = toml::from_str(&text).unwrap();
-    // `l0_end5`: the row-5 end of c's loan of x, on the edge into the arm
-    // (next row 6), or none.
-    let dump = |l0_end5: bool, x_lent: &str| -> Vec<BodyF> {
-        let st = r#"{"x": "own", "y": "own", "c": "own"}"#;
-        let end5 = if l0_end5 { r#"{"ev": "BorrowEnd", "loan": 0, "lender": "x", "holder": "c", "why": "last use", "to_line": 6}"# } else { "" };
-        let v: Value = serde_json::from_str(&format!(r#"{{"version": 1, "bodies": [{{"func": "main",
-            "loans": [{{"loan": 0, "line": 4, "lender": "x", "kind": "shared", "holders": ["c"], "end_lines": [5, 9]}},
-                      {{"loan": 2, "line": 6, "lender": "y", "kind": "shared", "holders": ["c"], "end_lines": [9]}}],
-            "rows": [
-              {{"line": 5, "state": {st}, "lent": {{}}, "facts": [{end5}]}},
-              {{"line": 6, "state": {st}, "lent": {{"x": {x_lent}, "y": [{{"loan": 2, "kind": "shared", "holder": "c"}}]}}, "facts": []}},
-              {{"line": 7, "state": {st}, "lent": {{"x": {x_lent}, "y": [{{"loan": 2, "kind": "shared", "holder": "c"}}]}}, "facts": []}},
-              {{"line": 8, "state": {st}, "lent": {{"x": [{{"loan": 0, "kind": "shared", "holder": "c"}}], "y": [{{"loan": 2, "kind": "shared", "holder": "c"}}]}}, "facts": []}},
-              {{"line": 9, "state": {st}, "lent": {{}}, "facts": [
-                {{"ev": "BorrowEnd", "loan": 0, "lender": "x", "holder": "c", "why": "last use", "to_line": 10}},
-                {{"ev": "BorrowEnd", "loan": 2, "lender": "y", "holder": "c", "why": "last use", "to_line": 10}}]}}
-            ]}}]}}"#)).unwrap();
-        load_facts(&v).unwrap()
-    };
-    // (The synthetic dumps have no `holds`: the case's `[[holds]]` pins are
-    // checked against the plugin's facts only.)
-    let issue: Vec<Assertion> = assertions(&case).into_iter().filter(|a| a.src == "issue" && !matches!(a.check, Check::Holds { .. })).collect();
-    let failing = |f: &[BodyF]| issue.iter().filter(|a| check(a, f).is_err()).map(|a| a.what.clone()).collect::<Vec<_>>();
-    let right = dump(true, "[]");
-    assert!(failing(&right).is_empty(), "right facts fail: {:?}", failing(&right));
-    let wrong = dump(false, r#"[{"loan": 0, "kind": "shared", "holder": "c"}]"#);
-    let f = failing(&wrong);
-    assert!(f.iter().any(|w| w.starts_with("loan of x on row 4")), "{f:?}");
-    assert!(f.iter().any(|w| w == "after row 6: x is own"), "{f:?}");
-    assert!(f.iter().any(|w| w == "after row 7: x is own"), "{f:?}");
-}
-
-/// `[[holds]]` (1675's pins) against synthetic v4 dumps: the right one
-/// passes; a dangling loan id, a dump without `holds`, the old loan kept
-/// after the re-point, or a loan left after the last use fails.
-#[test]
-fn rv3_harness_holds_checks() {
-    let text = std::fs::read_to_string(cases_dir().join("1675_repoint_in_arm.expect.toml")).unwrap();
-    let case: Case = toml::from_str(&text).unwrap();
-    let holds: Vec<Assertion> = assertions(&case).into_iter().filter(|a| matches!(a.check, Check::Holds { .. })).collect();
-    assert_eq!(holds.len(), 4);
-    // `h4`, `h6`, `h9`: c's `holds` after rows 4, 6 and 9 (None: no `holds` map).
-    let dump = |h4: Option<&str>, h6: &str, h9: &str| -> Vec<BodyF> {
-        let st = r#"{"x": "own", "y": "own", "c": "own"}"#;
-        let h = |ids: &str| if ids.is_empty() { "{}".to_owned() } else { format!(r#"{{"c": [{ids}]}}"#) };
-        let h4 = h4.map(|ids| format!(r#", "holds": {}"#, h(ids))).unwrap_or_default();
-        let v: Value = serde_json::from_str(&format!(r#"{{"version": 4, "errors": [], "bodies": [{{"func": "main",
-            "loans": [{{"loan": 0, "line": 4, "lender": "x", "kind": "shared", "holders": ["c"]}},
-                      {{"loan": 2, "line": 6, "lender": "y", "kind": "shared", "holders": ["c"]}}],
-            "rows": [
-              {{"line": 4, "state": {st}, "lent": {{}}, "facts": []{h4}}},
-              {{"line": 6, "state": {st}, "lent": {{}}, "facts": [], "holds": {}}},
-              {{"line": 9, "state": {st}, "lent": {{}}, "facts": [], "holds": {}}}
-            ]}}]}}"#, h(h6), h(h9))).unwrap();
-        load_facts(&v).unwrap()
-    };
-    let failing = |f: &[BodyF]| holds.iter().filter(|a| check(a, f).is_err()).map(|a| a.what.clone()).collect::<Vec<_>>();
-    assert!(failing(&dump(Some("0"), "2", "")).is_empty(), "right facts fail: {:?}", failing(&dump(Some("0"), "2", "")));
-    let f = failing(&dump(None, "2", ""));
-    assert_eq!(f, ["after row 4: c holds a loan of x"], "no `holds` map must fail, not pass");
-    let f = failing(&dump(Some("0"), "2", "999"));
-    assert_eq!(f, ["after row 9: c no longer holds a loan of _"], "a dangling id must fail");
-    let f = failing(&dump(Some("0"), "0, 2", "2"));
-    assert_eq!(f, ["after row 6: c no longer holds a loan of x", "after row 9: c no longer holds a loan of _"]);
-}
-
-/// `[[loan]]` is about rustc's borrow set: a v3 dump's loans borrowck
-/// doesn't track (`source` "untracked", "caller", "static") don't satisfy or
-/// contradict it (1567's "no loan of `*p`" stays true).
-#[test]
-fn rv3_harness_loan_checks_skip_untracked() {
-    let text = std::fs::read_to_string(cases_dir().join("1567_match_reborrow_param_end.expect.toml")).unwrap();
-    let case: Case = toml::from_str(&text).unwrap();
-    let dump = |source: &str| -> Vec<BodyF> {
-        let v: Value = serde_json::from_str(&format!(r#"{{"version": 3, "errors": [], "bodies": [{{"func": "run",
-            "loans": [{{"loan": 0, "line": 2, "lender": "*p", "kind": "shared", "holders": ["r"], "end_lines": [5], "source": "{source}"}}],
-            "rows": [{{"line": 2, "state": {{"n": "own", "p": "own", "r": "own"}}, "lent": {{}}, "facts": []}}]}}]}}"#)).unwrap();
-        load_facts(&v).unwrap()
-    };
-    let issue: Vec<Assertion> = assertions(&case).into_iter().filter(|a| a.src == "issue").collect();
-    let failing = |f: &[BodyF]| issue.iter().filter(|a| check(a, f).is_err()).map(|a| a.what.clone()).collect::<Vec<_>>();
-    assert!(failing(&dump("untracked")).is_empty(), "{:?}", failing(&dump("untracked")));
-    assert!(!failing(&dump("borrow")).is_empty(), "a tracked loan of *p must still contradict it");
-}
-
-/// The adapter's reading of a dump: kinds, holder sets, `*` loans, ends
-/// per edge, rows without a state, early-exit drops, ambiguous bodies.
-#[test]
-fn rv3_harness_adapter() {
-    assert_eq!(norm_kind("mut(two-phase)"), "mut");
-    assert_eq!(norm_kind("unique(closure)"), "unique");
-    assert_eq!(norm_kind("reserved"), "reserved");
-    assert_eq!(holder_set("r|h"), vec!["r".to_owned(), "h".to_owned()]);
-    let types = |r: &str| match r {
-        "b" => Some("std::boxed::Box<std::string::String>".to_owned()),
-        "p" => Some("&std::string::String".to_owned()),
-        "r" => Some("&mut &mut std::string::String".to_owned()),
-        "q" => Some("&mut &std::string::String".to_owned()),
-        _ => Some("std::string::String".to_owned()),
-    };
-    assert!(overlaps("*b", "b", &types), "a loan of a Box's payload restricts the Box");
-    assert!(!overlaps("*p", "p", &types), "a loan of *p through a shared reference leaves p free");
-    assert!(overlaps("**r", "r", &types), "**r through &mut &mut restricts r");
-    assert!(!overlaps("**q", "q", &types), "**q through &mut & doesn't restrict q (`&mut q` compiles while it's live)");
-    assert!(overlaps("v[_]", "v", &types) && overlaps("p.a", "p", &types) && overlaps("p", "p.a", &types));
-    assert!(!ends_match(&[EndSpec::Row(2)], &[(2, 3, 0), (2, 4, 0)]), "two edges are two ends");
-    assert!(ends_match(&[EndSpec::Row(2), EndSpec::Edge([2, 3])], &[(2, 4, 0), (2, 3, 0)]));
-    assert!(ends_match(&[EndSpec::Row(4), EndSpec::Row(4)], &[(4, 5, 16), (4, 5, 38)]), "two ends on one row pair, two columns");
-    assert!(ends_match(&[EndSpec::EdgeCol([4, 5, 16]), EndSpec::EdgeCol([4, 5, 38])], &[(4, 5, 38), (4, 5, 16)]));
-    assert!(!ends_match(&[EndSpec::EdgeCol([4, 5, 16]), EndSpec::EdgeCol([4, 5, 16])], &[(4, 5, 16), (4, 5, 38)]), "the column is checked");
-    assert!(ends_match(&[EndSpec::Edge([5, 2])], &[(5, 2, 0)]), "a back edge's next row is earlier");
-    let v: Value = serde_json::from_str(r#"{"version": 2, "bodies": [
-        {"func": "A::run", "loans": [], "rows": [
-          {"line": 3, "state": {"s": "own"}, "lent": {}, "facts": []},
-          {"line": 6, "state": {}, "lent": {}, "facts": [
-            {"ev": "Drop", "path": "s", "how": "drops", "early_exit": 4, "also_on_exits": []},
-            {"ev": "Drop", "path": "t", "how": "drops", "early_exit": null, "also_on_exits": [4]},
-            {"ev": "Drop", "path": "u", "how": "nothing_to_drop", "early_exit": null, "also_on_exits": []}]}]},
-        {"func": "B::run", "loans": [], "rows": []},
-        {"func": "<a::D<'_> as std::ops::Drop>::drop", "loans": [], "rows": []},
-        {"func": "<b::D as Drop>::drop", "loans": [], "rows": []}], "errors": []}"#).unwrap();
-    let f = load_facts(&v).unwrap();
-    assert!(body(&f, "run").is_err(), "two bodies end in ::run");
-    assert!(body(&f, "<a::D as Drop>::drop").is_ok_and(|b| b.func.starts_with("<a::")), "module paths stay apart");
-    assert!(body(&f, "<D as Drop>::drop").is_err(), "an unqualified D names neither");
-    let a = body(&f, "A::run").unwrap();
-    assert!(row_after(a, 4).is_none(), "row 4 has no state: not carried from row 3");
-    let drops = |row: u32| row_facts(a, row).events().map(|f| f["path"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-    assert_eq!(drops(4), vec!["s", "t"]);
-    assert_eq!(drops(6), vec!["t", "u"], "s's drop runs only on the exit");
-    let drop_u = Assertion { src: "issue".into(), func: "A::run".into(), what: String::new(),
-        check: Check::Drop { row: 6, place: "u".into(), how: "definite".into(), route: None, absent: false } };
-    assert!(check(&drop_u, &f).is_err(), "nothing_to_drop is no destructor");
-    assert!(facts_of(Some("/nonexistent/rv3-facts"), "x", "", None).is_err(), "a missing RV3_FACTS_DIR is an error");
-    let bad: Value = serde_json::from_str(r#"{"version": 1, "bodies": [], "errors": ["main: panicked"]}"#).unwrap();
-    assert!(load_facts(&bad).is_err(), "a producer error is a read failure");
-    let empty: Value = serde_json::from_str(r#"{"version": 2, "bodies": [], "errors": []}"#).unwrap();
-    assert!(load_facts(&empty).is_err(), "no bodies is a read failure");
-    assert_eq!(canon_fn("<D<'_> as std::ops::Drop>::drop"), "<D as Drop>::drop");
-    assert_eq!(canon_fn("a::Foo::<T>::bar"), "a::Foo::bar");
-    assert_eq!(oracle_entry("<D as Drop>::drop 3 self own").unwrap(), ("<D as Drop>::drop".to_owned(), 3, "self".to_owned(), "own".to_owned()));
-    // Arms: two sequential branches on one row combine; nested arms need
-    // their parent.
-    let paths = arm_paths(&[(0, None), (0, None), (1, None), (1, None)]);
-    assert_eq!(paths.len(), 4, "{paths:?}");
-    assert!(paths.contains(&vec![0, 2]) && paths.contains(&vec![1, 3]));
-    let nested = arm_paths(&[(0, None), (0, None), (1, Some(1)), (1, Some(1))]);
-    assert_eq!(nested.len(), 3, "{nested:?}");
-    // A bare `maybe` needs a cause from the producer.
-    let m: Value = serde_json::from_str(r#"{"version": 2, "bodies": [{"func": "main", "loans": [], "rows": [
-        {"line": 4, "state": {"s": "maybe"}, "lent": {}, "facts": []},
-        {"line": 5, "state": {"s": "maybe"}, "cause": {"s": "unassigned"}, "lent": {}, "facts": []}]}], "errors": []}"#).unwrap();
-    let mf = load_facts(&m).unwrap();
-    let st = |row: u32, is: &str| Assertion { src: "oracle".into(), func: "main".into(), what: String::new(),
-        check: Check::State { row, place: "s".into(), is: is.into() } };
-    assert!(check(&st(4, "moved*"), &mf).is_err(), "no cause: undecided");
-    assert!(check(&st(5, "unassigned*"), &mf).is_ok() && check(&st(5, "moved*"), &mf).is_err());
-}
-
-#[test]
-fn scope_marks_dropped_only_when_columns_stay_apart() {
-    let one: Value = serde_json::from_str(r#"{"version": 2, "errors": [], "bodies": [{"func": "main", "columns": [{"name": "iter"}], "vars": [],
-        "rows": [{"line": 2, "state": {"iter": "own"}, "lent": {}, "facts": []}], "loans": []}]}"#).unwrap();
-    assert!(unmark(&one).unwrap()["bodies"][0]["rows"][0]["state"].get("iter").is_some(), "a lone marked column is named as shown");
-    let two: Value = serde_json::from_str(r#"{"version": 2, "errors": [], "bodies": [{"func": "main", "columns": [{"name": "x"}, {"name": "x"}], "vars": [],
-        "rows": [{"line": 2, "state": {"x": "moved", "x": "own"}, "lent": {}, "facts": []}], "loans": []}]}"#).unwrap();
-    let st = &unmark(&two).unwrap()["bodies"][0]["rows"][0]["state"];
-    assert_eq!(st.as_object().map(|o| o.len()), Some(2), "two columns that differ only by marks stay apart: {st}");
-}
-
-/// Corrupt or incomplete dumps must not prove facts that rustc cannot establish.
-fn check_fixture(dump: Value, assertion: Check) -> Result<(), String> {
-    let a = Assertion { src: "issue".into(), func: "main".into(), what: String::new(), check: assertion };
-    check(&a, &load_facts(&dump)?)
-}
-
-#[test]
-fn missing_producer_cause_is_not_proved_by_the_expectation() {
-    let dump = serde_json::json!({"version":2,"bodies":[{"func":"main","rows":[{"line":2,"state":{"x":"maybe"}}]}]});
-    assert!(check_fixture(dump, Check::State { row: 2, place: "x".into(), is: "maybe-moved".into() }).is_err());
-}
-
-#[test]
-fn an_edge_to_the_join_brace_is_distinct_from_the_statement_after_it() {
-    // In MIR the implicit else assigns () at the join brace. The following
-    // statement is a separate location even when the brace has no events.
-    let dump = serde_json::json!({"version":2,"bodies":[{"func":"main","loans":[
-        {"loan":0,"line":1,"lender":"x","kind":"shared","end_lines":[2]}],"rows":[
-        {"line":2,"facts":[{"ev":"BorrowEnd","loan":0,"to_line":4,"to_col":5}]}]}]});
-    let loan = |to| Check::Loan(LoanA { row: 1, lender: "x".into(), holder: None, kind: None,
-        ends: Some(vec![EndSpec::Edge([2,to])]), ends_include: vec![], ends_exclude: vec![],
-        col: None, absent: false, src: "issue".into(), func: None, why: None });
-    assert!(check_fixture(dump.clone(), loan(4)).is_ok());
-    assert!(check_fixture(dump, loan(5)).is_err());
-}
-
-#[test]
-fn spike_order_needs_path_evidence() {
-    // if c { drop(x) } else { drop(y) }: the two MIR calls are siblings.
-    let dump = serde_json::json!([{"func":"main","rows":[{"line":2,"facts":[
-        {"ev":"Move","path":"x","to":"drop()"},{"ev":"Move","path":"y","to":"drop()"}]}]}]);
-    assert!(check_fixture(dump, Check::Order { row: 2, events: vec!["move x".into(), "move y".into()], exact_drops: false }).is_err());
-}
-
-#[test]
-fn spike_two_phase_kind_alone_does_not_prove_exclusivity() {
-    // v.push(v.len()) compiles: its receiver loan exists while len reads v.
-    let dump = serde_json::json!([{"func":"main","rows":[{"line":2,"state":{"v":"own"},"lent":{"v":["mut:L0->push()"]}}],
-        "loans":[{"loan":0,"line":2,"lender":"v","kind":"mut(two-phase)"}]}]);
-    for is in ["mut", "shared"] {
-        assert!(check_fixture(dump.clone(), Check::State { row: 2, place: "v".into(), is: is.into() }).is_err(),
-            "the spike has no reservation/activation phase for {is}");
-    }
-}
-
-#[test]
-fn shared_drop_summary_does_not_duplicate_an_exit_drop() {
-    // A local's destructor runs once on return. The exit copy carries the
-    // arm and drop kind for that path; the scope-end summary is on another row.
-    let dump = serde_json::json!({"version":2,"bodies":[{"func":"main","rows":[
-        {"line":2,"arms":[{"branch":0},{"branch":0}],"facts":[
-            {"ev":"Drop","path":"x","how":"drops","early_exit":2,"arm":0},
-            {"ev":"Move","path":"y","to":"drop()","arm":1}]},
-        {"line":6,"facts":[{"ev":"Drop","path":"x","how":"drops_if_init","also_on_exits":[2]}]}]}]});
-    for seq in [["drop x","drop x"],["move y","drop x"]] {
-        assert!(check_fixture(dump.clone(), Check::Order { row: 2, events: seq.map(String::from).to_vec(), exact_drops: false }).is_err());
-    }
-    // An older v2 summary records a conditional drop but gives the exit
-    // no local event. That alone cannot prove the destructor was skipped.
-    let summary_only = serde_json::json!({"version":2,"bodies":[{"func":"main","rows":[
-        {"line":6,"facts":[{"ev":"Drop","path":"x","how":"drops_if_init","also_on_exits":[2]}]}]}]});
-    assert!(check_fixture(summary_only, Check::Event { row: 2, ev: "drop x".into(), absent: true }).is_err());
-}
-
-#[test]
-fn exit_and_summary_on_one_row_are_one_destructor() {
-    // `return` and the closing `}` on row 2: x is dropped once on the exit.
-    // The scope-end summary (no `early_exit`, lists row 2) is not a second drop.
-    let dump = serde_json::json!({"version":3,"bodies":[{"func":"main","rows":[
-        {"line":2,"facts":[
-            {"ev":"Drop","path":"x","how":"drops","early_exit":2},
-            {"ev":"Drop","path":"x","how":"drops","also_on_exits":[2]}]}]}]});
-    let order = |events: [&str; 2]| Check::Order { row: 2, events: events.map(String::from).to_vec(), exact_drops: false };
-    assert!(check_fixture(dump.clone(), order(["drop x", "drop x"])).is_err(), "one destructor, not two");
-    assert!(check_fixture(dump, Check::Order { row: 2, events: vec!["drop x".into()], exact_drops: true }).is_ok());
-}
-
-#[test]
-fn exact_drops_rejects_a_drop_the_order_does_not_name() {
-    // On this path `a` moved into n, so only b is dropped. A dump that
-    // drops both still contains the subsequence [move a, drop b].
-    let dump = serde_json::json!({"version":3,"bodies":[{"func":"main","rows":[
-        {"line":5,"facts":[
-            {"ev":"Move","path":"a","to":"n"},
-            {"ev":"Drop","path":"a","how":"drops","early_exit":5},
-            {"ev":"Drop","path":"b","how":"drops","early_exit":5}]}]}]});
-    let order = |exact_drops| Check::Order { row: 5, events: vec!["move a -> n".into(), "drop b".into()], exact_drops };
-    assert!(check_fixture(dump.clone(), order(false)).is_ok());
-    assert!(check_fixture(dump, order(true)).is_err());
-}
-
-#[test]
-fn an_unwind_drop_cannot_order_with_a_normal_transfer() {
-    // In #1779 the move belongs to the call's hypothetical return.
-    // The cleanup that drops call_s only runs if the call unwinds.
-    let dump = serde_json::json!({"version":4,"bodies":[{"func":"main","rows":[
-        {"line":8,"facts":[
-            {"ev":"Move","path":"call_s","to":"cv"},
-            {"ev":"Drop","path":"call_s","how":"drops","drop_route":"unwind"}]}]}]});
-    assert!(check_fixture(dump.clone(), Check::Order {
-        row: 8, events: vec!["move call_s -> cv".into(), "drop call_s".into()], exact_drops: false,
-    }).is_err());
-    assert!(check_fixture(dump, Check::Order {
-        row: 8, events: vec!["move call_s -> cv".into()], exact_drops: true,
-    }).is_ok());
-}
-
-#[test]
-fn v3_exit_events_are_complete_so_a_summary_cannot_veto_absence() {
-    // x moved before the return on row 2, so the producer gives that exit no
-    // drop of x; a shared cleanup on row 6 still lists the exit.
-    let dump = |v: u32| serde_json::json!({"version":v,"bodies":[{"func":"main","rows":[
-        {"line":6,"facts":[{"ev":"Drop","path":"x","how":"drops_if_init","also_on_exits":[2]}]}]}]});
-    let absent = || Check::Event { row: 2, ev: "drop x".into(), absent: true };
-    assert!(check_fixture(dump(3), absent()).is_ok());
-    assert!(check_fixture(dump(2), absent()).is_err(), "an older dump can't resolve the exit");
-}
-
-#[test]
-fn v1_early_exit_arm_cannot_prove_an_order() {
-    let dump = serde_json::json!({"version":1,"bodies":[{"func":"main","rows":[
-        {"line":2,"facts":[{"ev":"Move","path":"y","to":"n"},{"ev":"Drop","path":"x","how":"drops","early_exit":2}]}]}]});
-    assert!(check_fixture(dump, Check::Order { row: 2, events: vec!["move y".into(), "drop x".into()], exact_drops: false }).is_err());
-}
-
-#[test]
-fn a_two_phase_kind_spelling_or_record_does_not_prove_a_phase() {
-    let dump = |row_kind: &str, two_phase: bool| serde_json::json!({"version":3,"bodies":[{"func":"main",
-        "loans":[{"loan":0,"line":2,"lender":"v","kind":"mut","two_phase":two_phase,"source":"borrow"}],
-        "rows":[{"line":2,"state":{"v":"own"},"lent":{"v":[{"loan":0,"kind":row_kind,"holder":"remove()"}]}}]}]});
-    let lent = |kind: &str| Check::Lent { row: 2, place: "v".into(), kind: Some(kind.into()), holder: None, lender: None, absent: false };
-    // `mut(two-phase)` is the loan's kind, with no activation phase.
-    assert!(check_fixture(dump("mut(two-phase)", true), lent("mut")).is_err());
-    assert!(check_fixture(dump("mut(two-phase)", true), lent("shared")).is_err());
-    // Only a two-phase loan can be reserved.
-    assert!(check_fixture(dump("reserved", true), lent("reserved")).is_ok());
-    assert!(check_fixture(dump("reserved", false), lent("reserved")).is_err());
-}
-
 #[test]
 fn explicit_probe_must_name_the_body_it_is_in() {
-    use common::oracle::{derive_states, IssueProbe};
+    use oracle::{derive_states, IssueProbe};
     let src = include_str!("../../rustviz-plugin/tests/rv3_issues/1845_nested_probe_points.rs");
     // Row 6's `local` is in the closure; labelling it `run` would present the
     // closure's measurement as a verdict about the outer function.
@@ -1974,7 +864,7 @@ fn explicit_probe_must_name_the_body_it_is_in() {
 
 #[test]
 fn explicit_probes_refuse_programs_with_glob_imports() {
-    use common::oracle::{derive_states, IssueProbe};
+    use oracle::{derive_states, IssueProbe};
     // With `Equal` imported, `let Equal = o else { .. }` matches the variant
     // and binds nothing.
     let src = "use std::cmp::Ordering::*;\nfn f(o: std::cmp::Ordering) {\n    let Equal = o else { return; };\n    let n = 1;\n}\n";
@@ -1990,7 +880,7 @@ fn issue_assertions_cite_their_evidence() {
 
 #[test]
 fn explicit_probes_measure_nested_locals_and_skip_unreachable_uses() {
-    use common::oracle::{derive_states, IssueProbe};
+    use oracle::{derive_states, IssueProbe};
     let src = include_str!("../../rustviz-plugin/tests/rv3_issues/1845_nested_probe_points.rs");
     let text = include_str!("../../rustviz-plugin/tests/rv3_issues/1845_nested_probe_points.expect.toml");
     let case: Case = toml::from_str(text).unwrap();

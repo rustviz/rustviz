@@ -7,14 +7,13 @@ random, keeps the ones rustc accepts, runs RustViz's corpus checks on
 them, shrinks every failure to a small program and groups the failures so
 that one root cause is one bucket (#1218).
 
-It adds no checking code of its own. The checks are the ones every
-fixture already goes through: `corpus_invariants_hold` in
-`rustviz-lib/tests/corpus.rs`, i.e. the ownership invariants in
-`rustviz-lib/tests/common/invariants.rs` (including `State::Invalid`,
-`data-rv-invalid`) and the drawing checks in `geometry.rs`, pointed at the
-generated files with `RV_INVARIANTS_EXTRA=<dir> RV_INVARIANTS_ONLY=<dir>`.
-A plugin panic comes back from that test as a failed snippet and is
-bucketed as `crash` by the panic's `file:line`.
+The [collection test](../../rustviz-lib/tests/corpus.rs)
+`corpus_all_fixtures_produce_well_formed_svg` runs on the selected
+directory alone. It checks the delivered source, timeline, inventory
+and notices. Many feature combinations lie outside [the current
+lesson](../../rustviz-plugin/steps/1-membership.md). A page with only
+a notice checks how the omission is reported. It says nothing about
+ownership in the omitted code.
 
 ## Running it
 
@@ -37,11 +36,8 @@ and writes to `OUT` (default `progen-out/SEED`):
 
 Environment:
 
-- `PROGEN_PLUGIN_ROOT`: a `cargo install --root` to test. Its `bin/` goes
-  first on `PATH` and `CARGO_HOME` points at an empty directory, because
-  cargo looks for `cargo-rv-plugin` in `$CARGO_HOME/bin` before `PATH`
-  (an old plugin there would silently be the one tested). Without it,
-  whatever `cargo rv-plugin` resolves to is tested.
+- `PROGEN_PLUGIN_ROOT` sets the installation root for the collection test
+  (`CARGO_INSTALL_ROOT`). Otherwise the [usual installed plugin](../../rustviz-plugin/tests/README.md) is used.
 - `PROGEN_TIME_LIMIT`: seconds for the whole run. Generation stops at about
   55% of it; shrinking stops at the limit and reports the smallest program
   found so far.
@@ -51,18 +47,18 @@ Environment:
 `progen.py check DIR` runs the checks on a directory of `.rs` files (any
 programs, e.g. a batch of bug repros).
 
-`--oracle` (on `run` and `check`) also runs `corpus_oracle_holds`, which
-compares each variable's drawn state with rustc's borrow checker (see
-"Checking drawings against rustc" in the top-level README). Its failures
-are bucketed as `oracle-usable` / `oracle-readable` / `oracle-borrowed` /
-`oracle-moved` by the variable's type, the drawn state and rustc's error
-code. It compiles a few probe programs per generated program, so a run
-takes about twice as long.
+`--oracle` on `run` and `check` enables `RV3_ORACLE` on the same
+collection test. For each offered gap in a drawn function it asks
+rustc about one shared use and one mutable use in separate compilations.
+
+`RV_INVARIANTS_EXTRA` adds the temporary input directory and
+`RV_INVARIANTS_ONLY` restricts the collection to that directory.
+`RV_REPORT_CASES=1` requests one JSON record per file, including passes.
+The runner checks the names, oracle setting and test exit code. A missing
+test or missing result is a runner error.
 
 Needs Python 3.8+ (standard library only) and the toolchain from
-`rust-toolchain.toml` (rustc's borrow checker is the filter). 3,000
-programs take about 3 minutes to generate and check on 18 cores; shrinking
-takes most of a run (about a minute per bucket, four buckets at a time).
+`rust-toolchain.toml` (rustc's borrow checker is the filter).
 
 ## How programs are made (`gen.py`)
 
@@ -123,15 +119,10 @@ approximate; rustc decides (`rustc --edition 2024 --crate-type lib
 
 ## Buckets and shrinking (`progen.py`)
 
-Each failure has a check (the invariant's name, `crash`, `plugin-error`
-or `timeout`) and a signature: for the ownership checks, the elements the
-message names with variable names replaced by their types and line numbers
-dropped (`RS:dot:static_die`, `P.a:line:partial_privilege / P:dot:move`);
-for the drawing checks, only the kinds of elements (`branch_line / dot`;
-`outside-figure` by axis), since one layout bug shows up on whichever
-columns are there; for `invalid-state`, the types of the columns that went
-invalid; for a crash, the panic's `file:line`. A program counts once per
-check (its smallest signature).
+A failed page assertion is a `page` finding. Rendering failures are
+`crash`, `timeout` or `plugin-error`. The signature is the crash location
+or the first line of the diagnostic with numbers and backticked names
+removed. The full message stays with the example.
 
 The smallest program of each bucket is shrunk: repeatedly try every
 single edit (delete a statement, replace a compound statement by one of
@@ -158,8 +149,8 @@ button on `.github/workflows/progen.yml` (inputs `count` and `seed`), or
 `tools/progen/run.sh N SEED` locally. The workflow installs the plugin from
 the commit, runs a 20-minute batch (the date as the seed unless one is
 given), shows `summary.md` on the run page and uploads it with
-`summary.json`, `log.txt` and `buckets/` as the `progen-<seed>` artifact.
-Findings never fail the job. On pull requests that touch `tools/progen/`
+`summary.json`, `log.txt` and `buckets/` as the `progen-<run id>` artifact.
+Findings appear in the summary. A failed runner fails the job. On pull requests that touch `tools/progen/`
 it only runs the generator's own tests:
 
 ```sh

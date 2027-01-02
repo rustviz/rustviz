@@ -4,7 +4,7 @@
 // The theme is `data-rv-theme` on <html>. index.css keys the page's colours
 // on it, and the two inline SVG panels pick their palette from it too (the
 // plugin's stylesheet declares one per theme under the same attribute; see
-// rustviz-plugin/src/svg_generator/svg_frontend/themes.rs). index.html sets
+// rustviz-plugin/src/steps/themes.rs). index.html sets
 // it before first paint from the same storage key, so keep the two in sync.
 //
 // The default is Navy, mdBook's default dark theme (`preferred-dark-theme`):

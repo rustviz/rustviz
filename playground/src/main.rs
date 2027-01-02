@@ -29,6 +29,7 @@ struct SubmitCodePayload {
 struct SubmitResponse {
     code_panel: String,
     timeline_panel: String,
+    notes: Vec<String>,
 }
 
 async fn submit_code(req: HttpRequest, payload: web::Json<SubmitCodePayload>) -> HttpResponse {
@@ -50,7 +51,12 @@ async fn submit_code(req: HttpRequest, payload: web::Json<SubmitCodePayload>) ->
     .await;
     if let Some(code) = code_for_log {
         let outcome = match &result {
-            Ok(Ok(_)) => Ok(()),
+            // A verified page may still have lost a drawing. Only
+            // its plugin location belongs in the structured log.
+            Ok(Ok(rv)) => match rv.internal_errors().first() {
+                Some((_, error)) => Err((ErrorKind::Unsupported, error.as_str())),
+                None => Ok(()),
+            },
             Ok(Err((kind, msg))) => Err((*kind, msg.as_str())),
             Err(_) => Err((ErrorKind::Other, "")),
         };
@@ -63,6 +69,7 @@ async fn submit_code(req: HttpRequest, payload: web::Json<SubmitCodePayload>) ->
         Ok(Ok(rv)) => HttpResponse::Ok().json(SubmitResponse {
             code_panel: rv.code_panel_string(),
             timeline_panel: rv.timeline_panel_string(),
+            notes: rv.notes().to_vec(),
         }),
         Ok(Err((kind, msg))) => error_response(kind, msg),
         Err(e) => HttpResponse::from_error(error::ErrorInternalServerError(e)),
@@ -197,7 +204,7 @@ fn error_codes(msg: &str) -> Vec<String> {
 /// expr_visitor.rs:862: ...)" message.
 fn crash_location(msg: &str) -> Option<String> {
     let rest = &msg[msg.find("(internal error at ")? + "(internal error at ".len()..];
-    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || "_.-:".contains(c)))?;
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || "_./-:".contains(c)))?;
     let loc = rest[..end].trim_end_matches(':');
     (loc.contains(".rs:")).then(|| loc.to_string())
 }
@@ -388,6 +395,11 @@ mod tests {
         let v = line(Err((ErrorKind::Unsupported, crash)), None);
         assert_eq!(v["rv"]["outcome"], "crash");
         assert_eq!(v["rv"]["crash_at"], "expr_visitor.rs:862");
+        let recovered = "couldn't draw secret_name (internal error at steps/page/svg/mod.rs:45: missing column).";
+        let v = line(Err((ErrorKind::Unsupported, recovered)), None);
+        assert_eq!(v["rv"]["outcome"], "crash");
+        assert_eq!(v["rv"]["crash_at"], "steps/page/svg/mod.rs:45");
+        assert!(!v.to_string().contains("secret_name"));
         let v = line(Err((ErrorKind::Unsupported, "RustViz doesn't support async yet")), None);
         assert_eq!(v["rv"]["outcome"], "refused");
         let v = line(Err((ErrorKind::Timeout, "Visualization timed out")), None);

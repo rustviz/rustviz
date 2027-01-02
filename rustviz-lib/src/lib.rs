@@ -12,11 +12,12 @@
 //! fn main() {
 //!     let s = String::from("hello");
 //!     let t = s;
-//!     println!("{}", t);
+//!     let _last = t;
 //! }
 //! "#;
 //!
 //! let rv = Rustviz::new(code).expect("plugin invocation failed");
+//! for note in rv.notes() { eprintln!("{note}"); }
 //! std::fs::write("code.svg", rv.code_panel_string()).unwrap();
 //! std::fs::write("timeline.svg", rv.timeline_panel_string()).unwrap();
 //! ```
@@ -123,6 +124,25 @@ fn trim_quotes(s: &str) -> Option<&str> {
     s.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
 }
 
+/// Display a plain [`Rustviz::notes`] entry in HTML element content.
+/// Escape all text and typeset the backtick-delimited Rust names as
+/// inline code. Any unmatched delimiter stays in the text.
+pub fn note_html(note: &str) -> String {
+    let escaped = note.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let mut rest = escaped.as_str();
+    let mut out = String::new();
+    while let Some((prefix, after)) = rest.split_once('`') {
+        let Some((name, suffix)) = after.split_once('`') else { break };
+        out.push_str(prefix);
+        out.push_str("<code dir=\"auto\">");
+        out.push_str(name);
+        out.push_str("</code>");
+        rest = suffix;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Default image tag for the docker backend.
 const DEFAULT_RUNNER_IMAGE: &str = "rustviz/rustviz-runner:latest";
 
@@ -134,10 +154,18 @@ const DEFAULT_RUNNER_IMAGE: &str = "rustviz/rustviz-runner:latest";
 /// pair is identified by a shared CSS class plus the `code_panel` /
 /// `tl_panel` discriminator (e.g. `class="example-1 code_panel"`).
 ///
-/// Both consumers — the mdbook preprocessor and the `rustviz` CLI's
-/// `--html` mode — pull the same JS from here so we have one place
-/// to update if the SVG schema shifts.
+/// Call `helpers("example-1")` after the panels load. The mdBook
+/// preprocessor and `rustviz html` use this script. The playground
+/// ships a byte-identical copy.
 pub const HELPERS_JS: &str = include_str!("helpers.js");
+
+/// The drawing key shared with the playground. Include one popover per
+/// page, a button per drawing and the renderer's stylesheet alongside CSS.
+pub mod key {
+    pub const BUTTON: &str = include_str!("key/button.html");
+    pub const POPOVER: &str = include_str!("key/key.html");
+    pub const CSS: &str = include_str!("key/key.css");
+}
 
 /// The usage-logging client, `rv-telemetry.js`, as a raw JS string. It does
 /// nothing unless the page sets `window.RV_TELEMETRY_CONFIG.endpoint`
@@ -433,6 +461,71 @@ fn rewrite_crate_paths(line: &str) -> String {
     out
 }
 
+/// One definition in the selected file, including functions without a
+/// timeline. Two definitions may share a heading, for instance when a
+/// module file is loaded twice. Use `owner` to identify a definition.
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Function {
+    pub owner: u32,
+    pub name: String,
+    pub heading: Heading,
+    #[serde(flatten)]
+    pub decision: Decision,
+    pub drawn: bool,
+    pub notice: Option<Notice>,
+}
+
+/// Physical rows (one-based, inclusive) and UTF-8 byte range (zero-based,
+/// end excluded) in the file after rustc removes a BOM and normalizes CRLF.
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Heading {
+    pub first: usize,
+    pub last: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Source and resource classification, including limits on the
+/// checked page. For inclusion in the timeline consult [`Function::drawn`].
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "decision")]
+pub enum Decision {
+    Inside,
+    /// The author omitted a drawing. If `hidden` is true, the helper's
+    /// source rows are empty and keep their physical numbers.
+    Author { line: usize, hidden: bool },
+    Outside,
+    Unchecked,
+    /// RustViz failed while drawing or checking this function.
+    InternalError,
+    Crowded { line: usize, transfers: usize, limit: usize },
+    TooLarge { dimension: String, measured: usize, limit: usize },
+}
+
+/// A reason printed on the page. Author omissions are silent.
+/// An outside function can have a specific reason when a written
+/// expression or the enclosing item stopped the source reader. Consult [`Decision::Outside`]
+/// to group all such omissions, including the general [`Notice::Outside`].
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+pub enum Notice {
+    Outside,
+    If,
+    Match,
+    BlockAssignment,
+    MutableBlock,
+    Impl,
+    DropCall,
+    VectorElements,
+    Repeated,
+    Substitution,
+    DropHint,
+    Crowded,
+    TooLong,
+    PageLimit,
+    Unchecked,
+    InternalError,
+}
+
 /// A rendered RustViz visualization: the code panel, the timeline
 /// panel, and the SVG height needed to display them together.
 ///
@@ -445,10 +538,26 @@ pub struct Rustviz {
     code_panel: String,
     timeline_panel: String,
     height: i32,
-    facts: Option<serde_json::Value>,
+    notes: Vec<String>,
+    inventory: Vec<Function>,
+    author_warnings: Vec<(usize, String)>,
+    internal_errors: Vec<(usize, String)>,
 }
 
 impl Rustviz {
+    /// Failures of individual drawings, by physical source line. These
+    /// come from the plugin's stderr and belong in the host's build log.
+    pub fn internal_errors(&self) -> &[(usize, String)] {
+        &self.internal_errors
+    }
+
+    /// Advice on ineffective directives, by physical source line.
+    /// Build tools can add the author's filename. These messages
+    /// belong in the build output, outside the student's page.
+    pub fn author_warnings(&self) -> &[(usize, String)] {
+        &self.author_warnings
+    }
+
     /// Render `code_str` (a single Rust source file's contents)
     /// through the RustViz plugin and return the two SVG panels.
     ///
@@ -478,7 +587,7 @@ impl Rustviz {
                 ))));
             }
         };
-        parse_output(&raw)
+        read_page(raw)
     }
 
     /// Run the local backend with an already selected plugin command.
@@ -492,7 +601,7 @@ impl Rustviz {
             local_compile_timeout(),
             &AtomicBool::new(false),
         )?;
-        parse_output(&raw)
+        read_page(raw)
     }
 
     /// SVG markup for the code panel — the source listing with
@@ -502,9 +611,8 @@ impl Rustviz {
         self.code_panel.clone()
     }
 
-    /// SVG markup for the timeline panel — one column per RAP
-    /// (resource access point), with arrows for ownership transfers
-    /// and dots for events.
+    /// SVG markup for the timeline panel. Each drawn binding has
+    /// a column. A discarded String result gets a column of its own.
     pub fn timeline_panel_string(&self) -> String {
         self.timeline_panel.clone()
     }
@@ -516,12 +624,21 @@ impl Rustviz {
         self.height
     }
 
-    /// The RustViz 3 fact layer's output (per body: columns, loans, and
-    /// each row's states and events), when the plugin ran with `RV3_FACTS`
-    /// set (to `1`, or to a file path, which also gets a copy) and not `0`;
-    /// `None` otherwise. Its schema is `rustviz-plugin/src/facts/schema.rs`.
+    /// Plain text to display next to the panels, including the reasons
+    /// for omitted functions. Use [`note_html`] for HTML element content.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+
+    /// The ordered definitions and their individual decisions.
+    pub fn inventory(&self) -> &[Function] {
+        &self.inventory
+    }
+
+    /// The moves page has no old-style loan facts.
+    #[deprecated(note = "Use inventory() or cargo rv-plugin --lesson checked. The previous fact schema has been retired.")]
     pub fn facts(&self) -> Option<&serde_json::Value> {
-        self.facts.as_ref()
+        None
     }
 }
 
@@ -535,7 +652,7 @@ fn runner_backend() -> Result<String, Box<dyn Error>> {
 /// Docker path (local dev; formerly Fly production): spawn a sandboxed container,
 /// pipe the user's source on stdin, capture stdout. Container flags must be
 /// kept in sync with the guarantees described in playground/SECURITY.md.
-fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
+fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Output, Box<dyn Error>> {
     let image = env::var("RV_RUNNER_IMAGE").unwrap_or_else(|_| DEFAULT_RUNNER_IMAGE.to_string());
     let mut cmd = Command::new("docker");
     cmd.args([
@@ -543,6 +660,7 @@ fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn
         "--rm",
         "-i",
         "--network=none",
+        "--env=RUSTVIZ_STRICT",
         "--read-only",
         "--memory=512m",
         "--memory-swap=512m",
@@ -573,7 +691,7 @@ fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn
 ///
 /// Fails closed: an unset or empty `RV_SANDBOX_CMD` is a configuration
 /// error, never "run unsandboxed".
-fn run_sandbox(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
+fn run_sandbox(code_str: &str, cancelled: &AtomicBool) -> Result<Output, Box<dyn Error>> {
     let prefix = env::var("RV_SANDBOX_CMD").unwrap_or_default();
     let mut argv = prefix.split_whitespace();
     let program = argv.next().ok_or_else(|| {
@@ -590,19 +708,20 @@ fn run_sandbox(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dy
 /// timeout kills the plugin.
 const RUNNER_TIMEOUT_SENTINEL: &str = "rustviz-runner: compile timed out";
 
-/// Cap on how much of each sandboxed child stream we keep.
-/// Excess output is drained (so the child never blocks on a full pipe)
-/// and discarded.
+/// Cap on a complete reply. Also bound the diagnostic stream. The
+/// launcher passes this same cap to the page check via rv-runner.
 const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
 
 fn run_sandboxed(
-    cmd: Command,
+    mut cmd: Command,
     code_str: &str,
     what: &str,
     cancelled: &AtomicBool,
-) -> Result<Vec<u8>, Box<dyn Error>> {
+) -> Result<Output, Box<dyn Error>> {
+    cmd.arg(MAX_STREAM_BYTES.to_string());
     let output = run_with_deadline(cmd, code_str, RUNNER_TIMEOUT, MAX_STREAM_BYTES, Some(what), cancelled)?;
-    if !output.status.success() {
+    // Some launchers report success even on failure of the program.
+    if !output.status.success() || output.stdout.iter().all(u8::is_ascii_whitespace) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         // rv-runner can hit its own deadline before the outer launcher does.
         if output.status.code() == Some(124) || stderr.contains(RUNNER_TIMEOUT_SENTINEL) {
@@ -610,24 +729,36 @@ fn run_sandboxed(
         }
         return Err(Box::new(classify_failure(&stderr)));
     }
-    Ok(output.stdout)
+    Ok(output)
 }
 
-/// Read `r` to EOF on a background thread, keeping at most `limit` bytes.
-fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::JoinHandle<Vec<u8>> {
+/// Drain even after overflow so the child can finish. Never hand out
+/// a prefix, even one that happens to parse as a complete answer.
+fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::JoinHandle<Result<Vec<u8>, RvError>> {
     thread::spawn(move || {
         let mut kept = Vec::new();
+        let mut overflow = false;
         let mut buf = [0u8; 16 * 1024];
         loop {
             match r.read(&mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(RvError::PluginError(format!("RustViz couldn’t read the complete reply ({e})."))),
                 Ok(n) => {
                     let room = limit.saturating_sub(kept.len());
-                    kept.extend_from_slice(&buf[..n.min(room)]);
+                    overflow |= n > room;
+                    if !overflow {
+                        kept.extend_from_slice(&buf[..n]);
+                    }
                 }
             }
         }
-        kept
+        if overflow {
+            return Err(RvError::Unsupported {
+                message: "The reply is too large for the playground. Please try a smaller example.".into(),
+            });
+        }
+        Ok(kept)
     })
 }
 
@@ -639,10 +770,9 @@ fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::Joi
 ///   deadlock against us.
 /// * On Unix and Windows the launcher and its descendants run in their
 ///   own process group or job, which is stopped at the deadline or on
-///   cancellation. Launchers that daemonize their payload
-///   (e.g. `docker run`, whose container outlives a killed client) must
-///   also be bounded from the inside; `rv-runner.sh` wraps the plugin in
-///   `timeout` for that reason.
+///   cancellation. Some launchers start work that can outlive the
+///   client, as with a container started by `docker run`. To bound
+///   that work too, `rv-runner.sh` wraps the plugin in `timeout`.
 fn run_with_deadline(
     mut cmd: Command,
     code_str: &str,
@@ -675,15 +805,9 @@ fn run_with_deadline(
     #[cfg(not(windows))]
     let mut child = cmd.spawn().map_err(spawn_error)?;
 
-    let stdin = child.stdin.take();
+    let mut stdin = child.stdin.take().expect("piped stdin");
     let input = code_str.as_bytes().to_vec();
-    let writer = thread::spawn(move || {
-        if let Some(mut s) = stdin {
-            // A child that exits without reading stdin gives EPIPE here;
-            // its exit status is the interesting error, not this one.
-            let _ = s.write_all(&input);
-        }
-    });
+    let writer = thread::spawn(move || stdin.write_all(&input));
     let out = drain_stream(child.stdout.take().expect("piped stdout"), stream_limit);
     let err = drain_stream(child.stderr.take().expect("piped stderr"), stream_limit);
 
@@ -715,9 +839,15 @@ fn run_with_deadline(
             return Err(e);
         }
     };
-    let _ = writer.join();
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
+    let pipe_error = |_| RvError::PluginError("RustViz couldn’t finish transferring this example.".into());
+    let written = writer.join().map_err(pipe_error)?;
+    let stdout = out.join().map_err(pipe_error)??;
+    let stderr = err.join().map_err(pipe_error)??;
+    // A failed launcher may close its input early. Keep that
+    // diagnostic. On success require the entire source transfer.
+    if status.success() {
+        written.map_err(|e| RvError::PluginError(format!("RustViz couldn’t send the whole example ({e}).")))?;
+    }
     Ok(Output { status, stdout, stderr })
 }
 
@@ -733,7 +863,7 @@ fn kill_process_group(child: &std::process::Child) {
 
 /// Run the local plugin against a temporary crate. Proc macros in user
 /// code execute with the same permissions as the host process.
-fn run_local(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
+fn run_local(code_str: &str, cancelled: &AtomicBool) -> Result<Output, Box<dyn Error>> {
     run_local_in(tempdir()?, code_str, plugin_command, local_compile_timeout(), cancelled)
 }
 
@@ -743,18 +873,18 @@ fn run_local_in(
     plugin: impl FnOnce(&Path) -> Command,
     timeout: Duration,
     cancelled: &AtomicBool,
-) -> Result<Vec<u8>, Box<dyn Error>> {
+) -> Result<Output, Box<dyn Error>> {
     let root = tempdir.path();
-    let result = (|| -> Result<Vec<u8>, Box<dyn Error>> {
+    let result = (|| -> Result<Output, Box<dyn Error>> {
         let cwd = prepare_local_crate(root, code_str)?;
         // Trusted local callers can render figures larger than the
-        // sandbox output limit, for example with RV3_FACTS enabled.
+        // sandbox output limit.
         let output = run_with_deadline(plugin(&cwd), "", timeout, usize::MAX, None, cancelled)?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(Box::new(classify_failure(&stderr)));
         }
-        Ok(output.stdout)
+        Ok(output)
     })();
     let path = root.display().to_string();
     match (result, tempdir.close()) {
@@ -795,6 +925,9 @@ fn plugin_command(cwd: &Path) -> Command {
 
 fn configure_plugin_command(mut cmd: Command, cwd: &Path) -> Command {
     cmd
+        // Let rustc choose the target of this standalone example at
+        // name resolution. A real Cargo project supplies its own.
+        .arg("--snippet")
         // Plain diagnostics: these end up in user-facing error cards, and
         // CI (or a user's shell) may set CARGO_TERM_COLOR=always.
         .env("CARGO_TERM_COLOR", "never")
@@ -804,16 +937,36 @@ fn configure_plugin_command(mut cmd: Command, cwd: &Path) -> Command {
     cmd
 }
 
-/// The plugin's stdout: one JSON object, written by `rustviz-plugin`'s
-/// `Rustviz` (rustviz-plugin/src/rustviz_library/rv.rs). Keep the two in
-/// sync; the corpus tests run the real pair end to end.
+/// Wire format from rustviz-plugin/src/steps/audit. Require the
+/// inventory even for an empty file. A pre-cutover plugin could
+/// otherwise give the host a page that its helper cannot read.
 #[derive(serde::Deserialize)]
 struct PluginOutput {
     code_panel: String,
     timeline_panel: String,
     height: i32,
     #[serde(default)]
-    facts: Option<serde_json::Value>,
+    notes: Vec<String>,
+    inventory: Vec<Function>,
+    #[serde(default)]
+    author_warnings: Vec<(usize, String)>,
+}
+
+// Both local and sandboxed hosts have a snippet, not a file named
+// src/lib.rs. Keep only the plugin's own lines for omitted drawings.
+// The inventory alone determines whether a drawing was omitted.
+fn read_page(output: Output) -> Result<Rustviz, Box<dyn Error>> {
+    let mut page = parse_output(&output.stdout)?;
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        let Some((row, why)) = line.strip_prefix("rustviz: snippet:").and_then(|s| s.split_once(": ")) else {
+            continue;
+        };
+        let Ok(row) = row.parse::<usize>() else { continue };
+        if page.inventory.iter().any(|f| f.heading.first == row && f.decision == Decision::InternalError) {
+            page.internal_errors.push((row, why.into()));
+        }
+    }
+    Ok(page)
 }
 
 fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
@@ -825,6 +978,9 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         )));
     }
     let out: PluginOutput = serde_json::from_slice(stdout).map_err(|e| {
+        if e.is_eof() {
+            return RvError::PluginError("RustViz received an incomplete page. Please try again.".into());
+        }
         RvError::PluginError(format!(
             "couldn't read the plugin's output ({e}); the installed rustviz plugin \
              probably doesn't match this rustviz-lib. Reinstall it (`rustviz init`, \
@@ -835,13 +991,24 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         code_panel: out.code_panel,
         timeline_panel: out.timeline_panel,
         height: out.height,
-        facts: out.facts,
+        notes: out.notes,
+        inventory: out.inventory,
+        author_warnings: out.author_warnings,
+        internal_errors: Vec::new(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_names_are_escaped_inline_code() {
+        let note = "Outside <T> & `m::<i32>`, `</code><script>`.";
+        assert_eq!(note_html(note),
+            "Outside &lt;T&gt; &amp; <code dir=\"auto\">m::&lt;i32&gt;</code>, <code dir=\"auto\">&lt;/code&gt;&lt;script&gt;</code>.");
+        assert_eq!(note_html("See `a & b."), "See `a &amp; b.");
+    }
 
     /// The panels are JSON string fields, so nothing the user writes (a
     /// `:::` in a comment, say, which the old `<code>:::<timeline>` framing
@@ -852,12 +1019,89 @@ mod tests {
         let timeline = "<svg height=\"42px\"><g/></svg>";
         let out = format!(
             "{}\n",
-            serde_json::json!({ "code_panel": code, "timeline_panel": timeline, "height": 42 })
+            serde_json::json!({ "code_panel": code, "timeline_panel": timeline, "height": 42, "inventory": [] })
         );
         let rv = parse_output(out.as_bytes()).expect("parse");
         assert_eq!(rv.code_panel, code);
         assert_eq!(rv.timeline_panel, timeline);
         assert_eq!(rv.height, 42);
+        assert!(rv.notes().is_empty());
+        assert!(rv.inventory().is_empty());
+    }
+
+    #[test]
+    fn parse_output_keeps_drawing_decisions_separate_from_membership() {
+        let out = serde_json::json!({
+            "code_panel": "<svg/>", "timeline_panel": "<svg/>", "height": 42,
+            "notes": ["Could not check `f::<T>`."],
+            "inventory": [{
+                "owner": 7, "name": "f", "decision": "Inside", "drawn": false,
+                "notice": "Unchecked", "heading": {"first": 1, "last": 1, "start": 0, "end": 6}
+            }]
+        });
+        let page = parse_output(out.to_string().as_bytes()).unwrap();
+        assert_eq!(page.notes(), &["Could not check `f::<T>`."]);
+        let f = &page.inventory()[0];
+        assert_eq!(f.decision, Decision::Inside);
+        assert!(!f.drawn);
+        assert_eq!(f.notice, Some(Notice::Unchecked));
+    }
+
+    #[test]
+    fn snippet_diagnostics_have_original_rows_and_do_not_enter_the_notice() {
+        let note = "Not drawn because of an error in RustViz: `lend`.";
+        let page = serde_json::json!({
+            "code_panel": "<svg/>", "timeline_panel": "<svg/>", "height": 42,
+            "notes": [note],
+            "inventory": [{
+                "owner": 3, "name": "lend", "decision": "InternalError", "drawn": false,
+                "notice": "InternalError", "heading": {"first": 4, "last": 4, "start": 9, "end": 16}
+            }]
+        });
+        let detail = "couldn't draw lend (internal error at steps/page/svg/mod.rs:45: missing label).";
+        let output = Output {
+            status: Default::default(),
+            stdout: page.to_string().into_bytes(),
+            stderr: format!("warning: unused\nrustviz: snippet:2: other\nrustviz: snippet:4: {detail}\n").into_bytes(),
+        };
+        let received = read_page(output).unwrap();
+        assert_eq!(received.notes(), &[note]);
+        assert_eq!(received.internal_errors(), &[(4, detail.to_owned())]);
+        let strict = classify_failure(&format!(
+            "error: {UNSUPPORTED_PREFIX}RustViz couldn’t verify this page (internal error at steps/page/svg/mod.rs:45: missing label). Please report it.\nerror: could not compile due to 1 previous error"
+        ));
+        assert_eq!(strict.kind(), ErrorKind::Unsupported);
+        assert!(strict.to_string().contains("internal error at steps/page/svg/mod.rs:45"));
+    }
+
+    #[test]
+    fn a_receiver_needs_eof_at_or_before_the_limit() {
+        let reply = br#"{"code_panel":"<svg/>","timeline_panel":"<svg/>","height":64,"inventory":[]}"#;
+        let read = |n| drain_stream(reply.as_slice().chain(b"\n".as_slice()), n).join().unwrap();
+        let full = read(reply.len() + 1).unwrap();
+        assert!(parse_output(&full).is_ok());
+        // The final LF still counts even if the prefix is valid JSON.
+        let failure = read(reply.len()).unwrap_err();
+        assert!(failure.to_string().contains("too large"));
+        let e = parse_output(&reply[..reply.len() - 1]).unwrap_err();
+        assert!(e.to_string().contains("incomplete"));
+        assert!(!e.to_string().contains("Reinstall"));
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("read failed"))
+            }
+        }
+        let read = drain_stream(reply.as_slice().chain(Broken), usize::MAX);
+        assert!(read.join().unwrap().unwrap_err().to_string().contains("read failed"));
+    }
+
+    #[test]
+    fn panels_without_an_inventory_need_a_matching_plugin() {
+        let err = parse_output(br#"{"code_panel": "<svg/>", "timeline_panel": "<svg/>", "height": 42}"#)
+            .unwrap_err();
+        assert!(err.to_string().contains("Reinstall"), "{err}");
     }
 
     /// Output from a plugin that predates the JSON format must be an error
@@ -912,7 +1156,7 @@ mod tests {
                     let error = result.unwrap_err();
                     assert_eq!(error_kind(error.as_ref()), kind, "{error}");
                 }
-                None => assert_eq!(result.unwrap(), b"result"),
+                None => assert_eq!(result.unwrap().stdout, b"result"),
             }
             assert!(!root.exists(), "render left {} behind", root.display());
         }

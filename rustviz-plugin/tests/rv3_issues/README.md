@@ -1,10 +1,20 @@
 # RustViz 3 issue tests
 
-Cases made from open `bug` issues that have a runnable repro (the goal is
-one or more per such issue; see maintainer-tools `docs/rustviz3/ISSUE-TESTS.md`
-for coverage): what the RustViz 3 fact layer must say about the program, as **facts and states, not tooltip
-wording** (RustViz 3 rewords tooltips). The harness is
-`rustviz-lib/tests/rv3_issues.rs`.
+[The issue suite](../../../rustviz-lib/tests/rv3_issues.rs) checks the
+source and evidence files together. Every Rust input must produce a
+[verified page](../../steps/5-delivery.md). The new page makes fewer
+claims than the old facts dump. We keep the original evidence for later
+lessons, including loans, projections, control flow and unwind paths.
+The format notes below describe what those assertions meant in the
+earlier model.
+
+The tests compare explicit and compiler-derived states where the page
+offers a gap for that function, physical row and binding. In #1620 the
+test also reads three successive assignments in the order of the dots,
+including the replacement drops and the final scope drop. In #1781 a user
+type named String must never acquire the standard String explanation.
+CI checks every available gap with the compiler, including gaps with
+no corresponding entry in the evidence file.
 
 A case is two files:
 
@@ -171,20 +181,9 @@ actually moves and `u.1` drops at scope exit. The format also supports
 `[[oracle_skip]]` (`place`, optional `row` / `fn`, `why`) for documented
 exceptions to a generated check.
 
-**Known crashes** (`[known_crash]`: `issue`, `panic_at`, `phase`). For a
-crash issue whose program makes the plugin as a whole exit nonzero (a panic
-in the 2.x drawing path) while the fact layer still writes its dump. In
-strict mode the case passes only if the plugin fails with `panic_at` (a
-substring of its stderr, e.g. `data.rs:5179`) AND the written dump satisfies
-the assertions. If the plugin no longer fails, or fails somewhere else, the
-case fails (remove the marker, or update `panic_at`). It never covers a
-missing or unreadable dump, and it excludes `xfail`. `phase` is the PLAN.md
-phase whose work replaces the crashing code (P2 for the drawing path). With
-`RV3_FACTS_DIR` the plugin's stderr is read from `<case>.err` (what
-`issue-facts.sh` writes).
-
-**Producer errors.** A dump whose top-level `errors` isn't empty is a read
-failure: the case fails in strict mode whatever its `xfail`.
+**Historical failures.** The harness still checks the format of
+`xfail` and `[known_crash]`. Neither excludes a program or changes the
+verdict on its page.
 
 ## The generated block
 
@@ -225,15 +224,15 @@ from introducing a capture. Generation requires a rustc verdict at each
 requested point. Dead code gives no ownership verdict. Use executable
 MIR to pin the absence of a move or drop after a diverging statement.
 
-## Running against the fact layer
+## Checking the delivered page
 
-`rv3_issue_cases_against_facts` runs each program through the installed
-plugin with `RV3_FACTS=<file>` (or reads `$RV3_FACTS_DIR/<case>.facts.json`;
-`RV3_FACTS_SAVE=<dir>` keeps the dumps) and prints `N of M issue tests
-pass`, per source and per `xfail` phase. A plugin that writes no dump (2.x)
-skips it. With `RV3_ISSUES_STRICT=1` it fails on a case that fails without
-`xfail`, or passes with one (delete the `xfail`), on any case whose facts
-couldn't be read (a missing `RV3_FACTS_DIR` or dump file, a plugin failure:
-`xfail` doesn't cover those), and when no case was checked. The dump's shape is read
-by `load_facts` (the one adapter point): RustViz 3's
-versioned object (v1, v2 or v3) and the spike's bare array.
+With the matching plugin installed, run
+
+```sh
+RV3_ORACLE=1 RV3_ISSUES_STRICT=1 cargo test --locked -p rustviz-lib --test rv3_issues -- --nocapture
+```
+
+For a single investigation omit `RV3_ISSUES_STRICT` and set
+`RV3_ISSUES_ONLY=1620_`. The strict setting requires the whole collection.
+Neither mode accepts a crash or a mismatch. The generator is opt-in and is
+separate from the read-only checks.

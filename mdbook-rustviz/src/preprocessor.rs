@@ -14,7 +14,7 @@ extern crate pulldown_cmark_to_cmark;
 // preprocessor would use to read stdin. The wire format is just a
 // JSON-encoded `(PreprocessorContext, Book)` tuple, so we
 // deserialize that directly with serde_json.
-use mdbook_preprocessor::book::{Book, BookItem, Chapter};
+use mdbook_preprocessor::book::{Book, Chapter};
 use mdbook_preprocessor::errors::Error;
 use mdbook_preprocessor::{Preprocessor, PreprocessorContext};
 
@@ -22,9 +22,9 @@ use crate::Result;
 use crate::cfg::Cfg;
 
 use core::str;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::fs;
-use rustviz_lib::Rustviz;
+use rustviz_lib::{key, Rustviz};
 
 /// Keeps the embedded panels on the book's theme (see the file).
 const THEME_JS: &str = include_str!("theme.js");
@@ -98,37 +98,27 @@ fn helpers_script() -> String {
     format!("<script>\n{}\n{}\n</script>", rustviz_lib::HELPERS_JS, THEME_JS)
 }
 
-pub struct RustvizPlugin {
-	src_dir: PathBuf
-}
+pub struct RustvizPlugin;
 
 impl RustvizPlugin {
-	pub fn new(path: &Path) -> RustvizPlugin {
-		
-		RustvizPlugin {
-			src_dir: PathBuf::from(path).join("src"),
-		}
-	}
-
 	pub fn handle_preprocessing(&self) -> Result {
-		use std::io::{stdin, stdout};
 		use semver::{Version, VersionReq};
+		use std::io::{stdin, stdout};
 
 		// Wire format is JSON: `[PreprocessorContext, Book]` — see
 		// mdbook-driver/src/builtin_preprocessors/cmd.rs for the
 		// matching `serde_json::to_writer(writer, &(ctx, book))`.
-		let (ctx, book): (PreprocessorContext, Book) =
-			serde_json::from_reader(stdin())?;
+		let (ctx, book): (PreprocessorContext, Book) = serde_json::from_reader(stdin())?;
 		let current = Version::parse(&ctx.mdbook_version)?;
 		let built = VersionReq::parse(&format!("~{}", mdbook_preprocessor::MDBOOK_VERSION))?;
 
 		if ctx.mdbook_version != mdbook_preprocessor::MDBOOK_VERSION && !built.matches(&current) {
 			warn!(
-			      "The {} plugin was built against version {} of mdbook, \
+				"The {} plugin was built against version {} of mdbook, \
 				      but we're being called from version {}, so may be incompatible.",
-			      self.name(),
-			      mdbook_preprocessor::MDBOOK_VERSION,
-			      ctx.mdbook_version
+				self.name(),
+				mdbook_preprocessor::MDBOOK_VERSION,
+				ctx.mdbook_version
 			);
 		}
 		let processed_book = self.run(&ctx, book)?;
@@ -137,9 +127,10 @@ impl RustvizPlugin {
 	}
 }
 
-
 impl Preprocessor for RustvizPlugin {
-	fn name(&self) -> &str { "rustviz" }
+	fn name(&self) -> &str {
+		"rustviz"
+	}
 
 	// 0.5 changed the return type from `bool` to `Result<bool>` so
 	// preprocessors can fail cleanly during the renderer-compat
@@ -148,49 +139,34 @@ impl Preprocessor for RustvizPlugin {
 		Ok(renderer != "not-supported")
 	}
 
-
 	fn run(&self, ctx: &PreprocessorContext, mut book: Book) -> Result<Book, Error> {
-		use std::fs;
-		let assets_dir = self.src_dir.join("examples");
-		if let Err(err) = fs::create_dir(self.src_dir.join("examples")){
-			warn!("Error creating assets directory: {}", err);
-		}
-		else {
-			info!("Assets dir created successfully.")
-		}
-
-		
-		let mut ex_counter :u32 = 0;
-		
-		// 0.5 dropped the `get_preprocessor` shortcut. `Config::get`
-		// is now generic and serde-deserializes the value, taking a
-		// dotted key path like `preprocessor.<name>`. Same end
-		// result, just routed through serde directly.
-		let cfg: Cfg = match ctx.config.get::<Cfg>(&format!("preprocessor.{}", self.name())) {
-			Ok(Some(c)) => c,
-			Ok(None) => Cfg::default(),
-			Err(e) => {
-				error!("{}", e);
-				Cfg::default()
-			}
-		};
-
+		let assets_dir = ctx.root.join(&ctx.config.book.src).join("examples");
+		fs::create_dir_all(&assets_dir)?;
+		let mut ex_counter = 0;
+		let cfg = ctx
+			.config
+			.get::<Cfg>(&format!("preprocessor.{}", self.name()))?
+			.unwrap_or_default();
 		let telemetry = Telemetry::from_cfg(&cfg);
 		// figure_id -> snippet, written for the analysis (re-rendering a
 		// figure from its id) only when telemetry is on.
 		let mut manifest = serde_json::Map::new();
 
-		book.for_each_mut(|item| {
-			    if let BookItem::Chapter(chapter) = item {
-				    let _ = process_code_blocks(chapter, &cfg, telemetry.as_ref(), &mut manifest, &assets_dir, &mut ex_counter).map(|s| {
-					                                              chapter.content = s;
-					                                              trace!("chapter '{}' processed", &chapter.name);
-				                                              })
-				                                              .map_err(|err| {
-					                                              error!("I'm blue dabodee {}", err);
-				                                              });
-			    }
-		    });
+		let mut result = Ok(());
+		book.for_each_chapter_mut(|chapter| {
+			if result.is_ok() {
+				result = process_code_blocks(
+					chapter,
+					&cfg,
+					telemetry.as_ref(),
+					&mut manifest,
+					&assets_dir,
+					&mut ex_counter,
+				)
+				.map(|s| chapter.content = s);
+			}
+		});
+		result?;
 
 		if telemetry.is_some() {
 			let json = serde_json::json!({ "rv_version": RV_VERSION, "figures": manifest });
@@ -199,13 +175,9 @@ impl Preprocessor for RustvizPlugin {
 			}
 		}
 
-		// could add some callbacks here to delete the examples directory - not necessary though
 		Ok(book)
 	}
 }
-
-
-
 
 fn html_escape(s: &str) -> String {
 	s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
@@ -228,18 +200,65 @@ fn base64url(bytes: &[u8]) -> String {
 	out
 }
 
-/// Right-aligned (to the figure's edge: same -75px side margins as the
-/// figure block, so the link lines up with the box above it) small "Open in Playground" link placed under a figure;
-/// empty when `playground_url` is empty (links disabled). `code` is the
-/// figure's source exactly as written in the block.
+/// Each figure can have a link, a key, both or neither. All the
+/// drawings in the chapter use the same key and renderer palette.
+struct FigureControls<'a> {
+	playground_url: &'a str,
+	css: Option<String>,
+}
+
+impl FigureControls<'_> {
+	fn button(&mut self, timeline: &str) -> &'static str {
+		if !timeline.contains("data-rv-kind=") {
+			return "";
+		}
+		// The panels are separate documents. Give the inline samples
+		// the very same stylesheet, including all five palettes.
+		if self.css.is_none() {
+			let Some((css, _)) = timeline
+				.split_once("<style><![CDATA[")
+				.and_then(|(_, rest)| rest.split_once("]]></style>"))
+			else {
+				warn!("Missing RustViz stylesheet, omitting the drawing key");
+				return "";
+			};
+			self.css = Some(css.to_owned());
+		}
+		key::BUTTON.trim()
+	}
+
+	fn row(&mut self, timeline: &str, code: &str) -> String {
+		let button = self.button(timeline);
+		let link = playground_link(self.playground_url, code);
+		if button.is_empty() && link.is_empty() {
+			return String::new();
+		}
+		format!(r#"<div class="rv-playground-row">{button}{link}</div>"#)
+	}
+
+	fn append_key(self, chapter: &mut String) {
+		if let Some(css) = self.css {
+			// Keep the definitions out of mdBook's search index. theme.js
+			// mounts just one copy even in the combined print document.
+			let styles = key::CSS;
+			let key = key::POPOVER;
+			chapter.push_str(&format!(
+				"\n\n<style>\n{css}\n{styles}\n</style>\n<script type=\"text/html\" class=\"rv-key-template\">{key}</script>\n"
+			));
+		}
+	}
+}
+
+/// Encode the original source verbatim. An empty URL disables just the link.
 fn playground_link(playground_url: &str, code: &str) -> String {
-	if playground_url.is_empty() {
+	// A bare #code= opens the default example. Preserve every byte
+	// of a nonempty program, including an all-whitespace block.
+	if playground_url.is_empty() || code.is_empty() {
 		return String::new();
 	}
 	format!(
-		"\n<div class=\"rv-playground-row\" style=\"text-align: right; margin: 0.3em -75px 0 -75px; font-size: 0.85em\">\
-		<a class=\"rv-playground-link\" href=\"{}#code={}\" target=\"_blank\" rel=\"noopener\" \
-		style=\"color: inherit; opacity: 0.75\">Open in Playground &#8599;</a></div>",
+		"<a class=\"rv-playground-link\" href=\"{}#code={}\" target=\"_blank\" rel=\"noopener\" \
+		style=\"color: inherit; opacity: 0.75\">Open in Playground &#8599;</a>",
 		html_attr_escape(playground_url),
 		base64url(code.as_bytes())
 	)
@@ -257,165 +276,270 @@ fn svg_width(svg: &str) -> Option<u32> {
 	root[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
+// The counter is a position, shared by successive builds. Give the
+// chapter and both assets the same identity. Include both checked
+// strings so changing the drawing alone also changes the code URL.
+// NUL is impossible in either XML document.
+fn pair_version(code: &str, timeline: &str) -> String {
+	use sha2::{Digest, Sha256};
+	let mut digest = Sha256::new();
+	digest.update(code.as_bytes());
+	digest.update([0]);
+	digest.update(timeline.as_bytes());
+	format!("{:x}", digest.finalize())
+}
+
+fn stamp(svg: &str, version: &str) -> String {
+	svg.replacen("<svg ", &format!("<svg data-rv-version=\"{version}\" "), 1)
+}
+
 /// The figure: the code panel and the timeline side by side. The timeline
 /// keeps its full width (it can't be read squeezed), and the code panel's
 /// wrapper takes the rest, scrolling sideways when a line is too long
 /// (#816). It never gets less than half the row, or its own width when
 /// that is less (#1212): a timeline about as wide as the content column
 /// left it ~30px, with the code scrolled out of view. When both don't
-/// fit, the whole figure scrolls sideways instead.
-fn figure_div(id_attr: &str, height: i32, dir: &str, code_width: Option<u32>) -> String {
-	let floor = code_width.map_or("50%".to_owned(), |w| format!("min(50%, {}px)", w));
-	format!("<div class=\"flex-container vis_block\"{} 
-      style=\"position:relative; margin-left:-75px; margin-right:-75px; display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: {}px\">
-      <div style=\"flex: 1 1 auto; min-width: {}; overflow-x: auto; overflow-y: hidden\">
-      <object type=\"image/svg+xml\" class=\"{} code_panel\" data=\"examples/{}/vis_code.svg\" style=\"display: block; min-width: 100%\"></object>
+/// fit, the whole figure scrolls sideways instead. Let the wrapper
+/// grow and keep both SVGs at their natural scale for row alignment.
+fn figure_div(id_attr: &str, height: i32, root: &str, dir: &str, version: &str, code_width: Option<u32>) -> String {
+	let floor = code_width.map_or("50%".to_owned(), |w| format!("min(50%, {w}px)"));
+	format!(
+		r#"<div class="flex-container vis_block rv-figure"{id_attr}
+      style="position:relative; display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: {height}px">
+      <noscript>Turn on JavaScript to open the two RustViz panels.</noscript>
+      <template class="rv-pair" data-rv-version="{version}">
+      <div style="flex: 1 1 auto; min-width: {floor}; overflow-x: auto; overflow-y: hidden">
+      <object type="image/svg+xml" class="{dir} code_panel" data="{root}examples/{dir}/vis_code.svg?rv={version}" style="display: block">RustViz couldn’t load the code panel.</object>
       </div>
-      <object type=\"image/svg+xml\" class=\"{} tl_panel\" data=\"examples/{}/vis_timeline.svg\" style=\"width: auto; flex-grow: 0; flex-shrink: 0\" onmouseenter=\"helpers('{}')\"></object>
-      </div>", id_attr, height, floor, dir, dir, dir, dir, dir)
+      <object type="image/svg+xml" class="{dir} tl_panel" data="{root}examples/{dir}/vis_timeline.svg?rv={version}" style="width: auto; flex-grow: 0; flex-shrink: 0" onmouseenter="helpers('{dir}')">RustViz couldn’t load the timeline.</object>
+      </template>
+      </div>"#
+	)
 }
 
-fn rustviz_handler(code_string: &str, a_dir: &PathBuf,  ex_counter: u32, playground_url: &str, figure_id: Option<&str>) -> String{
-	// create new example directory: src/assets/example-x/
-	let example_dir_str = format!("example-{}", ex_counter);
-	let example_dir = a_dir.join(example_dir_str.clone());
+// Keep diagnostics on a single raw HTML line. A blank line in
+// Markdown can end an HTML block and interpret the remainder as
+// Markdown (even changing an arrow in a compiler diagnostic).
+fn diagnostic(title: &str, detail: &str) -> String {
+	let text = html_escape(detail).replace('\n', "&#10;").replace('\r', "&#13;");
+	format!("<div><b>{title}</b><pre>{text}</pre></div>")
+}
 
-	if let Err(err) = fs::create_dir(example_dir.clone()){
-		info!("Error creating example directory: {}", err);
-	}  
+fn page_notes(notes: &[String]) -> String {
+	notes
+		.iter()
+		.map(|note| {
+			format!(
+				"<div class=\"rv-note\" style=\"overflow-wrap: anywhere\">{}</div>\n",
+				rustviz_lib::note_html(note)
+			)
+		})
+		.collect()
+}
 
-  match Rustviz::new(code_string) {
-    Ok(rv) => {
-      // write strings to file
-      match fs::write(example_dir.join("vis_code.svg"), rv.code_panel_string()) {
-        Ok(_) => {}
-        Err(e) => warn!("error writing code panel to file {:#?}", e)
-      }
+fn rustviz_handler(
+	code_string: &str,
+	source: (&Path, usize),
+	a_dir: &Path,
+	root: &str,
+	ex_counter: u32,
+	controls: &mut FigureControls<'_>,
+	figure_id: Option<&str>,
+) -> String {
+	let example_dir_str = format!("example-{ex_counter}");
+	let example_dir = a_dir.join(&example_dir_str);
+	match Rustviz::new(code_string) {
+		Ok(rv) => {
+			for (row, why) in rv.internal_errors().iter().chain(rv.author_warnings()) {
+				eprintln!("rustviz: {}:{}: {why}", source.0.display(), source.1 + row);
+			}
+			let code = rv.code_panel_string();
+			let timeline = rv.timeline_panel_string();
+			let version = pair_version(&code, &timeline);
+			let panels = fs::create_dir_all(&example_dir)
+				.and_then(|()| fs::write(example_dir.join("vis_code.svg"), stamp(&code, &version)))
+				.and_then(|()| fs::write(example_dir.join("vis_timeline.svg"), stamp(&timeline, &version)));
+			if let Err(e) = panels {
+				warn!("example {ex_counter} failed to write both panels: {e}");
+				return diagnostic("Error writing visualization", &e.to_string());
+			}
 
-      match fs::write(example_dir.join("vis_timeline.svg"), rv.timeline_panel_string()) {
-        Ok(_)  => {}
-        Err(e) => warn!("error writing timeline panel to file {:#?}", e)
-      }
+			info!("successfully created visualization for example {}", ex_counter);
+			// Only with telemetry on: names the figure in usage events.
+			let id_attr = figure_id
+				.map(|id| format!(" data-rv-figure-id=\"{}\"", id))
+				.unwrap_or_default();
+			let visualization_div =
+				figure_div(&id_attr, rv.height(), root, &example_dir_str, &version, svg_width(&code));
 
-      info!("successfully created visualization for example {}", ex_counter);
-      // Only with telemetry on: names the figure in usage events.
-      let id_attr = figure_id.map(|id| format!(" data-rv-figure-id=\"{}\"", id)).unwrap_or_default();
-      let visualization_div = figure_div(&id_attr, rv.height(), &example_dir_str, svg_width(&rv.code_panel_string()));
-    
-      format!("{}{}", visualization_div, playground_link(playground_url, code_string))
-    }
-    Err(e) =>{
-      warn!("example {} failed: {}", ex_counter, e);
-      warn!("example code {}", code_string);
-      // The message is multi-line rustc output full of `<`/`>` (generics,
-      // `&str`), so escape it and keep its layout.
-      format!(
-        "<p><b>Error generating visualization</b></p>\n<pre>{}</pre>",
-        html_escape(&e.to_string())
-      )
-    }
-  }
+			format!(
+				"{}{}{}",
+				page_notes(rv.notes()),
+				visualization_div,
+				controls.row(&timeline, code_string)
+			)
+		}
+		Err(e) => {
+			warn!("example {} failed: {}", ex_counter, e);
+			warn!("example code {}", code_string);
+			diagnostic("Error generating visualization", &e.to_string())
+		}
+	}
 }
 
 fn process_code_blocks(
-chapter: &Chapter,
-cfg: &Cfg,
-telemetry: Option<&Telemetry>,
-manifest: &mut serde_json::Map<String, serde_json::Value>,
-assets_dir: &PathBuf,
-// pulldown-cmark-to-cmark 11+ widened its error type from
-// `std::fmt::Error` to its own enum (so it can surface things like
-// "wrote bad reference link" alongside formatter failures). Switch
-// the return type accordingly; the caller already prints it via
-// `Display`.
-ex_counter: &mut u32) -> Result<String, pulldown_cmark_to_cmark::Error> {
-
-	// pulldown-cmark 0.10+ split end-tags into a separate `TagEnd`
-	// enum (start-tags carry data like the code-block language;
-	// end-tags don't need it). We don't have to re-check the
-	// language at the close because our state machine already
-	// remembers we're inside an `rv` block.
-	use pulldown_cmark::{CodeBlockKind, Event, CowStr, Tag, TagEnd};
-	use pulldown_cmark_to_cmark::cmark;
-
-	enum State {
-		None,
-		Open,
-		Closing,
-	}
-
-	let mut state = State::None;
-	// On narrow screens the -75px side margins would push the link past the
-	// viewport edge, so keep it inside the text column there.
+	chapter: &Chapter,
+	cfg: &Cfg,
+	telemetry: Option<&Telemetry>,
+	manifest: &mut serde_json::Map<String, serde_json::Value>,
+	assets_dir: &Path,
+	ex_counter: &mut u32,
+) -> Result<String, Error> {
+	// mdBook renders this chapter relative to its own directory.
+	// The combined print page reuses the markup at the book root.
+	let root: String = chapter
+		.path
+		.as_deref()
+		.and_then(Path::parent)
+		.into_iter()
+		.flat_map(Path::components)
+		.filter(|c| matches!(c, std::path::Component::Normal(_)))
+		.map(|_| "../")
+		.collect();
+	let mut controls = FigureControls { playground_url: &cfg.playground_url, css: None };
+	// Extend into the gutters only with room for the figure, sidebar
+	// and page padding. Keep the buttons outside the scrolling figure.
 	let mut buf = format!(
-		"<style>@media (max-width: 640px) {{ .rv-playground-row {{ margin-left: 0 !important; margin-right: 0 !important; }} }}</style>\n{}\n{}",
+		r#"<style>
+.rv-figure {{ background: var(--rv-bg); }}
+.rv-playground-row {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: .3em; font-size: .85em; }}
+.rv-playground-link {{ margin-inline-start: auto; }}
+.rv-figure:not(.rv-ready) + .rv-playground-row .rv-key-open {{ display: none; }}
+@media screen and (min-width: 1249px) {{ .rv-figure, .rv-playground-row {{ margin-inline: -75px; }} }}
+/* On paper, fit both panels together without shrinking the key. */
+@media print {{
+  .rv-figure {{ height: auto !important; align-items: flex-start; }}
+  .rv-figure > div, .rv-figure > object {{ min-width: 0 !important; flex: 0 1 auto !important; }}
+  .rv-figure object {{ max-width: 100%; }}
+  body:not(:has(.rv-ready + .rv-playground-row .rv-key-open)) .rv-key {{ display: none; }}
+}}
+</style>
+{}
+{}
+
+"#,
 		helpers_script(),
 		telemetry.map_or("", |t| t.script.as_str())
-	); // inject the helpers script (and, if configured, telemetry) directly into the page
-	// The curly_quotes setting is left at false so that people can
-	// set it in book.toml (mdBook will apply the setting when it
-	// parses our output). It is important to use new_cmark_parser so
-	// that we parse things like tables consistently with mdBook.
-	// Use mdbook-markdown's parser so we stay in lockstep with the
-	// pulldown-cmark feature flags mdbook itself enables (tables,
-	// footnotes, strikethrough, etc.) — drift here would parse a
-	// chapter differently than the renderer that ultimately sees
-	// our output. `MarkdownOptions::default()` mirrors mdbook 0.5's
-	// own defaults (smart-punctuation, definition-lists, admonitions
-	// all on); the prior `false` arg is gone in the 0.5 API.
-	let parser = mdbook_markdown::new_cmark_parser(
-		&chapter.content,
-		&mdbook_markdown::MarkdownOptions::default(),
 	);
-	// Clippy false-positive issue:
-	// https://github.com/rust-lang/rust-clippy/issues/9211#issuecomment-1335173323
-	#[allow(clippy::unnecessary_filter_map)]
-	let events = parser.filter_map(|e| {
-		                use State::*;
-		                use CowStr::*;
-		                use CodeBlockKind::*;
-		                use Tag::{CodeBlock, Paragraph};
+	replace_fences(&chapter.content, &cfg.code_block, &mut buf, |code, line| {
+		let fid = telemetry.map(|_| figure_id(code));
+		if let Some(id) = &fid {
+			manifest.insert(id.clone(), code.into());
+		}
+		let html = rustviz_handler(
+			code,
+			(
+				chapter.source_path.as_deref().or(chapter.path.as_deref()).unwrap_or_else(|| Path::new(&chapter.name)),
+				line,
+			),
+			assets_dir,
+			&root,
+			*ex_counter,
+			&mut controls,
+			fid.as_deref(),
+		);
+		*ex_counter += 1;
+		html
+	})?;
+	controls.append_key(&mut buf);
+	Ok(buf)
+}
 
-
-						// info!("event {:#?}", e);
-
-		                match (&e, &mut state) {
-			                (Event::Start(CodeBlock(Fenced(Borrowed(mark)))), None) if mark == &cfg.code_block => {
-			                   state = Open;
-			                   Some(Event::Start(Paragraph))
-		                   },
-
-		                   (Event::Text(Borrowed(text)), Open) => {
-                          state = Closing;
-                          let fid = telemetry.map(|_| figure_id(text));
-                          if let Some(id) = &fid {
-                              manifest.insert(id.clone(), text.to_string().into());
-                          }
-                          let res = rustviz_handler(text, &assets_dir, *ex_counter, &cfg.playground_url, fid.as_deref());
-                          *ex_counter += 1;
-                          Some(Event::Html(res.into()))
-		                   },
-
-		                   // 0.13: `Event::End` takes `TagEnd::CodeBlock`
-		                   // (no language payload — the language was on
-		                   // the matching `Tag::CodeBlock` start). We're
-		                   // already gated by the `Closing` state set
-		                   // when our `rv` opener fired, so the bare
-		                   // `TagEnd::CodeBlock` is enough.
-		                   (Event::End(TagEnd::CodeBlock), Closing) => {
-                          state = None;
-                          Some(Event::End(TagEnd::Paragraph))
-		                   },
-		                   _ => Some(e),
-		                }
-	                });
-	cmark(events, &mut buf).map(|_| buf)
+// A fence can be empty. Quoting, indentation and CRLF can all
+// split one program into several text events, of any storage kind.
+// Only the closing event authorises rendering, once per fence.
+fn replace_fences(
+	chapter: &str,
+	keyword: &str,
+	buf: &mut String,
+	mut render: impl FnMut(&str, usize) -> String,
+) -> Result<(), Error> {
+	use pulldown_cmark::{CodeBlockKind::Fenced, Event, Tag, TagEnd};
+	let mut parser = mdbook_markdown::new_cmark_parser(chapter, &Default::default()).into_offset_iter();
+	let newlines: Vec<_> = chapter.match_indices('\n').map(|(i, _)| i).collect();
+	let mut events = Vec::new();
+	while let Some((event, span)) = parser.next() {
+		if !matches!(&event, Event::Start(Tag::CodeBlock(Fenced(info))) if info.as_ref() == keyword) {
+			events.push(event);
+			continue;
+		}
+		let mut code = String::new();
+		loop {
+			match parser.next().map(|(event, _)| event) {
+				Some(Event::Text(s)) => code.push_str(&s),
+				Some(Event::End(TagEnd::CodeBlock)) => break,
+				_ => return Err(Error::msg("RustViz could not read the complete code block")),
+			}
+		}
+		events.push(Event::Start(Tag::Paragraph));
+		let line = newlines.partition_point(|&i| i < span.start) + 1;
+		events.push(Event::Html(render(&code, line).into()));
+		events.push(Event::End(TagEnd::Paragraph));
+	}
+	pulldown_cmark_to_cmark::cmark(events.into_iter(), buf)?;
+	Ok(())
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::cfg::DEFAULT_PLAYGROUND_URL;
+
+	#[test]
+	fn each_fence_supplies_one_complete_source_including_whitespace() {
+		let mut seen = Vec::new();
+		let mut result = String::new();
+		replace_fences(
+			concat!(
+				"```rv\r\nfn a(){}\r\nfn b(){}\r\n```\r\n\r\n",
+				"> ```rv\n> fn c(){\n>   let s=\"x  \n> y\";\n> }\n> ```\n\n",
+				"  ```rv\n  fn d(){}\n  // comment \t\n  ```\n\n",
+				"```rv\n```\n\nFollowing paragraph\n\n",
+				"```rust\nfn skip(){}\n```\n\n",
+				"~~~rv\nfn last(){}\n~~~\n"
+			),
+			"rv",
+			&mut result,
+			|s, line| {
+				assert_eq!(line, [1, 6, 13, 18, 27][seen.len()]);
+				seen.push(s.to_owned());
+				"<div>rendered</div>".into()
+			},
+		)
+		.unwrap();
+		assert_eq!(
+			seen,
+			[
+				"fn a(){}\nfn b(){}\n",
+				"fn c(){\n  let s=\"x  \ny\";\n}\n",
+				"fn d(){}\n// comment \t\n",
+				"",
+				"fn last(){}\n"
+			]
+		);
+		assert_eq!(result.matches("<div>rendered</div>").count(), seen.len());
+		assert!(result.contains("Following paragraph"));
+		assert!(result.contains("fn skip(){}"));
+	}
+
+	#[test]
+	fn code_in_the_diagnostic_is_never_interpreted_as_markdown() {
+		let d = diagnostic("A diagnostic", "first\n\n--> `<T>`\n");
+		assert_eq!(
+			d,
+			"<div><b>A diagnostic</b><pre>first&#10;&#10;--&gt; `&lt;T&gt;`&#10;</pre></div>"
+		);
+	}
 
 	#[test]
 	fn base64url_matches_known_vectors() {
@@ -429,16 +553,71 @@ mod tests {
 	}
 
 	#[test]
+	fn one_revision_names_both_assets_and_their_exact_contents() {
+		let code = "<svg data-rv-panel=\"code\"><text>&amp;</text></svg>";
+		let timeline = "<svg data-rv-panel=\"timeline\"></svg>";
+		let rev = pair_version(code, timeline);
+		assert_ne!(rev, pair_version(code, "other drawing"));
+		assert_ne!(rev, pair_version("other code", timeline));
+		assert_ne!(pair_version("ab", "c"), pair_version("a", "bc"));
+		let stamp_attr = format!(" data-rv-version=\"{rev}\"");
+		for panel in [code, timeline] {
+			let asset = stamp(panel, &rev);
+			assert!(asset.starts_with(&format!("<svg{stamp_attr} ")));
+			assert_eq!(asset.replacen(&stamp_attr, "", 1), panel);
+		}
+		let div = figure_div("", 100, "../", "example-1", &rev, None);
+		assert!(div.contains(&format!("<template class=\"rv-pair\"{stamp_attr}>")));
+		assert_eq!(div.matches(&format!("?rv={rev}")).count(), 2);
+	}
+
+	#[test]
 	fn code_panel_keeps_a_floor_next_to_a_wide_timeline() {
 		// #1212: the code panel's wrapper gets at least half the row (or
 		// its own width), and the figure scrolls when both don't fit.
 		let svg = "<svg width=\"715px\" height=\"455px\" xmlns=\"http://www.w3.org/2000/svg\">";
 		assert_eq!(svg_width(svg), Some(715));
-		let div = figure_div("", 455, "example-0", svg_width(svg));
+		let div = figure_div("", 455, "../", "example-0", "abc", svg_width(svg));
 		assert!(div.contains("min-width: min(50%, 715px)"), "{}", div);
+		for panel in ["code", "timeline"] {
+			assert!(div.contains(&format!("data=\"../examples/example-0/vis_{panel}.svg?rv=abc\"")));
+		}
 		assert!(!div.contains("min-width: 0;"), "{}", div);
-		assert!(div.contains("flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: 455px"), "{}", div);
-		assert!(figure_div("", 1, "e", None).contains("min-width: 50%"));
+		assert!(
+			div.contains("flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: 455px"),
+			"{}",
+			div
+		);
+		assert!(figure_div("", 1, "", "e", "abc", None).contains("min-width: 50%"));
+	}
+
+	#[test]
+	fn figures_share_the_key_and_their_actual_panel_styles() {
+		let mut controls = FigureControls { playground_url: "", css: None };
+		let mut chapter = String::new();
+		assert!(controls.row("<svg/>", "").is_empty());
+		assert!(controls.row(r#"<svg><g data-rv-kind="line"/></svg>"#, "").is_empty());
+		let timeline = r#"<svg><style><![CDATA[.label { font-weight: bold; }]]></style><g data-rv-kind="build"/></svg>"#;
+		for _ in 0..2 {
+			let row = controls.row(timeline, "fn f() {}");
+			assert!(row.contains(r#"popovertarget="rv-drawing-key""#));
+			assert!(!row.contains("rv-playground-link"));
+			chapter.push_str(&row);
+		}
+		assert!(controls.row("<svg/>", "").is_empty());
+		controls.append_key(&mut chapter);
+		assert_eq!(chapter.matches(key::POPOVER).count(), 1);
+		assert_eq!(chapter.matches(".label { font-weight: bold; }").count(), 1);
+		assert_eq!(chapter.matches(key::CSS).count(), 1);
+	}
+
+	#[test]
+	fn a_page_without_marks_keeps_the_link_but_has_no_key() {
+		let mut controls = FigureControls { playground_url: DEFAULT_PLAYGROUND_URL, css: None };
+		let mut chapter = controls.row("<svg/>", "fn hello() {}");
+		controls.append_key(&mut chapter);
+		assert!(chapter.contains("rv-playground-link"));
+		assert!(!chapter.contains("rv-key"));
 	}
 
 	#[test]
@@ -452,8 +631,19 @@ mod tests {
 	}
 
 	#[test]
-	fn empty_url_disables_link() {
+	fn a_link_needs_both_a_destination_and_some_source() {
 		assert_eq!(playground_link("", "fn main() {}"), "");
+		assert_eq!(playground_link("https://example.org/", ""), "");
+		assert!(playground_link("https://example.org/", " \n").contains("#code=IAo\""));
+	}
+
+	#[test]
+	fn notices_are_plain_text_and_silent_omissions_stay_silent() {
+		assert!(page_notes(&[]).is_empty());
+		let s = page_notes(&["Skipped <T> & x".to_owned(), "Outside `path::<T>`".to_owned()]);
+		assert!(s.contains("<code dir=\"auto\">path::&lt;T&gt;</code>"));
+		assert!(s.contains("Skipped &lt;T&gt; &amp; x</div>"), "{}", s);
+		assert_eq!(s.matches("class=\"rv-note\"").count(), 2);
 	}
 
 	#[test]

@@ -1,0 +1,76 @@
+//! Read the endpoints from the actual targets, before looking at
+//! colour or prose. Require one common pair per insertion byte.
+//! The ordinary stroke check will consume these same elements, their
+//! complete paths, source ranges, evidence and words.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Edits(BTreeMap<usize, (Px, Px)>);
+
+impl Edits {
+    pub(super) fn measure(&mut self, marks: &[Mark<'_>], col: &Column) -> Result<()> {
+        let mut lines = marks.iter().filter(|m| m.kind == "line");
+        for g in &col.intervals {
+            let line = lines.next().context("missing interval")?;
+            let Some(p) = g.inline else { continue };
+            let points = line
+                .el
+                .first_element_child()
+                .and_then(|hit| hit.attribute("points"))
+                .context("missing statement target")?;
+            let (start, end) = points.split_once(' ').context("no statement endpoints")?;
+            let y = |point: &str| -> Result<Px> {
+                Ok(point
+                    .split_once(',')
+                    .context("missing ordinate")?
+                    .1
+                    .parse()?)
+            };
+            let span = (y(start)?, y(end)?);
+            ensure!(
+                self.0.insert(p, span).is_none_or(|v| v == span),
+                "columns disagree about an insertion"
+            );
+        }
+        ensure!(lines.next().is_none(), "extra interval");
+        Ok(())
+    }
+
+    pub(super) fn check(&self, grid: &mut Grid, geo: &Geometry, h: &Facts<'_>) -> Result<()> {
+        let mut last = 0;
+        for g in &h.gaps {
+            let Some(p) = g.inline else { continue };
+            if !g.active.iter().any(|s| geo.columns.contains_key(s)) {
+                continue;
+            }
+            let (a, b) = self.bounds(p)?;
+            ensure!(last <= a && a < b, "inline edits out of order");
+            geo.divides(g.cut, p, a, b)?;
+            // Even a statement with no marks separates two edits.
+            for y in [a, b] {
+                grid.use_track(g.first, y, 6, 6)?;
+            }
+            grid.inline.insert((a, b));
+            last = b;
+        }
+        Ok(())
+    }
+
+    pub(super) fn bounds(&self, p: usize) -> Result<(Px, Px)> {
+        self.0.get(&p).copied().context("missing inline edit")
+    }
+
+    // Intersect the physical row with the part after all earlier
+    // edits and before any edit following this item's final token.
+    pub(super) fn phase(&self, grid: &Grid, site: Site) -> (Px, Px) {
+        let mut first = grid.first(site.last);
+        let mut last = grid.last(site.last);
+        if let Some((_, &(_, after))) = self.0.range(..site.end).next_back() {
+            first = first.max(after);
+        }
+        if let Some((_, &(before, _))) = self.0.range(site.end..).next() {
+            last = last.min(before);
+        }
+        (first, last)
+    }
+}

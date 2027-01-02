@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './index.css';
+import '../../../rustviz-lib/src/key/key.css';
+import keyButton from '../../../rustviz-lib/src/key/button.html?raw';
+import drawingKey from '../../../rustviz-lib/src/key/key.html?raw';
 import { extensions } from './setup';
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -9,8 +12,8 @@ import axios from 'axios';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import ErrorCard from './ErrorCard';
 import { exampleGroups } from './examples';
-import { get as cacheGet, put as cachePut } from './svgCache';
-import { normalizeCode } from './normalizeCode';
+import { get as cacheGet, put as cachePut, isSvgPair, type SvgPair } from './svgCache';
+import { sameMenuEntry } from './menu';
 import { codeFromHash } from './linkCode';
 import {
   codeForSelection,
@@ -56,7 +59,7 @@ const LINK_CODE: string | null = codeFromHash(window.location.hash);
 
 const API_BASE: string = import.meta.env.VITE_API_BASE ?? '';
 
-declare function helpers(param: string): void;
+declare function helpers(param: string): (() => void) | undefined;
 
 // Viewport width threshold (px) below which the layout is considered
 // "narrow" — phones in portrait, narrow split windows, etc. Drives
@@ -135,7 +138,9 @@ class Editor {
     });
     const initial_state = EditorState.create({
       doc: code,
-      extensions: [...extensions, updateListener, this.themeSlot.of(editorTheme(theme))],
+      // Preserve a lone CR, which would otherwise become a new line.
+      // rustc itself normalizes any CRLF in the resulting string.
+      extensions: [EditorState.lineSeparator.of('\n'), ...extensions, updateListener, this.themeSlot.of(editorTheme(theme))],
     });
     this.view = new EditorView({ state: initial_state, parent: editorContainer });
   }
@@ -315,11 +320,9 @@ const Description: React.FC = () => (
       <a href="https://github.com/rustviz/rustviz/" target="_blank" rel="noreferrer">
         RustViz
       </a>{' '}
-      is a tool to visualize an approximation of the compile-time reasoning of{' '}
-      <a href="https://www.rust-lang.org/" target="_blank" rel="noreferrer">
-        Rust's
-      </a>{' '}
-      borrow checker.
+      shows how values move between variables and functions. Try{' '}
+      <strong>Move on assignment</strong> and hover over the dots, lines
+      and arrows to see what happens to each String.
     </p>
     <p>
       Try it out by writing a Rust program in the editor on the right, then clicking
@@ -335,52 +338,36 @@ const Description: React.FC = () => (
       If you are teaching Rust, see below for how to write your own teaching materials using RustViz.
     </p>
     <h3>Annotation markers</h3>
-    <p>You can keep individual items out of the visualization with comment markers:</p>
     <ul>
       <li>
-        <code>// rustviz: skip</code> on a <code>let</code> or <code>fn</code> line —
-        the item stays in the source but is omitted from the trace.
+        <code>// rustviz: skip</code> on a function heading keeps the code
+        and leaves out its timeline. On a <code>let</code> it asks to leave
+        out that variable. If another explanation needs it, it stays.
       </li>
       <li>
-        <code>// rustviz: hide</code> on a <code>fn</code>, <code>struct</code>,{" "}
-        <code>enum</code>, <code>impl</code>, <code>trait</code> or <code>use</code>{" "}
-        line (the line the item starts on) — removes the entire item from the
-        rendered code panel; call sites still draw their arrows.
+        <code>// rustviz: hide</code> on the first line of a simple
+        helper at the crate root omits its code and timeline. Later
+        lines keep their numbers. RustViz keeps the helper if removing it
+        could change how you read the remaining code.
       </li>
     </ul>
     <h3>Known limitations</h3>
-    {/* A short summary. The full, current list is the GitHub issues
-        labelled `limitation` (and `crash`), linked below. */}
     <p>
-      RustViz is a research tool. It only visualizes programs that compile, and
-      it handles a subset of Rust. The main gaps:
+      This lesson covers simple moves and copies of <code>String</code>,{' '}
+      integers, <code>f32</code>, <code>f64</code>, <code>char</code>,{' '}
+      <code>bool</code> and <code>()</code>. It also shows shared borrows,
+      calls, simple uses of <code>println!</code> and whole values such as
+      tuples, structs, enums, boxes and vectors. It checks the program with
+      the Rust compiler without running it.
     </p>
-    <ul>
-      <li>
-        Closures: captures are drawn, but what the closure body does when it
-        runs isn&apos;t shown on the captured variables&apos; timelines.
-      </li>
-      <li>
-        Macros: standard macros like <code>println!</code> and <code>vec!</code>{' '}
-        are handled; your own <code>macro_rules!</code> macros aren&apos;t.
-      </li>
-      <li>
-        Raw pointers and <code>async</code> code aren&apos;t modelled.
-      </li>
-      <li>
-        Some drawings are known to be wrong in tricky cases (branches,
-        closures, re-pointed references). If a drawing seems to contradict
-        what the compiler accepts or rejects, trust the compiler. See the{' '}
-        <a
-          href="https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Abug"
-          target="_blank"
-          rel="noreferrer"
-        >
-          open issues
-        </a>
-        .
-      </li>
-    </ul>
+    <p>
+      A thick dashed arrow shows a mutable borrow. A star on a dot
+      marks a read or write through a reference. Hover over a line
+      between statements to see which uses are allowed there.
+      Functions with field access, branches, loops or
+      closures may have no timeline. Look for the explanation
+      beside the diagram. Other functions in the file can still be drawn.
+    </p>
     <p>
       See the{' '}
       <a
@@ -589,10 +576,9 @@ const ExamplePicker: React.FC<ExamplePickerProps> = ({ selection, userExamples, 
 };
 
 function selectionMatchingCode(code: string): Selection {
-  const norm = normalizeCode(code);
   for (let chapter = 0; chapter < exampleGroups.length; chapter++) {
     const index = exampleGroups[chapter].examples.findIndex(
-      ex => normalizeCode(ex.code) === norm);
+      ex => sameMenuEntry(ex.code, code));
     if (index >= 0) return { kind: 'preloaded', chapter, index };
   }
   return DEFAULT_SELECTION;
@@ -611,14 +597,18 @@ function onResizeDrag(dragging: boolean): void {
   if (!dragging) uiEvent('panel_resize');
 }
 
+// One submission owns both panels and every note, or its error.
+type Display =
+  | { state: 'starting' | 'loading' | 'edited' }
+  | { state: 'failed'; code: string; message: string; kind: string | null }
+  | { state: 'ready'; code: string; page: SvgPair };
+
 const App: React.FC = () => {
-  const [isLoading, setIsLoading] = useState(false);
-  const [isErr, setErr] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Server-reported failure kind (X-RustViz-Error-Kind: "does-not-compile",
-  // "unsupported", ...) and the code that produced it, for the error card.
-  const [errorKind, setErrorKind] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState('');
+  const [display, setDisplay] = useState<Display>({ state: 'starting' });
+  const isLoading = display.state === 'loading';
+  const hasDrawing = display.state === 'ready' && display.page.timeline_panel.includes('data-rv-kind=');
+  const vizRef = useRef<HTMLDivElement>(null);
+  const inflightRef = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   // Colour theme. index.html already applied the saved one before first
   // paint; only an explicit choice is saved, so a viewer who never picks
@@ -635,11 +625,6 @@ const App: React.FC = () => {
     saveTheme(t);
     uiEvent('theme_change', t);
   };
-  const [code_svg, setCodeSvg] = useState<string | null>(null);
-  const [timeline_svg, setTimelineSvg] = useState<string | null>(null);
-  // The program the shown panels were rendered from (names the figure in
-  // the usage log; unused when telemetry is off).
-  const [renderedCode, setRenderedCode] = useState<string | null>(null);
 
   // Persisted user examples + the current selection. Both hydrated
   // from localStorage on first render (useState initializer runs once)
@@ -699,11 +684,16 @@ const App: React.FC = () => {
   const runExample = (code: string): string | undefined => {
     const sel = selectionRef.current;
     if (sel.kind === 'user') return 'user';
-    const shown = normalizeCode(codeForSelection(sel, userExamplesRef.current));
-    return shown === code ? exampleLabel(sel) : undefined;
+    const shown = codeForSelection(sel, userExamplesRef.current);
+    return sameMenuEntry(shown, code) ? exampleLabel(sel) : undefined;
   };
 
   const handleEditorChange = (code: string, charsChanged: number) => {
+    // An edit retires the previous answer even if its request or
+    // cache lookup has not returned yet.
+    inflightRef.current?.abort();
+    inflightRef.current = null;
+    setDisplay({ state: 'edited' });
     noteEdit(code, charsChanged);
     const sel = selectionRef.current;
     const examples = userExamplesRef.current;
@@ -750,113 +740,54 @@ const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Tracks the AbortController of the in-flight /submit-code request,
-  // if any. When a fresh request starts (Generate clicked OR a new
-  // example picked from the dropdown mid-loading) we abort the
-  // previous one and stash this controller so any later response from
-  // the now-stale request can be ignored. Without this, two rapid
-  // requests could race and the LATER-resolving one (which is older,
-  // because we don't control network ordering) would overwrite the
-  // newer result.
-  const inflightRef = useRef<AbortController | null>(null);
-
   const handleClick = async () => {
     if (!editor) return;
 
     inflightRef.current?.abort();
-    const controller = new AbortController();
-    inflightRef.current = controller;
+    const request = new AbortController();
+    inflightRef.current = request;
+    setDisplay({ state: 'starting' });
 
-    // Strip trailing-on-each-line whitespace before hashing and
-    // POSTing. The editor often gets terminal-pasted snippets with
-    // invisible right-padding, which would otherwise miss the
-    // dropdown / user-side cache and force an API round-trip for
-    // visually-identical input.
-    const code = normalizeCode(editor.getCurrentCode());
-
-    // Cache lookup before we set the spinner. If we've rendered this
-    // exact source before — either at build time (any dropdown
-    // example) or earlier in this browser (any user-edited snippet
-    // they've already Generated once) — show it instantly with no
-    // /submit-code round-trip and no "compile server is waking up"
-    // message.
+    // Use the very same text for the editor, lookup and request.
+    const code = editor.getCurrentCode();
     const run = runStarted(code, runExample(code));
-    const cached = await cacheGet(code);
+    const cached = await cacheGet(code).catch(() => null);
+    if (inflightRef.current !== request) return;
     if (cached) {
-      // A newer request might have started between the await above
-      // and now; honour it.
-      if (inflightRef.current !== controller) return;
-      setCodeSvg(cached.code_panel);
-      setTimelineSvg(cached.timeline_panel);
-      setRenderedCode(code);
-      setErr(false);
-      setIsLoading(false);
+      setDisplay({ state: 'ready', page: cached, code });
       runFinished(run, { cached: true });
       return;
     }
 
-    setIsLoading(true);
-
+    setDisplay({ state: 'loading' });
     try {
       const response = await axios.post(`${API_BASE}/submit-code`, { code }, {
-        signal: controller.signal,
+        signal: request.signal,
         headers: submitHeaders(),
       });
-      // A newer request was started while we were waiting; whoever
-      // started it owns the UI now. Drop this response on the floor.
-      if (inflightRef.current !== controller) return;
-
+      if (inflightRef.current !== request) return;
       runFinished(run, { status: response.status });
-      if (response.status === 200) {
-        setCodeSvg(response.data.code_panel);
-        setTimelineSvg(response.data.timeline_panel);
-        setRenderedCode(code);
-        setErr(false);
-        // Memoize so a re-run of the same snippet is instant. Fire-
-        // and-forget — a localStorage write failure here doesn't
-        // affect the rendering the user is about to see.
-        void cachePut(code, {
-          code_panel: response.data.code_panel,
-          timeline_panel: response.data.timeline_panel,
-        });
+      if (response.status === 200 && isSvgPair(response.data)) {
+        setDisplay({ state: 'ready', page: response.data, code });
+        void cachePut(code, response.data).catch(() => {});
       } else {
-        console.error('Error:', response.statusText);
-        setError(String(response.data));
-        setErrorKind(null);
-        setErrorCode(code);
-        setErr(true);
+        const message = 'This page needs a matching RustViz server. Please reload and try again.';
+        setDisplay({ state: 'failed', message, code, kind: null });
       }
     } catch (error) {
-      // We aborted this request because a newer one started; not an
-      // actual error from the user's perspective.
-      if (axios.isCancel(error) || controller.signal.aborted) return;
-      if (inflightRef.current !== controller) return;
-
+      if (inflightRef.current !== request) return;
       if (axios.isAxiosError(error) && error.response) {
         const data = error.response.data;
-        const message = typeof data === 'string' ? data : JSON.stringify(data);
-        setError(message);
-        const kind = error.response.headers?.['x-rustviz-error-kind'];
-        setErrorKind(typeof kind === 'string' ? kind : null);
-        runFinished(run, {
-          status: error.response.status,
-          errorKind: typeof kind === 'string' ? kind : null,
-          message,
-        });
+        const message = (typeof data === 'string' ? data : JSON.stringify(data)) ||
+          'RustViz didn’t return a page. Please try again.';
+        const header = error.response.headers?.['x-rustviz-error-kind'];
+        const kind = typeof header === 'string' ? header : null;
+        setDisplay({ state: 'failed', message, code, kind });
+        runFinished(run, { status: error.response.status, errorKind: kind, message });
       } else {
-        setError('An unexpected error occurred');
-        setErrorKind(null);
+        const message = 'RustViz couldn’t reach the compiler. Please try again.';
+        setDisplay({ state: 'failed', message, code, kind: null });
         runFinished(run, { network: true });
-      }
-      setErrorCode(code);
-      console.error('An error occurred:', error);
-      setErr(true);
-    } finally {
-      // Only the current (latest) request's resolution should toggle
-      // off the loading state — older aborted requests must not
-      // race-clear loading while a newer one is still running.
-      if (inflightRef.current === controller) {
-        setIsLoading(false);
       }
     }
   };
@@ -868,21 +799,31 @@ const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
-  // Re-attach hover/tooltip listeners whenever the SVG content
-  // changes. Without this, switching examples while the cursor sits
-  // over the viz panel leaves the new SVG nodes without listeners
-  // (the wrapper div's onMouseEnter doesn't refire), and tooltips
-  // silently stop working until the user moves the cursor out and
-  // back in. helpers() is idempotent — it tags triggers with a
-  // .listener class to skip already-bound nodes.
+  // Print the key in normal flow. Use the renderer's dark-on-light
+  // palette for the panels even when printing without backgrounds.
   useEffect(() => {
-    helpers('ex2');
-    figuresChanged();
-  }, [code_svg, timeline_svg]);
-  // The error card replaces the figure (usage log only).
+    const content = vizRef.current;
+    if (!hasDrawing || !content) return;
+    const before = () => {
+      document.getElementById('rv-drawing-key')?.hidePopover?.();
+      content.dataset.rvTheme = 'rust';
+    };
+    const after = () => { delete content.dataset.rvTheme; };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+    };
+  }, [hasDrawing]);
+
+  // Bind after both panels are mounted. Replacing either panel or
+  // showing an error must also dismiss a hover on the previous page.
   useEffect(() => {
+    const release = helpers('ex2');
     figuresChanged();
-  }, [isErr]);
+    return release;
+  }, [display]);
 
   // Switch to a different example (preloaded or user-created).
   // Setting selection + pushing the new code into the editor are both
@@ -1006,7 +947,13 @@ const App: React.FC = () => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const code = await file.text();
+    let code: string;
+    try {
+      code = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
+    } catch {
+      window.alert('RustViz couldn’t read this file as UTF-8. The editor hasn’t changed.');
+      return;
+    }
     const stem = file.name.replace(/\.rs$/i, '');
     const created: UserExample = {
       id: newId(),
@@ -1207,26 +1154,42 @@ const App: React.FC = () => {
               </p>
             </div>
           )}
-          {/* Keep the previous render visible while a fresh one is in
-              flight — losing it on every Generate click feels worse
-              than briefly showing stale arrows. */}
-          {isErr && error ? (
-            <ErrorCard err_string={error} kind={errorKind} code={errorCode} />
-          ) : (
-            <div className="viz-content">
-              <div className="flex-container vis_block">
-                <div
-                  className="ex2 code_panel"
-                  dangerouslySetInnerHTML={{ __html: code_svg ?? '' }}
-                />
-                <div
-                  className="ex2 tl_panel"
-                  data-rv-figure-id={
-                    TELEMETRY_ENABLED && renderedCode !== null ? figureIdFor(renderedCode) : undefined
-                  }
-                  style={{ width: 'auto' }}
-                  dangerouslySetInnerHTML={{ __html: timeline_svg ?? '' }}
-                />
+          {display.state === 'edited' && (
+            <p className="rv-note">The code has changed. Choose Generate Visualization to draw it.</p>
+          )}
+          {display.state === 'failed' && (
+            <ErrorCard err_string={display.message} kind={display.kind} code={display.code} />
+          )}
+          {display.state === 'ready' && (
+            <div className="viz-content" ref={vizRef}>
+              {hasDrawing && (
+                <div className="viz-key" dangerouslySetInnerHTML={{ __html: keyButton }} />
+              )}
+              {display.page.notes.map(note => (
+                <p className="rv-note" key={note}>
+                  {note.split(/(`[^`]+`)/).map((part, index) =>
+                    index % 2 ? <code dir="auto" key={index}>{part.slice(1, -1)}</code> : part
+                  )}
+                </p>
+              ))}
+              <div className="viz-row">
+                <div className="flex-container vis_block">
+                  <div
+                    className="ex2 code_panel"
+                    dangerouslySetInnerHTML={{ __html: display.page.code_panel }}
+                  />
+                  <div
+                    className="ex2 tl_panel"
+                    data-rv-figure-id={
+                      TELEMETRY_ENABLED ? figureIdFor(display.code) : undefined
+                    }
+                    style={{ width: 'auto' }}
+                    dangerouslySetInnerHTML={{ __html: display.page.timeline_panel }}
+                  />
+                </div>
+                {hasDrawing && (
+                  <div className="viz-key-space" dangerouslySetInnerHTML={{ __html: drawingKey }} />
+                )}
               </div>
             </div>
           )}

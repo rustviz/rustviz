@@ -12,6 +12,11 @@ rustviz svg foo.rs                 # writes foo.code.svg + foo.timeline.svg
 rustviz html foo.rs                # writes foo.html (both SVGs + tooltip JS inlined)
 ```
 
+This branch shows straight-line moves and copies. HTML includes plain-text
+notices for the functions outside its scope. The SVG command writes them
+to stderr. Add `--notes-json` to receive a JSON array on stdout instead.
+Use a plugin built from the same revision.
+
 ## Subcommands
 
 | Command | What it writes |
@@ -30,6 +35,7 @@ one-shot CLI, the underlying API lives in
 use rustviz_lib::Rustviz;
 
 let rv = Rustviz::new(code)?;
+for note in rv.notes() { eprintln!("{note}"); }
 std::fs::write("code.svg", rv.code_panel_string())?;
 std::fs::write("timeline.svg", rv.timeline_panel_string())?;
 ```
