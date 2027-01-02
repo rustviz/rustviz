@@ -234,7 +234,28 @@ impl<'a> Ink<'a> {
         let destruction = if due.destroyed == 0 {
             None
         } else {
-            let certain = due.destroyed == ways;
+            let mut mixed = 0u64;
+            for &(v, i) in &due.changes {
+                let row = &family.visits[v];
+                let Some(k) = row.c.columns[s].changes[i].destruction else {
+                    continue;
+                };
+                if let history::Action::Drop { value, .. } = row.history.events[k].action {
+                    if row
+                        .history
+                        .parts
+                        .ladders
+                        .get(&value)
+                        .is_some_and(|l| l.0.values().any(|payment| !payment.retained()))
+                    {
+                        mixed |= 1 << v;
+                    }
+                }
+            }
+            if mixed != 0 {
+                m.tag.expect("data-rv-drop-mixed", format!("{mixed:x}"))?;
+            }
+            let certain = due.destroyed == ways && mixed == 0;
             m.tag
                 .expect("data-rv-drop", if certain { "true" } else { "may" })?;
             m.tag

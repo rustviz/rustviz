@@ -6,6 +6,7 @@ mod positions;
 
 mod fields;
 mod patterns;
+mod variants;
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
 use rustviz_lib::{Decision, FieldLimit, Function, Notice, Rustviz};
@@ -32,6 +33,7 @@ pub struct Gap {
     pub partial: bool,
     pub exclusive: bool,
     pub may_be_empty: bool,
+    pub may_have_moved: bool,
     pub borrowed_mutably: bool,
     pub borrowed_immutably: bool,
 }
@@ -1545,13 +1547,35 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         triangle,
                     );
                 }
+                let mixed = mark
+                    .attribute("data-rv-drop-mixed")
+                    .map_or(0, |_| mask(mark, "data-rv-drop-mixed"));
+                if mixed != 0 {
+                    assert!(mark.has_attribute("data-rv-ways") && hollow)
+                }
                 if mark.has_attribute("data-rv-ways") {
                     assert_eq!(triangle || hollow, mark.has_attribute("data-rv-drop-ways"));
                     if triangle || hollow {
                         let support = mask(mark, "data-rv-ways");
                         let drops = mask(mark, "data-rv-drop-ways");
                         assert_eq!(drops & support, drops);
-                        assert_eq!(drops == support, triangle);
+                        assert_eq!(mixed & drops, mixed);
+                        assert_eq!(drops == support && mixed == 0, triangle);
+                        if triangle {
+                            for item in &details.items {
+                                if item.fact["End"].is_number() || item.fact["Prior"].is_number() {
+                                    let clause = item
+                                        .text
+                                        .strip_prefix(&format!("{name} goes out of scope. "))
+                                        .unwrap_or(&item.text);
+                                    if clause.starts_with("Rust drops ")
+                                        || clause.starts_with("Rust either drops ")
+                                    {
+                                        variants::disposal(name, clause, false);
+                                    }
+                                }
+                            }
+                        }
                         if hollow {
                             let text = mark.attribute("data-tooltip-text").unwrap();
                             if !text.contains("If ") {
@@ -1571,20 +1595,28 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                 } else {
                                     &item.text
                                 };
-                                let mut fields = BTreeSet::new();
-                                for group in tail.trim_end_matches('.').split(". ") {
-                                    let what = group
-                                        .strip_suffix(" may be dropped here")
-                                        .expect("unconditional destruction on some visits");
-                                    for member in what.split(", ").flat_map(|g| g.split(" and ")) {
-                                        let member = member.strip_prefix("and ").unwrap_or(member);
-                                        assert!(
-                                            member.starts_with(&format!("{root}."))
-                                                && fields.insert(member)
-                                        );
+                                if tail.starts_with("Rust may ") {
+                                    variants::disposal(root, tail, true);
+                                } else {
+                                    assert_eq!(mixed, 0);
+                                    let mut fields = BTreeSet::new();
+                                    for group in tail.trim_end_matches('.').split(". ") {
+                                        let what = group
+                                            .strip_suffix(" may be dropped here")
+                                            .expect("unconditional destruction on some visits");
+                                        for member in
+                                            what.split(", ").flat_map(|g| g.split(" and "))
+                                        {
+                                            let member =
+                                                member.strip_prefix("and ").unwrap_or(member);
+                                            assert!(
+                                                member.starts_with(&format!("{root}."))
+                                                    && fields.insert(member)
+                                            );
+                                        }
                                     }
+                                    assert!(!fields.is_empty());
                                 }
-                                assert!(!fields.is_empty());
                             }
                         }
                     }
@@ -1745,6 +1777,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         partial: !question.missing.is_empty(),
                         exclusive,
                         may_be_empty: question.may_be_empty,
+                        may_have_moved: details.items[0]
+                            .text
+                            .split(". ")
+                            .any(|s| s.starts_with(&format!("{name} may have moved on L")))
+                            && visits(mark).count() > 1,
                         borrowed_mutably: question.active_mut,
                         borrowed_immutably: question.active_shared,
                     });
@@ -1997,6 +2034,11 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                     Some(kind)
                 }
                 Some(Notice::PatternBinding) => {
+                    use syn::parse::Parser;
+                    let site = f.notice_site.as_ref().expect("missing name");
+                    let _ = syn::Pat::parse_multi_with_leading_vert
+                        .parse_str(&normalized[site.start..site.end])
+                        .expect("missing pattern");
                     let tail = &normalized[f.heading.end..];
                     assert!(
                         tail.contains("match") || (tail.contains("if") && tail.contains("let"))
@@ -2004,6 +2046,21 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                     Some(Notice::PatternBinding)
                 }
                 Some(Notice::PatternFields) => {
+                    use syn::parse::Parser;
+                    let site = f.notice_site.as_ref().expect("missing test on a field");
+                    let pat = syn::Pat::parse_multi_with_leading_vert
+                        .parse_str(&normalized[site.start..site.end])
+                        .expect("missing field pattern");
+                    fn ungroup(mut p: &syn::Pat) -> &syn::Pat {
+                        while let syn::Pat::Paren(g) = p {
+                            p = &g.pat;
+                        }
+                        p
+                    }
+                    assert!(matches!(
+                        ungroup(&pat),
+                        syn::Pat::Struct(_) | syn::Pat::TupleStruct(_)
+                    ));
                     let tail = &normalized[f.heading.end..];
                     assert!(tail.contains("match") || tail.contains("let"));
                     assert!(tail.contains('(') || tail.contains('{'));
@@ -2137,9 +2194,7 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                 "a `match` supplies an argument to a call that takes a reference"
             }
             Notice::PatternBinding => "this version doesn’t show a name bound this way",
-            Notice::PatternFields => {
-                "this version doesn’t show patterns with fields, such as `Some(_)`"
-            }
+            Notice::PatternFields => "this version doesn’t show a test on a field in a pattern",
             Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::Impl if names.len() == 1 => "it belongs to a trait implementation",
             Notice::Impl => "each belongs to a trait implementation",

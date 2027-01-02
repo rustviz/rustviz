@@ -17,9 +17,12 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
     let through = p.is_indirect();
     let fields = &p.projection[usize::from(through)..];
     if (through && !matches!(p.projection.first(), Some(mir::ProjectionElem::Deref)))
-        || !fields
-            .iter()
-            .all(|x| matches!(x, mir::ProjectionElem::Field(..)))
+        || !fields.iter().all(|x| {
+            matches!(
+                x,
+                mir::ProjectionElem::Field(..) | mir::ProjectionElem::Downcast(..)
+            )
+        })
     {
         return Err((Projection, at));
     }

@@ -12,11 +12,18 @@ use rustc_middle::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// One normal trail for each possible private tag. None is one
+/// whole Drop. Some([]) is the empty trail. Field paths in a
+/// nonempty trail identify the actual retained instructions.
+pub(in crate::steps) type Table = Vec<Option<Vec<Vec<usize>>>>;
+type Flags = BTreeMap<Local, bool>;
+
 /// One earlier terminator may turn into several projected drops.
 /// Preserve their order and check it against the live children.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Group {
     pub candidate: BasicBlock,
+    pub cases: Table,
     pub fields: Option<Vec<Vec<usize>>>,
 }
 
@@ -25,6 +32,8 @@ pub(super) struct Runtime<'tcx> {
     // Indices in the private source-scope table to original blocks.
     labels: BTreeMap<usize, BasicBlock>,
     flags: BTreeSet<Local>,
+    ladders: BTreeMap<BasicBlock, Vec<BasicBlock>>,
+    folded: BTreeMap<BasicBlock, Vec<(BasicBlock, usize)>>,
     parts: BTreeMap<BasicBlock, Vec<usize>>,
 }
 
@@ -50,12 +59,52 @@ impl<'tcx> Runtime<'tcx> {
         rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut body);
         let mut flags = BTreeSet::new();
         let mut parts = BTreeMap::new();
+        let mut ladders = BTreeMap::new();
+        let mut folded = BTreeMap::<BasicBlock, Vec<(BasicBlock, usize)>>::new();
+        let mut tags = BTreeSet::new();
         for (bb, block) in body
             .basic_blocks
             .iter_enumerated()
             .filter(|(_, bb)| !bb.is_cleanup)
         {
             let term = block.terminator();
+            // SimplifyCfg can join a private test to the preceding
+            // code. If every target coincides it removes the switch,
+            // leaving the labelled discriminant at its exact position.
+            for (i, s) in block.statements.iter().enumerate() {
+                let S::Assign(pair) = &s.kind else { continue };
+                let Rvalue::Discriminant(place) = pair.1 else {
+                    continue;
+                };
+                let dest = pair.0;
+                if dest.local.index() < original.local_decls.len() {
+                    continue;
+                }
+                let scope = s.source_info.scope;
+                let &candidate = labels.get(&scope.index()).ok_or(Error::RuntimeDrop)?;
+                if !matches!(original[candidate].terminator().kind,T::Drop{place:q,..} if q==place)
+                    || !place.projection.is_empty()
+                    || !dest.projection.is_empty()
+                    || !tags.insert(candidate)
+                {
+                    return Err(Error::Elaboration("private discriminant"));
+                }
+                let d = original.local_decls[place.local]
+                    .ty
+                    .ty_adt_def()
+                    .filter(|d| d.is_enum() && !d.variants().is_empty())
+                    .ok_or(Error::RuntimeDrop)?;
+                if matches!(term.kind,T::SwitchInt{discr:Operand::Move(p),..} if p==dest) {
+                    if term.source_info.scope != scope || i + 1 != block.statements.len() {
+                        return Err(Error::RuntimeDrop);
+                    }
+                } else {
+                    folded
+                        .entry(bb)
+                        .or_default()
+                        .push((candidate, d.variants().len()));
+                }
+            }
             if let T::Drop { place, .. } = term.kind {
                 let &source = labels
                     .get(&term.source_info.scope.index())
@@ -94,6 +143,34 @@ impl<'tcx> Runtime<'tcx> {
                         return Err(Error::RuntimePath);
                     }
                 }
+                T::Drop { place, .. } if matches!(discr, Operand::Move(_)) => {
+                    if !tags.contains(source)
+                        || folded
+                            .get(&bb)
+                            .is_some_and(|xs| xs.iter().any(|(b, _)| b == source))
+                    {
+                        return Err(Error::Elaboration("dispatch without a test"));
+                    }
+                    let d = original.local_decls[place.local]
+                        .ty
+                        .ty_adt_def()
+                        .filter(|d| d.is_enum())
+                        .ok_or(Error::RuntimeDrop)?;
+                    let keys = d.discriminants(tcx).map(|(_, v)| v.val).collect::<Vec<_>>();
+                    let mut remaining = targets.iter().map(|(v, _)| v).collect::<BTreeSet<_>>();
+                    if remaining.len() != targets.all_values().len() || keys.is_empty() {
+                        return Err(Error::RuntimeDrop);
+                    }
+                    let mut edges = vec![];
+                    for k in keys {
+                        remaining.remove(&k);
+                        edges.push(targets.target_for_value(k));
+                    }
+                    if !remaining.is_empty() {
+                        return Err(Error::RuntimeDrop);
+                    }
+                    ladders.insert(bb, edges);
+                }
                 T::Drop { .. } => {
                     let Operand::Copy(p) = discr else {
                         return Err(Error::RuntimeDrop);
@@ -105,8 +182,9 @@ impl<'tcx> Runtime<'tcx> {
                     if !p.projection.is_empty()
                         || p.local.index() < original.local_decls.len()
                         || !body.local_decls[p.local].ty.is_bool()
-                        || kept.source_info.scope != label
-                        || !matches!(kept.kind, T::Drop { .. })
+                        || !(kept.source_info.scope==label&&matches!(kept.kind,T::Drop{..}
+                           | T::SwitchInt{discr:Operand::Move(_),..})
+                           || body[yes].statements.iter().any(|s|s.source_info.scope==label && matches!(&s.kind,S::Assign(a) if matches!(a.1,Rvalue::Discriminant(_)))))
                     {
                         return Err(Error::RuntimeDrop);
                     }
@@ -117,7 +195,7 @@ impl<'tcx> Runtime<'tcx> {
         }
         // Erasing the private labels after an expansion must leave
         // exactly the ordinary elaboration, including cleanup edges.
-        if !parts.is_empty() {
+        if !parts.is_empty() || !tags.is_empty() {
             let mut plain = original.clone();
             rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut plain);
             if plain.basic_blocks.len() != body.basic_blocks.len()
@@ -147,7 +225,92 @@ impl<'tcx> Runtime<'tcx> {
             parts,
             labels,
             flags,
+            ladders,
+            folded,
         })
+    }
+
+    fn writes(&self, bb: BasicBlock, flags: &mut Flags) -> Check<()> {
+        let block = &self.body[bb];
+        for s in &block.statements {
+            if let S::Assign(pair) = &s.kind {
+                let dst = pair.0;
+                if self.flags.contains(&dst.local) {
+                    let Rvalue::Use(Operand::Constant(c)) = &pair.1 else {
+                        return Err(Error::RuntimeDrop);
+                    };
+                    if !dst.projection.is_empty() {
+                        return Err(Error::RuntimeDrop);
+                    }
+                    flags.insert(dst.local, c.const_.try_to_bool().ok_or(Error::RuntimeDrop)?);
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    // Follow even an empty route. No original choice, call or
+    // instruction of another candidate can be spent inside one.
+    // Flag writes may differ. A later test needs another common
+    // write if these paths do not leave its value determined.
+    fn dispatch(&self, bb: BasicBlock, flags: &mut Flags) -> Check<(BasicBlock, Table)> {
+        let scope = self.body[bb].terminator().source_info.scope;
+        let mut result = vec![];
+        let mut join = None;
+        let mut common: Option<Flags> = None;
+        for &start in &self.ladders[&bb] {
+            let mut local = flags.clone();
+            let mut at = start;
+            let mut visited = BTreeSet::new();
+            let mut bill = Some(vec![]);
+            loop {
+                let block = &self.body[at];
+                if block.is_cleanup || !visited.insert(at) {
+                    return Err(Error::RuntimePath);
+                }
+                let term = block.terminator();
+                if term.source_info.scope != scope {
+                    if *join.get_or_insert(at) != at {
+                        return Err(Error::Elaboration("split continuation"));
+                    }
+                    break;
+                }
+                self.writes(at, &mut local)?;
+                at = match &term.kind {
+                    T::Goto { target } => *target,
+                    T::SwitchInt {
+                        discr: Operand::Copy(p),
+                        targets,
+                    } => {
+                        let flag = local
+                            .get(&p.local)
+                            .ok_or(Error::Elaboration("missing field flag"))?;
+                        targets.target_for_value(u128::from(*flag))
+                    }
+                    T::Drop { target, .. } => {
+                        let paid = bill.as_mut().ok_or(Error::RuntimeDrop)?;
+                        if let Some(path) = self.parts.get(&at) {
+                            paid.push(path.clone());
+                        } else if paid.is_empty() {
+                            bill = None
+                        } else {
+                            return Err(Error::RuntimeDrop);
+                        }
+                        *target
+                    }
+                    _ => return Err(Error::Elaboration("foreign instruction")),
+                };
+            }
+            if let Some(known) = &mut common {
+                known.retain(|k, v| local.get(k) == Some(v))
+            } else {
+                common = Some(local)
+            }
+            result.push(bill);
+        }
+        *flags = common.ok_or(Error::RuntimeDrop)?;
+        Ok((join.ok_or(Error::RuntimeDrop)?, result))
     }
 
     pub fn drops(
@@ -162,24 +325,23 @@ impl<'tcx> Runtime<'tcx> {
         let mut seen = BTreeSet::new();
         let mut spent = BTreeSet::new();
         let mut kept = VecDeque::<Group>::new();
+        let mut folded = BTreeMap::new();
         loop {
             let block = &self.body[bb];
             if block.is_cleanup || !seen.insert(bb) {
                 return Err(Error::RuntimePath);
             }
-            for s in &block.statements {
-                if let S::Assign(pair) = &s.kind {
-                    let dst = pair.0;
-                    if self.flags.contains(&dst.local) {
-                        let Rvalue::Use(Operand::Constant(c)) = &pair.1 else {
-                            return Err(Error::RuntimeDrop);
-                        };
-                        if !dst.projection.is_empty() {
-                            return Err(Error::RuntimeDrop);
-                        }
-                        flags.insert(dst.local, c.const_.try_to_bool().ok_or(Error::RuntimeDrop)?);
-                    }
+            self.writes(bb, &mut flags)?;
+            for &(candidate, width) in self.folded.get(&bb).into_iter().flatten() {
+                if !spent.insert(candidate) {
+                    return Err(Error::RuntimeDrop);
                 }
+                folded.insert(candidate, width);
+                kept.push_back(Group {
+                    candidate,
+                    fields: Some(vec![]),
+                    cases: vec![],
+                });
             }
             let term = block.terminator();
             let label = || self.labels.get(&term.source_info.scope.index()).copied();
@@ -196,6 +358,7 @@ impl<'tcx> Runtime<'tcx> {
                         if spent.insert(source) {
                             kept.push_back(Group {
                                 candidate: source,
+                                cases: vec![],
                                 fields: Some(vec![]),
                             });
                         }
@@ -212,6 +375,7 @@ impl<'tcx> Runtime<'tcx> {
                         }
                         kept.push_back(Group {
                             candidate: source,
+                            cases: vec![],
                             fields: None,
                         });
                     }
@@ -222,6 +386,17 @@ impl<'tcx> Runtime<'tcx> {
                     if let Some(switch) = program.switches.get(&source) {
                         let edge = *choices.next().ok_or(Error::RuntimePath)?;
                         switch.target(targets, edge).ok_or(Error::RuntimePath)?
+                    } else if self.ladders.contains_key(&bb) {
+                        if !spent.insert(source) {
+                            return Err(Error::RuntimeDrop);
+                        }
+                        let (next, cases) = self.dispatch(bb, &mut flags)?;
+                        kept.push_back(Group {
+                            candidate: source,
+                            fields: None,
+                            cases,
+                        });
+                        next
                     } else {
                         let Operand::Copy(p) = discr else {
                             return Err(Error::RuntimeDrop);
@@ -230,7 +405,23 @@ impl<'tcx> Runtime<'tcx> {
                         targets.target_for_value(u128::from(set))
                     }
                 }
-                T::Return if choices.next().is_none() => return Ok(kept),
+                T::Return if choices.next().is_none() => {
+                    for g in &mut kept {
+                        if let Some(n) = folded.remove(&g.candidate) {
+                            let fields = g.fields.take().ok_or(Error::RuntimeDrop)?;
+                            if n > 1 && !fields.is_empty() {
+                                return Err(Error::Elaboration(
+                                    "shared projection on different variants",
+                                ));
+                            }
+                            g.cases = vec![Some(fields); n]
+                        }
+                    }
+                    if !folded.is_empty() {
+                        return Err(Error::RuntimeDrop);
+                    }
+                    return Ok(kept);
+                }
                 _ => return Err(Error::RuntimePath),
             }
         }

@@ -251,7 +251,9 @@ impl Dot {
         let (row, mut word) = main.context("no change")?;
         let mut words = if fact == Fact::End(s) {
             let b = f.bindings.get(s).context("ending an unnamed result")?;
-            let why = if self.partial(visits, s) {
+            let why = if let Some(bill) = self.variants(visits, s, true)? {
+                Exit::Cases(bill)
+            } else if self.partial(visits, s) {
                 self.departure(f, visits, s)?
             } else {
                 let empty = exits.empty | exits.moved;
@@ -284,7 +286,9 @@ impl Dot {
             wording
         } else if let Some(mut old) = before {
             let root = visits[0].c.places.place(s).slot;
-            if visits[0].c.places.families.contains_key(&root) {
+            if let Some(bills) = self.variants(visits, s, false)? {
+                old.claim = Claim::OldCases(bills);
+            } else if visits[0].c.places.product(f, root) {
                 ensure!(
                     matches!(old.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)),
                     "invalid old field"

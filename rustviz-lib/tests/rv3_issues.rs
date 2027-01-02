@@ -867,6 +867,10 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
                     assert!(g.borrowed_mutably && !g.exclusive, "{}", a.what);
                     false
                 }
+                "maybe-moved" => {
+                    assert!(g.may_have_moved && !g.exclusive, "{}", a.what);
+                    false
+                }
                 "maybe-unassigned" => {
                     assert!(g.may_be_empty && !g.exclusive, "{}", a.what);
                     false
@@ -1292,6 +1296,24 @@ fn rv3_issue_cases_against_pages() {
             "1621_two_phase_push_len_b" => {
                 assert_eq!(matched, 5);
                 two_phase(&case, rv);
+            }
+            "1595_struct_moved_in_arm" => {
+                let states = case.state.len() + case.oracle.as_ref().unwrap().states.len();
+                assert_eq!(matched, states);
+                let text = rv.timeline_panel_string();
+                let doc = roxmltree::Document::parse(&text).unwrap();
+                for name in ["a", "b"] {
+                    let drop = doc
+                        .descendants()
+                        .find(|n| {
+                            n.attribute("data-rv-kind") == Some("dot")
+                                && n.attribute("data-rv-line") == Some("9")
+                                && n.attribute("data-rv-label") == Some(name)
+                                && n.attribute("data-rv-drop") == Some("true")
+                        })
+                        .unwrap();
+                    assert_eq!(drop.attribute("data-rv-ways"), Some("1"));
+                }
             }
             "1804_rest_needs_no_drop_nested" => {
                 let all = &case.oracle.as_ref().unwrap().states;

@@ -162,9 +162,24 @@ impl Rows {
     }
 }
 
-struct Uses(Vec<usize>);
+struct Uses(Vec<usize>, BTreeSet<mir::Local>);
 
 impl<'tcx> Visitor<'tcx> for Uses {
+    fn visit_place(
+        &mut self,
+        place: &mir::Place<'tcx>,
+        context: PlaceContext,
+        location: mir::Location,
+    ) {
+        if place
+            .projection
+            .iter()
+            .any(|p| matches!(p, mir::PlaceElem::Downcast(..)))
+        {
+            self.1.insert(place.local);
+        }
+        self.super_place(place, context, location)
+    }
     fn visit_local(&mut self, local: mir::Local, _: PlaceContext, _: mir::Location) {
         let n = &mut self.0[local.index()];
         *n = n.saturating_add(1);
@@ -184,7 +199,7 @@ fn machine(
         ways == routes::arrivals(body)?,
         "different number of returning walks"
     );
-    let mut counts = Uses(vec![0; body.local_decls.len()]);
+    let mut counts = Uses(vec![0; body.local_decls.len()], BTreeSet::new());
     let mut locations = body.basic_blocks.len();
     for (id, block) in body.basic_blocks.iter_enumerated() {
         counts.visit_basic_block_data(id, block);
@@ -338,13 +353,24 @@ fn machine(
             .context("missing root")?
             .ty
             .peel_refs();
-        let mut levels = vec![ty];
+        let mut levels = vec![];
         let mut count = 0;
-        while let Some(parent) = levels.pop() {
-            let next = super::fields::components(tcx, parent, false);
+        if counts.1.contains(&local) {
+            let def = ty
+                .ty_adt_def()
+                .filter(|d| d.is_enum())
+                .context("charged non-enum")?;
+            count = def.variants().len();
+            ensure!(count <= root.members.len(), "missing cases");
+            levels.extend((0..count).map(|i| (ty, Some(i))));
+        } else {
+            levels.push((ty, None));
+        }
+        while let Some((parent, case)) = levels.pop() {
+            let next = super::fields::layer(tcx, parent, false, case);
             count += next.len();
             ensure!(count <= root.members.len(), "family cost understated");
-            levels.extend(next.map(|c| c.ty));
+            levels.extend(next.map(|c| (c.ty, None)));
         }
         ensure!(count == root.members.len(), "family cost overstated");
         fields = fields.saturating_add(count);

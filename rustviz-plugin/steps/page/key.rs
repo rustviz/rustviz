@@ -57,7 +57,15 @@ fn dot(mark: Node<'_, '_>) -> &'static str {
     // the dot, the triangle and the star. Check all four signs.
     let shape = if let [shapes @ .., "text"] = parts.as_slice() {
         let label = mark.last_element_child().unwrap().text().unwrap();
-        assert!(label.contains('.'), "missing field name in {label}");
+        assert!(
+            label.contains('.')
+                || label
+                    .split_once(" (")
+                    .is_some_and(|(owner, field)| !owner.is_empty()
+                        && field.len() > 1
+                        && field.ends_with(')')),
+            "missing field name in {label}"
+        );
         shapes
     } else {
         parts.as_slice()
@@ -72,7 +80,13 @@ fn dot(mark: Node<'_, '_>) -> &'static str {
             let visits = forks::ways(mark);
             let drops =
                 u64::from_str_radix(mark.attribute("data-rv-drop-ways").unwrap(), 16).unwrap();
-            assert!(drops != 0 && drops != visits && drops & visits == drops);
+            let mixed = mark
+                .attribute("data-rv-drop-mixed")
+                .map(|v| u64::from_str_radix(v, 16).unwrap())
+                .unwrap_or(0);
+            assert_eq!(drops & visits, drops);
+            assert_eq!(mixed & drops, mixed);
+            assert!(drops != 0 && drops & !mixed != visits);
             "possible"
         }
         (None, ["circle", "path"]) => "star",
@@ -654,9 +668,9 @@ fn each_kind_has_its_own_visible_explanation() {
         ("borrow", "A variable, a field or what a reference points to is borrowed immutably. The arrow leads away from it."),
         ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns."),
         ("family", "A group shows the whole variable first, then the fields you use."),
-        ("field", "A field name by a mark identifies the field in use."),
+        ("field", "A field name by a mark identifies the field in use. On an enum, x (Some) means the value inside Some. x (Letter/to) names the to field of Letter."),
         ("drop", "A value is dropped, for example a String."),
-        ("possible", "Dropped here on some of the ways, not on all."),
+        ("possible", "Dropped here on some paths. This can depend on the variant."),
         ("star star-drop", "With a reference r, a star means reading or writing through it, as in *r or r.name."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
         ("fn", "A function call. One call can have several signs. A ƒ without an arrow means the result isn't kept."),

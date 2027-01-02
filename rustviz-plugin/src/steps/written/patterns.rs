@@ -28,9 +28,10 @@ struct SubjectPlace<'tcx> {
 }
 
 impl<'tcx> SubjectPlace<'tcx> {
-    fn child(&self, tcx: TyCtxt<'tcx>, i: usize, at: Span) -> Check<Self> {
-        let child = crate::steps::whole::component(tcx, self.ty, i).ok_or((Pattern, at))?;
+    fn child(&self, tcx: TyCtxt<'tcx>, case: Option<usize>, i: usize, at: Span) -> Check<Self> {
+        let child = crate::steps::whole::projected(tcx, self.ty, case, i).ok_or((Pattern, at))?;
         let mut path = self.path.clone();
+        path.extend(case);
         path.push(i);
         Ok(Self {
             path,
@@ -53,6 +54,61 @@ impl<'tcx> SubjectPlace<'tcx> {
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
+    // A downcast is justified either by the enclosing decision
+    // or by the sole constructor of the subject type.
+    pub(super) fn variant(&self, p: &hir::Pat<'tcx>, raw: Ty<'tcx>) -> Check<Option<usize>> {
+        let ty::Adt(d, _) = *raw.kind() else {
+            return Ok(None);
+        };
+        if !d.is_enum() {
+            return Ok(None);
+        }
+        let q = match p.kind {
+            P::TupleStruct(ref q, ..) | P::Struct(ref q, ..) => q,
+            _ => return Ok(None),
+        };
+        let index = match self.types.qpath_res(q, p.hir_id) {
+            Res::Def(DefKind::Ctor(hir::def::CtorOf::Variant, _), id) => {
+                d.variant_index_with_ctor_id(id)
+            }
+            Res::Def(DefKind::Variant, id) => d.variant_index_with_id(id),
+            _ => return Err((Pattern, p.span)),
+        };
+        Ok(Some(index.index()))
+    }
+
+    fn open_case(
+        &mut self,
+        p: &hir::Pat<'tcx>,
+        place: &SubjectPlace<'tcx>,
+    ) -> Check<Option<usize>> {
+        let Some(i) = self.variant(p, place.ty)? else {
+            return Ok(None);
+        };
+        if !place.path.is_empty() {
+            return Err((Pattern, p.span));
+        }
+        let slot = place.base.slot;
+        let b = &mut self.bindings[slot];
+        // Until the first actual selection this is an opaque sum,
+        // so no previously assigned member index can be displaced.
+        let mut binds = false;
+        p.each_binding(|_, _, _, _| binds = true);
+        if binds && b.members.is_empty() {
+            b.members = crate::steps::whole::members(
+                self.cx,
+                self.types.hir_owner.def_id,
+                place.ty,
+                rustc_span::Symbol::intern(&b.name),
+                p.span,
+                true,
+            )?;
+            let change = &mut self.changes[slot];
+            change.fields.resize(b.members.len(), change.last);
+        }
+        Ok(Some(i))
+    }
+
     pub(super) fn unpack(
         &mut self,
         l: &hir::LetStmt<'tcx>,
@@ -148,16 +204,21 @@ impl<'tcx> Reader<'_, 'tcx> {
                 bindings.push(Installation { slot, input });
             }
             P::Struct(_, fields, _) => {
+                let case = self.open_case(p, &place)?;
                 for f in fields {
                     source(self.cx, f.hir_id, f.span)?;
                     let index = self.types.field_index(f.hir_id).index();
-                    let child = place.child(self.cx, index, f.span)?;
+                    let child = place.child(self.cx, case, index, f.span)?;
                     self.walk_pattern(f.pat, child, declared, scope, bindings)?;
                 }
             }
             P::Tuple(parts, gap) | P::TupleStruct(_, parts, gap) => {
+                let case = self.open_case(p, &place)?;
                 let width = match *place.ty.kind() {
                     ty::Tuple(items) => items.len(),
+                    ty::Adt(def, _) if case.is_some() => {
+                        def.variants().raw[case.unwrap()].fields.len()
+                    }
                     ty::Adt(def, _) if def.is_struct() => def.non_enum_variant().fields.len(),
                     _ => return Err((Pattern, p.span)),
                 };
@@ -165,7 +226,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     return Err((Pattern, p.span));
                 }
                 for (i, item) in parts.iter().enumerate_and_adjust(width, gap) {
-                    let child = place.child(self.cx, i, item.span)?;
+                    let child = place.child(self.cx, case, i, item.span)?;
                     self.walk_pattern(item, child, declared, scope, bindings)?;
                 }
             }
@@ -176,7 +237,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.walk_pattern(child, place, declared, scope, bindings)?;
             }
             P::Wild => {}
-            P::Expr(_) if place.base.arrival.is_some() => {}
+            P::Expr(_) if place.base.arrival.is_some() && place.path.is_empty() => {}
             _ => return Err((Pattern, p.span)),
         }
         Ok(())

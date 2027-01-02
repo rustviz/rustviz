@@ -175,6 +175,13 @@ impl Ends {
 }
 
 impl<'a> Visit<'a> for Ends {
+    fn visit_use_rename(&mut self, rename: &'a syn::UseRename) {
+        self.patterns.rename(rename)
+    }
+    fn visit_variant(&mut self, variant: &'a syn::Variant) {
+        self.patterns.variant(variant);
+        syn::visit::visit_variant(self, variant)
+    }
     fn visit_expr(&mut self, e: &'a Expr) {
         // A write includes the complete right operand. Record it
         // after visiting the dereference on the left.

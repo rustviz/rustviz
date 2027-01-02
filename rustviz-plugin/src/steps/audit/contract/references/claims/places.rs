@@ -67,7 +67,7 @@ impl Application<'_> {
                 && p.field
                     == field
                         .as_ref()
-                        .map(|s| format!("{}.{}", p.pointer, s.spelling)),
+                        .map(|s| crate::steps::audit::part(&p.pointer, &s.spelling)),
             "wrong name or owner behind pointer"
         );
         let target = &h
@@ -97,7 +97,7 @@ impl Application<'_> {
         };
         let label = part.map_or_else(
             || binding.label.clone(),
-            |x| format!("{}.{}", binding.label, x),
+            |x| crate::steps::audit::part(&binding.label, &x),
         );
         if p.alternatives.is_empty() {
             ensure!(

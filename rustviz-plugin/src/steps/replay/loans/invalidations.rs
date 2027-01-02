@@ -97,8 +97,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     [mir::ProjectionElem::Deref] => {
                         loan.field.is_none() && base.kind.is_reference()
                     }
-                    [mir::ProjectionElem::Field(..), ..]
-                    | [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(..), ..] => {
+                    [mir::ProjectionElem::Field(..) | mir::ProjectionElem::Downcast(..), ..]
+                    | [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(..) | mir::ProjectionElem::Downcast(..), ..] => {
                         place.is_indirect() == base.kind.is_reference()
                             && loan
                                 .field
@@ -222,34 +222,56 @@ impl<'tcx> Walk<'_, 'tcx> {
         // Drop that disappears in elaboration. Account for the
         // invalidation even though there is no triangle to draw.
         if let Some((dropped, replacing)) = drop {
-            if direct && loan.field.is_some() && self.events(step).is_empty() {
+            if direct && self.events(step).is_empty() && (loan.field.is_some() || var.owned().sum())
+            {
                 let k = self.events(step).start;
-                let remaining = h
-                    .parts
-                    .remaining
-                    .range(..k)
-                    .rev()
-                    .find_map(|(&i, kept)| {
-                        h.events[i]
-                            .action
-                            .field_change()
-                            .is_some_and(|(source, _)| source.slot == owner)
-                            .then_some(kept)
-                    })
-                    .ok_or(bad(step, "missing partial value"))?;
                 let path =
                     super::projections(dropped).ok_or(bad(step, "unrecognized dropped place"))?;
-                if count != 1
-                    || remaining.iter().any(|p| {
-                        var.members.leaf(p.index)
-                            && var.members[p.index].drops()
-                            && var.members[p.index].path.starts_with(&path)
-                    })
-                    || !remaining
-                        .iter()
-                        .any(|p| Some(p.index) == loan.field && p.receipt == loan.receipt)
-                {
-                    return Err(bad(step, "unexplained disappearance of a drop"));
+                if var.owned().sum() {
+                    // The checking destruction precedes the private
+                    // test. All its trails can be empty, even for
+                    // an intact owner. Require this actual receipt.
+                    let last = h.events[..k].iter().rposition(|e| match e.action {
+                        Action::Write { target, .. } => target.slot == owner,
+                        Action::Enter { slot } => slot == owner,
+                        _ => false,
+                    });
+                    if count != 1
+                        || !path.is_empty()
+                        || last != Some(loan.receipt)
+                        || h.parts
+                            .ladders
+                            .get(&loan.receipt)
+                            .is_none_or(|l| l.0.is_empty() || l.0.values().any(|p| p.retained()))
+                    {
+                        return Err(bad(step, "unexplained absence of variant drop"));
+                    }
+                } else {
+                    let remaining = h
+                        .parts
+                        .remaining
+                        .range(..k)
+                        .rev()
+                        .find_map(|(&i, kept)| {
+                            h.events[i]
+                                .action
+                                .field_change()
+                                .is_some_and(|(source, _)| source.slot == owner)
+                                .then_some(kept)
+                        })
+                        .ok_or(bad(step, "missing partial value"))?;
+                    if count != 1
+                        || remaining.iter().any(|p| {
+                            var.members.leaf(p.index)
+                                && var.members[p.index].drops()
+                                && var.members[p.index].path.starts_with(&path)
+                        })
+                        || !remaining
+                            .iter()
+                            .any(|p| Some(p.index) == loan.field && p.receipt == loan.receipt)
+                    {
+                        return Err(bad(step, "unexplained disappearance of a drop"));
+                    }
                 }
                 if !replacing {
                     return Ok(at(k, Loss::Close(owner)));

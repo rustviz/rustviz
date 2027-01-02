@@ -1187,7 +1187,7 @@ impl Loans<'_> {
                 } else {
                     let root = &f.bindings[place.slot].label;
                     let name = match h.events[other].action.selection() {
-                        Some((_, s)) => format!("{root}.{}", s.spelling),
+                        Some((_, s)) => crate::steps::audit::part(&root, &s.spelling),
                         None if through => format!("what {root} points to"),
                         None => root.clone(),
                     };

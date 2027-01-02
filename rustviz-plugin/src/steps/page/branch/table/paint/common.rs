@@ -102,15 +102,19 @@ impl Page<'_, '_> {
             );
             let root = t.groups.place(slot).slot;
             let mut before = On::default();
+            let cases = self.variants(root, ds, false)?;
             let parts = t
                 .groups
-                .families
-                .contains_key(&root)
-                .then(|| self.destroyed(root, ds))
+                .product(self.f, root)
+                .then_some(())
+                .filter(|_| cases.is_none())
+                .map(|_| self.destroyed(root, ds))
                 .transpose()?;
             for (r, d) in ds.iter().filter(|(r, _)| r.bit() & older != 0) {
                 let mut word = d.words[0].clone();
-                if let Some(fields) = &parts {
+                if let Some(bills) = &cases {
+                    word.claim = Claim::OldCases(bills.clone());
+                } else if let Some(fields) = &parts {
                     ensure!(
                         matches!(word.claim, Claim::Replaced(..) | Claim::ReplacedParts(_)),
                         "wrong field receipt"
@@ -120,7 +124,7 @@ impl Page<'_, '_> {
                 before.put(r, word)?;
             }
             let mut old = before.common(older)?;
-            if parts.is_none() {
+            if parts.is_none() && cases.is_none() {
                 let Claim::Replaced(name, ty) = old.claim else {
                     bail!("replacement without a previous receipt")
                 };
@@ -231,7 +235,9 @@ impl Page<'_, '_> {
         let Claim::Leaves(_, _, why) = &mut word.claim else {
             unreachable!()
         };
-        *why = if states.partial != 0 {
+        *why = if let Some(charges) = self.variants(slot, ds, true)? {
+            Exit::Cases(charges)
+        } else if states.partial != 0 {
             self.at_exit(slot, ds, destroyed)?
         } else if destroyed == ways {
             Exit::Dropped

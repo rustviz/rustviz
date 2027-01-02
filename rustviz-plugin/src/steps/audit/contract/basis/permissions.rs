@@ -2,6 +2,7 @@
 //! and identity of the keepers matter even when removing a name
 //! would leave all the boolean answers unchanged.
 use super::*;
+use crate::steps::history::Family;
 use chains::{Need, Sources};
 
 impl Basis<'_> {
@@ -144,6 +145,7 @@ impl Basis<'_> {
                     let mut relevant = Vec::new();
                     let mut readable = visible
                         && invalid.is_none()
+                        && !b.members.sum()
                         && member.visible
                         && matches!(here, State::Full(_));
                     for d in &demands {
@@ -194,6 +196,7 @@ impl Basis<'_> {
                         through: None,
                         take,
                         assign: visible
+                            && !b.members.sum()
                             && member.visible
                             && free
                             && writable

@@ -306,7 +306,7 @@ fn accounting(
             assert_eq!(rv.notes().len(), 2);
         }
         "notices" => {
-            use rustviz_lib::Notice::{BlockAssignment, Destructure, Outside, PatternBinding};
+            use rustviz_lib::Notice::{BlockAssignment, Destructure, Outside};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
@@ -314,15 +314,9 @@ fn accounting(
                 .collect();
             assert_eq!(
                 reasons,
-                [
-                    &PatternBinding,
-                    &BlockAssignment,
-                    &BlockAssignment,
-                    &Destructure,
-                    &Outside
-                ]
+                [&BlockAssignment, &BlockAssignment, &Destructure, &Outside]
             );
-            assert_eq!(rv.notes().len(), 4);
+            assert_eq!(rv.notes().len(), 3);
             assert!(rv.code_panel_string().contains("choose"));
         }
         "read_again" | "pair_of_names" => {
@@ -659,13 +653,8 @@ fn accounting(
             }
         }
         "with_a_field" => {
-            use rustviz_lib::Notice::{PatternBinding, PatternFields};
-            let reasons: Vec<_> = rv
-                .inventory()
-                .iter()
-                .filter_map(|v| v.notice.as_ref())
-                .collect();
-            assert_eq!(reasons, [&PatternFields, &PatternFields, &PatternBinding]);
+            assert!(rv.inventory().iter().all(|e| e.drawn));
+            assert!(gap(r, "n", 4) && gap(r, "n", 11));
             assert!(gap(r, "s", 8) && gap(r, "n", 8));
         }
         "flip" => {
@@ -1120,10 +1109,7 @@ fn accounting(
             assert!(gap(r, "z", 17) && gap(r, "z", 18));
         }
         "unit_methods" => {
-            assert_eq!(
-                rv.inventory()[3].notice,
-                Some(rustviz_lib::Notice::PatternBinding)
-            );
+            assert!(rv.inventory()[3].drawn);
             for (name, row) in [("v", 6), ("s", 12), ("v", 26)] {
                 assert!(
                     r.gaps
@@ -1162,15 +1148,16 @@ fn accounting(
             assert!(!gap(r, "y", 10) && !gap(r, "s", 14));
         }
         "if_boundaries" => {
-            use rustviz_lib::Notice::{And, IfWildcard, PatternBinding, PatternOr};
+            use rustviz_lib::Notice::{And, IfWildcard, PatternOr};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
                 .filter_map(|v| v.notice.as_ref())
                 .collect();
-            assert_eq!(reasons, [&PatternBinding, &IfWildcard, &And, &PatternOr]);
+            assert_eq!(reasons, [&IfWildcard, &And, &PatternOr]);
             assert!(gap(r, "p", 4) && !gap(r, "s", 4));
-            assert!(r.gaps.iter().all(|g| g.row < 7 || g.row > 21));
+            assert!(gap(r, "p", 7) && !gap(r, "p", 8));
+            assert!(r.gaps.iter().all(|g| g.row < 11 || g.row > 21));
         }
         "reach" => {
             assert!(r.gaps.is_empty());
@@ -1217,14 +1204,10 @@ fn accounting(
             assert!(gap(r, "z", 17));
         }
         "tagged" => {
-            use rustviz_lib::Notice::PatternBinding;
-            let reasons: Vec<_> = rv
-                .inventory()
-                .iter()
-                .filter_map(|v| v.notice.as_ref())
-                .collect();
-            assert_eq!(reasons, [&PatternBinding, &PatternBinding]);
-            assert_eq!(rv.notes().len(), 1);
+            assert!(rv.inventory().iter().all(|e| e.drawn));
+            assert!(rv.notes().is_empty());
+            assert!(gap(r, "input", 11) && !gap(r, "input", 12));
+            assert!(gap(r, "input", 15) && !gap(r, "input", 19));
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
         "two_positions" => {
@@ -1656,6 +1639,26 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "envelopes",
+            include_str!("../../rustviz-plugin/steps/113/envelopes.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "tariff",
+            include_str!("../../rustviz-plugin/steps/113/tariff.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "postcards",
+            include_str!("../../rustviz-plugin/steps/113/postcards.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "subtests",
+            include_str!("../../rustviz-plugin/steps/113/subtests.rs"),
+            (1, 0, 2),
+        ),
+        (
             "outcomes",
             include_str!("../../rustviz-plugin/steps/112/outcomes.rs"),
             (5, 0, 1),
@@ -1978,7 +1981,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "with_a_field",
             include_str!("../../rustviz-plugin/steps/29/with_a_field.rs"),
-            (1, 0, 3),
+            (4, 0, 0),
         ),
         (
             "a_column_for_the_result",
@@ -2758,7 +2761,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "unit_methods",
             include_str!("../../rustviz-plugin/steps/25/unit_methods.rs"),
-            (4, 0, 1),
+            (5, 0, 0),
         ),
         (
             "short_cases",
@@ -2793,7 +2796,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "if_boundaries",
             include_str!("../../rustviz-plugin/steps/24/if_boundaries.rs"),
-            (2, 0, 4),
+            (3, 0, 3),
         ),
         (
             "reach",
@@ -2848,7 +2851,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "tagged",
             include_str!("../../rustviz-plugin/steps/23/tagged.rs"),
-            (2, 0, 2),
+            (4, 0, 0),
         ),
         (
             "messages",
@@ -3213,7 +3216,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "notices",
             include_str!("../../rustviz-plugin/steps/15/notices.rs"),
-            (5, 0, 5),
+            (6, 0, 4),
         ),
         (
             "last_pointer",

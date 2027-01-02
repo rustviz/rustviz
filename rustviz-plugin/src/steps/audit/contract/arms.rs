@@ -61,6 +61,16 @@ fn pattern_link(
         },
         "pattern not followed by the separator"
     );
+    // Binding prefixes inside the constructor belong to its
+    // fields. The typed pattern walk resolves those separately.
+    if matches!(choice, Selector::Variant(_)) {
+        if let Some(i) = linked.windows(2).position(|pair| {
+            matches!(pair[1].0, K::OpenParen | K::OpenBrace)
+                && !matches!(pair[0].0, K::At | K::OpenParen)
+        }) {
+            linked.truncate(i + 1)
+        }
+    }
     linked.retain(|&(k, _, _)| !matches!(k, K::OpenParen | K::CloseParen));
     // For a scalar, strip only complete binding prefixes. In
     // particular the last token of n @ -1 is not the tested pattern.
@@ -85,7 +95,7 @@ fn pattern_link(
     ensure!(tests.all(binding), "wrong binding prefix");
     let ok = match (choice, last) {
         (Selector::Rest, ts) if binding(ts) => true,
-        (Selector::Variant(_), [_, ..]) => true,
+        (Selector::Variant(_), ts) => ts.iter().any(|t| matches!(t.0, K::Ident | K::RawIdent)),
         (Selector::Rest, [(K::Ident, a, b)]) => &file.text[*a..*b] == "_",
         (Selector::Bits(_), [(K::Ident, a, b)]) => matches!(&file.text[*a..*b], "true" | "false"),
         (

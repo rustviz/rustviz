@@ -54,7 +54,7 @@ impl Table<'_> {
                         let index = b
                             .members
                             .iter()
-                            .position(|p| format!("{}.{}", b.label, p.name) == *name)
+                            .position(|p| crate::steps::words::part(&b.label, &p.name) == *name)
                             .context("unknown field")?;
                         holes.entry(name.clone()).or_default().add(
                             self,
@@ -90,7 +90,7 @@ impl Table<'_> {
         // Keep offers in declaration order even when the first arm
         // mentions a later sibling and the second an earlier one.
         for field in &b.members {
-            let name = format!("{}.{}", b.label, field.name);
+            let name = crate::steps::words::part(&b.label, &field.name);
             if readable.remove(&name) {
                 parts.readable.push(name.clone());
             }

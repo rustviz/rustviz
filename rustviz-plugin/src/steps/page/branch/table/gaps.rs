@@ -248,7 +248,7 @@ impl Table<'_> {
         let b = &f.bindings[subject.slot];
         let name = &subject.field.map_or_else(
             || b.label.clone(),
-            |i| format!("{}.{}", b.label, b.members[i].name),
+            |i| crate::steps::words::part(&b.label, &b.members[i].name),
         );
         let ways = q.answers.ways;
         ensure!(

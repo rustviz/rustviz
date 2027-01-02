@@ -211,6 +211,7 @@ pub(super) fn finish(
     events: Vec<Event>,
     parts: &[usize],
     turns: Vec<Turn>,
+    ladders: std::collections::BTreeMap<Id, super::Ladder>,
 ) -> Check<History> {
     if parts.len() != events.len() || !parts.is_sorted() {
         return Err(Error::Order);
@@ -220,7 +221,10 @@ pub(super) fn finish(
     let mut revisions = (0..outline.vars.len())
         .map(|_| Vec::<Revision>::new())
         .collect::<Vec<_>>();
-    let mut balances = Parts::default();
+    let mut balances = Parts {
+        ladders,
+        ..Default::default()
+    };
     let mut last_use = std::collections::BTreeMap::new();
     let mut installed = vec![false; outline.vars.len()];
     for (id, e) in events.iter().enumerate() {
@@ -334,8 +338,15 @@ pub(super) fn finish(
                         parent,
                         children,
                     };
-                    if k.is_some() {
-                        balances.remaining.insert(id, revision.kept().collect());
+                    if let Some(taken) = k {
+                        let case = members[taken].path[0];
+                        balances.remaining.insert(
+                            id,
+                            revision
+                                .kept()
+                                .filter(|p| !members.sum() || members[p.index].path[0] == case)
+                                .collect(),
+                        );
                     }
                     revisions[slot].push(revision);
                 }
@@ -416,7 +427,15 @@ pub(super) fn finish(
                 if !matches!(v.parent, State::Full(r) | State::Partial(r) if r==*value) {
                     return Err(Error::Ownership);
                 }
-                if !var.owned().is_empty() {
+                if var.owned().sum() {
+                    if balances
+                        .ladders
+                        .get(value)
+                        .is_some_and(|rows| !rows.0.values().any(super::Payment::retained))
+                    {
+                        return Err(Error::RuntimeDrop);
+                    }
+                } else if !var.owned().is_empty() {
                     let fields: Vec<_> = v
                         .kept()
                         .filter(|p| var.members.leaf(p.index) && var.members[p.index].drops())
@@ -492,7 +511,7 @@ pub(super) fn finish(
                         Kind::Value(_) => current.children[i],
                         _ => state,
                     };
-                    let visible = hidden_by.is_none() && member.visible;
+                    let visible = hidden_by.is_none() && !var.members.sum() && member.visible;
                     let read = visible && matches!(child, State::Full(_));
                     fields.push(Answer {
                         state: child,
@@ -611,7 +630,23 @@ pub(super) fn finish(
         };
         exit.push(last.parent);
         if !last.children.is_empty() {
-            balances.exit.insert(slot, last.children);
+            let mut children = last.children;
+            let members = outline.vars[slot].owned();
+            if members.sum() && matches!(last.parent, State::Partial(_)) {
+                let active = members
+                    .iter()
+                    .zip(&children)
+                    .find(|(m, s)| m.transfer.is_none() && matches!(s, State::Partial(_)))
+                    .ok_or(Error::Ownership)?
+                    .0
+                    .path[0];
+                for (m, s) in members.iter().zip(&mut children) {
+                    if m.path[0] != active {
+                        *s = State::Empty
+                    }
+                }
+            }
+            balances.exit.insert(slot, children);
         }
     }
     Ok(History {

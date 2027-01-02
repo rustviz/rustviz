@@ -5,6 +5,16 @@ use super::answer::Permissions;
 use serde::Serialize;
 use std::rc::Rc;
 
+/// A parenthesized case label names a pattern selection. Only
+/// ordinary product fields offer a dotted Rust expression.
+pub(super) fn part(owner: &str, field: &str) -> String {
+    if field.starts_with('(') {
+        format!("{owner} {field}")
+    } else {
+        format!("{owner}.{field}")
+    }
+}
+
 /// A by-value read and the possibility of a later destruction are
 /// separate questions. Only a checked Drop event licenses a triangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -288,6 +298,7 @@ impl Movement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Exit {
     Plain,
+    Cases(Disposals),
     MaybeDropped {
         still: bool,
         moves: Option<Movement>,
@@ -1376,6 +1387,7 @@ pub enum Claim {
     ReplacedParts(Vec<String>),
     Balance(Fields),
     OldParts(Fields),
+    OldCases(Disposals),
     Heading(String, Kind),
     ReferencedField(String, Kind, String),
     Fixed(String),
@@ -1978,6 +1990,51 @@ fn drop_fields(fields: &[String], when: &str) -> String {
     format!("{} {how} dropped {when}{order}.", conjunction(fields))
 }
 
+/// Each nonempty list names what Rust drops, in order.
+/// An arrival can supply both a list and an empty possibility.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct Disposals {
+    pub lists: Vec<(Vec<String>, u64)>,
+    pub empty: u64,
+}
+
+impl Disposals {
+    fn say(&self) -> String {
+        if self.lists.is_empty() {
+            return String::new();
+        }
+        // Keep "and then" inside one alternative. Repeating the
+        // verb tells whether a second charge belongs to that list
+        // alone or follows every possibility.
+        let several = self.lists.len() > 1 && self.lists.iter().any(|(l, _)| l.len() > 1);
+        let verb = if self.empty == 0 { "drops" } else { "drop" };
+        let mut prefix = if self.empty == 0 {
+            "Rust".to_owned()
+        } else {
+            "Rust may".to_owned()
+        };
+        if !several {
+            prefix.push_str(&format!(" {verb}"));
+        }
+        if self.lists.len() == 2 {
+            prefix.push_str(" either");
+        }
+        let lists = self
+            .lists
+            .iter()
+            .map(|(l, _)| {
+                let row = l.join(" and then ");
+                if several {
+                    format!("{verb} {row}")
+                } else {
+                    row
+                }
+            })
+            .collect::<Vec<_>>();
+        format!("{prefix} {} here.", disjunction(&lists))
+    }
+}
+
 /// The same frontier on all arrivals. Expand a subtree whenever
 /// its children have different supports, even if one is empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2235,10 +2292,9 @@ impl Line {
                     }
                     _ => format!(
                         "{} {}",
-                        cause.field().map_or_else(
-                            || subject(owner, *through),
-                            |field| format!("{owner}.{field}")
-                        ),
+                        cause
+                            .field()
+                            .map_or_else(|| subject(owner, *through), |field| part(owner, field)),
                         cause.phrase(false, 1, &[*line])
                     ),
                 };
@@ -2736,12 +2792,14 @@ impl Claim {
             ReplacedParts(fields)=>drop_fields(fields,"here"),
             Balance(list) => list.say(false),
             OldParts(list) => list.say(true),
+            OldCases(list)=>list.say(),
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
             Leaves(x, ty, why) => {
                 let end = format!("{x} goes out of scope.");
                 match why {
                     Exit::Plain => end,
+                    Exit::Cases(bills)=>if bills.lists.is_empty(){end}else{format!("{end} {}", bills.say())},
                     Exit::MaybeDropped { moves: Some(m), .. } if m.refill() => {
                         format!("{end} {x} moved {}. If it has a new value, that value is dropped here.", dates(&m.lines))
                     }
@@ -2944,9 +3002,7 @@ impl Notice {
                 "a `match` supplies an argument to a call that takes a reference"
             }
             Self::PatternBinding => "this version doesn’t show a name bound this way",
-            Self::PatternFields => {
-                "this version doesn’t show patterns with fields, such as `Some(_)`"
-            }
+            Self::PatternFields => "this version doesn’t show a test on a field in a pattern",
             Self::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
             Self::Field(FieldLimit::Update) => "an update takes fields from another value",
             Self::Field(FieldLimit::Reference) => "a struct has a reference field",
@@ -3679,8 +3735,8 @@ mod tests {
             ),
             (
                 Notice::PatternFields,
-                "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `a`.",
-                "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `a`, `m::b`.",
+                "Not drawn, because this version doesn’t show a test on a field in a pattern: `a`.",
+                "Not drawn, because this version doesn’t show a test on a field in a pattern: `a`, `m::b`.",
             ),
             (
                 Notice::ReassignedReference,

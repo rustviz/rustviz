@@ -3212,7 +3212,7 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
     use crate::steps::Reason;
     for (source, row, changed) in [
         ("65/chosen_index", 1, Reason::PatternFields),
-        ("29/with_a_field", 3, Reason::PatternFields),
+        ("113/subtests", 1, Reason::PatternFields),
         ("65/chosen_index", 1, Reason::MatchArgument),
         ("65/chosen_index", 1, Reason::MatchWithReference),
         ("65/chosen_index", 1, Reason::IfArgument),
@@ -3221,7 +3221,8 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
         ("65/choosing_end", 1, Reason::IfArgument),
         ("65/choosing_start", 1, Reason::MatchArgument),
         ("30/which_calls", 5, Reason::IfWithReference),
-        ("29/with_a_field", 3, Reason::MatchArgument),
+        ("113/subtests", 0, Reason::PatternBinding),
+        ("113/subtests", 1, Reason::MatchArgument),
     ] {
         with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);

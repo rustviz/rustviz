@@ -144,6 +144,8 @@ function followWays(timeline, events, dismiss) {
             if (node.dataset.rvKind === 'leg' && !choices.has(mask)) choices.set(mask, node);
             if (node.dataset.rvDrop === 'may') {
                 item.drops = BigInt('0x' + node.dataset.rvDropWays);
+                // A private tag test can still choose an empty case.
+                item.certain = item.drops & ~BigInt('0x' + (node.dataset.rvDropMixed || '0'));
                 item.triangle = node.querySelector('.possible');
                 const circle = node.querySelector('circle');
                 const halo = circle.cloneNode(false);
@@ -160,15 +162,26 @@ function followWays(timeline, events, dismiss) {
         }
         let fixed = [], hover;
         function withLeg(leg) {
-            return leg ? [...fixed.filter(w => w & leg), leg] : fixed;
+            if (!leg) return fixed;
+            // A jointly possible selection is stronger than pairwise
+            // intersection. Give the most recent choice priority.
+            let live = leg;
+            const next = [leg];
+            for (let i = fixed.length - 1; i >= 0; i--) {
+                const way = fixed[i];
+                if (way === leg || !(way & live)) continue;
+                live &= way;
+                next.push(way);
+            }
+            return next.reverse();
         }
         function paint(printing = false) {
             const live = printing ? all : withLeg(hover).reduce((a, w) => a & w, all);
-            for (const {node, mask, triangle, drops, halo} of marks) {
+            for (const {node, mask, triangle, drops, certain, halo} of marks) {
                 node.style.opacity = (mask & live) ? '' : '.18';
                 if (triangle) {
                     triangle.style.opacity = (drops & live) ? '' : '.14';
-                    halo.style.display = (drops & live) === live ? '' : 'none';
+                    halo.style.display = (certain & live) === live ? '' : 'none';
                 }
             }
             for (const [mask, leg] of choices) {

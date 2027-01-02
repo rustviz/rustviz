@@ -830,6 +830,47 @@ impl Reader<'_> {
         self.take(")")
     }
 
+    fn bills(&mut self, b: &crate::steps::words::Disposals) -> Result<()> {
+        ensure!(!b.lists.is_empty(), "no destruction");
+        self.take("Rust ")?;
+        let verb = if b.empty == 0 {
+            "drops "
+        } else {
+            self.take("may ")?;
+            "drop "
+        };
+        let n = b.lists.len();
+        let repeat = n > 1 && !b.lists.iter().all(|(row, _)| row.len() == 1);
+        if !repeat {
+            self.take(verb)?;
+        }
+        if n == 2 {
+            self.take("either ")?;
+        }
+        for (i, (row, ways)) in b.lists.iter().enumerate() {
+            ensure!(!row.is_empty() && *ways != 0, "empty private charge");
+            if i != 0 {
+                if n > 2 {
+                    self.take(",")?;
+                }
+                if i + 1 == n {
+                    self.take(" or")?;
+                }
+                self.take(" ")?;
+            }
+            if repeat {
+                self.take(verb)?;
+            }
+            for (j, member) in row.iter().enumerate() {
+                if j != 0 {
+                    self.take(" and then ")?;
+                }
+                self.take(member)?;
+            }
+        }
+        self.take(" here")
+    }
+
     fn fields(&mut self, fields: &crate::steps::words::Fields, drop: bool) -> Result<()> {
         let mut rest = fields.names.as_slice();
         let all = fields.arrivals;
@@ -1059,6 +1100,14 @@ impl Reader<'_> {
         self.take(" goes out of scope")?;
         match why {
             Exit::Plain => Ok(()),
+            Exit::Cases(b) => {
+                if b.lists.is_empty() {
+                    return Ok(());
+                }
+                ensure!(drops(t), "unexpected variant drop");
+                self.take(". ")?;
+                self.bills(b)
+            }
             Exit::MaybeDropped { still, moves } => {
                 self.take(". ")?;
                 if let Some(m) = moves {
@@ -1835,9 +1884,7 @@ impl Reader<'_> {
                     self.take(line.to_string())?;
                 } else {
                     if let Some(field) = cause.field() {
-                        self.take(owner)?;
-                        self.take(".")?;
-                        self.take(field)?;
+                        self.take(crate::steps::audit::part(owner, field))?;
                     } else {
                         self.subject(owner, *through)?;
                     }
@@ -2358,6 +2405,7 @@ impl Reader<'_> {
             ReplacedParts(items) => self.drop_fields(items, "here")?,
             Balance(list) => self.fields(list, false)?,
             OldParts(list) => self.fields(list, true)?,
+            OldCases(list) => self.bills(list)?,
             Replaced(x, t) => {
                 ensure!(drops(t), "replacement without drop");
                 if string(t) {
@@ -2817,9 +2865,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
             "a `match` supplies an argument to a call that takes a reference"
         }
         Notice::PatternBinding => "this version doesn’t show a name bound this way",
-        Notice::PatternFields => {
-            "this version doesn’t show patterns with fields, such as `Some(_)`"
-        }
+        Notice::PatternFields => "this version doesn’t show a test on a field in a pattern",
         Notice::MutableBlock => "a block gives a mutable reference",
         Notice::BlockAssignment => "an assignment has a block on the right",
         Notice::ReassignedReference => {

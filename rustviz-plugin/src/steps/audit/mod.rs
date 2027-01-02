@@ -45,9 +45,18 @@ type Px = i64;
 
 // A shared view through a mutable name keeps the referent
 // borrowed. The pointer variable and the referent are distinct.
+fn part(owner: &str, field: &str) -> String {
+    let separator = if field.as_bytes().first() == Some(&b'(') {
+        " "
+    } else {
+        "."
+    };
+    [owner, separator, field].concat()
+}
+
 fn selected_name(label: &str, field: Option<&history::Selection>) -> String {
     match field {
-        Some(s) => format!("{label}.{}", s.spelling),
+        Some(s) => part(label, &s.spelling),
         None => label.into(),
     }
 }
@@ -323,9 +332,12 @@ fn members<'a>(
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
         };
         let site = match (decision, why) {
-            (Decision::Outside, Some(Notice::ReassignedReference)) => {
-                let refusal = r.written.as_ref().err().context("no assignment refusal")?;
-                Some(refusal.site.context("missing assignment site")?)
+            (
+                Decision::Outside,
+                Some(Notice::ReassignedReference | Notice::PatternBinding | Notice::PatternFields),
+            ) => {
+                let refusal = r.written.as_ref().err().context("no specific refusal")?;
+                Some(refusal.site.context("missing obstruction site")?)
             }
             (Decision::Outside, _) => r.obstacle.map(|o| o.site),
             _ => None,

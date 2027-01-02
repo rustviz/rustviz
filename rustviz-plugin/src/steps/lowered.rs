@@ -453,7 +453,7 @@ fn place(p: Place<'_>, at: Span) -> Check<()> {
     }
 }
 
-/// Require a nonempty chain of ordinary fields, optionally after a
+/// Require a nonempty chain of fields, optionally after a
 /// single built-in dereference. Generated fields are private to the
 /// readers for tuples in arithmetic and formatting.
 pub(super) fn member<'tcx>(
@@ -465,7 +465,7 @@ pub(super) fn member<'tcx>(
     if !d.is_user_variable() && !(1..=b.arg_count).contains(&p.local.index()) {
         return None;
     }
-    use mir::ProjectionElem::{Deref, Field};
+    use mir::ProjectionElem::{Deref, Downcast, Field};
     let (mut t, fields) = match p.projection.as_ref() {
         [Deref, fields @ ..] => {
             let ty::Ref(_, inner, _) = *d.ty.kind() else {
@@ -480,11 +480,29 @@ pub(super) fn member<'tcx>(
     }
     let mut path = vec![];
     let mut leaf = None;
+    let mut case = None;
     for projection in fields {
+        if let Downcast(name, i) = *projection {
+            let ty::Adt(def, _) = *t.kind() else {
+                return None;
+            };
+            let v = def.variants().get(i)?;
+            if !path.is_empty() || !def.is_enum() || name.is_some_and(|n| n != v.name) {
+                return None;
+            }
+            case = Some(i);
+            leaf = Some(v.def_id);
+            path.push(i.index());
+            continue;
+        }
         let Field(i, projected) = projection else {
             return None;
         };
         (t, leaf) = match *t.kind() {
+            ty::Adt(def, args) if def.is_enum() => {
+                let field = def.variant(case.take()?).fields.get(*i)?;
+                (field.ty(tcx, args), Some(field.did))
+            }
             ty::Adt(def, args)
                 if def.is_struct()
                     && def.did().is_local()
@@ -1023,6 +1041,26 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
+    // Open an enum only when some actual operand selects a field of
+    // a variant. Include unselected arms when deciding its inventory.
+    let mut opened = BTreeSet::new();
+    for block in b.basic_blocks.iter() {
+        for statement in &block.statements {
+            if let S::Assign(pair) = &statement.kind {
+                let place = match &pair.1 {
+                    Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Ref(_, _, p) => p,
+                    _ => continue,
+                };
+                if place
+                    .projection
+                    .iter()
+                    .any(|e| matches!(e, mir::PlaceElem::Downcast(..)))
+                {
+                    opened.insert(place.local);
+                }
+            }
+        }
+    }
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -1047,7 +1085,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             token: file.binding(at, info.name)?,
             local: p.local.index(),
             ty: classify(tcx, file, d.ty, at)?,
-            members: types::members(tcx, id, d.ty, info.name, at)?,
+            members: types::members(tcx, id, d.ty, info.name, at, opened.contains(&p.local))?,
             mutable: d.mutability.is_mut(),
         };
         roots.push(root);

@@ -185,7 +185,7 @@ impl Loans<'_> {
                         tokens.push(p.token);
                         tokens.extend(selected.tokens());
                     }
-                    format!("{}.{}", b.label, b.members[selected.index].name)
+                    crate::steps::audit::part(&b.label, &b.members[selected.index].name)
                 } else {
                     ensure!(base.field.is_none(), "missing continuing field");
                     if matches!(b.ty, Kind::Mutable(_)) {

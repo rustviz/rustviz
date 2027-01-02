@@ -25,10 +25,12 @@ mod edits;
 mod family;
 mod members;
 mod permissions;
+mod variants;
 
 struct Basis<'a> {
     f: &'a Function,
     via: &'a [Choice],
+    tables: &'a BTreeMap<Id, crate::steps::replay::Table>,
     events: &'a [Event],
     positions: &'a [usize],
     literal: Option<Site>,
@@ -155,6 +157,7 @@ impl<'a> Facts<'a> {
             walks.push(Basis {
                 f,
                 via: &path.via,
+                tables: &path.value.tables,
                 events,
                 positions: &path.value.positions,
                 literal: path.value.literal,
@@ -166,6 +169,7 @@ impl<'a> Facts<'a> {
             .collect::<Result<Vec<_>>>()?
             .into_iter()
             .unzip();
+        variants::coverage(&visits)?;
         family::intersect(&mut visits)?;
         edits::verify(file, &mut visits, &extra)?;
         let mut discarded = BTreeMap::new();
@@ -378,7 +382,8 @@ impl<'a> Basis<'a> {
             recipients,
             slices,
         } = self.syntax(file, program)?;
-        let (children, parts) = self.members()?;
+        let (children, mut parts) = self.members()?;
+        self.variants(peers, &turns, &children, &mut parts)?;
         let mut restored = BTreeSet::new();
         for (i, e) in self.events.iter().enumerate() {
             if let Action::WriteField { target, field, .. } = &e.action {
@@ -399,7 +404,7 @@ impl<'a> Basis<'a> {
                 }
             }
         }
-        let mut sources = self.sources(&children)?;
+        let mut sources = self.sources(&children, &parts)?;
         ensure!(
             recipients.keys().eq(sources.results.keys()),
             "reference result without a written destination"

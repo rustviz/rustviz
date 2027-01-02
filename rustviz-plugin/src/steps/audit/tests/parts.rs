@@ -110,6 +110,9 @@ fn a_pattern_frame_is_neither_the_inner_block_nor_the_subject() {
 fn record_answers_from_operations_and_definitions_alone() {
     for lesson in [
         "110/catalogue",
+        "113/envelopes",
+        "113/tariff",
+        "113/postcards",
         "71/mail",
         "71/destinations",
         "71/birthday",
@@ -737,6 +740,76 @@ fn a_whole_payment_cannot_lend_certainty_to_one_part() {
             p.timeline_panel = p.timeline_panel.replace(before, after);
             Document::parse(&p.timeline_panel).unwrap();
             assert!(publish(tcx, &file, &records, p).is_err(), "{after}");
+        }
+    });
+}
+
+#[test]
+fn even_the_raw_private_ladder_cannot_omit_a_sibling() {
+    with_compiler("113/tariff", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "extra").unwrap();
+        facts(tcx, &file, r).unwrap();
+        let proposal = r
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .nth(3)
+            .unwrap();
+        let proof = r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .nth(3)
+            .unwrap();
+        let fields = proof.tables.get_mut(&0).unwrap()[0].as_mut().unwrap();
+        assert_eq!(fields.len(), 2);
+        fields.pop();
+        for h in [proposal, &mut proof.observed] {
+            let due = h.parts.ladders.get_mut(&0).unwrap().0.get_mut(&0).unwrap();
+            assert_eq!(*due, history::Payment::Fields(vec![1, 2]));
+            *due = history::Payment::Fields(vec![1]);
+        }
+        let failure = facts(tcx, &file, r).unwrap_err();
+        assert!(
+            format!("{failure:#}").contains("missing or extra field in private ladder"),
+            "{failure:#}"
+        );
+    });
+}
+
+#[test]
+fn a_private_empty_case_prevents_the_ring_even_on_a_single_way() {
+    with_compiler("113/tariff", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let make = || page::render(&file, &records);
+        publish(tcx, &file, &records, make()).unwrap();
+        for (from, to) in [
+            (r#" data-rv-drop-mixed="8""#, ""),
+            (r#"data-rv-drop-mixed="8""#, r#"data-rv-drop-mixed="1""#),
+            (
+                "Rust may drop ticket (Pair/1)",
+                "Rust drops ticket (Pair/1)",
+            ),
+            (
+                "ticket (Pair/0) and then ticket (Pair/1)",
+                "ticket (Pair/1) and then ticket (Pair/0)",
+            ),
+            ("ticket (Single)", "ticket (Pair/0)"),
+        ] {
+            let mut p = make();
+            assert!(p.timeline_panel.contains(from), "{from}");
+            p.timeline_panel = p.timeline_panel.replace(from, to);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
         }
     });
 }

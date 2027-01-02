@@ -248,18 +248,28 @@ fn a_subpattern_can_be_a_wildcard_without_binding_a_name() {
     assert_eq!(
         ledger(&rows),
         [
-            ("some", "Outside"),
+            ("some", "Inside"),
             ("empty", "Inside"),
-            ("choose", "Outside"),
-            ("read", "Outside")
+            ("choose", "Inside"),
+            ("read", "Inside")
         ]
     );
-    for (i, row, reason) in [
-        (0, 4, "PatternFields"),
-        (2, 13, "PatternFields"),
-        (3, 19, "PatternBinding"),
-    ] {
-        assert_eq!(rows[i]["written"]["Err"]["reason"], reason);
-        assert_eq!(rows[i]["written"]["Err"]["site"]["first"], row);
+    for (i, r) in rows.iter().enumerate() {
+        let ways = r["values"]["Ok"].as_array().unwrap();
+        assert_eq!(ways.len(), 2);
+        for (j, h) in ways.iter().enumerate() {
+            let events = h["value"]["events"].as_array().unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| e["mode"] == "Discriminant")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                events.iter().filter(|e| !e["field"].is_null()).count(),
+                usize::from(i == 3 && j == 0)
+            );
+        }
     }
 }

@@ -13,6 +13,7 @@ use serde::Serialize;
 
 mod carriers;
 mod choices;
+mod destruction;
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
@@ -88,7 +89,7 @@ struct Cut {
 
 struct Frame<'a> {
     f: &'a Function,
-    prefix: &'a [usize],
+    prefix: Vec<usize>,
     turns: Vec<Turn>,
     slots: Vec<State>,
     fields: Vec<Vec<State>>,
@@ -229,7 +230,10 @@ impl Frame<'_> {
         } else {
             State::Partial(root)
         };
-        let kept = self.contents(slot).collect();
+        let kept = self
+            .contents(slot)
+            .filter(|p| !members.sum() || members[p.index].path[0] == members[i].path[0])
+            .collect();
         self.parts.remaining.insert(self.events.len() - 1, kept);
         Ok(())
     }
@@ -270,7 +274,9 @@ impl Frame<'_> {
         let (State::Full(value) | State::Partial(value)) = self.slots[slot] else {
             return;
         };
-        if b.owned().is_empty() {
+        // Reserve a position even for a candidate that will leave
+        // no retained instruction. Its style is shared by all arrivals.
+        if b.owned().is_empty() || b.owned().sum() {
             if b.ty.needs_drop() {
                 self.emit(row, Drop { value, cause });
             }
@@ -1314,7 +1320,7 @@ impl Frame<'_> {
     }
 }
 
-fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
+fn walk(f: &Function, prefix: Vec<usize>) -> Check<Frame<'_>> {
     let mut frame = Frame {
         f,
         prefix,
@@ -1346,7 +1352,12 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         Delivery::direct(Destination::Caller),
         true,
     )?;
-    let (mut shared, hits) = carriers::predict(f, &frame.events, &frame.closes)?;
+    Ok(frame)
+}
+
+fn finish(mut frame: Frame<'_>) -> Check<(History, carriers::Hits)> {
+    let f = frame.f;
+    let (mut shared, hits) = carriers::predict(f, &frame.events, &frame.closes, &frame.parts)?;
     shared.forwarded = frame.forwarded;
     shared.slices = frame.slices;
     carriers::contents(f, &frame.events, &mut shared)?;
@@ -1375,13 +1386,12 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
 pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
     let mut prefix = Vec::new();
     let mut paths = Vec::new();
-    let mut obstructions = Vec::new();
+    let mut frames = vec![];
     loop {
-        if paths.len() >= f.ways {
+        if frames.len() >= f.ways {
             return Err(Error::Choices);
         }
-        let (value, hits) = walk(f, &prefix)?;
-        obstructions.push(hits);
+        let value = walk(f, std::mem::take(&mut prefix))?;
         let via: Vec<_> = value
             .turns
             .iter()
@@ -1396,13 +1406,20 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
             prefix = via[..=i].iter().map(|c| c.arm).collect();
             prefix[i] += 1;
         }
-        paths.push(Path { via, value });
+        frames.push((via, value));
         if next.is_none() {
             break;
         }
     }
-    if paths.len() != f.ways {
+    if frames.len() != f.ways {
         return Err(Error::Choices);
+    }
+    destruction::settle(f, &mut frames)?;
+    let mut obstructions = Vec::new();
+    for (via, frame) in frames {
+        let (value, hits) = finish(frame)?;
+        obstructions.push(hits);
+        paths.push(Path { via, value });
     }
     let mut family = Paths::try_from(paths).map_err(|()| Error::Choices)?;
     choices::resolve(f, &mut family, obstructions)?;
@@ -1581,7 +1598,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                     .enumerate()
                     .map(|(i, member)| {
                         let child = if indirect { state } else { children[i] };
-                        let usable = visible && member.visible;
+                        let usable = visible && !binding.members.sum() && member.visible;
                         let read = usable && invalid.is_none() && matches!(child, State::Full(_));
                         Answer {
                             state: child,

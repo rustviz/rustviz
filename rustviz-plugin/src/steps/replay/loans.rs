@@ -48,6 +48,7 @@ fn projections(p: mir::Place<'_>) -> Option<Vec<usize>> {
         .iter()
         .map(|e| match e {
             mir::PlaceElem::Field(i, _) => Some(i.index()),
+            mir::PlaceElem::Downcast(_, i) => Some(i.index()),
             _ => None,
         })
         .collect()

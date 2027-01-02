@@ -48,7 +48,12 @@ impl Conflicts<'_> {
 
 pub(super) type Hits = BTreeMap<Id, (Id, Loss)>;
 
-pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check<(Shared, Hits)> {
+pub(super) fn predict(
+    f: &Function,
+    events: &[Event],
+    closes: &[Close],
+    parts: &Parts,
+) -> Check<(Shared, Hits)> {
     let mut shared = Shared::default();
     if !f.bindings.iter().any(|b| b.ty.is_reference())
         && !events.iter().any(|e| {
@@ -279,7 +284,17 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 }
                 let b = &f.bindings[slot];
                 fields[slot].fill(Some(id));
-                due[slot] = if b.owned().is_empty() {
+                due[slot] = if b.owned().sum() {
+                    // A variant is charged on the one installation,
+                    // possibly on only some private trails.
+                    usize::from(
+                        b.ty.needs_drop()
+                            && parts
+                                .ladders
+                                .get(&id)
+                                .is_none_or(|bill| bill.0.values().any(Payment::retained)),
+                    )
+                } else if b.owned().is_empty() {
                     usize::from(b.ty.needs_drop())
                 } else {
                     b.members
@@ -345,7 +360,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                             }
                             for i in members.subtree(Some(field.index)) {
                                 fields[slot][i].take().ok_or(Error::Carrier)?;
-                                if members.leaf(i) && members[i].drops() {
+                                if !members.sum() && members.leaf(i) && members[i].drops() {
                                     due[slot] = due[slot].checked_sub(1).ok_or(Error::Carrier)?;
                                 }
                             }

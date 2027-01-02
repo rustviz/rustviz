@@ -950,6 +950,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.types.pat_ty(p),
                 ident.name,
                 p.span,
+                false,
             )?,
             mutable: mode == hir::Mutability::Mut,
         });

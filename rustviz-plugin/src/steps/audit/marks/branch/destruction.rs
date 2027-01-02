@@ -94,8 +94,23 @@ pub(super) fn check(
         }
         return Ok(());
     }
-    if (end && dot.partial(visits, s)) || (!end && visits[0].c.places.families.contains_key(&root))
-    {
+    if let Some(bills) = dot.variants(visits, s, end)? {
+        let first = caption.items.first().context("missing enum charge")?.fact;
+        ensure!(
+            if end {
+                first == Fact::End(s)
+            } else {
+                matches!(first, Fact::Prior(_)) && caption.items.len() > 1
+            },
+            "destruction must precede installation"
+        );
+        ensure!(
+            bills.lists.is_empty() == (dot.destroyed == 0),
+            "missing payment"
+        );
+        return Ok(());
+    }
+    if (end && dot.partial(visits, s)) || (!end && visits[0].c.places.product(f, root)) {
         return dot.charges(visits, s, end, caption);
     }
     let mut empty = false;

@@ -7,6 +7,7 @@ type Token = [usize; 3];
 
 #[derive(Clone)]
 enum Component {
+    Constructor(String),
     Named(String),
     Position(usize),
     After { at: usize, gap: Bytes },
@@ -20,6 +21,8 @@ struct Projection {
 
 #[derive(Default)]
 pub(super) struct Patterns {
+    aliases: BTreeMap<String, BTreeSet<String>>,
+    cases: BTreeMap<String, BTreeSet<usize>>,
     names: BTreeMap<usize, Projection>,
     whole: BTreeMap<usize, Bytes>,
     pub mutable: BTreeSet<usize>,
@@ -27,6 +30,47 @@ pub(super) struct Patterns {
 }
 
 impl Patterns {
+    pub(super) fn rename(&mut self, r: &syn::UseRename) {
+        self.aliases
+            .entry(r.rename.to_string())
+            .or_default()
+            .insert(r.ident.to_string());
+    }
+
+    pub(super) fn variant(&mut self, v: &syn::Variant) {
+        self.cases
+            .entry(v.ident.to_string())
+            .or_default()
+            .insert(v.fields.len());
+    }
+
+    fn case<'a>(&self, written: &str, part: &'a str) -> &'a str {
+        let tagged = part
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap();
+        let (tag, index) = tagged.split_once('/').unwrap_or((tagged, "0"));
+        if !self
+            .aliases
+            .get(written)
+            .is_some_and(|names| names.contains(tag))
+        {
+            fields::same(written, tag)
+        }
+        // Only the sole positional field can lose its index.
+        let widths = self.cases.get(tag);
+        let single = matches!(tag, "Some" | "Ok" | "Err") || widths.is_some_and(|w| w.contains(&1));
+        if !tagged.contains('/') {
+            assert!(single, "missing field number on {part}");
+        } else if index == "0" {
+            assert!(
+                widths.is_some_and(|w| w.iter().any(|n| *n > 1)),
+                "extra field number on {part}"
+            );
+        }
+        index
+    }
+
     pub(super) fn local(&mut self, p: &Pat, body: &syn::Expr) {
         let mut e = body;
         while let syn::Expr::Paren(g) = e {
@@ -58,6 +102,16 @@ impl Patterns {
     }
     fn walk(&mut self, p: &Pat, base: &Bytes, path: &mut Vec<Component>) {
         use Pat::*;
+        let constructor = match p {
+            TupleStruct(s) => Some(&s.path),
+            Struct(s) => Some(&s.path),
+            _ => None,
+        };
+        if let Some(q) = constructor {
+            path.push(Component::Constructor(
+                q.segments.last().unwrap().ident.to_string(),
+            ));
+        }
         match p {
             Ident(id) => {
                 if path.is_empty() && (id.by_ref.is_some() || id.subpat.is_some()) {
@@ -121,6 +175,9 @@ impl Patterns {
             Paren(q) => self.walk(&q.pat, base, path),
             Type(t) => self.walk(&t.pat, base, path),
             _ => {}
+        }
+        if constructor.is_some() {
+            path.pop();
         }
     }
 }
@@ -205,9 +262,21 @@ impl Source<'_> {
         };
         assert!(!p.path.is_empty());
         let mut expected = suffix.split('.');
+        let mut tag = None;
         for step in &p.path {
-            let part = expected.next().unwrap();
+            if let Component::Constructor(name) = step {
+                assert!(tag.replace(name).is_none());
+                continue;
+            }
+            let mut part = expected.next().unwrap();
+            if let Some(name) = tag.take() {
+                if part.starts_with('(') {
+                    let (_, ends) = dates::index(self);
+                    part = ends.patterns.case(name, part);
+                }
+            }
             match step {
+                Component::Constructor(_) => unreachable!(),
                 Component::Named(n) => fields::same(part, n),
                 Component::Position(i) => assert_eq!(part, i.to_string()),
                 Component::After { at, gap } => {

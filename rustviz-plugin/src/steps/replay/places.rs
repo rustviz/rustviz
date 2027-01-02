@@ -449,6 +449,7 @@ impl<'tcx> Census<'tcx> {
                                     .ok_or_else(|| bad(slot))?;
                                 Some(members.index_of(&route).ok_or_else(|| bad(slot))?)
                             };
+                            let unpaid = root.installation.and_then(|k| h.parts.ladders.get(&k));
                             let still_here = match projected {
                                 None => root.installation.take().is_some(),
                                 Some(i) => {
@@ -456,10 +457,21 @@ impl<'tcx> Census<'tcx> {
                                 }
                             };
                             if still_here {
+                                let empty = if members.sum() {
+                                    let table = unpaid.ok_or_else(|| bad(slot))?;
+                                    if table.0.is_empty() || table.0.values().any(|p| p.retained())
+                                    {
+                                        return Err(bad(slot));
+                                    }
+                                    true
+                                } else {
+                                    false
+                                };
                                 for j in members.subtree(projected) {
                                     if root.children[j].take().is_some()
                                         && members.leaf(j)
                                         && members[j].drops()
+                                        && !empty
                                     {
                                         return Err(bad(slot));
                                     }

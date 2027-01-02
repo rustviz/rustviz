@@ -130,7 +130,11 @@ impl Application<'_> {
                     bail!("no field return")
                 };
                 ensure!(
-                    *place == format!("{}.{}", self.f.bindings[source.slot].label, field.spelling)
+                    *place
+                        == crate::steps::audit::part(
+                            &self.f.bindings[source.slot].label,
+                            &field.spelling
+                        )
                         && *as_slice == h.shared.slices.contains(&k),
                     "wrong field return"
                 );

@@ -44,7 +44,7 @@ impl Loans<'_> {
                 {
                     continue;
                 }
-                let field = format!("{}.{}", b.label, member.name);
+                let field = crate::steps::audit::part(&b.label, &member.name);
                 // members() checked the exact supplier of every
                 // read. At this break require that supplier to be in
                 // the present owner and at this declaration position.
@@ -119,7 +119,7 @@ impl Loans<'_> {
                         field.definition == m.definition,
                         "different borrowed member"
                     );
-                    format!("{}.{}", b.label, m.name)
+                    crate::steps::audit::part(&b.label, &m.name)
                 }
                 None => b.label.clone(),
             };
@@ -319,7 +319,10 @@ impl Loans<'_> {
                             root.fields[parent.index].state == a.state,
                             "different ancestor move"
                         );
-                        absent = Some(format!("{}.{}", b.label, b.members[parent.index].name));
+                        absent = Some(crate::steps::audit::part(
+                            &b.label,
+                            &b.members[parent.index].name,
+                        ));
                     }
                     Some(h.events[k].row)
                 }

@@ -39,7 +39,7 @@ impl Book<'_> {
                 if matches!(parent.state, State::Moved(_)) {
                     continue;
                 }
-                let place = format!("{}.{}", owner.label, m.name);
+                let place = crate::steps::words::part(&owner.label, &m.name);
                 if let State::Moved(k) = child.state {
                     let Read {
                         source,
@@ -82,7 +82,7 @@ impl Book<'_> {
             links.push(source.token);
             let place = if let Some(s) = field {
                 links.push(s.token);
-                format!("{}.{}", owner.label, owner.members[s.index].name)
+                crate::steps::words::part(&owner.label, &owner.members[s.index].name)
             } else {
                 owner.label.clone()
             };
@@ -170,7 +170,7 @@ impl Body {
         for col in f.bindings.len()..self.groups.named() {
             let (p, field) = self.groups.first(col).unwrap();
             let b = &f.bindings[p.slot];
-            let label = format!("{}.{}", b.label, b.members[field.index].name);
+            let label = crate::steps::words::part(&b.label, &b.members[field.index].name);
             let title = |fact, claim| {
                 Word::new(fact, claim, b.token)
                     .also(p.token)
@@ -247,7 +247,7 @@ impl Book<'_> {
                 links.extend([source.token, prior.token]);
                 Line::MissingRoot {
                     field: name,
-                    owner: format!("{}.{}", b.label, b.members[prior.index].name),
+                    owner: crate::steps::words::part(&b.label, &b.members[prior.index].name),
                     moved: Some(self.h.events[k].row),
                     hidden,
                 }
@@ -333,7 +333,7 @@ impl Book<'_> {
 impl Book<'_> {
     pub(super) fn operand_name(&self, id: Id, slot: Slot) -> String {
         if let Some((source, field)) = self.h.events[id].action.occurrence() {
-            format!("{}.{}", self.f.bindings[source.slot].label, field.spelling)
+            crate::steps::words::part(&self.f.bindings[source.slot].label, &field.spelling)
         } else {
             self.body.columns[slot].label.clone()
         }
@@ -357,8 +357,21 @@ impl Book<'_> {
                     .parent_of(p.index)
                     .is_none_or(|j| kept.binary_search_by_key(&j, |q| q.index).is_err())
             })
-            .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
+            .map(|p| crate::steps::words::part(&b.label, &b.members[p.index].name))
             .collect()
+    }
+
+    fn partial_labels(&self, slot: Slot, receipt: Id) -> Option<Vec<String>> {
+        let table = self.h.parts.ladders.get(&receipt)?;
+        let [history::Payment::Fields(paid)] = table.0.values().collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        let b = &self.f.bindings[slot];
+        Some(
+            paid.iter()
+                .map(|&i| crate::steps::words::part(&b.label, &b.members[i].name))
+                .collect(),
+        )
     }
 
     pub(super) fn old_fields(&self, slot: Slot, drop: Id) -> Option<Vec<String>> {
@@ -387,6 +400,9 @@ impl Book<'_> {
                 Some(i) => !kept.iter().any(|p| p.index == i),
             })
             .map(|(_, kept)| {
+                if let Some(charged) = self.partial_labels(slot, value) {
+                    return charged;
+                }
                 let paid = kept
                     .iter()
                     .filter(|p| {
@@ -411,13 +427,18 @@ impl Book<'_> {
                         .is_none_or(|p| !matches!(self.h.parts.exit[&slot][p], State::Full(_)))
             })
             .map(|(i, _)| {
-                let name = format!("{}.{}", b.label, b.members[i].name);
+                let name = crate::steps::words::part(&b.label, &b.members[i].name);
                 if drop.is_some() && b.members[i].drops() {
                     drops.push(name.clone());
                 }
                 name
             })
             .collect();
+        if let State::Partial(receipt) = self.h.exit[slot] {
+            if let Some(charged) = self.partial_labels(slot, receipt) {
+                drops = charged;
+            }
+        }
         Exit::Parts { left, drops }
     }
 
@@ -506,7 +527,7 @@ impl Book<'_> {
             let (p, s) = self.h.events[k].action.occurrence()?;
             let col = self.body.groups.column(p.subject(Some(s)));
             let owner = &self.f.bindings[p.slot].label;
-            (col == p.slot).then(|| (col, format!("{owner}.{}", s.spelling)))
+            (col == p.slot).then(|| (col, crate::steps::words::part(&owner, &s.spelling)))
         };
         for m in &mut self.body.moments {
             if let Some(a) = &mut m.arrow {

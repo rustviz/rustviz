@@ -149,7 +149,7 @@ impl Geometry {
                     .column(history::Subject::member(p.slot, field.index))
                     == p.slot
                 {
-                    let name = format!("{}.{}", c.columns[p.slot].label, field.spelling);
+                    let name = crate::steps::audit::part(&c.columns[p.slot].label, &field.spelling);
                     // The final receipt can share a visible transfer
                     // or follow the read as a separate dot. Derive the
                     // two ends independently of the wording on either.

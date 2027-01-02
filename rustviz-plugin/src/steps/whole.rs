@@ -341,14 +341,28 @@ pub(super) struct Component<'tcx> {
 }
 
 pub(super) fn component<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, i: usize) -> Option<Component<'tcx>> {
+    projected(tcx, t, None, i)
+}
+
+pub(super) fn projected<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    t: Ty<'tcx>,
+    variant: Option<usize>,
+    i: usize,
+) -> Option<Component<'tcx>> {
     match *t.kind() {
-        ty::Tuple(items) => Some(Component {
+        ty::Tuple(items) if variant.is_none() => Some(Component {
             ty: *items.get(i)?,
             name: Symbol::intern(&i.to_string()),
             declaration: None,
         }),
-        ty::Adt(d, args) if d.is_struct() && d.did().is_local() => {
-            let f = d.non_enum_variant().fields.raw.get(i)?;
+        ty::Adt(d, args) => {
+            let def = match variant {
+                Some(k) if d.is_enum() => d.variants().raw.get(k)?,
+                None if d.is_struct() && d.did().is_local() => d.non_enum_variant(),
+                _ => return None,
+            };
+            let f = def.fields.raw.get(i)?;
             Some(Component {
                 ty: f.ty(tcx, args),
                 name: f.name,
@@ -369,33 +383,72 @@ pub(super) fn members<'tcx>(
     t: Ty<'tcx>,
     name: Symbol,
     at: Span,
+    variants: bool,
 ) -> Check<Vec<super::history::Member>> {
     use super::history::Member;
     let mut result = Vec::new();
     let mut bytes = 0usize;
-    let mut stack = vec![(t.peel_refs(), Vec::new(), String::new(), true, 0)];
-    let env = TypingEnv::non_body_analysis(tcx, owner);
-    while let Some((record, mut path, prefix, visible, i)) = stack.pop() {
-        if matches!(*record.kind(),ty::Adt(d,_) if d.repr().packed()) {
-            continue;
-        }
-        let Some(f) = component(tcx, record, i) else {
-            continue;
-        };
+    let mut charge = |prefix: &str, field: Symbol| -> Check<()> {
         bytes = bytes
             .saturating_add(name.as_str().len())
             .saturating_add(prefix.len())
-            .saturating_add(f.name.as_str().len())
+            .saturating_add(field.as_str().len())
             .saturating_add(Member::OVERHEAD);
         if bytes > Member::BYTES {
             return Err((Reason::MembersLimit(bytes), at));
         }
-        let field = format!(
-            "{prefix}{}",
-            f.declaration
-                .map_or_else(|| i.to_string(), |d| spelling(tcx, d, f.name))
-        );
-        stack.push((record, path.clone(), prefix, visible, i + 1));
+        Ok(())
+    };
+    let mut stack = vec![(t.peel_refs(), Vec::new(), String::new(), true, None, 0)];
+    let env = TypingEnv::non_body_analysis(tcx, owner);
+    while let Some((record, mut path, mut prefix, visible, case, i)) = stack.pop() {
+        if matches!(*record.kind(),ty::Adt(d,_) if d.repr().packed()) {
+            continue;
+        }
+        if variants && path.is_empty() {
+            let ty::Adt(d, _) = *record.kind() else {
+                return Err((Reason::Pattern, at));
+            };
+            if !d.is_enum() {
+                return Err((Reason::Pattern, at));
+            }
+            let Some(v) = d.variants().raw.get(i) else {
+                continue;
+            };
+            charge("", v.name)?;
+            stack.push((record, vec![], String::new(), true, None, i + 1));
+            path.push(i);
+            let label = spelling(tcx, v.def_id, v.name);
+            result.push(Member {
+                path: path.clone(),
+                name: label.clone(),
+                definition: Some(v.def_id.index.as_u32()),
+                visible: false,
+                transfer: None,
+            });
+            prefix = format!("{label}.");
+            stack.push((record, path, prefix, true, Some(i), 0));
+            continue;
+        }
+        let Some(f) = projected(tcx, record, case, i) else {
+            continue;
+        };
+        charge(&prefix, f.name)?;
+        let suffix = f
+            .declaration
+            .map_or_else(|| i.to_string(), |d| spelling(tcx, d, f.name));
+        let field = if let Some(k) = case {
+            let tag = prefix.strip_suffix('.').ok_or((Reason::Pattern, at))?;
+            let d = record.ty_adt_def().ok_or((Reason::Pattern, at))?;
+            if d.variants().raw[k].fields.len() == 1 && suffix == "0" {
+                format!("({tag})")
+            } else {
+                format!("({tag}/{suffix})")
+            }
+        } else {
+            format!("{prefix}{suffix}")
+        };
+        stack.push((record, path.clone(), prefix, visible, case, i + 1));
         path.push(i);
         let visible = visible
             && f.declaration.is_none_or(|id| {
@@ -408,9 +461,9 @@ pub(super) fn members<'tcx>(
             name: field.clone(),
             definition: f.declaration.map(|d| d.index.as_u32()),
             visible,
-            transfer: transfer(tcx, env, t, at)?,
+            transfer: Some(transfer(tcx, env, t, at)?),
         });
-        stack.push((t, path, format!("{field}."), visible, 0));
+        stack.push((t, path, format!("{field}."), visible, None, 0));
     }
     Ok(result)
 }

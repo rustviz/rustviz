@@ -74,15 +74,11 @@ fn a_delivery_inherits_only_the_choices_on_its_result_path() {
         ("23/which_number", &[1, 1, 3, 2, 2][..]),
         ("23/smaller_choice", &[1, 4, 3][..]),
         ("23/afterwards", &[1, 4, 4][..]),
-        ("23/tagged", &[2, 0, 0, 2][..]),
+        ("23/tagged", &[2, 2, 2, 2][..]),
     ] {
         let rows = checked(file);
         assert_eq!(rows.len(), expected.len(), "{file}");
         for (r, &n) in rows.iter().zip(expected) {
-            if n == 0 {
-                assert_eq!(r["decision"], "Outside");
-                continue;
-            }
             assert_eq!(r["decision"], "Inside", "{file}: {}", r["name"]);
             if n == 1 {
                 assert!(r["values"]["Ok"].is_object());
@@ -90,6 +86,19 @@ fn a_delivery_inherits_only_the_choices_on_its_result_path() {
             }
             let visits = r["values"]["Ok"].as_array().unwrap();
             assert_eq!(visits.len(), n);
+            // These two return unit. They deliver a pattern input
+            // on just the selected way, with no result supplier.
+            if file == "23/tagged" && matches!(r["name"].as_str(), Some("unpack" | "split")) {
+                assert_eq!(visits[0]["value"]["events"][3]["target"]["slot"], 1);
+                for visit in visits {
+                    assert!(visit["value"]["events"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|e| e["arm_value"].is_null()));
+                }
+                continue;
+            }
             let mut suppliers = std::collections::BTreeSet::new();
             for path in visits {
                 let h = &path["value"];

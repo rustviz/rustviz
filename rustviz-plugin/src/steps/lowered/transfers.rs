@@ -59,6 +59,9 @@ pub(super) fn read(
                                     base = Source::Through(place.local)
                                 }
                                 mir::ProjectionElem::Field(index, _) => fields.push(index.index()),
+                                mir::ProjectionElem::Downcast(_, index) => {
+                                    fields.push(index.index())
+                                }
                                 _ => return Err((Projection, span)),
                             }
                         }

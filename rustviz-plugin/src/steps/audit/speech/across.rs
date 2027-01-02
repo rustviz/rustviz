@@ -48,8 +48,7 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
         let mut name = act.owner.clone();
         let mut through = act.through;
         if let Some(field) = act.change.field() {
-            name.push('.');
-            name.push_str(field);
+            name = crate::steps::audit::part(&name, field);
             through = false;
         }
         declarations.insert(name.clone(), act.declaration);
@@ -244,9 +243,7 @@ impl Reader<'_> {
 
     fn action_subject(&mut self, action: &Act, initial: bool) -> Result<()> {
         if let Some(field) = action.change.field() {
-            self.take(&action.owner)?;
-            self.take(".")?;
-            self.take(field)
+            self.take(crate::steps::audit::part(&action.owner, field))
         } else if initial {
             self.subject(&action.owner, action.through)
         } else {
@@ -622,10 +619,10 @@ impl Reader<'_> {
                     self.take(x)?;
                     self.take(
                         if parts.readable.is_empty()
-                            && parts
-                                .missing
-                                .iter()
-                                .all(|(part, _)| !part.starts_with(&format!("{x}.")))
+                            && parts.missing.iter().all(|(part, _)| {
+                                !part.starts_with(&format!("{x}."))
+                                    && !part.starts_with(&format!("{x} ("))
+                            })
                             && parts.refill.is_empty()
                         {
                             " here"

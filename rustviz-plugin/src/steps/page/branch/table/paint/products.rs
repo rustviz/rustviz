@@ -2,10 +2,81 @@
 //! a field move can leave different balances on its arrivals. Use
 //! the coarsest list of paths with pointwise agreement below each.
 use super::*;
-use crate::steps::words::Fields;
+use crate::steps::words::{Disposals, Fields};
 use history::Family as _;
 
 impl Page<'_, '_> {
+    // Keep the whole fallback distinct from a projected payment.
+    // Combine equal lists in visit order, then declaration order.
+    // “May” has two possible causes here. A visit can skip the
+    // destruction, or the private test can still have an empty case.
+    pub(super) fn variants(
+        &self,
+        root: Slot,
+        ds: &On<Dot>,
+        exit: bool,
+    ) -> Result<Option<Disposals>> {
+        let Some(b) = self.f.bindings.get(root).filter(|b| b.owned().sum()) else {
+            return Ok(None);
+        };
+        let mut bills = Disposals::default();
+        let mut used = false;
+        for (r, d) in ds.iter() {
+            let h = self.table.history(r);
+            let mut row = |names: Vec<String>| {
+                if names.is_empty() {
+                    bills.empty |= r.bit();
+                } else if let Some((_, ways)) = bills.lists.iter_mut().find(|(v, _)| v == &names) {
+                    *ways |= r.bit();
+                } else {
+                    bills.lists.push((names, r.bit()))
+                }
+            };
+            let id = match d.drop.map(|k| &h.events[k].action) {
+                Some(Action::Drop { value, .. }) => Some(*value),
+                None if exit => match h.exit[root] {
+                    State::Full(k) | State::Partial(k) => Some(k),
+                    _ => None,
+                },
+                None => None,
+                _ => bail!("wrong variant drop"),
+            };
+            let whole = || vec![format!("the whole value of {}", b.label)];
+            if let Some(cost) = id.and_then(|k| h.parts.ladders.get(&k)) {
+                used = true;
+                for p in cost.0.values() {
+                    match p {
+                        history::Payment::Whole => row(whole()),
+                        history::Payment::Fields(items) => row(items
+                            .iter()
+                            .map(|&j| crate::steps::words::part(&b.label, &b.members[j].name))
+                            .collect()),
+                    }
+                }
+            } else if exit && matches!(h.exit[root], State::Partial(_)) {
+                used = true;
+                row(h.parts.exit[&root]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, state)| {
+                        (matches!(state, State::Full(_))
+                            && b.members.leaf(i)
+                            && b.members[i].drops())
+                        .then(|| crate::steps::words::part(&b.label, &b.members[i].name))
+                    })
+                    .collect());
+            } else if let Claim::ReplacedParts(fields) = &d.words[0].claim {
+                used = true;
+                row(fields.clone());
+            } else if d.drop.is_some() {
+                row(whole())
+            } else {
+                row(vec![]);
+            }
+        }
+        Ok(used.then_some(bills))
+    }
+
     fn fields(
         &self,
         root: Slot,
@@ -25,7 +96,9 @@ impl Page<'_, '_> {
         // An internal node can stand for its children exactly
         // when every leaf in that subtree has the same incidence.
         for i in (0..tree.len()).rev() {
-            if !tree.leaf(i) {
+            if tree[i].transfer.is_none() {
+                supports[i] = None;
+            } else if !tree.leaf(i) {
                 let mask = supports[i + 1];
                 supports[i] = mask.filter(|m| {
                     tree.subtree(Some(i))
@@ -41,7 +114,7 @@ impl Page<'_, '_> {
                 continue;
             }
             ensure!(on & !arrivals == 0, "field outside action");
-            names.push((format!("{}.{}", binding.label, tree[i].name), on));
+            names.push((crate::steps::words::part(&binding.label, &tree[i].name), on));
         }
         Ok(Fields { arrivals, names })
     }

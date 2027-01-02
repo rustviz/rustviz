@@ -877,6 +877,7 @@ pub(super) fn join(
                         }
                     }
                     let present = installed
+                        && !members.sum()
                         && members[i].visible
                         && members.parent_of(i).is_none_or(|p| !w.children[p].missing);
                     f.read = present

@@ -236,10 +236,15 @@ In `r.len() + 1` the transfer and the receiver `At` start at the
 same byte. `Function` and the call subject key use
 the start byte of the path. `Gap` uses the first physical row for
 insertion and the slot. These keys locate obligations in each selected
-entry. `data-rv-drop-ways` gives the exact subset owing a destruction
-there, in place of one event id. `data-rv-drop` is `true` for the full
-set or `may` for a proper subset. Neither attribute occurs on a dot
-with no destruction.
+entry. `data-rv-drop-ways` gives the subset with at least one
+destruction, in place of one event id. A private tag test inside a
+drop can owe different lists on the same written way. The nonempty
+subset that can also owe an empty list has `data-rv-drop-mixed`.
+Subtract this subset to get the ways with a certain destruction.
+`data-rv-drop` is `true` if these exhaust the visits to the dot and
+`may` otherwise. A ring on a selected way requires certainty on
+every selected way. None of these attributes occurs on a dot with
+no destruction.
 
 [Pointers in arms](../steps/70-pointers.md) use `StoreAt(offset)`
 for an indirect store or a separate receipt from a column.
@@ -531,8 +536,8 @@ value. The second has no heading or dot. The ring sample
 shows a variable with its incoming line. A thin grey stroke comes
 with its receipt dot. A dashed stem and both its tips share
 the entry for a returning arrow. On each visit read just one tip
-and its dot. The hollow triangle has a proper subset of the
-visits to its dot. These samples keep the visible geometry and
+and its dot. On a hollow triangle at least one possibility owes a
+destruction and at least one owes none. These samples keep the visible geometry and
 paint without mark identities, hit paths or links.
 The [page tests](../steps/page/key.rs) check the visible shapes against the
 named examples, look for a key entry for every mark and check the

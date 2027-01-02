@@ -64,7 +64,7 @@ pub(super) fn loan_name(f: &Function, h: &History, issue: Id) -> String {
     };
     let root = &f.bindings[source.slot].label;
     match field {
-        Some(s) => format!("{root}.{}", s.spelling),
+        Some(s) => crate::steps::words::part(&root, &s.spelling),
         None => access.target(root),
     }
 }
@@ -1569,9 +1569,9 @@ impl Book<'_> {
             Word::new(
                 Fact::Event(id),
                 Claim::FieldBorrow {
-                    place: format!(
-                        "{}.{}",
-                        self.body.columns[source.slot].label, field.spelling
+                    place: crate::steps::words::part(
+                        &self.body.columns[source.slot].label,
+                        &field.spelling,
                     ),
                     as_slice: self.h.shared.slices.contains(&id),
                 },

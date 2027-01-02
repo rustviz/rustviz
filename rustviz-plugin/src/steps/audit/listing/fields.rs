@@ -4,6 +4,7 @@
 mod patterns;
 use super::*;
 use crate::steps::history::{Action, Constructor, Field, Input, Label, Mode, SliceRange};
+pub(super) use patterns::pattern_limit;
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -190,7 +191,19 @@ pub(super) fn components<'tcx>(
     t: ty::Ty<'tcx>,
     packed: bool,
 ) -> impl DoubleEndedIterator<Item = Component<'tcx>> + ExactSizeIterator {
+    layer(tcx, t, packed, None)
+}
+
+pub(super) fn layer<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    t: ty::Ty<'tcx>,
+    packed: bool,
+    case: Option<usize>,
+) -> impl DoubleEndedIterator<Item = Component<'tcx>> + ExactSizeIterator {
     let count = match *t.kind() {
+        ty::Adt(d, _) if d.is_enum() => case
+            .and_then(|i| d.variants().raw.get(i))
+            .map_or(0, |v| v.fields.len()),
         ty::Tuple(parts) => parts.len(),
         ty::Adt(d, _) if d.is_struct() && d.did().is_local() && (packed || !d.repr().packed()) => {
             d.non_enum_variant().fields.len()
@@ -205,7 +218,8 @@ pub(super) fn components<'tcx>(
             ty: parts[index],
         },
         ty::Adt(d, args) => {
-            let m = &d.non_enum_variant().fields.raw[index];
+            let v = case.map_or_else(|| d.non_enum_variant(), |i| &d.variants().raw[i]);
+            let m = &v.fields.raw[index];
             Component {
                 index,
                 name: m.name,
@@ -237,6 +251,25 @@ fn families<'tcx>(
             "ambiguous owner"
         );
     }
+    let mut opened = std::collections::HashSet::new();
+    for subject in &observed.patterns {
+        let Some(init) = subject.init else { continue };
+        if let E::Path(hir::QPath::Resolved(_, p)) = init.kind {
+            if let hir::def::Res::Local(id) = p.res {
+                subject.pat.walk_always(|pat| {
+                    if matches!(
+                        pat.kind,
+                        hir::PatKind::Struct(..) | hir::PatKind::TupleStruct(..)
+                    ) && types.pat_ty(pat).ty_adt_def().is_some_and(|d| d.is_enum())
+                    {
+                        pat.each_binding(|_, _, _, _| {
+                            opened.insert(id);
+                        });
+                    }
+                })
+            }
+        }
+    }
     for b in &f.bindings {
         let (at, pat) = declarations.remove(&b.token.start).context("no binding")?;
         ensure!(at == b.token, "wrong binding");
@@ -245,15 +278,32 @@ fn families<'tcx>(
         // structurally exposed node. Walk the claimed preorder with
         // the compiler's list of outstanding obligations as a stack.
         let env = ty::TypingEnv::post_analysis(tcx, record.def);
-        let mut pending = vec![(
-            types.pat_ty(pat).peel_refs(),
-            Vec::new(),
-            String::new(),
-            true,
-        )];
-        while let Some((parent, path, prefix, visible)) = pending.pop() {
-            let fields = components(tcx, parent, false);
+        let t = types.pat_ty(pat).peel_refs();
+        let mut pending = vec![];
+        if opened.contains(&pat.hir_id) {
+            let d = t
+                .ty_adt_def()
+                .filter(|d| d.is_enum())
+                .context("downcast without an enum")?;
+            for (i, v) in d.variants().iter().enumerate() {
+                ensure!(i < b.members.len(), "missing case");
+                let name = crate::steps::lowered::types::spelling(tcx, v.def_id, v.name);
+                expected.push(history::Member {
+                    path: vec![i],
+                    definition: Some(v.def_id.index.as_u32()),
+                    name: name.clone(),
+                    visible: false,
+                    transfer: None,
+                });
+                pending.push((t, vec![i], format!("{name}."), true, Some(i)));
+            }
+        } else {
+            pending.push((t, vec![], String::new(), true, None));
+        }
+        while let Some((parent, path, prefix, visible, case)) = pending.pop() {
+            let fields = layer(tcx, parent, false, case);
             ensure!(fields.len() <= b.members.len(), "missing subtree");
+            let unary = fields.len() == 1;
             for field in fields.rev() {
                 let t = field.ty;
                 let props = crate::steps::query::properties(tcx, env, t);
@@ -265,7 +315,18 @@ fn families<'tcx>(
                 };
                 let mut route = path.clone();
                 route.push(field.index);
-                let name = format!("{prefix}{}", field.spelling(tcx));
+                let part = field.spelling(tcx);
+                let name = match case {
+                    None => format!("{prefix}{part}"),
+                    Some(_) => {
+                        let tag = prefix.strip_suffix('.').context("case prefix")?;
+                        if unary && part == "0" {
+                            format!("({tag})")
+                        } else {
+                            format!("({tag}/{part})")
+                        }
+                    }
+                };
                 let allowed = visible && field.visible(tcx, record);
                 ensure!(expected.len() < b.members.len(), "missing child");
                 expected.push(history::Member {
@@ -273,9 +334,9 @@ fn families<'tcx>(
                     definition: field.id.map(|id| id.index.as_u32()),
                     name: name.clone(),
                     visible: allowed,
-                    transfer,
+                    transfer: Some(transfer),
                 });
-                pending.push((t, route, format!("{name}."), allowed));
+                pending.push((t, route, format!("{name}."), allowed, None));
             }
         }
         expected.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1429,20 +1490,53 @@ pub(super) fn over_budget<'tcx>(
     root: ty::Ty<'tcx>,
     owner: usize,
 ) -> Option<usize> {
+    charged_tree(tcx, root.peel_refs(), owner, false)
+}
+
+fn charged_tree<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    root: ty::Ty<'tcx>,
+    owner: usize,
+    variants: bool,
+) -> Option<usize> {
     use crate::steps::history::Member;
-    let mut pending = vec![(components(tcx, root.peel_refs(), false), 0)];
+    let width = if variants {
+        root.ty_adt_def()?.variants().len()
+    } else {
+        1
+    };
     let mut bytes = 0usize;
-    while let Some((fields, prefix)) = pending.last_mut() {
-        let Some(field) = fields.next() else {
-            pending.pop();
-            continue;
-        };
-        bytes += owner + Member::OVERHEAD + *prefix + field.name.as_str().len();
-        if bytes > Member::BYTES {
-            return Some(bytes);
+    for i in 0..width {
+        let mut start = 0;
+        if variants {
+            let v = &root.ty_adt_def()?.variants().raw[i];
+            bytes += owner + Member::OVERHEAD + v.name.as_str().len();
+            if bytes > Member::BYTES {
+                return Some(bytes);
+            }
+            start = crate::steps::lowered::types::spelling(tcx, v.def_id, v.name).len() + 1;
         }
-        let width = *prefix + field.spelling(tcx).len() + 1;
-        pending.push((components(tcx, field.ty, false), width));
+        let first = layer(tcx, root, false, variants.then_some(i));
+        let unary = first.len() == 1;
+        let mut pending = vec![(first, start, variants)];
+        while let Some((fields, prefix, tag)) = pending.last_mut() {
+            let Some(field) = fields.next() else {
+                pending.pop();
+                continue;
+            };
+            bytes += owner + Member::OVERHEAD + *prefix + field.name.as_str().len();
+            if bytes > Member::BYTES {
+                return Some(bytes);
+            }
+            let part = field.spelling(tcx);
+            let extra = if *tag && !(unary && part == "0") {
+                2
+            } else {
+                0
+            };
+            let width = *prefix + part.len() + 1 + extra;
+            pending.push((layer(tcx, field.ty, false, None), width, false));
+        }
     }
     None
 }

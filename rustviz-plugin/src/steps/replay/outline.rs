@@ -381,6 +381,41 @@ impl<'tcx> Route<'tcx> {
         if let hir::PatKind::Binding(_, _, _, Some(inner)) = p.kind {
             return Self::pattern(types, inner, label);
         }
+        if let hir::PatKind::TupleStruct(ref path, ..) | hir::PatKind::Struct(ref path, ..) = p.kind
+        {
+            let Selector::Variant(i) = selector else {
+                return Err(Error::Choices);
+            };
+            let def = types
+                .pat_ty(p)
+                .ty_adt_def()
+                .filter(|d| d.is_enum())
+                .ok_or(Error::Choices)?;
+            let v = def.variants().raw.get(i).ok_or(Error::Choices)?;
+            match types.qpath_res(path, p.hir_id) {
+                Res::Def(DefKind::Ctor(CtorOf::Variant, _), id) if v.ctor_def_id() == Some(id) => {
+                    ()
+                }
+                Res::Def(DefKind::Variant, id) if v.def_id == id => (),
+                _ => return Err(Error::Choices),
+            }
+            let mut flat = true;
+            p.walk_always(|child| {
+                use hir::PatKind::*;
+                flat &= match child.kind {
+                    Binding(..) | Wild | Tuple(..) => true,
+                    TupleStruct(..) | Struct(..) => {
+                        child.hir_id == p.hir_id
+                            || types
+                                .pat_ty(child)
+                                .ty_adt_def()
+                                .is_some_and(|d| d.is_struct())
+                    }
+                    _ => false,
+                }
+            });
+            return flat.then_some(()).ok_or(Error::Choices);
+        }
         let hir::PatKind::Expr(e) = p.kind else {
             return if Self::fallback(p) && selector == Selector::Rest {
                 Ok(())

@@ -129,11 +129,16 @@ impl<'tcx> Scan<'_, 'tcx> {
         p.each_binding(|_, _, _, _| binds = true);
         self.found |= match self.reason {
             Reason::PatternBinding => binds,
-            Reason::PatternFields if !binds => match p.kind {
-                P::Struct(_, fields, _) => !fields.is_empty(),
-                P::TupleStruct(_, fields, _) => !fields.is_empty(),
-                _ => false,
-            },
+            Reason::PatternFields if !binds => {
+                let mut tested = false;
+                p.walk_always(|child| {
+                    if let P::Expr(e) = child.kind {
+                        tested |= matches!(e.kind, hir::PatExprKind::Lit { .. })
+                            && child.hir_id != p.hir_id;
+                    }
+                });
+                tested && matches!(p.kind, P::Struct(..) | P::TupleStruct(..))
+            }
             _ => false,
         };
     }

@@ -8,6 +8,8 @@ mod outline;
 mod places;
 mod questions;
 mod runtime;
+mod variants;
+pub(super) use runtime::Table;
 
 use super::{
     arithmetic::Step,
@@ -49,6 +51,7 @@ pub(super) enum Error {
         reason: &'static str,
     },
     RuntimePath,
+    Elaboration(&'static str),
     RuntimeDrop,
     Ownership,
     ChangedOperand {
@@ -74,6 +77,10 @@ pub(super) struct Proof {
     answers: usize,
     /// Original blocks in the order that rustc retained these drops.
     drops: Vec<usize>,
+    /// Raw normal instructions under each private label, before
+    /// interpreting any evidence of the active variant.
+    #[serde(skip)]
+    pub(super) tables: BTreeMap<Id, Table>,
     /// Real instruction or incoming edge at each written break.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cuts: Vec<control::Cut>,
@@ -191,6 +198,9 @@ struct Machine<'a, 'tcx> {
     // An earlier argument survives evaluation of all later ones.
     arguments: BTreeMap<Id, Argument>,
     retained: VecDeque<runtime::Group>,
+    drops: Vec<usize>,
+    tables: BTreeMap<Id, Table>,
+    ladders: BTreeMap<Id, Ladder>,
     last_store: Option<(Site, usize)>,
     literal: Option<Site>,
 }
@@ -1273,7 +1283,27 @@ impl<'tcx> Machine<'_, 'tcx> {
         } else {
             None
         };
-        let survives = kept.is_some();
+        let mut survives = kept.is_some();
+        if let Some(g) = kept.as_ref().filter(|g| !g.cases.is_empty()) {
+            if g.fields.is_some() || !p.projection.is_empty() {
+                return Err(Error::RuntimeDrop);
+            }
+            let slot = self
+                .outline
+                .named(local)
+                .ok_or(Error::Elaboration("unnamed downcast"))?;
+            let receipt = self.named[slot].ok_or(Error::RuntimeDrop)?;
+            let rows = self.variants(slot, receipt, &g.cases)?;
+            survives = rows.0.values().any(Payment::retained);
+            if self.ladders.insert(receipt, rows).is_some()
+                || self.tables.insert(receipt, g.cases.clone()).is_some()
+            {
+                return Err(Error::RuntimeDrop);
+            }
+        }
+        if survives {
+            self.drops.push(bb.index())
+        }
         if let Some(slot) = self.outline.named(local) {
             let members = self.outline.vars[slot].owned();
             let live = if through {
@@ -1297,7 +1327,15 @@ impl<'tcx> Machine<'_, 'tcx> {
                     None => self.named[slot].take(),
                     Some(i) => self.children[slot][i],
                 };
-                if receipt.is_some() && !members.is_empty() {
+                if members.sum() {
+                    if at.is_some()
+                        || kept.as_ref().is_some_and(|d| d.fields.is_some())
+                        || receipt.is_some() != kept.is_some()
+                    {
+                        return Err(Error::Elaboration("sum candidate"));
+                    }
+                    receipt.filter(|_| survives)
+                } else if receipt.is_some() && !members.is_empty() {
                     // A retained instruction pays the glue of its entire
                     // projected subtree. Two instructions may neither
                     // overlap nor skip any remaining destructible leaf.
@@ -1887,6 +1925,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             std::mem::take(&mut self.events),
             &self.parts,
             std::mem::take(&mut self.turns),
+            std::mem::take(&mut self.ladders),
         )
     }
 }
@@ -2058,6 +2097,9 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             outline,
             program,
             retained,
+            drops: vec![],
+            tables: BTreeMap::new(),
+            ladders: BTreeMap::new(),
             replacement: None,
             install: None,
             arguments: BTreeMap::new(),
@@ -2079,7 +2121,6 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
     }
 
     fn visit(mut self, blocks: &[usize], census: &mut places::Census<'tcx>) -> Check<Proof> {
-        let drops = self.retained.iter().map(|d| d.candidate.index()).collect();
         let mut observed = self.trace()?;
         // Even an empty block has a terminator at index zero.
         if !self
@@ -2099,7 +2140,8 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             events: observed.events.len(),
             gaps: observed.gaps.len(),
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),
-            drops,
+            drops: self.drops,
+            tables: self.tables,
             loans,
             index: self.tcx.lang_items().index_trait().and_then(|trait_id| {
                 self.tcx

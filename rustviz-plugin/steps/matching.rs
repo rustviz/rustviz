@@ -147,7 +147,7 @@ fn a_mention_alone_is_no_read_and_a_guard_still_changes_the_rule() {
     assert_eq!(gap(h, 10)[1]["read"], false);
     assert_eq!(gap(h, 10)[1]["assign"], true);
     let rows = membership(
-        "no_bindings",
+        "mixed_patterns",
         r#"
 enum Packet{Data(String),Empty}
 fn by_name(p:Packet){match p{Packet::Data(x)=>{}, Packet::Empty=>{}}}
@@ -160,7 +160,7 @@ fn through(k:u8){match k{0=>{},_=>{}}}
     assert_eq!(
         ledger(&rows),
         [
-            ("by_name", "Outside"),
+            ("by_name", "Inside"),
             ("or", "Outside"),
             ("interval", "Outside"),
             ("shadowed", "Outside"),

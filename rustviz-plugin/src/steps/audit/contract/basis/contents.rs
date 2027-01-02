@@ -115,8 +115,7 @@ impl Basis<'_> {
         let mut links = vec![b[root].token];
         let mut path = vec![];
         for (index, member, base, token) in steps.into_iter().rev() {
-            name.push('.');
-            name.push_str(member);
+            name = crate::steps::audit::part(&name, member);
             path.extend_from_slice(index);
             links.extend([base.token, token]);
         }
@@ -552,9 +551,9 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
             let roots = &owners[&key(source)];
             let mut object = Pointee {
                 pointer: f.bindings[source.slot].label.clone(),
-                field: field
-                    .as_ref()
-                    .map(|sel| format!("{}.{}", f.bindings[source.slot].label, sel.spelling)),
+                field: field.as_ref().map(|sel| {
+                    crate::steps::audit::part(&f.bindings[source.slot].label, &sel.spelling)
+                }),
                 owner: None,
                 alternatives: vec![],
             };
@@ -572,7 +571,12 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
                             .name,
                     )
                 };
-                let local = || part.map_or_else(|| b.label.clone(), |s| format!("{}.{s}", b.label));
+                let local = || {
+                    part.map_or_else(
+                        || b.label.clone(),
+                        |s| crate::steps::audit::part(&b.label, &s),
+                    )
+                };
                 if roots.len() > 1 {
                     if !links.contains(&b.token) {
                         links.push(b.token);

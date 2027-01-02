@@ -126,7 +126,7 @@ pub(super) fn verify<'tcx>(
         }
         let mut pending = vec![(l.pat, types.expr_ty(init), Vec::new(), false)];
         let mut count = 0;
-        while let Some((p, mut t, path, mut through)) = pending.pop() {
+        while let Some((p, mut t, mut path, mut through)) = pending.pop() {
             let deref = matches!(p.kind, P::Ref(..))
                 || types
                     .pat_adjustments()
@@ -140,6 +140,29 @@ pub(super) fn verify<'tcx>(
                 through = true;
                 t = u;
             }
+            let case = match p.kind {
+                P::Struct(ref q, ..) | P::TupleStruct(ref q, ..)
+                    if t.ty_adt_def().is_some_and(|d| d.is_enum()) =>
+                {
+                    let d = t.ty_adt_def().unwrap();
+                    ensure!(
+                        path.is_empty() && (d.variants().len() == 1 || l.entry.is_some()),
+                        "unproved downcast"
+                    );
+                    let def = types
+                        .qpath_res(q, p.hir_id)
+                        .opt_def_id()
+                        .context("undetermined constructor")?;
+                    let i = d
+                        .variants()
+                        .iter()
+                        .position(|v| v.def_id == def || v.ctor_def_id() == Some(def))
+                        .context("wrong alternative")?;
+                    path.push(i);
+                    Some(i)
+                }
+                _ => None,
+            };
             match p.kind {
                 P::Binding(_, _, ident, inner) => {
                     count += 1;
@@ -267,7 +290,7 @@ pub(super) fn verify<'tcx>(
                 P::Ref(q, ..) => pending.push((q, t, path, through)),
                 P::Struct(_, fields, _) => {
                     for field in fields {
-                        let m = components(tcx, t, false)
+                        let m = layer(tcx, t, false, case)
                             .find(|c| c.name == field.ident.name)
                             .context("undeclared pattern field")?;
                         let mut route = path.clone();
@@ -276,14 +299,14 @@ pub(super) fn verify<'tcx>(
                     }
                 }
                 P::Tuple(parts, gap) | P::TupleStruct(_, parts, gap) => {
-                    let width = components(tcx, t, false).len();
+                    let width = layer(tcx, t, false, case).len();
                     for (j, q) in parts.iter().enumerate() {
                         let i = if gap.as_opt_usize().is_some_and(|n| j >= n) {
                             width.checked_sub(parts.len() - j).context("short tuple")?
                         } else {
                             j
                         };
-                        let m = components(tcx, t, false)
+                        let m = layer(tcx, t, false, case)
                             .nth(i)
                             .context("absent tuple field")?;
                         let mut route = path.clone();
@@ -292,7 +315,7 @@ pub(super) fn verify<'tcx>(
                     }
                 }
                 P::Wild => {}
-                P::Expr(_) if l.entry.is_some() => {}
+                P::Expr(_) if l.entry.is_some() && path.is_empty() => {}
                 _ => bail!("unexpected pattern"),
             }
         }
@@ -306,4 +329,114 @@ pub(super) fn verify<'tcx>(
     }
     ensure!(mentions.is_empty(), "extra mention");
     Ok(paid)
+}
+
+// A limit on an implicit selection has the receiver as its site.
+// Independently follow just the route to that binding. Charge the
+// whole family at the opening constructor instead of an identifier.
+pub(in crate::steps::audit::listing) fn pattern_limit(
+    tcx: TyCtxt<'_>,
+    record: &Record,
+    site: Site,
+    reason: Reason,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<bool> {
+    let mut selections = Selections::default();
+    selections.visit_body(tcx.hir_body_owned_by(record.def));
+    let types = tcx.typeck(record.def);
+    for entry in selections.patterns {
+        let Some(init) = entry.init else { continue };
+        let E::Path(hir::QPath::Resolved(None, path)) = init.kind else {
+            continue;
+        };
+        let [segment] = path.segments else { continue };
+        let Some(base) = locate(segment.ident.span) else {
+            continue;
+        };
+        let mut todo = vec![(
+            entry.pat,
+            types.expr_ty(init).peel_refs(),
+            base.end - base.start,
+        )];
+        while let Some((p, t, mut bytes)) = todo.pop() {
+            let Some(at) = locate(p.span) else { continue };
+            if at.start > site.start || site.end > at.end {
+                continue;
+            }
+            let mut case = None;
+            if let P::Struct(ref q, ..) | P::TupleStruct(ref q, ..) = p.kind {
+                if let Some(d) = t.ty_adt_def().filter(|d| d.is_enum()) {
+                    let id = types
+                        .qpath_res(q, p.hir_id)
+                        .opt_def_id()
+                        .context("missing variant")?;
+                    let (i, v) = d
+                        .variants()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, v)| v.def_id == id || v.ctor_def_id() == Some(id))
+                        .context("missing case")?;
+                    if let Reason::MembersLimit(n) = reason {
+                        if at == site {
+                            let mut has_name = false;
+                            p.each_binding(|_, _, _, _| has_name = true);
+                            return Ok(has_name
+                                && charged_tree(tcx, t, segment.ident.name.as_str().len(), true)
+                                    == Some(n));
+                        }
+                    }
+                    case = Some(i);
+                    bytes +=
+                        1 + crate::steps::lowered::types::spelling(tcx, v.def_id, v.name).len();
+                }
+            }
+            let fields = || layer(tcx, t, false, case);
+            let child = |m: Component<'_>| {
+                let component = m.spelling(tcx);
+                let extra = if case.is_some() && !(fields().len() == 1 && component == "0") {
+                    2
+                } else {
+                    0
+                };
+                bytes + 1 + component.len() + extra
+            };
+            match p.kind {
+                P::Binding(_, _, _, inner) => {
+                    if at == site
+                        && matches!(reason,Reason::SelectionLimit(n) if n==bytes && n>history::Selection::MAX_BYTES)
+                    {
+                        return Ok(true);
+                    }
+                    if let Some(q) = inner {
+                        todo.push((q, t, bytes))
+                    }
+                }
+                P::Struct(_, names, _) => {
+                    for f in names {
+                        let m = fields()
+                            .find(|c| c.name == f.ident.name)
+                            .context("unknown field")?;
+                        todo.push((f.pat, m.ty, child(m)));
+                    }
+                }
+                P::Tuple(parts, gap) | P::TupleStruct(_, parts, gap) => {
+                    for (j, q) in parts.iter().enumerate() {
+                        let i = if gap.as_opt_usize().is_some_and(|before| before <= j) {
+                            fields()
+                                .len()
+                                .checked_sub(parts.len() - j)
+                                .context("short product")?
+                        } else {
+                            j
+                        };
+                        let m = fields().nth(i).context("unknown tuple position")?;
+                        todo.push((q, m.ty, child(m)));
+                    }
+                }
+                P::Ref(q, ..) => todo.push((q, t, bytes)),
+                _ => (),
+            }
+        }
+    }
+    Ok(false)
 }

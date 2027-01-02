@@ -45,13 +45,39 @@ pub(super) struct Parts {
     pub remaining: std::collections::BTreeMap<Id, Vec<Portion>>,
     /// One ordered list per actual destruction of a named record.
     pub drops: std::collections::BTreeMap<Id, Vec<Portion>>,
+    /// A retained private test at destruction, indexed by the
+    /// departing installation. It need not pay anything at all.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ladders: std::collections::BTreeMap<Id, Ladder>,
     /// Children by binding number just before leaving its scope.
     pub exit: std::collections::BTreeMap<Slot, Vec<State>>,
 }
 
 impl Parts {
     fn empty(&self) -> bool {
-        self.exit.is_empty() && self.remaining.is_empty() && self.drops.is_empty()
+        self.exit.is_empty()
+            && self.remaining.is_empty()
+            && self.drops.is_empty()
+            && self.ladders.is_empty()
+    }
+}
+
+/// The tag of a still installed value can have several possible
+/// answers even on one written way. A whole Drop on the shared
+/// fallback is significant even for an empty variant.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub(super) struct Ladder(pub std::collections::BTreeMap<usize, Payment>);
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Payment {
+    Whole,
+    /// Glue leaves in declaration order in this installation.
+    Fields(Vec<usize>),
+}
+
+impl Payment {
+    pub fn retained(&self) -> bool {
+        !matches!(self, Self::Fields(fields) if fields.is_empty())
     }
 }
 
@@ -277,7 +303,9 @@ pub(super) struct Member {
     pub definition: Option<u32>,
     pub name: String,
     pub visible: bool,
-    pub transfer: super::words::Transfer,
+    /// A downcast is a proof of a case. It never transfers a value
+    /// in its own right. Its children are the fields of that case.
+    pub transfer: Option<super::words::Transfer>,
 }
 
 impl Member {
@@ -287,11 +315,12 @@ impl Member {
     pub const OVERHEAD: usize = 16;
 
     pub fn moves(&self) -> bool {
-        self.transfer != super::words::Transfer::Copy
+        self.transfer
+            .is_some_and(|t| t != super::words::Transfer::Copy)
     }
 
     pub fn drops(&self) -> bool {
-        self.transfer == super::words::Transfer::MoveWithDrop
+        self.transfer == Some(super::words::Transfer::MoveWithDrop)
     }
 }
 
@@ -299,6 +328,9 @@ impl Member {
 /// interval. These operations express only the shape, never availability,
 /// history or which portions have to be destroyed.
 pub(super) trait Family {
+    /// A variant field is accessible by pattern but has no
+    /// corresponding dot expression for an edit outside it.
+    fn sum(&self) -> bool;
     fn index_of(&self, path: &[usize]) -> Option<usize>;
     fn parent_of(&self, i: usize) -> Option<usize>;
     fn subtree(&self, at: Option<usize>) -> std::ops::Range<usize>;
@@ -308,6 +340,9 @@ pub(super) trait Family {
 }
 
 impl Family for [Member] {
+    fn sum(&self) -> bool {
+        self.first().is_some_and(|m| m.transfer.is_none())
+    }
     fn index_of(&self, path: &[usize]) -> Option<usize> {
         self.binary_search_by(|m| m.path.as_slice().cmp(path)).ok()
     }

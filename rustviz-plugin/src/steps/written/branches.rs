@@ -30,8 +30,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             ty::Int(..) | ty::Uint(..) | ty::Char => None,
             ty::Adt(d, _)
                 if d.is_enum()
-                    && (d.did().is_local()
-                        || Some(d.did()) == self.cx.lang_items().option_type())
                     && (matches!(test.form, Form::Read { field: None, .. })
                         || (input.span.at_least_rust_2024()
                             && matches!(test.form, Form::Call { .. }))) =>
@@ -60,9 +58,31 @@ impl<'tcx> Reader<'_, 'tcx> {
         let selector = match test.kind {
             P::Wild | P::Binding(_, _, _, None) => Selector::Rest,
             _ if self.types.node_type(test.hir_id) != ty => return Err(bad),
-            _ if binds(test) => return Err((PatternBinding, pat.span)),
-            P::TupleStruct(_, ps, _) if !ps.is_empty() => return Err((PatternFields, test.span)),
-            P::Struct(_, fs, _) if !fs.is_empty() => return Err((PatternFields, test.span)),
+            P::TupleStruct(..) | P::Struct(..) => {
+                let case = self.variant(test, ty)?.ok_or(bad)?;
+                // A single test must decide the whole pattern.
+                if !test.walk_short(|part| {
+                    part.hir_id == test.hir_id
+                        || match part.kind {
+                            P::Binding(..) | P::Wild | P::Tuple(..) => true,
+                            P::TupleStruct(..) | P::Struct(..) => self
+                                .types
+                                .pat_ty(part)
+                                .ty_adt_def()
+                                .is_some_and(|d| d.is_struct()),
+                            _ => false,
+                        }
+                }) {
+                    return Err(if binds(test) {
+                        (PatternBinding, test.span)
+                    } else if !test.walk_short(|p|!matches!(p.kind,P::Expr(e) if matches!(e.kind,hir::PatExprKind::Lit{..}))) {
+                        (PatternFields, test.span)
+                    } else {
+                        bad
+                    });
+                }
+                Selector::Variant(case)
+            }
             P::Expr(p) => {
                 source(self.cx, p.hir_id, p.span)?;
                 match (p.kind, *ty.kind()) {

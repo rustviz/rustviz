@@ -568,9 +568,26 @@ impl Artist<'_> {
         let drop = if let Some(b) = &self.fig.body.branches {
             let key = d.item.payment();
             b.drops.get(&(d.item.slot, key)).map(|&mask| {
-                possible = mask != d.ways;
+                let mixed = d
+                    .item
+                    .words
+                    .iter()
+                    .find_map(|word| match &word.claim {
+                        Claim::OldCases(b)
+                        | Claim::Leaves(_, _, crate::steps::words::Exit::Cases(b)) => {
+                            Some(b.empty & mask)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                possible = mask != d.ways || mixed != 0;
+                let private = if mixed == 0 {
+                    String::new()
+                } else {
+                    format!(r#" data-rv-drop-mixed="{mixed:x}""#)
+                };
                 let certainty = if possible { "may" } else { "true" };
-                format!(r#" data-rv-drop="{certainty}" data-rv-drop-ways="{mask:x}""#)
+                format!(r#" data-rv-drop="{certainty}" data-rv-drop-ways="{mask:x}"{private}"#)
             })
         } else {
             d.item

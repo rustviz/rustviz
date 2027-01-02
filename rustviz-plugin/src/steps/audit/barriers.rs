@@ -191,25 +191,6 @@ impl Index<'_, '_> {
         if let P::Binding(_, _, _, p) = p.kind {
             return p.and_then(|q| self.pattern(q));
         }
-        let mut binds = false;
-        p.each_binding(|_, _, _, _| binds = true);
-        let variant = self
-            .types
-            .pat_ty(p)
-            .ty_adt_def()
-            .is_some_and(|d| d.is_enum());
-        if binds && variant && matches!(p.kind, P::Struct(..) | P::TupleStruct(..)) {
-            self.add(PatternBinding, p.span);
-            return None;
-        }
-        let fields = match p.kind {
-            P::TupleStruct(_, args, _) => args.len(),
-            P::Struct(_, fields, _) => fields.len(),
-            _ => 0,
-        };
-        if variant && fields > 0 {
-            self.add(PatternFields, p.span)
-        }
         match p.kind {
             P::Range(..) => self.add(PatternRange, p.span),
             P::Or(..) => self.add(PatternOr, p.span),

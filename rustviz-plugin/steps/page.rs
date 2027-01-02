@@ -2974,14 +2974,13 @@ fn a_specific_reason_needs_a_source_obstruction() {
             .filter(|e| e["drawn"] == true)
             .map(|e| e["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["before", "choose", "another", "pattern", "after"]
+        ["before", "choose", "another", "inspect", "pattern", "after"]
     );
     assert_eq!(
         page["notes"],
         json!([
             "Not drawn, because RustViz doesn't cover everything used here yet: `repeat`.",
             "Not drawn, because a `let` statement uses a destructuring pattern: `array`.",
-            "Not drawn, because this version doesn’t show a name bound this way: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])
     );
@@ -4357,13 +4356,25 @@ fn a_grey_heading_explains_occupancy_while_a_triangle_tells_of_a_drop() {
 }
 
 #[test]
-fn the_notice_distinguishes_a_field_pattern_from_a_binding() {
-    let p = draw("29/with_a_field");
-    assert_eq!(p["notes"],json!([
-        "Not drawn, because this version doesn’t show a name bound this way: `read`.",
-        "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `some`, `choose`."
-    ]));
-    assert_eq!(p["inventory"][1]["drawn"], true);
+fn nested_field_tests_keep_their_own_binding_notice() {
+    let p = draw("113/subtests");
+    assert_eq!(
+        p["notes"],
+        json!([
+            "Not drawn, because this version doesn’t show a name bound this way: `named`.",
+            "Not drawn, because this version doesn’t show a test on a field in a pattern: `test`."
+        ])
+    );
+    assert_eq!(p["inventory"][2]["drawn"], true);
+    let q = draw("29/with_a_field");
+    assert!(q["notes"].is_null());
+    let doc = Document::parse(q["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        marks(&doc, "arrow")
+            .filter(|m| m.attribute("data-rv-to-label") == Some("text"))
+            .count(),
+        1
+    );
 }
 
 #[test]

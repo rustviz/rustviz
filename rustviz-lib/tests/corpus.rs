@@ -536,7 +536,7 @@ fn embedded_variants() {
             }
             "or_mutable" => {
                 witness(0, 6, 6, "(Some(x), _) | (_, Some(x))");
-                Notice::PatternBinding
+                Notice::PatternOr
             }
             "if_let_guard" => {
                 witness(0, 7, 7, "&&");

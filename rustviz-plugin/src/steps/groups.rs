@@ -3,7 +3,7 @@
 //! A column number identifies a place on this particular drawing.
 //! It never introduces a binding or a new value in the history.
 use super::{
-    history::{Event, Gap, Parts, Selection, Subject},
+    history::{Event, Family, Gap, Parts, Selection, Subject},
     written::{Function, Place, Slot},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,7 +77,7 @@ impl Groups {
                 .families
                 .entry(place.slot)
                 .or_insert_with(|| vec![place.slot]);
-            if split.contains(&place.slot) {
+            if split.contains(&place.slot) && !f.bindings[place.slot].members.sum() {
                 let column = roots + groups.fields.len();
                 groups.by_place.insert(place, column);
                 groups.fields.push((place, occurrence));
@@ -85,6 +85,13 @@ impl Groups {
             }
         }
         groups
+    }
+
+    /// Product glue splits into fields even if no extra heading
+    /// is needed. An enum can have projections on this drawing
+    /// but uses the private tag table, or an ordinary whole Drop.
+    pub fn product(&self, f: &Function, root: Slot) -> bool {
+        self.families.contains_key(&root) && !f.bindings[root].members.sum()
     }
 
     /// Include the owner even if this drawing needs no separate child.

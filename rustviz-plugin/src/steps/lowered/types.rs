@@ -274,6 +274,7 @@ pub(in crate::steps) fn members<'tcx>(
     t: Ty<'tcx>,
     base: Symbol,
     at: Span,
+    variants: bool,
 ) -> Check<Vec<crate::steps::history::Member>> {
     use crate::steps::history::Member;
     let mut result = vec![];
@@ -284,9 +285,36 @@ pub(in crate::steps) fn members<'tcx>(
     };
     // Enumerate the projections of each type, then sort by projection
     // sequence. Only structurally exposed fields start another level.
-    let mut queue = std::collections::VecDeque::from([(record, Vec::new(), String::new(), true)]);
+    let mut queue = std::collections::VecDeque::new();
     let mut bytes = 0usize;
-    while let Some((t, path, prefix, accessible)) = queue.pop_front() {
+    if variants {
+        let ty::Adt(d, _) = *record.kind() else {
+            return Err((Projection, at));
+        };
+        if !d.is_enum() {
+            return Err((Projection, at));
+        }
+        for (index, v) in d.variants().iter_enumerated() {
+            let name = spelling(tcx, v.def_id, v.name);
+            bytes = bytes
+                .saturating_add(Member::OVERHEAD + base.as_str().len() + v.name.as_str().len());
+            if bytes > Member::BYTES {
+                return Err((MembersLimit(bytes), at));
+            }
+            let path = vec![index.index()];
+            queue.push_back((record, path.clone(), format!("{name}."), true, Some(index)));
+            result.push(Member {
+                path,
+                name,
+                definition: Some(v.def_id.index.as_u32()),
+                visible: false,
+                transfer: None,
+            });
+        }
+    } else {
+        queue.push_back((record, vec![], String::new(), true, None))
+    }
+    while let Some((t, path, prefix, accessible, case)) = queue.pop_front() {
         let mut push = |i: usize,
                         inner: Ty<'tcx>,
                         definition: Option<DefId>,
@@ -300,23 +328,41 @@ pub(in crate::steps) fn members<'tcx>(
             if bytes > Member::BYTES {
                 return Err((MembersLimit(bytes), at));
             }
-            let name = format!("{prefix}{component}");
+            let name = if let Some(v) = case {
+                let variant = t.ty_adt_def().ok_or((Projection, at))?.variant(v);
+                let head = spelling(tcx, variant.def_id, variant.name);
+                let label = if variant.fields.len() == 1 && component == "0" {
+                    head
+                } else {
+                    format!("{head}/{component}")
+                };
+                format!("({label})")
+            } else {
+                format!("{prefix}{component}")
+            };
             let mut next = path.clone();
             next.push(i);
             let visible = accessible && visible;
-            queue.push_back((inner, next.clone(), format!("{name}."), visible));
+            queue.push_back((inner, next.clone(), format!("{name}."), visible, None));
             result.push(Member {
                 path: next,
                 definition: definition.map(|id| id.index.as_u32()),
                 name,
-                transfer: transfer(tcx, inner, at)?,
+                transfer: Some(transfer(tcx, inner, at)?),
                 visible,
             });
             Ok(())
         };
         match *t.kind() {
-            ty::Adt(d, args) if d.is_struct() && d.did().is_local() && !d.repr().packed() => {
-                for (i, field) in d.all_fields().enumerate() {
+            ty::Adt(d, args)
+                if !d.repr().packed()
+                    && (case.is_some() || d.is_struct() && d.did().is_local()) =>
+            {
+                let fields = match case {
+                    Some(index) => &d.variant(index).fields,
+                    None => &d.non_enum_variant().fields,
+                };
+                for (i, field) in fields.iter().enumerate() {
                     push(
                         i,
                         field.ty(tcx, args),

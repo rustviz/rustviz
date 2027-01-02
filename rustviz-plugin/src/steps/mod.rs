@@ -202,8 +202,12 @@ impl Record {
             Some(Reason::Repeated) => Notice::Repeated,
             Some(Reason::Substitution) => Notice::Substitution,
             Some(Reason::DropHint) => Notice::DropHint,
-            Some(Reason::PatternBinding) => Notice::PatternBinding,
-            Some(Reason::PatternFields) => Notice::PatternFields,
+            Some(Reason::PatternBinding) => {
+                return (Notice::PatternBinding, refusal.and_then(|e| e.site))
+            }
+            Some(Reason::PatternFields) => {
+                return (Notice::PatternFields, refusal.and_then(|e| e.site))
+            }
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
             Some(Reason::ReassignedReference) => {
                 return (Notice::ReassignedReference, refusal.and_then(|e| e.site));
@@ -637,7 +641,7 @@ mod tests {
                     definition: Some(1),
                     name: "s".into(),
                     visible: true,
-                    transfer: words::Transfer::Copy,
+                    transfer: Some(words::Transfer::Copy),
                 }],
             ),
             decide(&f, &Err((Reason::MissingFacts, rustc_span::DUMMY_SP))),

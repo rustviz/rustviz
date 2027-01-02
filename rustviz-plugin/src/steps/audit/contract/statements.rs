@@ -125,7 +125,7 @@ impl Interval {
                 } else {
                     p.field.and_then(|j| b.members.iter().enumerate().find_map(|(i,m)|{
                         (i!=j && b.members[j].path.starts_with(&m.path)
-                        && *owner==format!("{}.{}",b.label,m.name)
+                        && *owner==crate::steps::audit::part(&b.label,&m.name)
                         && matches!(parent.fields[i].state,State::Moved(k) if h.events[k].action.selection().is_some_and(|(_,s)|s.index==i)))
                             .then_some(parent.fields[i].state)
                     }))
@@ -170,7 +170,7 @@ impl Interval {
                         if matches!(above.state, State::Moved(_)) {
                             continue;
                         }
-                        let place = format!("{}.{}", b.label, m.name);
+                        let place = crate::steps::audit::part(&b.label, &m.name);
                         if let State::Moved(k) = child.state {
                             ensure!(
                                 missing.next() == Some(&(place.clone(), h.events[k].row)),
@@ -198,7 +198,7 @@ impl Interval {
                     all_through &= access.through;
                     let subject = match p.field {
                         None => b.label.clone(),
-                        Some(i) => format!("{}.{}", b.label, b.members[i].name),
+                        Some(i) => crate::steps::audit::part(&b.label, &b.members[i].name),
                     };
                     let date = a
                         .demands

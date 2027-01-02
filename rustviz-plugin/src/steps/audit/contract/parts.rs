@@ -1,6 +1,7 @@
 //! A field heading must be a child of this declaration, must
 //! be selected in the source and must keep its type and numbering.
 use super::*;
+use history::{Family as _, Payment};
 
 impl Contract {
     pub(super) fn field_headings(&mut self, f: &Function) -> Result<()> {
@@ -15,11 +16,11 @@ impl Contract {
                     && field.index == index
                     && field.definition == member.definition
                     && member.visible
-                    && behaviour(&field.ty) == member.transfer,
+                    && Some(behaviour(&field.ty)) == member.transfer,
                 "heading on wrong field"
             );
             let parent = &self.columns[p.slot];
-            let label = format!("{}.{}", parent.label, member.name);
+            let label = crate::steps::audit::part(&parent.label, &member.name);
             let sentence = |id, claim| {
                 Sentence::at(id, claim, b.token)
                     .to(Some(source.token))
@@ -105,7 +106,7 @@ impl Contract {
                 }
                 Action::Drop {
                     cause: cause @ (Cause::Replace(s) | Cause::Field { slot: s, .. }),
-                    ..
+                    value,
                 } => {
                     let Some(kept) = left.get(&s) else { continue };
                     let b = &f.bindings[s];
@@ -119,23 +120,20 @@ impl Contract {
                         _ if kept.len() == b.members.len() => continue,
                         _ => &[],
                     };
-                    let due = h
-                        .parts
-                        .drops
-                        .get(&id)
-                        .context("missing partial replacement")?;
-                    ensure!(
-                        !due.is_empty()
-                            && due.iter().eq(kept.iter().filter(|p| {
-                                let m = &b.members[p.index];
-                                m.path.starts_with(prefix)
-                                    && m.drops()
-                                    && b.members
-                                        .get(p.index + 1)
-                                        .is_none_or(|next| !next.path.starts_with(&m.path))
-                            })),
-                        "wrong partial replacement"
-                    );
+                    let due: Vec<_> = kept
+                        .iter()
+                        .filter(|p| {
+                            let m = &b.members[p.index];
+                            m.path.starts_with(prefix) && m.drops() && b.members.leaf(p.index)
+                        })
+                        .copied()
+                        .collect();
+                    ensure!(!due.is_empty(), "unpaid old fields");
+                    Self::partial_bill(h, b, s, value, id, &due)?;
+                    if let Some(charged) = Self::partial_labels(h, b, value)? {
+                        self.replacing.insert(id, charged);
+                        continue;
+                    }
                     self.replacing.insert(
                         id,
                         kept.iter()
@@ -148,12 +146,65 @@ impl Contract {
                                             && m.path.starts_with(&b.members[a.index].path)
                                     })
                             })
-                            .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
+                            .map(|p| crate::steps::audit::part(&b.label, &b.members[p.index].name))
                             .collect(),
                     );
                 }
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    // In an open enum the compiler can retain fewer Drops
+    // than the names still present. Basis checked both payment
+    // and absence, leaf by leaf, across this whole site.
+    fn partial_labels(
+        h: &Facts<'_>,
+        b: &written::Binding,
+        value: Id,
+    ) -> Result<Option<Vec<String>>> {
+        let Some(table) = h.parts.ladders.get(&value) else {
+            return Ok(None);
+        };
+        let Some(Payment::Fields(indices)) = table.0.values().next() else {
+            bail!("partial fallback")
+        };
+        ensure!(table.0.len() == 1, "unknown partial variant");
+        Ok(Some(
+            indices
+                .iter()
+                .map(|&i| crate::steps::audit::part(&b.label, &b.members[i].name))
+                .collect(),
+        ))
+    }
+
+    fn partial_bill(
+        h: &Facts<'_>,
+        b: &written::Binding,
+        s: Slot,
+        value: Id,
+        id: Id,
+        due: &[history::Portion],
+    ) -> Result<()> {
+        if b.owned().sum() {
+            ensure!(
+                matches!(h.events[id].action, Action::Drop{value:k,cause:Cause::Replace(owner)|Cause::Exit(owner)} if k==value&&s==owner)
+                    && due.iter().all(|p| p.receipt == value),
+                "different partial owner"
+            );
+            if let Some(table) = h.parts.ladders.get(&value) {
+                ensure!(
+                    table.0.len() == 1
+                        && matches!(table.0.values().next(),Some(Payment::Fields(list)) if !list.is_empty() && list.iter().all(|i| due.binary_search_by_key(i, |p|p.index).is_ok())),
+                    "wrong selected fields"
+                );
+            }
+        } else {
+            ensure!(
+                h.parts.drops.get(&id).is_some_and(|bill| bill == due),
+                "wrong partial field destruction"
+            );
         }
         Ok(())
     }
@@ -177,6 +228,9 @@ impl Contract {
             .iter()
             .enumerate()
         {
+            if *state == State::Empty && b.owned().sum() {
+                continue;
+            }
             if let State::Moved(_) | State::Partial(_) = state {
                 continue;
             }
@@ -184,7 +238,7 @@ impl Contract {
                 bail!("missing surviving receipt")
             };
             let member = &b.members[index];
-            let name = format!("{}.{}", b.label, member.name);
+            let name = crate::steps::audit::part(&b.label, &member.name);
             if !b.members[..index].iter().enumerate().any(|(i, m)| {
                 member.path.starts_with(&m.path) && matches!(h.parts.exit[&slot][i], State::Full(_))
             }) {
@@ -201,15 +255,16 @@ impl Contract {
                 portions.push(history::Portion { index, receipt });
             }
         }
+        if let Some(charged) = Self::partial_labels(h, b, receipt)? {
+            drops = charged;
+        }
         ensure!(
             drop.is_some() == !drops.is_empty(),
             "wrong drop at partial close"
         );
         if let Some((id, value)) = drop {
-            ensure!(
-                receipt == value && h.parts.drops.get(&id) == Some(&portions),
-                "wrong order at partial close"
-            );
+            ensure!(receipt == value, "wrong receipt at partial close");
+            Self::partial_bill(h, b, slot, value, id, &portions)?;
         }
         Ok((Exit::Parts { left, drops }, drop.map(|(k, _)| k)))
     }
@@ -238,7 +293,7 @@ impl Contract {
                                     .starts_with(&b.members[other.index].path)
                         })
                     })
-                    .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
+                    .map(|p| crate::steps::audit::part(&b.label, &b.members[p.index].name))
                     .collect::<Vec<_>>()
             };
             if let Action::WriteField { ref input, .. } = h.events[k].action {

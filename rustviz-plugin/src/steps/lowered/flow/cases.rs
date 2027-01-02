@@ -183,15 +183,9 @@ impl Markers {
         match (tag, *ty.kind()) {
             (None, ty::Bool) if matches!(targets.as_static_if(), Some((0, _, _))) => {}
             (None, ty::Char | ty::Int(..) | ty::Uint(..)) => {}
-            (Some(_), ty::Adt(d, _))
-                if d.is_enum()
-                    && (d.did().is_local() || Some(d.did()) == tcx.lang_items().option_type()) =>
-            {
+            (Some(_), ty::Adt(d, _)) if d.is_enum() => {
                 for (i, disc) in d.discriminants(tcx) {
-                    if variants
-                        .insert(disc.val, (i.index(), d.variant(i).fields.is_empty()))
-                        .is_some()
-                    {
+                    if variants.insert(disc.val, i.index()).is_some() {
                         return Err(bad);
                     }
                 }
@@ -202,9 +196,7 @@ impl Markers {
         let mut keys = BTreeSet::new();
         for (value, target) in targets.iter() {
             let label = if tag.is_some() {
-                let (index, true) = variants.remove(&value).ok_or(bad)? else {
-                    return Err(bad);
-                };
+                let index = variants.remove(&value).ok_or(bad)?;
                 Selector::Variant(index)
             } else {
                 Selector::Bits(value)

@@ -5,6 +5,19 @@ use super::*;
 
 type Token = [usize; 3];
 
+// A variant projection is a description, never a dotted
+// expression that an edit could use on the enum itself.
+pub(super) fn split(label: &str) -> (&str, &str) {
+    match label.split_once(' ') {
+        Some((owner, field)) if field.starts_with('(') => (owner, field),
+        _ => label.split_once('.').unwrap(),
+    }
+}
+fn append(root: &str, field: &str) -> String {
+    let sep = if field.starts_with('(') { " " } else { "." };
+    format!("{root}{sep}{field}")
+}
+
 pub(super) struct Field<'a> {
     pub root: &'a str,
     pub name: &'a str,
@@ -232,7 +245,7 @@ impl<'a> Places<'a> {
                     || (last.is_none()
                         && (item.text.starts_with("The copy read through ")
                             || item.text.starts_with("The value from ")));
-                let (root, suffix) = subject.split_once('.').unwrap();
+                let (root, suffix) = split(subject);
                 let (title, decl) = roots[parent];
                 assert_eq!(root, title);
                 if printed.is_some() {
@@ -246,7 +259,7 @@ impl<'a> Places<'a> {
                 }
                 same(&source.token(base), &source.token(decl));
                 let token = source.selectors(base, &field, suffix);
-                let written = format!("{root}.{token}");
+                let written = append(root, &token);
                 if printed.is_some() {
                     assert_eq!(written, subject);
                 }
@@ -337,7 +350,7 @@ impl<'a> Places<'a> {
                     "{sentence}"
                 );
                 selected.insert((*step, key));
-                let (parent, field) = place.split_once('.').unwrap();
+                let (parent, field) = split(place);
                 first.get_or_insert(parent);
                 path.push(field);
             }
@@ -370,7 +383,7 @@ impl<'a> Places<'a> {
                 assert_eq!(given, noun);
                 what.to_owned()
             } else {
-                format!("{root}.{}", path.join("."))
+                append(root, &path.join("."))
             });
         }
         for (i, link) in links.iter().enumerate() {
@@ -430,8 +443,8 @@ impl<'a> Places<'a> {
         let key = source.occurrence(links[0], links.get(1).copied());
         let (field, subject) = self.selected.get(&key)?;
         assert_eq!(links[1], field[0]);
-        let (name, suffix) = subject.split_once('.').unwrap();
-        let place = format!("{name}.{}", source.selectors(links[0], field, suffix));
+        let (name, suffix) = split(subject);
+        let place = append(name, &source.selectors(links[0], field, suffix));
         Some((
             source.bytes(key).start..source.bytes(*field.last().unwrap()).end,
             place,
@@ -452,7 +465,8 @@ impl<'a> Places<'a> {
             let original = self.origin(site);
             if !links.contains(&vec![original])
                 || (site != &original && !links.contains(part))
-                || !subject.starts_with(&format!("{name}."))
+                || !(subject.starts_with(&format!("{name}."))
+                    || subject.starts_with(&format!("{name} (")))
             {
                 continue;
             }
@@ -499,7 +513,7 @@ impl<'a> Places<'a> {
             assert_eq!(self.origin(&at), *site);
             assert_eq!(tail.first(), Some(&selected[0]));
             unpaid = &tail[1..];
-            let prior = place.split_once('.').unwrap().1;
+            let prior = split(place).1;
             source.selectors(*site, selected, prior);
             assert!(
                 part.name == prior || part.name.starts_with(&format!("{prior}.")) ||

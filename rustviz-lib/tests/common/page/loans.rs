@@ -981,7 +981,7 @@ impl<'a> Loans<'a> {
                 let obstruction = &source.occurrence(act[0], act.get(1).copied());
                 if let Some((range, target)) = lost {
                     count += 1;
-                    assert!(target.starts_with(&format!("{label}.")));
+                    assert_eq!(fields::split(&target).0, label);
                     obstacle = range;
                     claims.past(sentence, &target, mutable);
                     if act.len() > 2

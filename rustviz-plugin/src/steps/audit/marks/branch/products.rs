@@ -2,8 +2,9 @@
 //! present or must be destroyed. Read a shorter name only if its
 //! expansion preserves both order and exact support.
 use super::*;
-use crate::steps::words::{Exit, Fields};
+use crate::steps::words::{Disposals, Exit, Fields};
 use history::{Action, Cause, State};
+use history::{Family as _, Payment};
 
 struct Ledger<'a> {
     binding: &'a crate::steps::written::Binding,
@@ -51,14 +52,18 @@ impl<'a> Ledger<'a> {
             let chosen = members[..=i]
                 .iter()
                 .find(|p| {
-                    path.starts_with(&p.path)
+                    p.transfer.is_some()
+                        && path.starts_with(&p.path)
                         && self
                             .leaves
                             .iter()
                             .all(|(&j, &bits)| !members[j].path.starts_with(&p.path) || bits == on)
                 })
                 .context("unrepresentable field charge")?;
-            names.push((format!("{}.{}", self.binding.label, chosen.name), on));
+            names.push((
+                crate::steps::audit::part(&self.binding.label, &chosen.name),
+                on,
+            ));
             while rest
                 .next_if(|&(&j, _)| members[j].path.starts_with(&chosen.path))
                 .is_some()
@@ -72,6 +77,111 @@ impl<'a> Ledger<'a> {
 }
 
 impl family::Dot {
+    // Each eligible private answer must occur in exactly one list
+    // or in the empty class. Keep the latter independently of the
+    // written ways with no destruction.
+    pub(super) fn variants(
+        &self,
+        visits: &[Visit<'_>],
+        s: Slot,
+        end: bool,
+    ) -> Result<Option<Disposals>> {
+        let mut lists = Vec::<(Vec<String>, u64)>::new();
+        let mut index = BTreeMap::new();
+        let mut empty = 0;
+        let mut any = 0;
+        let mut refined = false;
+        for &(v, i) in &self.changes {
+            let h = &visits[v].history;
+            let Some(b) = h.f.bindings.get(s).filter(|b| b.owned().sum()) else {
+                return Ok(None);
+            };
+            let change = &visits[v].c.columns[s].changes[i];
+            let mut rows = vec![];
+            let mut closed = None;
+            if let Some(k) = change.destruction {
+                let Action::Drop { cause, value } = h.events[k].action else {
+                    bail!("wrong enum action")
+                };
+                ensure!(
+                    k < change.order
+                        && cause
+                            == if end {
+                                Cause::Exit(s)
+                            } else {
+                                Cause::Replace(s)
+                            },
+                    "wrong enum destruction date"
+                );
+                closed = Some(value);
+            }
+            let receipt = if end {
+                match h.exit[s] {
+                    State::Partial(k) | State::Full(k) => Some(k),
+                    _ => None,
+                }
+            } else {
+                closed
+            };
+            let whole = || vec![format!("the whole value of {}", b.label)];
+            let label = |j: usize| crate::steps::audit::part(&b.label, &b.members[j].name);
+            if let Some(cost) = receipt.and_then(|k| h.parts.ladders.get(&k)) {
+                refined = true;
+                for p in cost.0.values() {
+                    let names = match p {
+                        Payment::Fields(bill) => bill.iter().copied().map(label).collect(),
+                        Payment::Whole => whole(),
+                    };
+                    rows.push(names);
+                }
+            } else if end && matches!(h.exit[s], State::Partial(_)) {
+                refined = true;
+                let mut bill = vec![];
+                for (j, m) in b.members.iter().enumerate() {
+                    if m.drops()
+                        && b.members.leaf(j)
+                        && matches!(h.parts.exit[&s][j], State::Full(_))
+                    {
+                        bill.push(label(j));
+                    }
+                }
+                rows.push(bill);
+            } else if change.destruction.is_some() {
+                if let Some(Claim::ReplacedParts(partial)) = change
+                    .words
+                    .iter()
+                    .map(|w| &w.claim)
+                    .find(|c| matches!(c, Claim::ReplacedParts(_)))
+                {
+                    refined = true;
+                    rows.push(partial.clone());
+                } else {
+                    rows.push(whole());
+                }
+            } else {
+                rows.push(vec![])
+            }
+            let bit = 1 << v;
+            for names in rows {
+                if names.is_empty() {
+                    empty |= bit;
+                } else {
+                    any |= bit;
+                    let j = *index.entry(names.clone()).or_insert_with(|| {
+                        lists.push((names, 0));
+                        lists.len() - 1
+                    });
+                    lists[j].1 |= bit;
+                }
+            }
+        }
+        ensure!(
+            any == self.destroyed && any | empty == self.ways,
+            "different private payment support"
+        );
+        Ok(refined.then_some(Disposals { lists, empty }))
+    }
+
     pub(super) fn costs(&self, f: &Function, visits: &[Visit<'_>], s: Slot) -> Result<Fields> {
         let root = visits[0].c.places.place(s).slot;
         let mut ledger = Ledger::new(f, root, self.ways);

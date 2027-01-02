@@ -178,3 +178,105 @@ fn both_arguments_survive_the_alias() {
         assert_eq!(rows[5][reading]["Err"]["reason"], "Type");
     }
 }
+
+#[test]
+fn private_tag_tests_do_not_introduce_source_ways() {
+    let rows = checked("113/tariff");
+    assert!(
+        rows.iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    let paths = |n: &str| {
+        rows.iter().find(|r| r["name"] == n).unwrap()["values"]["Ok"]
+            .as_array()
+            .unwrap()
+    };
+    let bill = |n: &str, i: usize| &paths(n)[i]["value"]["parts"]["ladders"]["0"];
+    assert_eq!(bill("one", 0), &json!({"0":{"Fields":[2]}}));
+    assert_eq!(bill("one", 1), &json!({"1":"Whole","2":"Whole"}));
+    assert_eq!(paths("extra").len(), 4);
+    assert_eq!(
+        bill("extra", 3),
+        &json!({"0":{"Fields":[1,2]},"1":{"Fields":[4]},"2":{"Fields":[]}})
+    );
+    // The untracked second field has the enclosing enum flag. A
+    // move elsewhere makes the field tracked. The earlier test
+    // excludes its initialization on the contradictory prefix.
+    assert_eq!(bill("two_tests", 0), &json!({"0":{"Fields":[2]}}));
+    assert_eq!(bill("two_moves", 0), &json!({"0":{"Fields":[]}}));
+    assert_eq!(bill("two_moves", 2), &json!({"0":{"Fields":[1]}}));
+    let p = page::draw("113/tariff");
+    let doc = roxmltree::Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, style, ways, mixed) in [
+        ("16", Some("true"), Some("3"), None),
+        ("27", None, None, None),
+        ("37", Some("may"), Some("9"), Some("8")),
+        ("44", Some("true"), Some("3"), None),
+        ("57", Some("true"), Some("1"), None),
+        ("66", None, None, None),
+        ("70", Some("true"), Some("4"), None),
+    ] {
+        let mut dots = doc.descendants().filter(|m| {
+            m.attribute("data-rv-kind") == Some("dot")
+                && m.attribute("data-rv-line") == Some(row)
+                && m.attribute("data-rv-label") == Some("ticket")
+        });
+        let dot = dots.next().unwrap();
+        assert!(dots.next().is_none());
+        assert_eq!(dot.attribute("data-rv-drop"), style);
+        assert_eq!(dot.attribute("data-rv-drop-ways"), ways);
+        assert_eq!(dot.attribute("data-rv-drop-mixed"), mixed);
+    }
+}
+
+#[test]
+fn one_heading_keeps_each_downcast_and_its_receiving_token() {
+    for (file, line, arrows) in [
+        (
+            "113/envelopes",
+            "15",
+            [
+                ("id", "(Some).id"),
+                ("name", "(Some).name"),
+                ("text", "(Some).text"),
+            ],
+        ),
+        (
+            "113/postcards",
+            "18",
+            [
+                ("to", "(Letter/to)"),
+                ("title", "(Letter/title)"),
+                ("number", "(Letter/number)"),
+            ],
+        ),
+    ] {
+        let page = page::draw(file);
+        let doc = roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        assert!(!doc
+            .descendants()
+            .any(|n| n.attribute("data-rv-kind") == Some("header")
+                && n.attribute("data-rv-label")
+                    .is_some_and(|s| s.starts_with("mail ("))));
+        for (to, spelling) in arrows {
+            let a = doc
+                .descendants()
+                .find(|m| {
+                    m.attribute("data-rv-kind") == Some("arrow")
+                        && m.attribute("data-rv-line") == Some(line)
+                        && m.attribute("data-rv-label") == Some("mail")
+                        && m.attribute("data-rv-to-label") == Some(to)
+                })
+                .unwrap();
+            let label = format!("mail {spelling}");
+            assert!(a
+                .children()
+                .any(|n| n.has_tag_name("text") && n.text() == Some(&label)));
+            let d: serde_json::Value =
+                serde_json::from_str(a.attribute("data-rv-details").unwrap()).unwrap();
+            assert!(d["items"][0]["text"].as_str().unwrap().contains(&label));
+            assert_eq!(d["pieces"].as_array().unwrap().len(), 2);
+        }
+    }
+}

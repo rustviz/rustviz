@@ -2,7 +2,7 @@
 //! touch it, including operations on the whole. An unmentioned member
 //! is present at installation and can owe destruction at the brace.
 use super::*;
-use history::{Action::*, Cause, Mode, Parts, Portion};
+use history::{Action::*, Cause, Family as _, Mode, Parts, Portion};
 
 #[derive(Default)]
 pub(super) struct Child {
@@ -41,7 +41,9 @@ impl Basis<'_> {
                 let leaf = declared
                     .get(index + 1)
                     .is_none_or(|next| !next.path.starts_with(&member.path));
-                let glue = leaf && member.drops();
+                // A sum has a separate ordered bill for each
+                // private answer. Keep the unrefined state here.
+                let glue = leaf && member.drops() && !declared.sum();
                 let mut paid = None;
                 for (id, event) in self.events.iter().enumerate() {
                     let installed = match state {
@@ -178,6 +180,9 @@ impl Basis<'_> {
                                 Cause::Replace(s) | Cause::Exit(s) if s == slot => &[][..],
                                 _ => continue,
                             };
+                            if declared.sum() {
+                                continue;
+                            }
                             let due = proof.drops.entry(id).or_default();
                             if owed && member.path.starts_with(root) {
                                 ensure!(paid.replace(*cause).is_none(), "twice destroyed");
@@ -193,7 +198,14 @@ impl Basis<'_> {
                     if changed {
                         let kept = proof.remaining.entry(id).or_default();
                         if let State::Full(receipt) = next {
-                            kept.push(Portion { index, receipt });
+                            if !declared.sum()
+                                || event
+                                    .action
+                                    .field_change()
+                                    .is_some_and(|(_, f)| f.path[0] == member.path[0])
+                            {
+                                kept.push(Portion { index, receipt });
+                            }
                         }
                     }
                     if next != state || child.changes.is_empty() {
@@ -207,6 +219,20 @@ impl Basis<'_> {
                 );
                 proof.exit.entry(slot).or_default().push(state);
                 family.push(child);
+            }
+            if declared.sum() {
+                let states = proof.exit.get_mut(&slot).context("missing alternatives")?;
+                if let Some(index) = states.iter().position(|s| matches!(s, State::Moved(_))) {
+                    if !states.iter().all(|s| matches!(s, State::Moved(_))) {
+                        let case = declared[index].path[0];
+                        for (m, s) in declared.iter().zip(states.iter_mut()) {
+                            if m.path[0] != case {
+                                ensure!(matches!(s, State::Full(_)), "two active variants");
+                                *s = State::Empty;
+                            }
+                        }
+                    }
+                }
             }
             children.push(family);
         }

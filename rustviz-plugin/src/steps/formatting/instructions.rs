@@ -376,6 +376,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                             self.ty(source),
                             rustc_span::Symbol::intern(""),
                             self.inv.span,
+                            false,
                         )
                         .ok()?,
                         self.inv.span,

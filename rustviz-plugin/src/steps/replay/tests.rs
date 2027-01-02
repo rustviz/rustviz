@@ -1780,3 +1780,57 @@ fn mir_supplies_its_own_destination_of_a_field_copy() {
         ));
     })
 }
+
+#[test]
+fn the_private_ladder_and_the_pattern_path_have_separate_witnesses() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("113/tariff", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "one")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let good = values::evaluate(&f).unwrap();
+        assert_eq!(check(tcx, &file, def, &f, &good, &p).unwrap().len(), 2);
+        for edit in [
+            (|h: &mut History| {
+                h.parts
+                    .ladders
+                    .get_mut(&0)
+                    .unwrap()
+                    .0
+                    .insert(0, Payment::Whole);
+            }) as fn(&mut History),
+            |h| {
+                h.parts
+                    .ladders
+                    .get_mut(&0)
+                    .unwrap()
+                    .0
+                    .insert(0, Payment::Fields(vec![1]));
+            },
+            |h| {
+                h.parts
+                    .ladders
+                    .get_mut(&0)
+                    .unwrap()
+                    .0
+                    .insert(2, Payment::Fields(vec![]));
+            },
+            |h| {
+                let Read { field: Some(m), .. } = &mut h.events[2].action else {
+                    panic!()
+                };
+                m.path = vec![1, 0];
+            },
+        ] {
+            let mut proposed = values::evaluate(&f).unwrap();
+            edit(proposed.values_mut().next().unwrap());
+            assert!(matches!(
+                check(tcx, &file, def, &f, &proposed, &p),
+                Err(Error::Different { .. })
+            ));
+        }
+    });
+}

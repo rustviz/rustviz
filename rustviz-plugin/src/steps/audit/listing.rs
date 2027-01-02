@@ -461,6 +461,14 @@ fn field_exclusion(
         found: false,
     };
     finder.visit_body(tcx.hir_body_owned_by(r.def));
+    if !finder.found
+        && matches!(
+            finder.reason,
+            Reason::MembersLimit(_) | Reason::SelectionLimit(_)
+        )
+    {
+        finder.found = fields::pattern_limit(tcx, r, finder.site, finder.reason, locate)?;
+    }
     ensure!(finder.found, "no source witness for {:?}", e.reason);
     Ok(())
 }

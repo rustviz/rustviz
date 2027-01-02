@@ -107,11 +107,17 @@ fn a_method_can_return_before_its_unit_value_leaves_the_block() {
             ("done", "Inside"),
             ("nested", "Inside"),
             ("write", "Inside"),
-            ("unpack", "Outside"),
+            ("unpack", "Inside"),
             ("argument", "Inside"),
         ]
     );
-    assert_eq!(rows[3]["written"]["Err"]["reason"], "PatternBinding");
+    let unpack = &rows[3]["values"]["Ok"];
+    assert_eq!(
+        unpack[0]["value"]["events"][2]["field"]["path"],
+        json!([1, 0])
+    );
+    assert_eq!(unpack[0]["value"]["events"][4]["cause"]["Exit"], 1);
+    assert_eq!(unpack[1]["value"]["events"].as_array().unwrap().len(), 2);
     for (f, row, owner) in [(1, 6u64, 0), (2, 12, 1), (4, 26, 1)] {
         let paths = &rows[f]["values"]["Ok"];
         let h = if f == 1 { paths } else { &paths[0]["value"] };

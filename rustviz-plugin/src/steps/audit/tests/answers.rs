@@ -570,7 +570,7 @@ fn the_declaration_supplies_even_the_fields_neither_reader_mentioned() {
                         members.remove(1);
                     }
                     1 => members.swap(0, 1),
-                    2 => members[2].transfer = Transfer::Copy,
+                    2 => members[2].transfer = Some(Transfer::Copy),
                     _ => members[3].visible = false,
                 }
             }

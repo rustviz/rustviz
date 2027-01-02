@@ -49,7 +49,7 @@ pub(super) fn addresses(f: &Function, h: &History) -> BTreeMap<Id, (Referent, Ve
             steps.extend([source.token, selection.token]);
             if let Referent::Local(base) = prefix {
                 let component = &f.bindings[source.slot].members[selection.index];
-                Referent::Local(format!("{base}.{}", component.name))
+                Referent::Local(crate::steps::words::part(&base, &component.name))
             } else {
                 let (Kind::Mutable(t) | Kind::Shared(t)) = &f.bindings[target.slot].ty else {
                     unreachable!()
@@ -91,7 +91,7 @@ impl Book<'_> {
                 field: name.clone(),
             }
         } else {
-            Referent::Local(format!("{}.{name}", root.label))
+            Referent::Local(crate::steps::words::part(&root.label, &name))
         }
     }
     pub(super) fn pointed(&self, id: Id) -> Pointee {
@@ -105,7 +105,9 @@ impl Book<'_> {
             unreachable!()
         };
         let pointer = self.f.bindings[p.slot].label.clone();
-        let field = field.as_ref().map(|s| format!("{pointer}.{}", s.spelling));
+        let field = field
+            .as_ref()
+            .map(|s| crate::steps::words::part(&pointer, &s.spelling));
         let mut alternatives: Vec<_> = self.view.objects(id).map(|p| self.object_name(p)).collect();
         let owner = if alternatives.len() == 1 {
             match alternatives.pop().unwrap() {

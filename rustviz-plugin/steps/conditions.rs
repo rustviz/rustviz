@@ -71,7 +71,7 @@ fn all_tests_count_even_after_a_test_of_the_same_value() {
         ("24/is_none", &[1, 2, 2][..]),
         ("24/if_value", &[2, 2][..]),
         ("24/if_subject", &[1, 2, 2][..]),
-        ("24/if_boundaries", &[2, 0, 0, 0, 0, 2][..]),
+        ("24/if_boundaries", &[2, 2, 0, 0, 0, 2][..]),
     ] {
         let rows = checked(file);
         assert_eq!(rows.len(), counts.len());

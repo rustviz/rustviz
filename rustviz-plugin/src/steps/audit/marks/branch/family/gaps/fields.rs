@@ -32,14 +32,13 @@ impl Arrivals<'_> {
                 let state = if *name == b.label {
                     record.state
                 } else {
-                    let prefix = format!("{}.", b.label);
-                    let path = name
-                        .strip_prefix(&prefix)
-                        .context("not part of this record")?;
                     let i = b
                         .members
                         .iter()
-                        .position(|m| m.name == path)
+                        .position(|m| {
+                            m.transfer.is_some()
+                                && crate::steps::audit::part(&b.label, &m.name) == *name
+                        })
                         .context("missing member")?;
                     record.fields[i].state
                 };
@@ -80,7 +79,7 @@ impl Arrivals<'_> {
             result.missing.push((name, m));
         }
         for member in &b.members {
-            let label = format!("{}.{}", b.label, member.name);
+            let label = crate::steps::audit::part(&b.label, &member.name);
             if products.iter().any(|(_, r)| r.readable.contains(&label)) {
                 result.readable.push(label.clone());
             }

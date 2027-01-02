@@ -64,7 +64,11 @@ pub(super) struct Coverage {
 }
 
 impl Basis<'_> {
-    pub(super) fn sources(&self, children: &[Vec<members::Child>]) -> Result<Sources> {
+    pub(super) fn sources(
+        &self,
+        children: &[Vec<members::Child>],
+        parts: &history::Parts,
+    ) -> Result<Sources> {
         let f = self.f;
         let mut changes = vec![Vec::<(Id, State)>::new(); f.bindings.len()];
         let mut references = BTreeMap::<Id, Reference>::new();
@@ -156,7 +160,16 @@ impl Basis<'_> {
                         // due. For a partial value members() proves
                         // the exact bill, down to its last child.
                         let paid = destruction.remove(&value);
-                        if let State::Full(_) = state {
+                        if f.bindings[slot].owned().sum() {
+                            ensure!(
+                                paid.is_some()
+                                    == parts.ladders.get(&value).map_or_else(
+                                        || drops(&f.bindings[slot].ty),
+                                        |bill| bill.0.values().any(|row| row.retained())
+                                    ),
+                                "wrong sum replacement"
+                            );
+                        } else if let State::Full(_) = state {
                             ensure!(
                                 paid.is_some() == drops(&f.bindings[slot].ty),
                                 "wrong destruction at replacement"
@@ -718,6 +731,18 @@ impl Basis<'_> {
             for &slot in &c.slots {
                 let b = &self.f.bindings[slot];
                 let action = match exit[slot] {
+                    State::Partial(value) | State::Full(value) if b.owned().sum() => {
+                        if !parts.ladders.get(&value).map_or_else(
+                            || drops(&b.ty),
+                            |bill| bill.0.values().any(|row| row.retained()),
+                        ) {
+                            continue;
+                        }
+                        Drop {
+                            value,
+                            cause: Cause::Exit(slot),
+                        }
+                    }
                     State::Partial(value)
                         if parts
                             .exit

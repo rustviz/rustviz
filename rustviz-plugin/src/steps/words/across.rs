@@ -9,7 +9,7 @@ impl Act {
 
     fn place(&self) -> String {
         if let Some(field) = self.change.field() {
-            format!("{}.{field}", self.owner)
+            part(&self.owner, field)
         } else if self.through {
             format!("what {} points to", self.owner)
         } else {
@@ -174,7 +174,7 @@ impl Conflicts {
             let fixed = !act.possible(self.arrivals);
             let cause = act.change.phrase_key();
             let owner = if let Some(field) = cause.field() {
-                format!("{}.{field}", act.owner)
+                part(&act.owner, field)
             } else {
                 act.owner.clone()
             };
@@ -345,7 +345,7 @@ impl FieldReasons {
                 let whole = if !self.readable.is_empty()
                     || self.missing.iter().any(|(part, _)| {
                         part.strip_prefix(name)
-                            .is_some_and(|tail| tail.starts_with('.'))
+                            .is_some_and(|tail| tail.starts_with('.') || tail.starts_with(" ("))
                     })
                     || !self.refill.is_empty()
                 {
