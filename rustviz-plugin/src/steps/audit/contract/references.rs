@@ -165,7 +165,7 @@ impl Contract {
                             (BorrowDate::Return, None, None)
                         } else {
                             let end = end.context("untimed argument")?;
-                            let at = end.at(&h.turns);
+                            let at = end.through_result(&h.turns);
                             ensure!(
                                 at.0 < i || !matches!(to, Receipt::Unused),
                                 "discard prolonged a borrow"
@@ -179,7 +179,8 @@ impl Contract {
                                 (BorrowDate::AtChoice { line: test.first }, Some(test), None)
                             } else {
                                 let usage = end.last().context("missing intervening test")?;
-                                let last = usage.after;
+                                ensure!(at.1 == usize::MAX, "end without intervening test");
+                                let last = at.0;
                                 let (token, finish) = Self::last_tokens(file, grid, f, h, last)?;
                                 (
                                     if matches!(usage.by, Holder::Replaced { .. }) {
@@ -208,7 +209,9 @@ impl Contract {
                             owner: f.bindings[source.slot].label.clone(),
                             readers: None,
                             weakened: false,
-                            closes: false,
+                            closes: end.and_then(|e| e.last()).is_some_and(|u| {
+                                u.after < i && matches!(u.by, Holder::Storage { .. })
+                            }),
                             still: None,
                             result: Some(continuation),
                         };

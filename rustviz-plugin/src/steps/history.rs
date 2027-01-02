@@ -976,6 +976,17 @@ impl LoanEnd {
         }
     }
 
+    /// A call describes the borrow of the object, even if the
+    /// pointer goes out of scope first. Only a reassignment has a
+    /// different sentence, about the restriction on that pointer.
+    pub fn through_result(&self, turns: &[Turn]) -> (Id, usize) {
+        if matches!(self.last().map(|u| u.by), Some(Holder::Replaced { .. })) {
+            self.at(turns)
+        } else {
+            self.demand(turns)
+        }
+    }
+
     pub fn requirement(&self) -> Requirement {
         match self.point {
             End::Use(LastUse {

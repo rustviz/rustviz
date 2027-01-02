@@ -308,7 +308,7 @@ fn the_loan_is_certain_though_its_end_can_differ() {
     let line = marks(&doc, "connector")
         .find(|m| {
             m.attribute("data-tooltip-text")
-                == Some("This immutable borrow of title ends on L11 or L13.")
+                == Some("This immutable borrow of title ends on L11 or L14.")
         })
         .unwrap();
     let d = details(line);
@@ -322,4 +322,85 @@ fn the_loan_is_certain_though_its_end_can_differ() {
             .collect::<Vec<_>>(),
         [4, 9, 13]
     );
+}
+
+// These two pages have ordinary end marks in the column of the owner.
+// Read the drawing alone. The label linked from a rail can be on a
+// different line from both the entrance mark and the first statement.
+#[test]
+fn every_date_for_an_arm_has_an_end_in_that_column_on_that_way() {
+    let ways = |m: Node<'_, '_>| {
+        u64::from_str_radix(m.attribute("data-rv-ways").unwrap_or("1"), 16).unwrap()
+    };
+    for file in ["26/different_lines", "119/entrance_rows"] {
+        let page = draw(file);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let mut checked = BTreeSet::new();
+        for m in doc.descendants() {
+            let Some(column) = m.attribute("data-rv-var") else {
+                continue;
+            };
+            let text = m.attribute("data-tooltip-text").unwrap_or("");
+            for sentence in text.split(". ") {
+                let Some((_, dates)) = sentence.split_once(" ends on L") else {
+                    continue;
+                };
+                for part in dates.split(" or L") {
+                    let row = part.split(|c: char| !c.is_ascii_digit()).next().unwrap();
+                    assert!(
+                        marks(&doc, "dot").any(|dot| {
+                            dot.attribute("data-rv-var") == Some(column)
+                                && dot.attribute("data-rv-line") == Some(row)
+                                && ways(m) & ways(dot) != 0
+                                && dot
+                                    .attribute("data-tooltip-text")
+                                    .unwrap()
+                                    .contains("ends here")
+                        }),
+                        "{file} {column}: {sentence}"
+                    );
+                    checked.insert(m.attribute("data-rv-kind").unwrap());
+                }
+            }
+        }
+        assert!(["line", "connector", "rail"]
+            .iter()
+            .all(|k| checked.contains(k)));
+    }
+}
+
+#[test]
+fn a_returned_reference_can_still_need_the_object_after_its_pointer_leaves() {
+    let page = draw("122/results_after_a_block");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    // The links at the calls lead to the use, the reassignment or
+    // the first intervening test. None leads to the closing brace.
+    for (line, words, link) in [
+        ("7", "this borrow ends on L9.", 9),
+        ("16", "this borrow ends on L18.", 18),
+        (
+            "25",
+            "From the assignment on L26, this borrow no longer restricts p.",
+            26,
+        ),
+        ("34", "this borrow ends on L38.", 38),
+        ("45", "The borrow is still active at the test on L47.", 47),
+    ] {
+        let arrow = marks(&doc, "arrow").find(|&m| at(m, line, "p")).unwrap();
+        assert!(arrow
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(words));
+        let d = details(arrow);
+        assert_eq!(d["pieces"].as_array().unwrap().last().unwrap()[0][0], link);
+    }
+    let has = |kind, line, label, words: &str| {
+        marks(&doc, kind).any(|m| {
+            at(m, line, label) && m.attribute("data-tooltip-text").unwrap().contains(words)
+        })
+    };
+    assert!(has("line", "7", "p", "This borrow ends on L9."));
+    assert!(has("dot", "8", "p", "p goes out of scope."));
+    assert!(has("dot", "9", "a", "ends here"));
+    assert!(has("line", "45", "p", "This borrow ends on L47 or L49."));
 }

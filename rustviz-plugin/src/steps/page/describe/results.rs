@@ -110,12 +110,11 @@ impl Book<'_> {
             .map(|_| {
                 let (to, target) = self.receipt_of(call);
                 links.extend(target);
+                let at = release.map(|e| e.through_result(&self.h.turns));
                 let until = if self.h.shared.returned == Some(issue) {
                     BorrowDate::Return
                 } else if let Some(turn) = self.h.turns.iter().find(|t| {
-                    call < t.start
-                        && (t.start, t.fork.test.end)
-                            <= release.expect("local loan").at(&self.h.turns)
+                    call < t.start && (t.start, t.fork.test.end) <= at.expect("local loan")
                 }) {
                     links.push(turn.fork.test);
                     BorrowDate::AtChoice {
@@ -123,7 +122,7 @@ impl Book<'_> {
                     }
                 } else {
                     let use_at = end.expect("no intervening dispatch");
-                    let after = use_at.after;
+                    let after = at.expect("local loan").0;
                     let last = demand(self.f, self.h, after);
                     links.push(last.site);
                     // An indexed copy already links the entire subscript,
@@ -152,7 +151,7 @@ impl Book<'_> {
             as_slice: self.h.shared.slices.contains(&issue),
             result,
             readers,
-            closes: end.is_some_and(|u| matches!(u.by, Holder::Storage { .. })),
+            closes: end.is_some_and(|u| u.after < call && matches!(u.by, Holder::Storage { .. })),
             weakened: self.h.shared.weakens(issue),
             still: None,
             call: name.clone(),

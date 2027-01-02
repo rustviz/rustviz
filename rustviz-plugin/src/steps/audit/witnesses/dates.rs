@@ -32,11 +32,10 @@ pub(super) fn verify(
     let table = facts.location_table.as_ref().context("no location table")?;
     let raw = facts.input_facts.as_ref().context("no input facts")?;
     read_conflicts(facts, paths)?;
-    let edges = raw
-        .subset_base
-        .iter()
-        .map(|&(a, b, k)| (a.as_usize(), b.as_usize(), k))
-        .collect::<BTreeSet<_>>();
+    // Ask the raw triples for just the edges that the paths cite.
+    // Storing every point of every global constraint would cost
+    // much more than the public and private installations together.
+    let mut required = BTreeSet::new();
     let universal = raw
         .universal_region
         .iter()
@@ -61,13 +60,10 @@ pub(super) fn verify(
                     statement_index: 0,
                 });
                 ensure!(
-                    p.defined == 0
-                        && path.len() == 2
-                        && universal.contains(&first)
-                        && edges.contains(&(first, end, entry))
-                        && edges.contains(&(end, first, entry)),
+                    p.defined == 0 && path.len() == 2 && universal.contains(&first),
                     "wrong parameter path"
                 );
+                required.extend([(first, end, entry), (end, first, entry)]);
                 continue;
             }
             let i = p.defined.checked_sub(1).context("late parameter")?;
@@ -89,10 +85,7 @@ pub(super) fn verify(
                 _ => 2,
             };
             ensure!(path.len() == length, "wrong path to a reference");
-            ensure!(
-                path.windows(2).all(|w| edges.contains(&(w[0], w[1], mid))),
-                "wrong path to a reference at {at:?}"
-            );
+            required.extend(path.windows(2).map(|w| (w[0], w[1], mid)));
 
             if let Some(s) = b.statements.get(statement_index) {
                 let StatementKind::Assign(pair) = &s.kind else {
@@ -169,6 +162,17 @@ pub(super) fn verify(
             }
         }
     }
+    for &(a, b, p) in &raw.subset_base {
+        required.remove(&(a.as_usize(), b.as_usize(), p));
+        if required.is_empty() {
+            break;
+        }
+    }
+    ensure!(
+        required.is_empty(),
+        "wrong path to a reference at {:?}",
+        required.first()
+    );
     Ok(())
 }
 

@@ -60,6 +60,10 @@ produce an error naming the remaining borrow and the change.
 
 ## How many issues can reach a result?
 
+[Step 122](122-cost.md) replaces the following all-pairs bound
+with a count of possible transfers and separate limits on the
+statement positions and the instruction scan.
+
 **Every issue has a distinct entry in the compiler's borrow set.**
 For a function with a call that can combine reference inputs, charge
 the product in [the earlier rule](30-results.md) using the number

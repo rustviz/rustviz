@@ -1611,10 +1611,11 @@ pub(super) fn check(
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
     let elaboration = runtime::Runtime::new(tcx, &facts.body)?;
     let mut census = places::Census::new(tcx, &facts.body, program)?;
+    let constraints = loans::Constraints::read(&facts)?;
     let mut proofs = program.normal.try_map(|path| {
         Machine::for_path(tcx, file, def, program, &path.via, &elaboration)?
             .bindings(f)?
-            .visit(&path.value, &mut census)
+            .visit(&path.value, &mut census, &constraints)
     })?;
     for (definitions, proof) in program.definitions.pair(&proofs).ok_or(Error::Choices)? {
         compare(
@@ -1736,12 +1737,18 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
     fn observe(self, blocks: &[usize]) -> Check<Proof> {
         let (tcx, body) = (self.tcx, self.body);
         let mut census = places::Census::new(tcx, body, self.program)?;
-        let proof = self.visit(blocks, &mut census)?;
+        let constraints = loans::Constraints::read(self.facts)?;
+        let proof = self.visit(blocks, &mut census, &constraints)?;
         census.verify(tcx, body)?;
         Ok(proof)
     }
 
-    fn visit(mut self, blocks: &[usize], census: &mut places::Census<'tcx>) -> Check<Proof> {
+    fn visit(
+        mut self,
+        blocks: &[usize],
+        census: &mut places::Census<'tcx>,
+        constraints: &loans::Constraints<'_>,
+    ) -> Check<Proof> {
         let drops = self.retained.iter().map(|bb| bb.index()).collect();
         let mut observed = self.trace()?;
         // Even an empty block has a terminator at index zero.
@@ -1755,7 +1762,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             return Err(Error::RuntimePath);
         }
         census.visit(&self, &observed)?;
-        let loans = loans::check(&self, &mut observed)?;
+        let loans = constraints.check(&self, &mut observed)?;
         let literal = self.literal;
         Ok(Proof {
             cuts: self.cuts(&observed, &loans)?,

@@ -857,7 +857,10 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
                             .unwrap();
                     let mut h = m.trace().unwrap();
                     census.visit(&m, &h).unwrap();
-                    let loans = loans::check(&m, &mut h).unwrap();
+                    let loans = loans::Constraints::read(&facts)
+                        .unwrap()
+                        .check(&m, &mut h)
+                        .unwrap();
                     for g in &h.gaps {
                         let r = m.bracket(g, &h.events, &h.turns, &loans).unwrap();
                         if (name == "copied" && g.first == 6)

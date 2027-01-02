@@ -563,7 +563,7 @@ impl Loans<'_> {
                 history::Requirement::Entrance { turn } => {
                     let step = &h.turns[turn];
                     let (_, site) = arm_label(self.file, self.grid, &step.fork, step.arm)?;
-                    ((site, None), site.first)
+                    ((site, None), step.fork.entrance_row(step.arm))
                 }
             };
             let detail = match access.kind {

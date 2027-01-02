@@ -220,24 +220,19 @@ impl Application<'_> {
             // Check the first test for which this operand is still
             // required, from the independently dated uses of the result.
             // A reassignment can end the restriction through a name
-            // before the final use of the result itself.
+            // before the final use of the result itself. A scope
+            // exit has no such claim. The result can outlive it.
             let mut reset = false;
             if kind.through {
                 for (i, e) in h.events.iter().enumerate().skip(k + 1) {
                     if (i, usize::MAX) > end {
                         break;
                     }
-                    match e.action {
-                        Action::Write { target, .. } if target.slot == source.slot => {
-                            end = (i, usize::MAX);
-                            reset = true;
-                            break;
-                        }
-                        Action::Retire { slot } if slot == source.slot => {
-                            end = (i, usize::MAX);
-                            break;
-                        }
-                        _ => (),
+                    if matches!(e.action, Action::Write { target, .. } if target.slot == source.slot)
+                    {
+                        end = (i, usize::MAX);
+                        reset = true;
+                        break;
                     }
                 }
             }

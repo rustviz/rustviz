@@ -465,10 +465,12 @@ impl Regions {
             .collect();
         Self { edges, locals }
     }
+}
 
-    // Keep edges, including within an SCC. Equality of the inferred
-    // point sets would not show that one region supplies another.
-    fn path(&self, from: usize, to: usize) -> Option<Vec<usize>> {
+// Keep edges, including within an SCC. Equality of the inferred
+// point sets would not show that one region supplies another.
+impl Constraints<'_> {
+    fn path(&self, from: usize, to: usize, point: usize) -> Option<Vec<usize>> {
         let mut parent = BTreeMap::from([(from, from)]);
         let mut queue = VecDeque::from([from]);
         while let Some(node) = queue.pop_front() {
@@ -482,8 +484,11 @@ impl Regions {
                 result.reverse();
                 return Some(result);
             }
-            if let Some(adj) = self.edges.get(&node) {
+            if let Some(adj) = self.regions.edges.get(&node) {
                 for &v in adj {
+                    if !self.edges.contains(node, v, point) {
+                        continue;
+                    }
                     if let std::collections::btree_map::Entry::Vacant(e) = parent.entry(v) {
                         e.insert(node);
                         queue.push_back(v);
@@ -599,21 +604,46 @@ struct Walk<'a, 'tcx> {
     evidence: Evidence,
 }
 
-pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
-    if !matches!(
-        m.tcx.sess.opts.unstable_opts.polonius,
-        rustc_session::config::Polonius::Off
-    ) {
-        return Err(bad(0, "requires default NLL"));
+// Immutable facts of the compiler body. In particular an edge at a
+// point on one arm is not a reason at a different instruction on a
+// second arm. The live sets and the evidence remain per visit.
+pub(super) struct Constraints<'a> {
+    input: &'a PoloniusInput,
+    regions: Regions,
+    edges: calls::Edges,
+    terminals: BTreeMap<usize, (usize, usize)>,
+}
+
+impl<'a> Constraints<'a> {
+    pub(super) fn read(facts: &'a BodyWithBorrowckFacts<'_>) -> Check<Self> {
+        let input = facts
+            .input_facts
+            .as_deref()
+            .ok_or(bad(0, "missing facts"))?;
+        Self::new(facts, input)
     }
-    // A definition or call can carry bounds even when every
-    // value is ground. Always visit the universal and call edges.
-    let input = m
-        .facts
-        .input_facts
-        .as_deref()
-        .ok_or(bad(0, "missing facts"))?;
-    prove(m, input, h)
+
+    fn new(facts: &BodyWithBorrowckFacts<'_>, input: &'a PoloniusInput) -> Check<Self> {
+        let table = facts.location_table.as_ref().ok_or(bad(0, "locations"))?;
+        Ok(Self {
+            input,
+            regions: Regions::new(input),
+            edges: calls::Edges::new(input, table.all_points().count()),
+            terminals: calls::terminal_edges(input),
+        })
+    }
+
+    pub(super) fn check(&self, m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
+        if !matches!(
+            m.tcx.sess.opts.unstable_opts.polonius,
+            rustc_session::config::Polonius::Off
+        ) {
+            return Err(bad(0, "requires default NLL"));
+        }
+        // A definition or call can carry bounds even when every
+        // value is ground. Always visit the universal and call edges.
+        replay(m, self, h)
+    }
 }
 
 fn literal(c: &mir::ConstOperand<'_>, i: usize) -> Check<usize> {
@@ -702,7 +732,13 @@ pub(super) fn coverage<'tcx>(
     Ok(())
 }
 
+#[cfg(test)]
 fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<Evidence> {
+    replay(m, &Constraints::new(m.facts, input)?, h)
+}
+
+fn replay(m: &Machine<'_, '_>, facts: &Constraints<'_>, h: &mut History) -> Check<Evidence> {
+    let input = facts.input;
     let map = m.facts.borrow_set.location_map();
     let reserved: BTreeSet<_> = m
         .path
@@ -737,7 +773,14 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
     };
-    walk.suppliers(h, input)?;
+    // This is the actual transfer relation, with the callee's
+    // selected inputs. Every recorded pair must fit in the bound
+    // charged before enumerating the visits.
+    walk.origins = relations::transfers(&walk)?;
+    if walk.origins.values().map(BTreeSet::len).sum::<usize>() > m.program.size.pair_width {
+        return Err(bad(0, "unbudgeted loan transfers"));
+    }
+    walk.suppliers(h, facts)?;
     walk.contents(h)?;
     walk.activations(h)?;
     let first = walk.first_conflicts(h, input)?;
@@ -1130,7 +1173,8 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok((index, vid.as_usize(), Some(k)))
     }
 
-    fn suppliers(&mut self, h: &mut History, input: &PoloniusInput) -> Check<()> {
+    fn suppliers(&mut self, h: &mut History, facts: &Constraints<'_>) -> Check<()> {
+        let input = facts.input;
         let tcx = self.tcx;
         let b = &self.facts.body;
         let table = self
@@ -1139,7 +1183,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .as_ref()
             .ok_or(bad(0, "locations"))?;
         self.live = relations::locations(self, input, table)?;
-        let regions = Regions::new(input);
+        let regions = &facts.regions;
         let map = self.facts.borrow_set.location_map();
         let issues: BTreeSet<_> = input
             .loan_issued_at
@@ -1153,7 +1197,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .collect();
         // Keep the instruction on each edge for the actual transfers.
         // Only the lifetime demand uses the closure over the whole body.
-        let mut edges = calls::Edges::new(input, table.all_points().count());
+        let mut edges = facts.edges.clone();
         let entry = table
             .start_index(Location {
                 block: mir::START_BLOCK,
@@ -1175,7 +1219,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .zip(signature.inputs().iter().copied())
             .chain([(mir::RETURN_PLACE, signature.output())]);
         for (l, t) in boundary.filter(|&(l, _)| b.local_decls[l].ty.is_ref()) {
-            let region = self.region(l, &regions)?;
+            let region = self.region(l, regions)?;
             let mut sources = input
                 .universal_region
                 .iter()
@@ -1229,17 +1273,16 @@ impl<'tcx> Walk<'_, 'tcx> {
             first: i + 1,
             last: None,
         };
-        self.origins = relations::transfers(self)?;
         for (i, &loc) in self.path.iter().enumerate() {
             let point = table.mid_index(loc).as_usize();
             let Some(s) = b[loc.block].statements.get(loc.statement_index) else {
                 if let Some(&supplier) = self.slices.get(&i) {
                     let (dest, origin, path) =
-                        self.slice(h, &mut edges, &regions, i, point, supplier)?;
+                        self.slice(h, &mut edges, regions, i, point, supplier)?;
                     if !defs.contains(&(dest, point)) {
                         return Err(bad(i, "slice definition"));
                     }
-                    let region = self.region(dest, &regions)?;
+                    let region = self.region(dest, regions)?;
                     // A slice preserves the address operand, including
                     // any private reborrows required to keep it valid.
                     let local = Local::from_usize(self.evidence.slices[&supplier].input);
@@ -1258,7 +1301,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if !defs.contains(&(dest, point)) {
                         return Err(bad(i, "call definition"));
                     }
-                    let region = self.region(dest, &regions)?;
+                    let region = self.region(dest, regions)?;
                     let mut c = carrier(i, region, Origin::Result(call), Some(call));
                     c.trail = trail;
                     self.install(h, i, dest, c, vec![output, region], Source::Call)?;
@@ -1276,7 +1319,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if !defs.contains(&(dest, point)) {
                 return Err(bad(i, "definition"));
             }
-            let region = self.region(dest, &regions)?;
+            let region = self.region(dest, regions)?;
             let mut base = None;
             let mut trail = Vec::new();
             let value;
@@ -1488,7 +1531,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
         self.carriers.check(self.path, self.outline, &self.live)?;
-        let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
+        let hidden = self.formatting(tcx, h, facts, &issues)?;
         let forwarded: usize = self.evidence.forwarded.values().map(Vec::len).sum();
         if self.evidence.slices.len() != self.slices.len()
             || self.reserved.len() != self.issued.len() + hidden + forwarded
@@ -1499,7 +1542,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(0, "issue inventory"));
         }
         h.shared.returned = self.returned_loan(h)?;
-        h.shared.caller_bound = relations::origins(self, input, &regions, h)?;
+        h.shared.caller_bound = relations::origins(self, input, regions, h)?;
         for (_, c) in self.carriers.all() {
             if let Origin::Issue(k) = c.origin {
                 let public = c

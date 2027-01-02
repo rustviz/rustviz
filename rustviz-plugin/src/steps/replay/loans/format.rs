@@ -1,7 +1,7 @@
 //! A formatting tuple carries several independent regions. Follow
 //! each field through its own reborrow and constructor before the
 //! record array joins their demands. Private loans have no event.
-use super::{bad, calls, position, Check, PoloniusInput, Regions, Walk, Witness};
+use super::{bad, position, Check, Constraints, Walk, Witness};
 use crate::steps::{
     formatting::instructions::{Expansion, Pack, Role},
     history::{Action::*, *},
@@ -38,23 +38,24 @@ struct Transfer {
 
 // Just the edges at the instruction that really fills each local.
 // A sibling argument or a later use cannot witness this transfer.
-struct Storage {
+struct Storage<'a> {
     // Demand every producer and the sink for each package reached
     // on this walk. A sibling package supplies neither.
     reached: BTreeSet<usize>,
     steps: BTreeMap<Location, usize>,
     definitions: BTreeMap<Local, Location>,
     slots: BTreeMap<Local, Vec<usize>>,
-    constraints: BTreeMap<Location, Regions>,
+    constraints: &'a Constraints<'a>,
+    points: BTreeMap<Location, usize>,
 }
 
-impl Storage {
+impl<'a> Storage<'a> {
     fn read<'tcx>(
         w: &Walk<'_, 'tcx>,
         tcx: TyCtxt<'tcx>,
-        raw: &PoloniusInput,
-        regions: &Regions,
+        constraints: &'a Constraints<'a>,
     ) -> Check<Self> {
+        let regions = &constraints.regions;
         let b = &w.facts.body;
         let table = w.facts.location_table.as_ref().ok_or(bad(0, "locations"))?;
         let mut slots = BTreeMap::new();
@@ -83,7 +84,7 @@ impl Storage {
         }
         let mut definitions = BTreeMap::new();
         let mut steps = BTreeMap::new();
-        let mut at = BTreeMap::new();
+        let mut points = BTreeMap::new();
         for (i, &loc) in w.path.iter().enumerate() {
             if !w.formats.steps.contains_key(&loc) {
                 continue;
@@ -102,23 +103,11 @@ impl Storage {
                 if definitions.insert(dest, loc).is_some() {
                     return Err(bad(i, "repeated format producer"));
                 }
-                at.insert(table.mid_index(loc).as_usize(), loc);
+                points.insert(loc, table.mid_index(loc).as_usize());
             }
         }
         if definitions.len() != slots.len() {
             return Err(bad(0, "missing format producer"));
-        }
-        let mut constraints = BTreeMap::<Location, Regions>::new();
-        for &(a, b, p) in &raw.subset_base {
-            if let Some(&loc) = at.get(&p.as_usize()) {
-                constraints
-                    .entry(loc)
-                    .or_default()
-                    .edges
-                    .entry(a.as_usize())
-                    .or_default()
-                    .insert(b.as_usize());
-            }
         }
         Ok(Self {
             reached,
@@ -126,6 +115,7 @@ impl Storage {
             definitions,
             slots,
             constraints,
+            points,
         })
     }
 
@@ -136,8 +126,7 @@ impl Storage {
             .ok_or(bad(0, "unknown format local"))?;
         let path = self
             .constraints
-            .get(&loc)
-            .and_then(|graph| graph.path(from, to))
+            .path(from, to, self.points[&loc])
             .filter(|path| path.len() > 1)
             .ok_or(bad(self.steps[&loc], "format transfer"))?;
         proof.transfers.push(Transfer {
@@ -190,7 +179,7 @@ fn literal(ty: ty::Ty<'_>) -> Check<usize> {
     vid(r)
 }
 
-impl Storage {
+impl Storage<'_> {
     // The inherent Arguments lifetime, used for the result by both
     // constructors and for all three input regions by new.
     fn package(
@@ -294,22 +283,21 @@ impl<'tcx> Walk<'_, 'tcx> {
         &mut self,
         tcx: TyCtxt<'tcx>,
         h: &mut History,
-        raw: &PoloniusInput,
-        regions: &Regions,
+        constraints: &Constraints<'_>,
         issues: &BTreeSet<(usize, usize, usize)>,
     ) -> Check<usize> {
         let program = self.formats;
         if program.calls.is_empty() {
             return Ok(0);
         }
-        let slots = Storage::read(self, tcx, raw, regions)?;
+        let slots = Storage::read(self, tcx, constraints)?;
         let table = self
             .facts
             .location_table
             .as_ref()
             .ok_or(bad(0, "locations"))?;
         let b = &self.facts.body;
-        let edges = calls::terminal_edges(raw);
+        let edges = &constraints.terminals;
         let mut hidden = BTreeSet::new();
         for (id, op) in program.calls.iter().enumerate() {
             if !slots.reached.contains(&id) {
@@ -445,7 +433,7 @@ impl<'tcx> Walk<'_, 'tcx> {
 
 #[test]
 fn formatting_needs_every_private_loan_and_each_argument_path() {
-    use super::{prove, Error, Machine};
+    use super::{prove, Error, Machine, PoloniusInput};
     use crate::steps::{compiler_test::with_compiler, lowered};
     with_compiler("12/borrowed", |tcx, file| {
         let def = tcx

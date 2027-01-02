@@ -388,6 +388,7 @@ fn a_shared_instruction_needs_each_installation_and_each_edge_keeps_its_own_stat
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let b = &facts.body;
         let elaboration = Runtime::new(tcx, b).unwrap();
+        let constraints = super::loans::Constraints::read(&facts).unwrap();
         assert_eq!(program.normal.len(), 6);
         let slot = program.roots.iter().position(|v| v.name == "s").unwrap();
         for edit in ["neither", "missing installation", "edge only"] {
@@ -395,7 +396,7 @@ fn a_shared_instruction_needs_each_installation_and_each_edge_keeps_its_own_stat
             for path in program.normal.iter() {
                 Machine::for_path(tcx, &file, def, &program, &path.via, &elaboration)
                     .unwrap()
-                    .visit(&path.value, &mut census)
+                    .visit(&path.value, &mut census, &constraints)
                     .unwrap();
             }
             let at = census

@@ -433,3 +433,24 @@ fn the_move_precedes_both_branches_and_only_one_replacement() {
         assert_eq!(events.iter().any(|e| e["cause"]["Exit"] == 2), replaced);
     }
 }
+
+#[test]
+fn three_choices_and_five_calls_in_sixty_lines() {
+    let name = "122/tea_and_coffee";
+    let rows = checked(name);
+    assert_eq!(ledger(&rows), [("longest", "Inside"), ("main", "Inside")]);
+    let caller = &rows[1];
+    let size = &caller["lowered"]["Ok"]["size"];
+    assert_eq!(size["rows"], 60);
+    let ways = caller["values"]["Ok"].as_array().unwrap();
+    assert_eq!(ways.len(), 8);
+    // The historical all-pairs charge remains in the checked export.
+    // Even one way used to be far beyond the old limit.
+    assert!(size["witnesses"].as_u64().unwrap() > 1_200_000);
+    for way in ways {
+        let answers = &way["value"]["shared"]["results"];
+        assert_eq!(answers.as_object().unwrap().len(), 5);
+    }
+    let p = page::draw(name);
+    assert_eq!(p["inventory"][1]["drawn"], true);
+}

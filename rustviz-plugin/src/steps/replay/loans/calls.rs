@@ -78,7 +78,19 @@ pub(super) fn terminal_edges(raw: &PoloniusInput) -> BTreeMap<usize, (usize, usi
 // Incidence at a single call, before taking any transitive closure.
 // An SCC or two equal region solutions would lose both the position
 // and the instruction which imposed the requirement.
-type Arcs = BTreeMap<usize, BTreeSet<(usize, usize)>>;
+type Arcs = BTreeMap<usize, BTreeSet<(usize, At)>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum At {
+    One(usize),
+    Everywhere,
+}
+
+impl At {
+    fn includes(self, point: usize) -> bool {
+        self == Self::Everywhere || self == Self::One(point)
+    }
+}
 
 #[derive(Default)]
 struct Requirements {
@@ -87,39 +99,66 @@ struct Requirements {
 }
 
 #[derive(Default)]
-pub(super) struct Edges {
-    points: usize,
+struct Incidence {
     outgoing: Arcs,
     incoming: Arcs,
+}
+
+// Cloning starts a new visit. Only the private regions reserved by
+// earlier calls belong to that visit. The compiler edges are fixed.
+#[derive(Clone)]
+pub(super) struct Edges {
+    graph: std::rc::Rc<Incidence>,
     reserved: BTreeSet<usize>,
 }
 
 impl Edges {
     pub(super) fn new(raw: &PoloniusInput, points: usize) -> Self {
-        let mut edges = Self {
-            points,
-            ..Self::default()
-        };
-        edges
-            .reserved
-            .extend(raw.universal_region.iter().map(|r| r.as_usize()));
-        edges.reserved.extend(
+        let mut reserved = BTreeSet::new();
+        reserved.extend(raw.universal_region.iter().map(|r| r.as_usize()));
+        reserved.extend(
             raw.use_of_var_derefs_origin
                 .iter()
                 .map(|(_, r)| r.as_usize()),
         );
+        // Many constraints of a print expansion hold at every point.
+        // Compress only after checking the whole set. A missing point
+        // cannot be made up by a duplicate, even at the same call.
+        let mut pairs = BTreeMap::<_, Vec<usize>>::new();
         for &(a, b, p) in &raw.subset_base {
-            let (a, b, p) = (a.as_usize(), b.as_usize(), p.as_usize());
-            edges.outgoing.entry(a).or_default().insert((b, p));
-            edges.incoming.entry(b).or_default().insert((a, p));
+            pairs
+                .entry((a.as_usize(), b.as_usize()))
+                .or_default()
+                .push(p.as_usize());
         }
-        edges
+        let mut graph = Incidence::default();
+        for ((a, b), mut sites) in pairs {
+            let mut add = |at| {
+                graph.outgoing.entry(a).or_default().insert((b, at));
+                graph.incoming.entry(b).or_default().insert((a, at));
+            };
+            if sites.len() >= points {
+                sites.sort_unstable();
+                sites.dedup();
+                if sites.iter().copied().eq(0..points) {
+                    add(At::Everywhere);
+                    continue;
+                }
+            }
+            for p in sites {
+                add(At::One(p));
+            }
+        }
+        Self {
+            graph: std::rc::Rc::new(graph),
+            reserved,
+        }
     }
 
     pub(super) fn contains(&self, from: usize, to: usize, point: usize) -> bool {
-        self.outgoing
-            .get(&from)
-            .is_some_and(|es| es.contains(&(to, point)))
+        self.graph.outgoing.get(&from).is_some_and(|es| {
+            es.contains(&(to, At::One(point))) || es.contains(&(to, At::Everywhere))
+        })
     }
 
     /// A String dereference instantiates one fresh lifetime for
@@ -148,9 +187,13 @@ impl Edges {
     // The operand has a fresh slot. Even in k(p, p), each saved
     // operand has exactly one outgoing constraint at this terminator.
     fn target(&self, actual: usize, mid: usize, i: usize) -> Check<usize> {
-        let edges = self.outgoing.get(&actual).ok_or(bad(i, "formal region"))?;
+        let edges = self
+            .graph
+            .outgoing
+            .get(&actual)
+            .ok_or(bad(i, "formal region"))?;
         let &(formal, at) = edges.first().ok_or(bad(i, "formal region"))?;
-        if at != mid || edges.len() != 1 {
+        if at != At::One(mid) || edges.len() != 1 {
             return Err(bad(i, "call constraint"));
         }
         Ok(formal)
@@ -230,11 +273,12 @@ impl Edges {
             // Point zero is Start at entry. Only the all-points
             // equality can leave the inferred region there.
             let mut all = self
+                .graph
                 .outgoing
                 .get(&inferred)
                 .ok_or_else(bad_path)?
                 .iter()
-                .filter_map(|&(to, p)| (p == 0).then_some(to));
+                .filter_map(|&(to, p)| p.includes(0).then_some(to));
             let placeholder = all.next().ok_or_else(bad_path)?;
             if all.next().is_some()
                 || !instance.private.insert(inferred)
@@ -276,13 +320,22 @@ impl Edges {
     ) -> Check<()> {
         let mut incoming = Arcs::new();
         let mut outgoing = Arcs::new();
-        let singles = needed.here.iter().map(|&pair| (pair, mid));
-        let uniform = needed
-            .everywhere
+        let singles = needed
+            .here
             .iter()
-            .flat_map(|&pair| (0..self.points).map(move |point| (pair, point)));
+            .filter(|p| !needed.everywhere.contains(p))
+            .map(|&pair| (pair, At::One(mid)));
+        let uniform = needed.everywhere.iter().map(|&pair| (pair, At::Everywhere));
         for ([a, b], point) in singles.chain(uniform) {
-            if !self.contains(a, b, point) {
+            let present = match point {
+                At::One(p) => self.contains(a, b, p),
+                At::Everywhere => self
+                    .graph
+                    .outgoing
+                    .get(&a)
+                    .is_some_and(|es| es.contains(&(b, At::Everywhere))),
+            };
+            if !present {
                 return Err(bad(i, "missing call constraint"));
             }
             incoming.entry(b).or_default().insert((a, point));
@@ -290,8 +343,8 @@ impl Edges {
         }
         for v in private {
             if !self.reserved.insert(*v)
-                || self.incoming.get(v) != incoming.get(v)
-                || self.outgoing.get(v) != outgoing.get(v)
+                || self.graph.incoming.get(v) != incoming.get(v)
+                || self.graph.outgoing.get(v) != outgoing.get(v)
             {
                 return Err(bad(i, "shared call instance"));
             }
@@ -306,8 +359,8 @@ impl Edges {
         let mut pending = vec![root];
         while let Some(v) = pending.pop() {
             if need.insert(v) {
-                for &(src, at) in self.incoming.get(&v).into_iter().flatten() {
-                    if at == mid && private.contains(&src) {
+                for &(src, at) in self.graph.incoming.get(&v).into_iter().flatten() {
+                    if at.includes(mid) && private.contains(&src) {
                         pending.push(src);
                     }
                 }
@@ -795,6 +848,41 @@ fn each_formal_needs_its_own_edge_at_the_call() {
             }
         });
     }
+}
+
+#[test]
+fn a_duplicate_point_does_not_make_a_constraint_universal() {
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("30/positions", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "ties")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let m = super::Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let table = m.facts.location_table.as_ref().unwrap();
+        let points = table.all_points().count();
+        let mut raw = m.facts.input_facts.as_deref().unwrap().clone();
+        // Use a pair of actual regions. Give it one constraint at
+        // every point, out of order and with an extra copy.
+        let (a, b, _) = raw.subset_base[0];
+        let (here, there) = raw.cfg_edge[0];
+        raw.subset_base.retain(|&(x, y, _)| (x, y) != (a, b));
+        raw.subset_base
+            .extend(table.all_points().map(|p| (a, b, p)));
+        raw.subset_base.reverse();
+        raw.subset_base.push((a, b, there));
+        let whole = Edges::new(&raw, points);
+        let (x, y) = (a.as_usize(), b.as_usize());
+        assert!(whole.graph.outgoing[&x].contains(&(y, At::Everywhere)));
+        assert!(whole.graph.incoming[&y].contains(&(x, At::Everywhere)));
+        raw.subset_base.retain(|&edge| edge != (a, b, here));
+        let partial = Edges::new(&raw, points);
+        assert!(!partial.contains(x, y, here.as_usize()));
+        assert!(partial.contains(x, y, there.as_usize()));
+        assert!(!partial.graph.incoming[&y].contains(&(x, At::Everywhere)));
+        assert!(whole.contains(x, y, here.as_usize()));
+    });
 }
 
 #[test]

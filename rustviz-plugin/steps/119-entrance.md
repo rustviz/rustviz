@@ -1,5 +1,9 @@
 # On which line does this borrow end?
 
+[Step 122](122-dates.md) applies this rule to the short connectors
+and rails as well. It also distinguishes the end of a pointer’s
+scope from the last demand for a result obtained through it.
+
 In [braces](119/entrance_rows.rs) the test is on L7. On one way
 `r` will never be needed again. Its borrow ends on entry to the
 block on L8, before the call on L9. On the other way the print on

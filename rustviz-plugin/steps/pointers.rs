@@ -307,27 +307,33 @@ fn only_a_direct_reservation_permits_the_later_read() {
 
 #[test]
 fn a_long_private_chain_has_a_limit_of_its_own() {
-    // Each block adds a private base. Stay below the diagnostic
-    // reader's JSON depth limit and let rows dominate locations.
-    let src =
-        format!(
-        "fn before() {{}}\nfn outer(r:&mut i32){{\nlet q={0}r{1};\n{2}*q=0;\n}}\nfn after() {{}}\n",
-        "{".repeat(24),"}".repeat(24),"\n".repeat(2_000)
-    );
-    let rows = membership("nested_pointer", &src);
-    assert_eq!(
-        ledger(&rows),
-        [
-            ("before", "Inside"),
-            ("outer", "TooLarge"),
-            ("after", "Inside")
-        ]
-    );
-    let row = &rows[1];
-    assert_eq!(row["dimension"], "ancestry");
-    assert_eq!(row["limit"], 1_200_000);
-    let n = row["lowered"]["Ok"]["size"]["rows"].as_u64().unwrap();
-    assert_eq!(row["measured"], 24 * 26 * n);
+    // Each intermediate link can reach just its own destination
+    // and the later ones. There are 1 + ... + 24 such pairs. Blank
+    // lines make the source height dominate the instruction count.
+    for blanks in [2_000, 3_996, 3_997] {
+        let src = format!(
+            "fn before() {{}}\nfn outer(r:&mut i32){{\nlet q={0}r{1};\n{2}*q=0;\n}}\nfn after() {{}}\n",
+            "{".repeat(24), "}".repeat(24), "\n".repeat(blanks)
+        );
+        let rows = membership("nested_pointer", &src);
+        let length = blanks + 4;
+        let expected = if length > 4_000 { "TooLarge" } else { "Inside" };
+        assert_eq!(
+            ledger(&rows),
+            [
+                ("before", "Inside"),
+                ("outer", expected),
+                ("after", "Inside")
+            ]
+        );
+        let row = &rows[1];
+        assert_eq!(row["lowered"]["Ok"]["size"]["rows"], length);
+        if expected == "TooLarge" {
+            assert_eq!(row["dimension"], "ancestry");
+            assert_eq!(row["limit"], 1_200_000);
+            assert_eq!(row["measured"], 24 * 25 / 2 * length);
+        }
+    }
 }
 
 #[test]

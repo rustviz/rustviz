@@ -9,6 +9,7 @@ mod flow;
 use super::{Interfaces, Lifetime, Signature};
 use flow::blocks;
 use interface::signature;
+mod traffic;
 mod transfers;
 pub(super) use transfers::{Definition, Source};
 pub(super) mod invocation;
@@ -129,6 +130,12 @@ pub(super) struct Size {
     #[serde(skip)]
     pub(super) ways: usize,
     pub(super) locals: usize,
+    #[serde(skip)]
+    pub(super) names: usize,
+    #[serde(skip)]
+    pub(super) subsets: usize,
+    #[serde(skip)]
+    pub(super) pair_width: usize,
     pub(super) locations: usize,
     pub(super) rows: usize,
     pub(super) occurrences: usize,
@@ -149,30 +156,45 @@ impl Size {
     pub fn excess(&self, inline: usize) -> Option<(&'static str, usize, usize)> {
         // Charge scratch and cleanup even if they have no visible
         // column. Saturation cannot wrap a large input into the lesson.
-        let height = self.locations.max(self.rows.saturating_add(inline));
+        let positions = self.rows.saturating_add(inline);
+        let height = self.locations.max(positions);
         let ways = self.ways.max(1);
         let grid = self
-            .locals
+            .names
             .max(1)
             .saturating_mul(height)
             .saturating_mul(ways);
         let uses = self
             .occurrences
-            .saturating_mul(self.occurrences.max(self.locations))
+            .saturating_mul(self.occurrences.max(self.locations));
+        // Reasons can expand at each statement position. The
+        // instruction scan also visits loans and their ancestors,
+        // including those of hidden references.
+        let ancestry = self.ancestry_width.saturating_mul(positions);
+        let pairs = self
+            .pair_width
+            .max(self.ancestry_width)
+            .saturating_mul(height)
             .saturating_mul(ways);
+        // The named grid survives the walk. Scratch work has no
+        // public column per local. Constraint triples are indexed
+        // once per body. The three per-visit bounds also have a
+        // ceiling on total work over all visits.
+        let replay = uses.max(self.loan_cells).max(ancestry).saturating_mul(ways);
         [
             ("grid", grid, 1_200_000),
+            (
+                "scratch",
+                self.locals.saturating_mul(height).saturating_mul(ways),
+                24_000_000,
+            ),
             ("uses", uses, 1_200_000),
             ("paths", self.path_cells.saturating_mul(ways), 400_000_000),
-            ("loans", self.loan_cells.saturating_mul(ways), 1_200_000),
-            ("witnesses", self.witnesses.saturating_mul(ways), 1_200_000),
-            (
-                "ancestry",
-                self.ancestry_width
-                    .saturating_mul(height)
-                    .saturating_mul(ways),
-                1_200_000,
-            ),
+            ("constraints", self.subsets, 4_800_000),
+            ("loans", self.loan_cells, 1_200_000),
+            ("ancestry", ancestry, 1_200_000),
+            ("replay", replay, 4_800_000),
+            ("pairs", pairs, 96_000_000),
         ]
         .into_iter()
         .find(|&(_, measured, limit)| measured > limit)
@@ -216,9 +238,8 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
     (locations, count.0)
 }
 
-// One application can collect the requirements of several inputs.
-// Count every call with that shape, even when some of its actual
-// reference arguments are literals.
+// Keep the historical all-pairs estimate in checked traces for a
+// call with several reference inputs, even when some are literals.
 fn joins_inputs<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> bool {
     b.basic_blocks.iter().any(|bb| {
         matches!(&bb.terminator().kind,
@@ -232,6 +253,7 @@ fn size<'tcx>(
     tcx: TyCtxt<'tcx>,
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     rows: usize,
+    names: usize,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
     let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
@@ -245,78 +267,39 @@ fn size<'tcx>(
         .saturating_mul(paths)
         .saturating_add(input.subset_base.len());
     let (locations, counts) = counts(b);
-    // A single supplier gives at most one chain. Across a choice
-    // each additional definition can add another incoming path
-    // even when the entire graph consists of shared references.
-    // Count these branches before following any chain.
-    let mut received = b.args_iter().collect::<BTreeSet<_>>();
-    let mut additional = 0usize;
-    let mut define = |place: Place<'tcx>| {
-        if let Some(target) = place.as_local() {
-            if b.local_decls[target].ty.is_ref() && !received.insert(target) {
-                additional = additional.saturating_add(1);
-            }
-        }
-    };
-    for block in b.basic_blocks.iter() {
-        for stmt in &block.statements {
-            if let S::Assign(a) = &stmt.kind {
-                define(a.0);
-            }
-        }
-        if let T::Call { destination, .. } = block.terminator().kind {
-            define(destination);
-        }
-    }
-    // Include the mutable part of all chains, as in 19.
-    let mut bases = 0usize;
     let mut carriers = 0usize;
     // A final return leaves a destination of type ! in the table.
     // No instruction, even a storage marker, may mention it.
     for (l, d) in b.local_decls.iter_enumerated() {
-        if let ty::Ref(_, _, m) = d.ty.kind() {
+        if d.ty.is_ref() {
             carriers += 1;
-            if m.is_mut() && l.index() > b.arg_count && d.is_user_variable() {
-                bases += 1;
-            }
         }
         if d.ty.is_never() && counts[l.index()] != 0 {
             return Err((Type, d.source_info.span));
         }
     }
-    // Nested mutable blocks can add arbitrarily many private
-    // reborrows to one operand. Count every immediate mutable
-    // link from one temporary into another. A link into a named
-    // pointer is already charged there. A reservation or a shared
-    // borrow can only terminate the mutable part of a chain.
-    let private = |l: mir::Local| l.index() > b.arg_count && !b.local_decls[l].is_user_variable();
-    let middle = facts
-        .borrow_set
-        .location_map()
-        .values()
-        .filter(|loan| {
-            let p = loan.borrowed_place();
-            matches!(
-                loan.kind(),
-                mir::BorrowKind::Mut {
-                    kind: mir::MutBorrowKind::Default
-                }
-            ) && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
-                && private(p.local)
-                && private(loan.assigned_place().local)
-        })
-        .count();
+    let locals = b.local_decls.len() - 1;
+    // The search itself is bounded by the grid. On larger bodies
+    // scratch already decides admission, even with just one visit.
+    let (pair_width, ancestry_width) = if locals.saturating_mul(locations.max(rows)) > 24_000_000 {
+        (0, 0)
+    } else {
+        traffic::widths(facts)
+    };
     Ok((
         Size {
             ways: 1,
-            locals: b.local_decls.len() - 1,
+            locals,
+            names,
+            subsets: input.subset_base.len(),
+            pair_width,
             locations,
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
-            // Every local loan in a witness has a compiler index.
-            // Include private issues. A shared reborrow can reuse
-            // an existing loan without adding an index.
+            // Preserve the dense estimate in the checked export for
+            // comparison with earlier versions. Admission uses the
+            // reachable pairs, including private issues, above.
             witnesses: if joins_inputs(tcx, b) {
                 carriers
                     .saturating_mul(facts.borrow_set.location_map().len())
@@ -324,10 +307,7 @@ fn size<'tcx>(
             } else {
                 0
             },
-            ancestry_width: bases
-                .saturating_add(middle)
-                .saturating_add(additional)
-                .saturating_mul(carriers),
+            ancestry_width,
             loan_cells: facts
                 .borrow_set
                 .location_map()
@@ -949,7 +929,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             }
         }
     }
-    let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
+    let (mut size, counts) = size(tcx, facts, snippet.lines().count(), roots.len())?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
     let mut interfaces = instructions(
@@ -1074,6 +1054,9 @@ mod tests {
         let exact = Size {
             ways: 1,
             locals: 400,
+            names: 400,
+            subsets: 4_800_000,
+            pair_width: 1,
             locations: 3000,
             rows: 800,
             occurrences: 400,
@@ -1088,22 +1071,65 @@ mod tests {
             exact.excess(usize::MAX),
             Some(("grid", usize::MAX, 1_200_000))
         );
-        let narrow = Size { locals: 1, ..exact };
+        let narrow = Size { names: 1, ..exact };
         assert_eq!(
             narrow.excess(2201),
             Some(("ancestry", 1_200_400, 1_200_000))
         );
+        // Few written places can still hide many compiler steps.
+        // Charge an ancestor in both walks, at different heights.
+        let small = Size {
+            ways: 8,
+            names: 1,
+            locals: 100,
+            locations: 1_200,
+            rows: 60,
+            ancestry_width: 10_000,
+            ..Size::default()
+        };
+        assert_eq!(small.excess(0), None);
+        assert_eq!(small.excess(1), Some(("replay", 4_880_000, 4_800_000)));
+        assert_eq!(
+            Size {
+                locations: 1_201,
+                ..small
+            }
+            .excess(0),
+            Some(("pairs", 96_080_000, 96_000_000))
+        );
         for (s, excess) in [
             (
                 Size {
-                    witnesses: 1_200_001,
+                    pair_width: 32_001,
                     ..exact
                 },
-                ("witnesses", 1_200_001, 1_200_000),
+                ("pairs", 96_003_000, 96_000_000),
             ),
             (
                 Size {
-                    locals: 401,
+                    subsets: 4_800_001,
+                    ..exact
+                },
+                ("constraints", 4_800_001, 4_800_000),
+            ),
+            (
+                Size {
+                    locals: 8_001,
+                    ..exact
+                },
+                ("scratch", 24_003_000, 24_000_000),
+            ),
+            (
+                Size {
+                    ways: 5,
+                    loan_cells: 960_001,
+                    ..Size::default()
+                },
+                ("replay", 4_800_005, 4_800_000),
+            ),
+            (
+                Size {
+                    names: 401,
                     ..exact
                 },
                 ("grid", 1_203_000, 1_200_000),
@@ -1138,6 +1164,7 @@ mod tests {
             ),
             (
                 Size {
+                    rows: 3_000,
                     ancestry_width: 401,
                     ..exact
                 },

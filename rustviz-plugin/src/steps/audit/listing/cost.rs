@@ -156,6 +156,7 @@ impl<'tcx> Visitor<'tcx> for Uses {
 fn machine(
     tcx: TyCtxt<'_>,
     record: &Record,
+    names: usize,
     program: Option<&Program>,
     ways: usize,
     inline: usize,
@@ -198,15 +199,10 @@ fn machine(
     let rows = text.split_terminator('\n').count();
     let locals = body.local_decls.len() - 1;
     let carriers = body.local_decls.iter().filter(|d| d.ty.is_ref()).count();
-    let bases = body
-        .local_decls
-        .iter()
-        .skip(body.arg_count + 1)
-        .filter(|d| d.is_user_variable() && matches!(d.ty.kind(),ty::Ref(_,_,m) if m.is_mut()))
-        .count();
-    // Count extra mutable links by reading the assignments at
-    // the actual issue sites. Named bases are counted above.
-    let mut middle = 0usize;
+    // Start at the receiving local of each actual issuing assignment.
+    let n = body.local_decls.len();
+    let mut starts = vec![0usize; n];
+    let mut links = vec![0usize; n];
     let mut issues = 0usize;
     let temporary =
         |l: mir::Local| l.index() > body.arg_count && !body.local_decls[l].is_user_variable();
@@ -223,6 +219,8 @@ fn machine(
             "loan without a borrow"
         );
         issues = issues.saturating_add(1);
+        let dst = pair.0.local.index();
+        starts[dst] = starts[dst].saturating_add(1);
         if let mir::Rvalue::Ref(
             _,
             mir::BorrowKind::Mut {
@@ -235,7 +233,7 @@ fn machine(
                 && temporary(p.local)
                 && temporary(pair.0.local)
             {
-                middle = middle.saturating_add(1);
+                links[dst] = links[dst].saturating_add(1);
             }
         }
     }
@@ -264,35 +262,79 @@ fn machine(
     } else {
         0
     };
-    // Count the definitions of each carrier, including entry.
-    // The grid already pays for the first of these. This charge
-    // is independent of which definitions any one path visits.
-    let mut writes = vec![0usize; body.local_decls.len()];
+    // Count the incoming definitions of each reference, including
+    // parameters. Then search backwards from each possible holder,
+    // regardless of which walk supplies its value.
+    let mut predecessors = vec![Vec::new(); n];
+    let mut writes = vec![0usize; n];
+    let local_ref = |p: mir::Place<'_>| {
+        (p.projection.is_empty() && body.local_decls[p.local].ty.is_ref())
+            .then_some(p.local.index())
+    };
     for step in body.basic_blocks.iter().flat_map(|b| &b.statements) {
         let mir::StatementKind::Assign(pair) = &step.kind else {
             continue;
         };
-        if pair.0.projection.is_empty() {
-            let count = &mut writes[pair.0.local.index()];
-            *count = count.saturating_add(1);
+        let Some(k) = local_ref(pair.0) else { continue };
+        writes[k] = writes[k].saturating_add(1);
+        match &pair.1 {
+            mir::Rvalue::Ref(_, _, p)
+                if matches!(p.projection.first(), Some(mir::PlaceElem::Deref))
+                    && body.local_decls[p.local].ty.is_ref() =>
+            {
+                predecessors[k].push(p.local.index())
+            }
+            mir::Rvalue::Use(mir::Operand::Copy(p) | mir::Operand::Move(p)) => {
+                predecessors[k].extend(local_ref(*p))
+            }
+            _ => {}
         }
     }
     for block in body.basic_blocks.iter() {
-        if let mir::TerminatorKind::Call { destination, .. } = &block.terminator().kind {
-            if destination.projection.is_empty() {
-                let count = &mut writes[destination.local.index()];
-                *count = count.saturating_add(1);
+        if let mir::TerminatorKind::Call {
+            destination, args, ..
+        } = &block.terminator().kind
+        {
+            if let Some(k) = local_ref(*destination) {
+                writes[k] = writes[k].saturating_add(1);
+                for arg in args {
+                    if let mir::Operand::Copy(p) | mir::Operand::Move(p) = arg.node {
+                        predecessors[k].extend(local_ref(p));
+                    }
+                }
             }
         }
     }
-    let mut width = bases.saturating_add(middle);
     for (local, decl) in body.local_decls.iter_enumerated() {
-        if decl.ty.is_ref() {
-            let paid = usize::from(local.index() == 0 || local.index() > body.arg_count);
-            width = width.saturating_add(writes[local.index()].saturating_sub(paid));
+        let k = local.index();
+        if k > body.arg_count
+            && decl.is_user_variable()
+            && matches!(decl.ty.kind(),ty::Ref(_,_,m) if m.is_mut())
+        {
+            links[k] = links[k].saturating_add(1);
+        }
+        let paid = usize::from(k == 0 || k > body.arg_count);
+        links[k] = links[k].saturating_add(writes[k].saturating_sub(paid));
+    }
+    let mut ancestry_width = 0usize;
+    let mut pair_width = 0usize;
+    if locations.max(rows).saturating_mul(locals) <= 24_000_000 {
+        let mut seen = vec![n; n];
+        let mut pending = Vec::new();
+        for end in 0..n {
+            pending.push(end);
+            while let Some(origin) = pending.pop() {
+                if seen[origin] == end {
+                    continue;
+                }
+                seen[origin] = end;
+                pair_width = pair_width.saturating_add(starts[origin]);
+                ancestry_width = ancestry_width.saturating_add(links[origin]);
+                pending.extend(&predecessors[origin]);
+            }
         }
     }
-    let ancestry_width = carriers.saturating_mul(width);
+    let subsets = input.subset_base.len();
     let height = rows.saturating_add(inline).max(locations);
     if let Some(chain) = program {
         ensure!(
@@ -300,6 +342,9 @@ fn machine(
                 == lowered::Size {
                     ways,
                     locals,
+                    names,
+                    subsets,
+                    pair_width,
                     locations,
                     rows,
                     occurrences: uses,
@@ -311,50 +356,42 @@ fn machine(
             "MIR cost differs"
         );
     }
-    let a = height.saturating_mul(locals.max(1)).saturating_mul(ways);
-    let b = usize::max(uses, locations)
-        .saturating_mul(uses)
-        .saturating_mul(ways);
+    let a = height.saturating_mul(names.max(1)).saturating_mul(ways);
+    let scratch = height.saturating_mul(locals).saturating_mul(ways);
+    let b = usize::max(uses, locations).saturating_mul(uses);
     let path_cells = path_cells.saturating_mul(ways);
-    let loan_cells = loan_cells.saturating_mul(ways);
-    let ancestry_cells = ancestry_width.saturating_mul(height).saturating_mul(ways);
-    let witnesses = witnesses.saturating_mul(ways);
+    let ancestry_cells = rows.saturating_add(inline).saturating_mul(ancestry_width);
+    let pairs = height
+        .saturating_mul(ways)
+        .saturating_mul(usize::max(ancestry_width, pair_width));
+    let replay = [loan_cells, ancestry_cells, b]
+        .map(|n| n.saturating_mul(ways))
+        .into_iter()
+        .max()
+        .unwrap();
+    let over = |dimension, measured, limit| Decision::TooLarge {
+        dimension,
+        measured,
+        limit,
+    };
     Ok(if a > 1_200_000 {
-        Decision::TooLarge {
-            dimension: "grid",
-            measured: a,
-            limit: 1_200_000,
-        }
+        over("grid", a, 1_200_000)
+    } else if scratch > 24_000_000 {
+        over("scratch", scratch, 24_000_000)
     } else if b > 1_200_000 {
-        Decision::TooLarge {
-            dimension: "uses",
-            measured: b,
-            limit: 1_200_000,
-        }
+        over("uses", b, 1_200_000)
     } else if path_cells > 400_000_000 {
-        Decision::TooLarge {
-            dimension: "paths",
-            measured: path_cells,
-            limit: 400_000_000,
-        }
+        over("paths", path_cells, 400_000_000)
+    } else if subsets > 4_800_000 {
+        over("constraints", subsets, 4_800_000)
     } else if loan_cells > 1_200_000 {
-        Decision::TooLarge {
-            dimension: "loans",
-            measured: loan_cells,
-            limit: 1_200_000,
-        }
-    } else if witnesses > 1_200_000 {
-        Decision::TooLarge {
-            dimension: "witnesses",
-            measured: witnesses,
-            limit: 1_200_000,
-        }
+        over("loans", loan_cells, 1_200_000)
     } else if ancestry_cells > 1_200_000 {
-        Decision::TooLarge {
-            dimension: "ancestry",
-            measured: ancestry_cells,
-            limit: 1_200_000,
-        }
+        over("ancestry", ancestry_cells, 1_200_000)
+    } else if replay > 4_800_000 {
+        over("replay", replay, 4_800_000)
+    } else if pairs > 96_000_000 {
+        over("pairs", pairs, 96_000_000)
     } else {
         Decision::Inside
     })
@@ -549,7 +586,7 @@ pub(super) fn inspect(
                 extent.excess().is_none() && extent.ways == ways && ways > 1,
                 "unexpected early MIR bound"
             );
-            let exact = machine(tcx, r, None, ways, 0)?;
+            let exact = machine(tcx, r, f.bindings.len(), None, ways, 0)?;
             ensure!(
                 exact
                     == Decision::TooLarge {
@@ -602,7 +639,14 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, Some(chain), extent.ways, cost.inline)?
+                machine(
+                    tcx,
+                    r,
+                    f.bindings.len(),
+                    Some(chain),
+                    extent.ways,
+                    cost.inline,
+                )?
             }
         }
     };
