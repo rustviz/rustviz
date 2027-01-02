@@ -6,7 +6,7 @@ use super::*;
 
 pub(super) enum Stop {
     Dot(Px, Px, Option<Access>),
-    Return(Px),
+    Return(Px, Access),
     Pass(Px),
     Lost(Px),
     Begin(Px, Px, Ways),
@@ -19,7 +19,7 @@ impl Stop {
         match *self {
             Stop::Dot(y, ..)
             | Stop::Lost(y)
-            | Stop::Return(y)
+            | Stop::Return(y, _)
             | Stop::Pass(y)
             | Stop::Open(y, ..)
             | Stop::Close(y, ..) => Some(y),
@@ -130,7 +130,12 @@ struct Rows<'a, 'h> {
 }
 
 impl<'a, 'h> Rows<'a, 'h> {
-    fn new(grid: &'a Grid, family: &'a Family<'h>, lines: &BTreeMap<Edge, Paint>) -> Self {
+    fn new(
+        grid: &'a Grid,
+        edits: &Edits,
+        family: &'a Family<'h>,
+        lines: &BTreeMap<Edge, Paint>,
+    ) -> Self {
         let mut code = BTreeMap::<_, BTreeSet<_>>::new();
         let mut bodies = BTreeMap::new();
         for fork in family.forks.values() {
@@ -159,7 +164,7 @@ impl<'a, 'h> Rows<'a, 'h> {
         let declarations = columns
             .iter()
             .zip(first)
-            .map(|(col, y)| Declaration::at(grid, col, y))
+            .map(|(col, y)| Declaration::at(grid, edits, col, y))
             .collect();
         Self {
             grid,
@@ -239,10 +244,10 @@ impl<'a, 'h> Rows<'a, 'h> {
 }
 
 impl Lines {
-    pub(super) fn new(grid: &Grid, columns: &[Column]) -> Result<Self> {
+    pub(super) fn new(grid: &Grid, edits: &Edits, columns: &[Column]) -> Result<Self> {
         let mut hidden = columns
             .iter()
-            .map(|c| lookup(grid, c))
+            .map(|c| lookup(grid, edits, c))
             .collect::<Result<Vec<_>>>()?;
         hidden.push(BTreeMap::new());
         Ok(Self {
@@ -273,11 +278,10 @@ impl Lines {
                 }
             }
             for (y, state) in changes {
-                ensure!(
-                    state == Some(Access::ReadWrite),
-                    "wrong end of direct borrow"
-                );
-                stops.push(Stop::Return(y));
+                let Some(after @ (Access::ReadWrite | Access::Read)) = state else {
+                    bail!("wrong end of direct borrow")
+                };
+                stops.push(Stop::Return(y, after));
             }
             let origin = centers[s];
             let mut active = None;
@@ -340,12 +344,12 @@ impl Lines {
                         let (_, prior) = active.context("continuation outside owner's lifetime")?;
                         active = Some((at, prior));
                     }
-                    Stop::Return(_) => {
+                    Stop::Return(_, after) => {
                         ensure!(
                             active.is_some_and(|(_, a)| a == Access::Read),
                             "unexpected return"
                         );
-                        active = Some((at, Access::ReadWrite));
+                        active = Some((at, after));
                     }
                     Stop::Open(_, ring, chosen, ways, dy) => {
                         ensure!(ring == x && ways & bit != 0, "split off column");
@@ -399,7 +403,7 @@ impl Lines {
         ring: &Ring,
         x: Px,
     ) -> Result<()> {
-        m.arm(grid, family, ways)?;
+        m.arm(grid, family, ways, &[])?;
         m.tag.finish()?;
         let mut pieces = vec![];
         let mut strokes = m.el.children();
@@ -432,8 +436,7 @@ impl Lines {
         Ok(())
     }
 
-    fn gap(&self, grid: &Grid, s: Slot, g: &Gap) -> Result<Edge> {
-        let (first, last) = (grid.last(g.first - 1), grid.first(g.last));
+    fn gap(&self, s: Slot, g: &Gap, first: Px, last: Px) -> Result<Edge> {
         let mid = (first + last) / 2;
         let path = 1 << g.ways.trailing_zeros();
         let (_, &e) = self
@@ -463,20 +466,26 @@ impl Lines {
         Ok(e)
     }
 
-    pub fn verify<'a>(
+    pub fn verify(
         self,
         grid: &Grid,
-        family: &'a Family<'_>,
+        edits: &Edits,
+        family: &Family<'_>,
+        f: &Function,
         strokes: Vec<(Slot, Ways, Mark<'_>)>,
         signs: &BTreeMap<Px, Vec<(Px, Px)>>,
     ) -> Result<()> {
         ensure!(self.slopes.is_empty(), "missing slope");
         let mut parts: BTreeMap<Edge, Vec<_>> = BTreeMap::new();
         for (&(s, _), g) in &family.gaps {
-            let e = self.gap(grid, s, g)?;
-            parts.entry(e).or_default().push(g);
+            let (first, last) = match g.inline {
+                Some(p) => edits.bounds(p)?,
+                None => (grid.last(g.first - 1), grid.first(g.last)),
+            };
+            let e = self.gap(s, g, first, last)?;
+            parts.entry(e).or_default().push((first, last, g));
         }
-        let rows = Rows::new(grid, family, &self.straight);
+        let rows = Rows::new(grid, edits, family, &self.straight);
         let mut pieces = BTreeMap::new();
         for (e, p) in self.straight {
             for (_, positions) in signs.range(e.a..=e.b) {
@@ -499,9 +508,9 @@ impl Lines {
                 Ok(())
             };
             let mut a = e.a;
-            for g in parts.remove(&e).unwrap_or_default() {
-                let start = e.a.max(grid.last(g.first - 1));
-                let end = e.b.min(grid.first(g.last));
+            for (first, last, g) in parts.remove(&e).unwrap_or_default() {
+                let start = e.a.max(first);
+                let end = e.b.min(last);
                 ensure!(start >= a, "overlapping gap");
                 ensure!(
                     rows.declarations[e.slot].is_none_or(|d| d.last <= start),
@@ -514,15 +523,11 @@ impl Lines {
             rows.links(e, p.ways, state, hidden, a, e.b, &mut add)?;
         }
         ensure!(parts.is_empty(), "uncovered edits");
+        let mut readings = Readings::new(f, family);
         for (slot, ways, mut m) in strokes {
             let first = m.el.first_child().context("missing line")?;
             let [(u, a), (_, b)] = endpoints(first)?;
-            let x = u
-                + if m.kind == "connector" && first.attribute("stroke-width") == Some("1.6") {
-                    2
-                } else {
-                    0
-                };
+            let x = u;
             let (support, state, role) =
                 pieces.remove(&Edge { slot, x, a, b }).with_context(|| {
                     format!("unexpected line on column {slot} at {x} from {a} to {b}")
@@ -540,8 +545,8 @@ impl Lines {
             let full = match role {
                 Role::Answer(g) => {
                     ensure!(m.kind == "line", "missing edit hover");
-                    m.dates(g.first - 1, g.last)?;
-                    m.caption()?.verify(grid, [&g.word])?;
+                    let arm = family.arms.get(&ways).map(|(_, label)| label);
+                    m.answer(grid, g.first, g.last, g.inline, &g.word, arm)?;
                     true
                 }
                 Role::Scope(decl, word) => {
@@ -551,18 +556,30 @@ impl Lines {
                     false
                 }
                 Role::Link(full) => {
+                    let facts = readings.between(grid, slot, ways, a, b)?;
                     if family.arms.contains_key(&ways) {
                         ensure!(m.kind == "rail", "missing leg hover");
-                        m.arm(grid, family, ways)?;
+                        m.arm(grid, family, ways, &facts)?;
                     } else {
-                        ensure!(m.kind == "connector", "hover outside break");
-                        m.tag.expect("pointer-events", "none")?;
+                        ensure!(
+                            m.kind == "connector" && !facts.is_empty(),
+                            "missing shared hover"
+                        );
+                        m.dates(grid.row(a), grid.row(b))?;
+                        m.caption()?.verify(grid, &facts)?;
                     }
                     full
                 }
             };
-            let hit = (m.kind != "connector").then_some([(x, a), (x, b)]);
-            segment(m.el, m.tag, hit, (x, a), (x, b), state, full)?;
+            segment(
+                m.el,
+                m.tag,
+                Some([(x, a), (x, b)]),
+                (x, a),
+                (x, b),
+                state,
+                full,
+            )?;
         }
         ensure!(pieces.is_empty(), "missing strokes");
         Ok(())

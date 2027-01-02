@@ -5,7 +5,7 @@
 mod activations;
 mod arms;
 mod basis;
-pub(super) use basis::Facts;
+pub(super) use basis::{Facts, Program};
 mod conclusion;
 pub(super) use conclusion::{check_conclusion, conclusion, JointEvidence};
 mod construction;
@@ -13,7 +13,7 @@ mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
-pub(super) use loans::extension;
+pub(super) use loans::{corresponding, extension};
 mod statements;
 pub(super) use excerpt::excerpt;
 mod references;
@@ -28,13 +28,14 @@ use super::super::{
         Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, SliceRange, State,
     },
     words::{
-        BorrowKind, Change as Why, Exit, Ground, Hidden, Pointee, ReadFor, Referent, Restriction,
-        To, Transfer as Behaviour, WriteFrom,
+        BorrowKind, Change as Why, EndCause, Exit, Ground, Hidden, Pointee, ReadFor, Referent,
+        Restriction, To, Transfer as Behaviour, WriteFrom,
     },
     written,
 };
 use super::captions::{Fact, Sentence};
 use super::*;
+use crate::steps::file::Listing as File;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +113,7 @@ impl Change {
 }
 
 pub(super) struct Interval {
+    pub inline: Option<usize>,
     pub first: usize,
     pub last: usize,
     pub word: Sentence,
@@ -125,9 +127,9 @@ pub(super) struct Column {
     pub scope: Option<(Site, Sentence)>,
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
-    pub shadows: Vec<(usize, Option<usize>)>,
+    pub shadows: Vec<(Site, Option<Site>)>,
     // The row of a change's dot and that of the change, if they
-    // differ. Nothing in between has an answer to show.
+    // differ. The join has a fact but offers no edit.
     pub unsettled: Vec<(usize, usize)>,
     full: Access,
 }
@@ -183,7 +185,8 @@ pub(super) struct Transfer {
     pub to: Subject,
     pub moves: bool,
     pub word: Sentence,
-    pub sign: Vec<Sentence>,
+    // An unkept address can be explained on the sign for this transfer.
+    pub sign: Option<Sentence>,
 }
 
 pub(super) struct Diamond {
@@ -198,28 +201,35 @@ pub(super) struct Diamond {
 pub(super) struct FreeSign {
     pub call: Id,
     pub row: usize,
-    pub consumer: Option<Id>,
     pub word: Sentence,
 }
 
 #[derive(Default)]
 pub(super) struct Contract {
+    pub after: BTreeMap<Slot, loans::After>,
     pub columns: Vec<Column>,
     pub omitted: BTreeSet<Slot>,
     pub requests: Vec<(usize, bool)>,
     pub transfers: BTreeMap<Id, Transfer>,
     // Position of each release among the releases on this page.
     pub release_rank: Vec<usize>,
+    // Equivalent payments on different visits share a class and ordinal.
+    pub release_class: Vec<(usize, usize, usize)>,
     pub free: BTreeMap<Id, FreeSign>,
+    // These call signs describe the particular test or argument
+    // supplied here, in addition to identifying the callee.
+    pub explained: BTreeSet<Id>,
     pub calls: BTreeMap<Id, (String, Site)>,
     subscripts: BTreeSet<Id>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
+    pub loans_inside: BTreeMap<Id, Sentence>,
+    pub conflicts: BTreeMap<Slot, Sentence>,
     pub groups: BTreeMap<Fact, Fact>,
     // Per-visit inverses of branching glyph keys. Each must identify
     // exactly one local event, even if captions happen to be equal.
     pub printed: BTreeMap<Fact, Id>,
-    fresh: BTreeMap<Id, (Id, written::Place)>,
+    pub(super) fresh: BTreeMap<Id, (Id, written::Place)>,
     extended: BTreeMap<Id, Sentence>,
     results: BTreeMap<Id, Sentence>,
     unused: BTreeSet<Id>,
@@ -276,9 +286,6 @@ pub(super) fn supply<'a>(
 }
 
 fn spelling(raw: &str, f: &Function) -> String {
-    if raw.starts_with('[') && raw.ends_with(']') {
-        return "Index::index".into();
-    }
     // Retain whole non-trivia tokens. Adjacent identifiers around
     // the qualification keyword "as" need separators.
     let mut name = String::new();
@@ -311,6 +318,54 @@ fn spelling(raw: &str, f: &Function) -> String {
         }
     }
     name
+}
+
+// Spell a call from its instruction and the binding of its receiver.
+// Only an indexing operation may have a label ending in ']'.
+// The separate HIR check ties the first input to the expression
+// before the brackets and the remaining inputs to its key.
+fn callee(file: &File, f: &Function, h: &Facts<'_>, id: Id) -> Result<String> {
+    let Some(Action::Call {
+        path,
+        args,
+        requires,
+        ..
+    }) = h.events.get(id).map(|e| &e.action)
+    else {
+        bail!("missing call behind name")
+    };
+    let text = fragment(file, *path).context("missing call spelling")?;
+    let key = spelling(text, f);
+    if !text.starts_with('[') {
+        ensure!(!key.ends_with(']'), "call name resembles an index");
+        return Ok(key);
+    }
+    ensure!(
+        text.ends_with(']') && matches!(requires.as_slice(), [r] if r.position == 0),
+        "missing bracket or indexed input"
+    );
+    let Some(Input::From(i)) = args.first() else {
+        bail!("missing receiver of index")
+    };
+    let source = match h.events.get(*i).map(|e| &e.action) {
+        Some(
+            Action::Read {
+                source,
+                mode: Mode::Share,
+                ..
+            }
+            | Action::Borrow { source, .. },
+        ) => source,
+        _ => bail!("index on an unnamed value"),
+    };
+    let object = f.bindings.get(source.slot).context("indexed binding")?;
+    let short = key.chars().count() <= 40
+        && !key.chars().any(|c| {
+            !matches!(c, '_' | '#' | '.' | '[' | ']' | '(' | ')' | '+' | '-' | '*')
+                && !c.is_alphanumeric()
+        });
+    let suffix = if short { &key } else { "[…]" };
+    Ok(format!("{}{suffix}", object.label))
 }
 
 fn end_token(file: &File, s: Site, expected: &str) -> Result<Site> {
@@ -521,7 +576,7 @@ impl Contract {
             })
             .max_by_key(|c| c.block.end)
             .context("missing intervening close")?;
-        let at = h.events[k].row;
+        let at = p.token.first;
         ensure!(
             k < write
                 && close.block.last == h.events[write].row
@@ -564,15 +619,41 @@ impl Contract {
         Ok(())
     }
 
-    // A consumer already required a transfer for this operand.
-    // Its endpoints and row determine whether it can also date
-    // a forwarded result or the end of a borrow.
+    // Only a column input can also date the end of a borrow.
     fn column_input(&self, id: Id, call: Id, row: usize) -> Option<&Transfer> {
         self.transfers.get(&id).filter(|input| {
             matches!(input.from, Subject::Slot(_))
                 && input.to == Subject::Call(call)
                 && input.row == row
         })
+    }
+
+    // A store through a pointer keeps the pointer. Its one sentence
+    // already mentions the old value. A direct write replaces the slot.
+    fn accept(
+        &mut self,
+        h: &Facts<'_>,
+        write: Id,
+        p: written::Place,
+        drop: Option<Id>,
+        word: Sentence,
+    ) {
+        let row = match self.deliveries.get(&write) {
+            Some(&(supplier, usize::MAX)) => h.events[supplier].row,
+            _ => h.events[write].row,
+        };
+        let col = &mut self.columns[p.slot];
+        if h.indirect.contains_key(&write) {
+            col.changes.push(Change {
+                order: write,
+                row,
+                words: vec![word],
+                destruction: drop,
+                after: Some(col.full),
+            });
+        } else {
+            col.install(write, row, word, drop.map(|d| (d, p.token)));
+        }
     }
 
     fn use_input(
@@ -588,7 +669,14 @@ impl Contract {
             return self.deliver(h, id, to);
         }
         let e = &h.events[id];
-        let row = e.row;
+        let row = match to {
+            Destination::Binding(w, ..)
+                if matches!(e.action, Action::Call { .. }) && !self.deliveries.contains_key(&w) =>
+            {
+                h.events[w].row
+            }
+            _ => e.row,
+        };
         let (from, origin, moves) = match e.action {
             Action::Read {
                 source, ref mode, ..
@@ -675,15 +763,7 @@ impl Contract {
             word.clone()
         } else {
             let indirect = match to {
-                Destination::Binding(write, place, drop) => {
-                    if matches!(e.action, Action::Load { direct: None, .. })
-                        && self.saved(h, id, write, place)?
-                    {
-                        ensure!(drop.is_none(), "destruction of a saved copy");
-                        return Ok(());
-                    }
-                    h.indirect.get(&write)
-                }
+                Destination::Binding(write, ..) => h.indirect.get(&write),
                 _ => None,
             };
             let source = h.indirect.get(&id);
@@ -727,6 +807,7 @@ impl Contract {
                             "wrong temporary consumer"
                         );
                         Claim::CallBorrow {
+                            argument: None,
                             access,
                             owner: who,
                             call: self.name(dest).into(),
@@ -779,6 +860,7 @@ impl Contract {
                                 bail!("missing loan")
                             };
                             Claim::CallBorrow {
+                                argument: Self::argument_number(h, i, id)?,
                                 as_slice: h.shared.slices.contains(&id),
                                 result: None,
                                 readers: None,
@@ -836,7 +918,10 @@ impl Contract {
                                 ) {
                                     Claim::IndexRead(who)
                                 } else {
-                                    Claim::IndexThrough(who)
+                                    Claim::IndexThrough {
+                                        name: who,
+                                        index: self.calls[&i].0.clone(),
+                                    }
                                 }
                             }
                             Call(_) | Caller => Claim::Copy(who, target),
@@ -858,7 +943,11 @@ impl Contract {
                                 (SliceRange::To, 1) | (SliceRange::Between, 2) => true,
                                 _ => bail!("input in the wrong range position"),
                             };
-                            Claim::Bound { name: who, end }
+                            Claim::Bound {
+                                name: who,
+                                end,
+                                index: self.calls[&k].0.clone(),
+                            }
                         } else if matches!(
                             &self.results[&k].claim,
                             Claim::ReferenceResult {
@@ -898,66 +987,13 @@ impl Contract {
                 .with_sites(source.map_or(&[], |p| p.1.as_slice()))
                 .with_sites(indirect.map_or(&[], |p| p.1.as_slice()))
         };
+        if let (Slot(_), &Destination::Binding(write, p, drop)) = (from, &to) {
+            if let Some(receipt) = self.saved(h, id, write, p)? {
+                self.accept(h, write, p, drop, receipt);
+                return Ok(());
+            }
+        }
 
-        if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
-            // Only a direct argument read immediately before the
-            // return can date both the input and the forwarded value.
-            let last = args.iter().find_map(|v| match *v {
-                Input::From(k)
-                    if k + 1 == id
-                        && !h.barriers.contains(&k)
-                        && h.closes
-                            .iter()
-                            .all(|end| end.slots.is_empty() || end.cut != id)
-                        && self.column_input(k, id, row).is_some() =>
-                {
-                    Some(k)
-                }
-                _ => None,
-            });
-            if let Some(k) = last {
-                let arrow = self
-                    .transfers
-                    .get_mut(&k)
-                    .context("missing incoming transfer")?;
-                arrow.sign = vec![arrow.word.clone(), word];
-            } else {
-                self.free.insert(
-                    id,
-                    FreeSign {
-                        call: id,
-                        row,
-                        consumer: Some(consumer),
-                        word,
-                    },
-                );
-            }
-            return Ok(());
-        }
-        let mut sign = vec![];
-        if let (Call(i), _) | (_, Call(i)) = (from, dest) {
-            let (name, path) = &self.calls[&i];
-            if let Some(result) = self.results.get(&i).filter(|r| {
-                matches!(
-                    r.claim,
-                    Claim::ReferenceResult {
-                        to: crate::steps::words::Receipt::Element(_),
-                        ..
-                    }
-                )
-            }) {
-                sign.push(Sentence {
-                    fact: Fact::Function(i),
-                    ..result.clone()
-                });
-            } else {
-                sign.push(Sentence::at(
-                    Fact::Function(i),
-                    Claim::Function(name.clone()),
-                    *path,
-                ));
-            }
-        }
         if let Slot(s) = from {
             if from != dest {
                 let col = &mut self.columns[s];
@@ -965,7 +1001,9 @@ impl Contract {
                     id,
                     row,
                     word.clone(),
-                    if moves || h.shared.returned == Some(id) {
+                    if h.shared.returned == Some(id) && matches!(dest, Call(_)) {
+                        Access::Read
+                    } else if moves || h.shared.returned == Some(id) {
                         Access::None
                     } else {
                         col.full
@@ -985,23 +1023,7 @@ impl Contract {
                 } else {
                     ensure!(row == h.events[write].row, "transfer dates differ");
                 }
-                if h.indirect.contains_key(&write) {
-                    let col = &mut self.columns[p.slot];
-                    col.changes.push(Change {
-                        order: write,
-                        row,
-                        words: vec![word.clone()],
-                        destruction: drop,
-                        after: Some(col.full),
-                    });
-                } else {
-                    self.columns[p.slot].install(
-                        write,
-                        row,
-                        word.clone(),
-                        drop.map(|d| (d, p.token)),
-                    );
-                }
+                self.accept(h, write, p, drop, word.clone());
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             Destination::Saving(i, r) => {
@@ -1012,12 +1034,12 @@ impl Contract {
         self.transfers.insert(
             payment,
             Transfer {
+                sign: None,
                 row,
                 from,
                 to: dest,
                 moves,
                 word,
-                sign,
             },
         );
         Ok(())
@@ -1064,12 +1086,7 @@ impl Contract {
                         && b.declared.end <= v.declared.start
                         && v.declared.end < b.scope.end
                 })
-                .map(|v| {
-                    (
-                        v.declared.last,
-                        (v.scope.end < b.scope.end).then_some(v.scope.last),
-                    )
-                })
+                .map(|v| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
                 .collect();
             // The two compiler walks have agreed on the end of this
             // declaration. Require the actual terminator on the page.
@@ -1104,10 +1121,9 @@ impl Contract {
         Ok(())
     }
 
-    // Recover the actual write for the loss. The cited line is
-    // the written target. A replacing drop must be on the dot
-    // that installs the new value, even on a different line.
-    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<written::Place> {
+    // Return the date of the act and the token identifying its place.
+    // A replacing drop must be on this very dot.
+    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<(usize, written::Place)> {
         let cause = h.events.get(k).context("missing cause of loss")?;
         let (slot, dropped) = match cause.action {
             Action::Drop {
@@ -1140,7 +1156,7 @@ impl Contract {
             target.slot == slot && cause.row == store.row && store.row == dot.row,
             "split replacement"
         );
-        Ok(target)
+        Ok((dot.row, target))
     }
 
     // In an explicit return the operand can have grouping of its own.
@@ -1155,9 +1171,9 @@ impl Contract {
         Ok(Some(end_row(file, s, start)?))
     }
 
-    // Compare each dot with the place in the source where its change
-    // happens. Follow the required states down the column. An equal
-    // state on both sides is true in between, whatever its reason.
+    // A test inserted by extending an operand before its terminator
+    // can see the state just before a write, inspection or release.
+    // An equal state on both sides is true in between.
     fn settle(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
         let finish = |token: Site| {
             h.closes
@@ -1239,8 +1255,8 @@ impl Contract {
                         rows.push((source.token.first, dot.row));
                     }
                     Loss::Replace(k) | Loss::Update(k) => {
-                        let target = self.assignment(h, k)?;
-                        rows.push((h.events[k].row, finish(target.token)?));
+                        let (row, target) = self.assignment(h, k)?;
+                        rows.push((row, finish(target.token)?));
                     }
                     _ => (),
                 }
@@ -1293,7 +1309,7 @@ impl Contract {
             c.columns.push(subject.column(i));
         }
         let mut dropped_tests = BTreeSet::new();
-        c.references(file, f, h)?;
+        c.references(file, grid, f, h)?;
         // Basis has verified the ordered union. A visit with no
         // operation at a particular semicolon has the same column
         // as all other visits, with no changes.
@@ -1356,7 +1372,10 @@ impl Contract {
                         h.events[*k].row
                     }
                 };
-                if matches!(e.action, Write{target,..} if reference(&f.bindings[target.slot].ty)) {
+                if matches!(e.action, Write{target,..} if reference(&f.bindings[target.slot].ty))
+                    || matches!(e.action, Save { ref result, .. } if reference(result))
+                    || matches!(e.action, Return { .. } if reference(&f.result))
+                {
                     let stamp = match *input {
                         Input::Constant => {
                             (h.positions.partition_point(|&p| p < leaf.end), leaf.end)
@@ -1368,7 +1387,9 @@ impl Contract {
                         stamp.0 <= i && h.positions[i] >= leaf.end,
                         "address delivered before its supplier"
                     );
-                    if h.positions[i] == leaf.end {
+                    // A return has no binding at the join. Its public mark
+                    // names the arm's producer, including a string literal.
+                    if h.positions[i] == leaf.end || matches!(e.action, Return { .. }) {
                         ensure!(date == row, "wrong arm value date");
                     } else {
                         let end = h.positions[i];
@@ -1407,12 +1428,12 @@ impl Contract {
                     c.transfers.insert(
                         i,
                         Transfer {
+                            sign: None,
                             row,
                             from: Subject::Caller,
                             to: Subject::Slot(*slot),
                             moves: takes(&b.ty),
                             word,
-                            sign: vec![],
                         },
                     );
                 }
@@ -1447,7 +1468,33 @@ impl Contract {
                             Input::Constant => continue,
                             Input::Computed(k) => Self::calculated(h, k, i, &mut seen)?.0,
                             Input::From(k) => {
-                                ensure!(k < i && seen.insert(k), "operator used an operand twice");
+                                ensure!(k < i, "late arithmetic input");
+                                let k = if matches!(h.events[k].action, Save { .. }) {
+                                    let [Input::From(read), _] = args.as_slice() else {
+                                        bail!("missing target of update")
+                                    };
+                                    ensure!(
+                                        pos == 1
+                                            && *read == i - 1
+                                            && matches!(
+                                                h.events[*read].action,
+                                                Read {
+                                                    mode: Mode::Update,
+                                                    ..
+                                                } | Load { implicit: true, .. }
+                                            ),
+                                        "choice outside a built-in update"
+                                    );
+                                    let Some(source) =
+                                        results::update(&c, h, k, *read, kind, &mut seen)?
+                                    else {
+                                        continue;
+                                    };
+                                    source
+                                } else {
+                                    k
+                                };
+                                ensure!(seen.insert(k), "operator used an operand twice");
                                 match h.events[k].action {
                                     Read {
                                         source,
@@ -1481,7 +1528,7 @@ impl Contract {
                                             pos == 0
                                                 && k + 1 == i
                                                 && matches!(h.events.get(i+1).map(|e|&e.action),
-                                            Some(Write{target,input:Input::Computed(id)}) if *id==i && *target==source),
+                                            Some(Write {target,input:Input::Computed(id), .. }) if *id==i && *target==source),
                                             "compound target changed"
                                         );
                                         f.bindings[source.slot].ty.clone()
@@ -1543,7 +1590,17 @@ impl Contract {
                     if member.starts.contains(&path.start) {
                         c.start_sign(h, i)?;
                     }
+                    let mut previous = None;
+                    let mut previous_path = None;
                     for arg in args {
+                        let (Input::From(k) | Input::Computed(k)) = arg else {
+                            continue;
+                        };
+                        ensure!(
+                            *k < i && previous.is_none_or(|p| p < *k),
+                            "call operands outside event order"
+                        );
+                        previous = Some(*k);
                         if let Input::From(k) = arg {
                             if matches!(h.events[*k].action, Save { .. }) {
                                 results::argument(&mut c, h, *k, i, &mut seen)?;
@@ -1562,22 +1619,19 @@ impl Contract {
                                     };
                                     let col = &mut c.columns[slot];
                                     let name = c.calls[&i].0.clone();
-                                    let claim = Claim::Returned {
-                                        unused: false,
+                                    let claim = Claim::Release {
+                                        arguments: None,
+                                        issued: vec![],
+
                                         access,
                                         owner: col.label.clone(),
-                                        call: name.clone(),
+                                        why: EndCause::Call(name),
                                         still: None,
                                     };
                                     let word = Sentence::event(end, claim, *path).to(Some(site));
                                     let row = h.events[end].row;
                                     col.add(end, row, word.clone(), col.full);
                                     c.groups.insert(Fact::Event(end), Fact::Event(end));
-                                    let sign = vec![Sentence::at(
-                                        Fact::Function(i),
-                                        Claim::Function(name),
-                                        *path,
-                                    )];
                                     ensure!(
                                         c.transfers
                                             .insert(
@@ -1588,7 +1642,7 @@ impl Contract {
                                                     to: Subject::Slot(slot),
                                                     moves: false,
                                                     word,
-                                                    sign
+                                                    sign: None
                                                 }
                                             )
                                             .is_none(),
@@ -1596,20 +1650,30 @@ impl Contract {
                                     );
                                 }
                             }
-                        } else if let Input::Computed(k) = arg {
+                            if let Call { path, .. } = h.events[*k].action {
+                                // Only direct suppliers are siblings. The
+                                // nested calls *within* one argument can be
+                                // written in the reverse of execution order.
+                                ensure!(
+                                    previous_path.is_none_or(|byte| byte < path.start),
+                                    "call operands outside source order"
+                                );
+                                previous_path = Some(path.start);
+                            }
+                        } else {
                             Self::calculated(h, *k, i, &mut seen)?;
                         }
                     }
                 }
                 Build { .. } => c.fields(h, i, &mut seen)?,
                 Save { choice, .. } => {
-                    // Argument operands are checked when the call
+                    // Other operands are checked when the call or update
                     // consumes them. No unconsumed Save is permitted.
                     if let Some(place) = results::find(places, *choice) {
                         place.receive(&mut c, h, i, &mut seen)?;
                     }
                 }
-                Write { target, input } | Store { target, input, .. } => {
+                Write { target, input, .. } | Store { target, input, .. } => {
                     let slot = target.slot;
                     let dropped = if let Some((s, j)) = replacement.take() {
                         let tuple = j + 2 == i
@@ -1643,6 +1707,7 @@ impl Contract {
                     match *input {
                         Input::From(k)
                             if matches!(f.bindings[slot].ty, Kind::Mutable(_))
+                                && target.token == f.bindings[slot].token
                                 && matches!(e.action, Write { .. })
                                 && e.arm_value.is_none()
                                 && (h.events[k].row != row
@@ -1758,7 +1823,6 @@ impl Contract {
                                 FreeSign {
                                     call: id,
                                     row: e.row,
-                                    consumer: None,
                                     word,
                                 },
                             );
@@ -1899,12 +1963,12 @@ impl Contract {
                     c.transfers.insert(
                         i,
                         Transfer {
+                            sign: None,
                             row,
                             from: Subject::Literal,
                             to: Subject::Caller,
                             moves: false,
                             word: Sentence::event(i, Claim::Return(f.result.clone()), token),
-                            sign: vec![],
                         },
                     );
                 }
@@ -2101,7 +2165,7 @@ impl Contract {
                 let b = &f.bindings[s];
                 let destruction = h.destruction[s];
                 let why = match h.exit[s] {
-                    State::Moved(id) => Exit::Moved(h.events[id].row),
+                    State::Moved(id) => Exit::Moved(h.moved(id)?),
                     State::Full(_) if destruction.is_some() => Exit::Dropped,
                     State::Full(_) | State::Empty => Exit::Plain,
                 };
@@ -2133,7 +2197,7 @@ impl Contract {
         }
         c.settle(file, f, h)?;
         c.statements(file, f, h)?;
-        c.check_sentences(file, f, h, &member.reads_through)?;
+        c.check_sentences(file, grid, f, h, &member.reads_through, &member.visits)?;
         Ok(c)
     }
 }

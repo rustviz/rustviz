@@ -53,7 +53,7 @@ pub(super) fn family(r: &Value) {
         for g in gaps {
             for (i, a) in g["slots"].as_array().unwrap().iter().enumerate() {
                 let s = g["active"][i].as_u64().unwrap_or(i as u64);
-                let key = (g["first"].as_u64().unwrap(), s);
+                let key = (g["first"].as_u64().unwrap(), g["inline"].as_u64(), s);
                 let permission = [
                     &a["read"],
                     &a["exclusive"],

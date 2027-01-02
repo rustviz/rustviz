@@ -19,6 +19,7 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
         start,
         mut row,
         next,
+        ..
     } = *range;
     let between = file.text.get(start..next.start).ok_or(Error::Source)?;
     let mut spans: Vec<(usize, usize)> = vec![];
@@ -107,8 +108,15 @@ pub(super) fn finish(
 
     let mut gaps = Vec::new();
     for range in &outline.intervals {
-        let point = range.start;
-        for (first, last) in insertions(file, range)? {
+        let starts = insertions(file, range)?
+            .into_iter()
+            .map(|(first, last)| (first, last, None));
+        let inline = range
+            .left
+            .filter(|s| s.last == range.next.first)
+            .map(|s| (s.last, s.last, Some(s.end)));
+        for (first, last, inline) in starts.chain(inline) {
+            let point = inline.unwrap_or(range.start);
             let cut = parts.partition_point(|&part| part <= point);
             let mut active = Vec::new();
             let mut current = std::collections::HashMap::new();
@@ -148,6 +156,7 @@ pub(super) fn finish(
                 });
             }
             gaps.push(Gap {
+                inline,
                 first,
                 last,
                 cut,

@@ -1,4 +1,4 @@
-//! A value has one supplier. Using the value can require many loans.
+//! Each receipt has one supplier. Using the value can require many loans.
 //! Follow the written positions selected by the signature, independently
 //! of the compiler's inferred regions and actual loan sets.
 use super::{Check, Error, Function, Kind};
@@ -131,7 +131,7 @@ pub(super) fn predict(
                     return Err(Error::Carrier);
                 };
                 for input in args {
-                    let Input::From(operand) = *input else {
+                    let Input::From(operand) = *input.address(events) else {
                         continue;
                     };
                     let Some(value) = operands.get(&operand) else {
@@ -182,7 +182,7 @@ pub(super) fn predict(
                 let mut needs = BTreeSet::new();
                 let mut leaves = BTreeSet::new();
                 for route in requires {
-                    match args.get(route.position) {
+                    match args.get(route.position).map(|a| a.address(events)) {
                         Some(Input::Constant) => {} // a string literal
                         Some(Input::From(k)) => {
                             let origin = operands.get(k).ok_or(Error::Carrier)?;
@@ -228,6 +228,7 @@ pub(super) fn predict(
                     if let Write {
                         input: Input::From(call),
                         target,
+                        ..
                     } = e.action
                     {
                         if shared.results.contains_key(&call) {
@@ -343,6 +344,24 @@ pub(super) fn predict(
                 }
                 continue;
             }
+            Return {
+                input: Input::From(call),
+            } if matches!(f.result, Kind::Shared(_)) => {
+                if let Some(loans) = shared.results.get(call).filter(|ks| !ks.is_empty()) {
+                    let &[k] = loans.as_slice() else {
+                        return Err(Error::Carrier);
+                    };
+                    if !matches!(events[k].action, Borrow { source, receipt, access }
+                        if source.slot < f.parameters && access.through && access.kind == BorrowKind::Shared
+                        && matches!(events[receipt].action, Enter {slot} if slot == source.slot))
+                        || shared.loans.len() != 1
+                        || shared.returned.replace(k).is_some()
+                    {
+                        return Err(Error::Carrier);
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
@@ -412,33 +431,39 @@ pub(super) fn predict(
 // answers "what is there now?". Only an ordinary write starts both
 // at once. Dereferences and opaque calls leave both slots occupied.
 pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> Check<()> {
-    let mut versions = vec![None; f.bindings.len()];
+    let mut versions = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
-        let at = |root: usize| -> Check<Contents> {
+        let at = |place: Object| -> Check<Contents> {
             Ok(Contents {
-                root,
-                since: versions[root].ok_or(Error::Carrier)?,
+                root: place.slot(),
+                since: *versions.get(&place).ok_or(Error::Carrier)?,
             })
         };
         match &e.action {
-            Enter { slot } => versions[*slot] = Some(id),
-            Write { target, .. }
-                if !f.bindings[target.slot].ty.is_reference()
-                    || shared.referent(id) == Some(target.slot) =>
-            {
-                versions[target.slot] = Some(id)
+            Enter { slot } => {
+                versions.insert(Object::Binding(*slot), id);
+            }
+            Write { target, .. } if !f.bindings[target.slot].ty.is_reference() => {
+                versions.insert(Object::Binding(target.slot), id);
+            }
+            Write { .. } => {
+                if let Some(place @ Object::Result { .. }) = shared.object(id) {
+                    versions.entry(place).or_insert(id);
+                }
             }
             Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
-                let root = shared.referent(*receipt).ok_or(Error::Carrier)?;
+                let root = shared.object(*receipt).ok_or(Error::Carrier)?;
                 shared.contents.insert(id, at(root)?);
                 if matches!(e.action, Store { .. }) {
-                    versions[root] = Some(id);
+                    versions.insert(root, id);
                 }
             }
             Call { args, .. } => {
                 let mut granted = vec![];
                 for input in args {
-                    let Input::From(k) = *input else { continue };
+                    let Input::From(k) = *input.address(events) else {
+                        continue;
+                    };
                     let root = match events[k].action {
                         Borrow {
                             source,
@@ -449,9 +474,9 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             && !e.action.saved_pointer(k) =>
                         {
                             if access.through {
-                                shared.referent(receipt).ok_or(Error::Carrier)?
+                                shared.object(receipt).ok_or(Error::Carrier)?
                             } else {
-                                source.slot
+                                Object::Binding(source.slot)
                             }
                         }
                         Read {
@@ -459,19 +484,21 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             receipt,
                             mode: Mode::Move,
                         } if f.bindings[source.slot].ty.is_mutable_reference() => {
-                            shared.referent(receipt).ok_or(Error::Carrier)?
+                            shared.object(receipt).ok_or(Error::Carrier)?
                         }
                         _ => continue,
                     };
-                    granted.push(at(root)?)
+                    granted.push((root, at(root)?))
                 }
                 if !granted.is_empty() {
-                    for c in &granted {
-                        if versions[c.root].replace(id) != Some(c.since) {
+                    for &(place, c) in &granted {
+                        if versions.insert(place, id) != Some(c.since) {
                             return Err(Error::Carrier);
                         }
                     }
-                    shared.writable.insert(id, granted);
+                    shared
+                        .writable
+                        .insert(id, granted.into_iter().map(|(_, c)| c).collect());
                 }
             }
             Read {
@@ -483,7 +510,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                 value: receipt,
                 cause: Cause::Exit(slot) | Cause::Replace(slot),
             } if !f.bindings[*slot].ty.is_reference() => {
-                let c = at(*slot)?;
+                let c = at(Object::Binding(*slot))?;
                 if c.since != *receipt {
                     shared.contents.insert(id, c);
                 }
@@ -494,7 +521,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                         ..
                     }
                 ) {
-                    versions[*slot] = None
+                    versions.remove(&Object::Binding(*slot));
                 }
             }
             _ => {}

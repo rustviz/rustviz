@@ -3,7 +3,10 @@
 //! to each call, so only compare them within a single signature.
 use super::*;
 
-pub(super) fn via(h: &Facts<'_>, demands: &[history::Demand]) -> Option<Slot> {
+pub(in crate::steps::audit::contract) fn via(
+    h: &Facts<'_>,
+    demands: &[history::Demand],
+) -> Option<Slot> {
     let [d] = demands else { return None };
     let Holder::Named { receipt, .. } = d.by else {
         return None;
@@ -97,7 +100,7 @@ pub(super) fn via(h: &Facts<'_>, demands: &[history::Demand]) -> Option<Slot> {
 /// Work back from the interior positions of each installation to
 /// the original issues. Only count occurrences that are open and
 /// actually require this installation at the given break.
-pub(super) fn elements(
+pub(in crate::steps::audit::contract) fn elements(
     f: &Function,
     h: &Facts<'_>,
     gap: &history::Gap,

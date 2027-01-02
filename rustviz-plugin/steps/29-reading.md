@@ -148,10 +148,9 @@ loses evidence. See also [a saved copy](29/waiting_copy.rs).
 ## D2 and F · Reading the page back
 
 The page reader takes the [instruction histories](../src/steps/audit/mod.rs)
-and indexes the latest source token of each read. It checks
-the qualifier at each actual last use against this index.
-The writer took the maximum event row. The checked places
-give equality of these two row numbers for the reads above.
+and indexes the latest source line using each name on each
+visit. See [the competing use](68-here.md) for the qualifier
+at each actual last use after the changes in 67 and 68.
 The [family](../src/steps/audit/marks/branch/family.rs)
 collects a set of observed dates for each predicate, checks
 which visits lost the use and keeps the unrelated obligation

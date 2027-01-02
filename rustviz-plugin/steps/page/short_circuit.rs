@@ -127,8 +127,8 @@ fn a_saved_parameter_a_literal_and_a_possible_last_read() {
     assert_eq!(
         lost,
         [
-            "page is reassigned. This immutable borrow no longer restricts page.",
-            "page is reassigned. This mutable borrow no longer restricts page.",
+            "page is reassigned, so the immutable borrow made for score no longer restricts page.",
+            "page is reassigned, so the mutable borrow on L44 no longer restricts page.",
         ]
     );
     assert!(marks(&doc, "line").any(|n| at(n, "47", "score")

@@ -57,6 +57,7 @@ pub(super) struct Coverage {
     pub spans: edits::Spans,
     pub arguments: BTreeMap<Id, Waiting>,
     pub held: Held,
+    pub through: BTreeMap<(Id, Holder), family::When>,
     pub ends: Vec<LoanEnd>,
     pub keepers: Vec<Need>,
 }
@@ -94,6 +95,10 @@ impl Basis<'_> {
         let mut loans = BTreeMap::new();
         let mut results = history::Results::new();
         let mut contributing = BTreeMap::<Id, BTreeSet<Id>>::new();
+        let view = matches!(f.result, Kind::Shared(_))
+            && f.bindings[..f.parameters]
+                .iter()
+                .any(|b| matches!(b.ty, Kind::Mutable(_)));
         let mut returned = None;
         let mut returned_by = BTreeMap::<Id, Id>::new();
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
@@ -128,7 +133,11 @@ impl Basis<'_> {
             let (slot, state) = match *action {
                 Enter { slot } => (slot, State::Full(id)),
                 Empty { slot } => (slot, State::Empty),
-                Write { target, input: _ } => (target.slot, State::Full(id)),
+                Write {
+                    target,
+                    input: _,
+                    rhs: _,
+                } => (target.slot, State::Full(id)),
                 Mention {
                     source,
                     pattern: _,
@@ -170,6 +179,7 @@ impl Basis<'_> {
                     source,
                     receipt,
                     result: _,
+                    base_end: _,
                     implicit: _,
                     direct: _,
                 }
@@ -177,6 +187,7 @@ impl Basis<'_> {
                     target: source,
                     receipt,
                     input: _,
+                    rhs: _,
                 }
                 | DropThrough {
                     target: source,
@@ -309,7 +320,7 @@ impl Basis<'_> {
                         let mut needs = BTreeSet::new();
                         let mut leaves = BTreeSet::new();
                         for r in requires {
-                            let origin = match args[r.position] {
+                            let origin = match *args[r.position].address(self.events) {
                                 Input::Constant => Origin::Literal,
                                 Input::From(v) if v < id => match self.events[v].action {
                                     Borrow { .. } => {
@@ -340,6 +351,34 @@ impl Basis<'_> {
                         results.insert(id, needs.into_iter().collect());
                         contributing.insert(id, leaves);
                     }
+                    continue;
+                }
+                Return {
+                    input: Input::From(call),
+                } if view => {
+                    ensure!(call < id, "forward result");
+                    let Call {
+                        ref args,
+                        ref requires,
+                        ..
+                    } = self.events[call].action
+                    else {
+                        bail!("missing operation on the parameter")
+                    };
+                    let Some(&Input::From(k)) = args.first() else {
+                        bail!("missing receiver")
+                    };
+                    ensure!(
+                        k < call
+                            && id + 1 == self.events.len()
+                            && requires.len() == 1
+                            && requires[0].position == 0
+                            && matches!(self.events[k].action, Borrow { source, access, receipt }
+                                if source.slot < f.parameters && access.through && access.kind == BorrowKind::Shared
+                                && matches!(self.events[receipt].action, Enter { slot } if slot == source.slot))
+                            && returned.replace(k).is_none(),
+                        "wrong returned view"
+                    );
                     continue;
                 }
                 Return {
@@ -443,7 +482,7 @@ impl Basis<'_> {
         }
         ensure!(due.is_empty(), "missing named destruction");
         ensure!(
-            returned.is_some() == matches!(f.result, Kind::Mutable(_)),
+            returned.is_some() == (matches!(f.result, Kind::Mutable(_)) || view),
             "missing final reborrow"
         );
         let exit = changes
@@ -515,7 +554,9 @@ impl Basis<'_> {
                 }
                 Call { args, requires, .. } => {
                     for (position, a) in args.iter().enumerate() {
-                        let Input::From(k) = *a else { continue };
+                        let Input::From(k) = *a.address(self.events) else {
+                            continue;
+                        };
                         let Some(w) = arguments.get(&k) else { continue };
                         ensure!(w.call == i, "operand owed to another call");
                         let mut end = operation(self.completion(i).context("undated operand")?);
@@ -560,7 +601,10 @@ impl Basis<'_> {
             if c.outer {
                 for slot in 0..self.f.parameters {
                     let b = &self.f.bindings[slot];
-                    if b.mutable && matches!(b.ty, Kind::Mutable(_)) {
+                    if !self.f.result.is_reference()
+                        && b.mutable
+                        && matches!(b.ty, Kind::Mutable(_))
+                    {
                         next = next.checked_sub(1).context("missing input boundary")?;
                         ensure!(
                             self.events[next].action == Retire { slot }

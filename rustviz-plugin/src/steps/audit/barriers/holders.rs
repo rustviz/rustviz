@@ -39,13 +39,20 @@ impl<'tcx> Index<'_, 'tcx> {
             else {
                 continue;
             };
-            let Some(arg) = application
-                .arguments
-                .iter()
-                .find(|x| below.contains(&x.hir_id))
-            else {
+            let Some(arg) = application.operands().find(|x| below.contains(&x.hir_id)) else {
                 continue;
             };
+            let restricted = application.restricted_position(self.types, arg);
+            if !decision(arg) || restricted || self.types.expr_ty(arg).is_unit() {
+                use super::super::application::Head;
+                let prefix = application.prefix.hir_id == arg.hir_id;
+                match application.head {
+                    Head::Method(_) if prefix => self.add(ReceiverChoice, e.span),
+                    Head::Index(..) if prefix => self.add(IndexedChoice, e.span),
+                    Head::Index(..) => self.add(IndexChoice, e.span),
+                    _ => {}
+                }
+            }
             if !decision(arg) {
                 self.add(
                     if conditional {
@@ -56,7 +63,7 @@ impl<'tcx> Index<'_, 'tcx> {
                     e.span,
                 );
             } else if arg.hir_id == e.hir_id {
-                if application.takes_reference(self.types) {
+                if restricted {
                     self.add(
                         if conditional {
                             IfWithReference

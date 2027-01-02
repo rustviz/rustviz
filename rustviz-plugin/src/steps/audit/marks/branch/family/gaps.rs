@@ -2,11 +2,14 @@
 //! individually checked obligations. Keep the actual permission
 //! separate from one lost only by making the proposed edit.
 use super::*;
-use crate::steps::words::{Across, BorrowKind, Borrowing, Change, Keeper, Obstruction, Referent};
+use crate::steps::words::{
+    Across, Borrowing, Change, Conflicts, Coverage, Keeper, Need, Referent, Restriction, Stretch,
+};
 
 pub(in crate::steps::audit::marks) struct Gap {
     pub ways: Ways,
     pub first: usize,
+    pub inline: Option<usize>,
     pub last: usize,
     pub state: Access,
     pub actual: Access,
@@ -29,13 +32,48 @@ struct Arrivals<'a> {
     premises: Vec<&'a Claim>,
 }
 
+// Regroup each role by its exact set of witnesses. The separate
+// conclusion check reads every keeper back from these clauses.
+fn clauses(mut atoms: Vec<(Borrowing, &Keeper, Ways)>, all: Ways) -> Vec<Restriction> {
+    let role = |k: &Keeper| (k.by, matches!(k.need, Need::Input));
+    atoms.sort_by_key(|(a, k, _)| (*a, role(k)));
+    let mut parts = BTreeMap::<_, Vec<Keeper>>::new();
+    for run in atoms.chunk_by(|(a, x, _), (b, y, _)| a == b && role(x) == role(y)) {
+        let (access, first, _) = run[0];
+        let mut k = first.clone();
+        let mut visits = 0;
+        for (_, entry, bit) in run {
+            visits |= *bit;
+            k.need = k.need.max(entry.need);
+            if k.from != entry.from {
+                k.from = None;
+            }
+        }
+        parts.entry((access, visits)).or_default().push(k);
+    }
+    let mut clauses = parts
+        .into_iter()
+        .map(|((access, bits), holders)| Restriction {
+            holders,
+            access,
+            coverage: Coverage {
+                arrivals: all,
+                on: bits,
+            },
+        })
+        .collect::<Vec<_>>();
+    clauses.sort_by_key(|r| (r.access, role(&r.holders[0])));
+    clauses
+}
+
 impl Gap {
     pub(in crate::steps::audit::marks) fn collect(
         file: &File,
         f: &Function,
         visits: &[(&Facts<'_>, &Contract)],
         forks: &BTreeMap<usize, Fork>,
-    ) -> Result<BTreeMap<(Slot, usize), Self>> {
+        occurrences: &Occurrences,
+    ) -> Result<BTreeMap<(Slot, history::Position), Self>> {
         let mut groups = BTreeMap::new();
         for (v, &(h, c)) in visits.iter().enumerate() {
             let bit = 1 << v;
@@ -54,7 +92,7 @@ impl Gap {
                     if visits.len() == 1 && cut.slots[index].interference.is_none() {
                         continue;
                     }
-                    let group = groups.entry((s, g.first)).or_insert_with(|| Arrivals {
+                    let group = groups.entry((s, cut.key())).or_insert_with(|| Arrivals {
                         ways: 0,
                         first: g.first,
                         last: g.last,
@@ -96,18 +134,22 @@ impl Gap {
             }
         }
         let mut gaps = BTreeMap::new();
-        for ((slot, row), group) in groups {
-            let (mut word, evidence, actual) = group.word(file, f, slot, visits, forks)?;
+        for ((slot, (row, inline)), group) in groups {
+            let (mut word, evidence, actual) =
+                group.word(file, f, slot, visits, forks, occurrences, (row, inline))?;
             ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
             check_conclusion(&f.bindings[slot], &word.claim, &group.premises, &evidence)
                 .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
             if visits.len() == 1 {
                 word.fact = group.reasons[0].1.fact;
+            } else if let Some(p) = inline {
+                word.fact = Fact::Inline(p, slot);
             }
             if !visits[0].1.omitted.contains(&slot) {
                 gaps.insert(
-                    (slot, row),
+                    (slot, (row, inline)),
                     Self {
+                        inline,
                         ways: group.ways,
                         first: row,
                         last: group.last,
@@ -130,18 +172,6 @@ fn line(w: &Sentence) -> Result<&Line> {
 }
 
 impl Arrivals<'_> {
-    // A written operation is certain here exactly when no other
-    // alternative of a containing fork can reach this same question.
-    fn certain(&self, forks: &BTreeMap<usize, Fork>, site: Site) -> bool {
-        forks.values().all(|fork| {
-            fork.syntax.arms.iter().zip(&fork.choices).all(|(a, w)| {
-                !a.body
-                    .is_some_and(|b| b.start <= site.start && site.end <= b.end)
-                    || self.ways & !*w == 0
-            })
-        })
-    }
-
     fn word(
         &self,
         file: &File,
@@ -149,26 +179,38 @@ impl Arrivals<'_> {
         s: Slot,
         visits: &[(&Facts<'_>, &Contract)],
         forks: &BTreeMap<usize, Fork>,
+        occurrences: &Occurrences,
+        position: history::Position,
     ) -> Result<(Sentence, JointEvidence, Access)> {
         let b = &f.bindings[s];
         let name = &b.label;
-        let mut proof = JointEvidence::default();
+        let mut proof = JointEvidence {
+            arrivals: self.ways,
+            ..JointEvidence::default()
+        };
         let mut output = self.reasons[0].1.clone();
         output.fact = Fact::Gap(self.first, s);
         let mut heads = BTreeMap::new();
-        let mut objects = vec![];
+        let mut origins = BTreeMap::new();
         let mut issues = BTreeMap::new();
-        let mut lifetime = false;
         let mut last = BTreeSet::new();
         let mut witness = None;
         let mut all_loans = true;
-        let mut groups = Vec::<(String, bool, Option<(Change, usize)>)>::new();
-        let mut causes = BTreeMap::new();
+        let mut obstacles = Conflicts::default();
         let mut obstructions = vec![];
-        let mut restrictions = vec![];
-        let mut sources = Vec::new();
-        let mut keepers = Vec::<(Keeper, Ways)>::new();
+        let mut related = vec![];
+        let mut atoms = vec![];
+        let mut supplier = None;
         let mut several = false;
+        let mut updates = BTreeSet::new();
+        for (_, w) in &self.reasons {
+            if let Line::Invalid { cause, .. } = line(w)? {
+                let target = w.sites.last().context("missing obstacle")?.start;
+                if *cause == Change::Update {
+                    updates.insert(target);
+                }
+            }
+        }
         for (n, &(bit, w)) in self.reasons.iter().enumerate() {
             let h = visits[bit.trailing_zeros() as usize].0;
             let Fact::Gap(k, subject) = w.fact else {
@@ -189,9 +231,6 @@ impl Arrivals<'_> {
                 if let State::Full(r) = a.state {
                     let target = if let Some(&root) = h.targets.get(&r) {
                         let owner = &f.bindings[root];
-                        if !objects.contains(&owner.token) {
-                            objects.push(owner.token);
-                        }
                         match line(w)? {
                             Line::Reference(_, value) | Line::MutableReference(_, value) => {
                                 value.clone()
@@ -211,9 +250,13 @@ impl Arrivals<'_> {
                         );
                         Referent::Literal
                     };
-                    if !proof.targets.contains(&target) {
-                        proof.targets.push(target);
-                    }
+                    let declaration = h.targets.get(&r).copied().unwrap_or(Slot::MAX);
+                    // Different calls can give their results to the same
+                    // first binding. Retain the subject of each arrival.
+                    ensure!(
+                        origins.insert((declaration, bit), target).is_none(),
+                        "repeated reference target"
+                    );
                     if let history::Origin::Issue(i) = h.shared.references[&r].origin {
                         let Action::Borrow { source, .. } = h.events[i].action else {
                             bail!("missing source")
@@ -224,54 +267,23 @@ impl Arrivals<'_> {
             }
             match line(w)? {
                 Line::Borrowed {
-                    restriction,
-                    holders,
+                    restrictions,
                     several: many,
                     until,
                     ..
                 } => {
-                    restrictions.extend_from_slice(&w.sites);
+                    related.extend_from_slice(&w.sites);
                     ensure!(until.len() == 1, "missing last demand");
                     last.insert(until[0]);
                     several |= many;
-                    lifetime |= restriction.lifetime;
                     for d in &a.demands {
                         let Action::Borrow { source, .. } = h.events[d.issue].action else {
                             bail!("missing demand")
                         };
                         issues.insert(source.token.start, source.token);
                     }
-                    let shared = holders.iter().map(|x| (x, BorrowKind::Shared));
-                    let others = restriction
-                        .mutable
-                        .iter()
-                        .flat_map(|(names, k)| names.iter().map(|x| (x, *k)));
-                    for (x, kind) in shared.chain(others) {
-                        let access = Borrowing {
-                            kind,
-                            through: restriction.through,
-                        };
-                        let i = keepers
-                            .iter()
-                            .position(|(k, _)| k.name == *x && k.access == access)
-                            .unwrap_or_else(|| {
-                                let i = keepers.len();
-                                keepers.push((
-                                    Keeper {
-                                        name: x.clone(),
-                                        access,
-                                        possible: false,
-                                        lifetime: false,
-                                        indirect: false,
-                                    },
-                                    0,
-                                ));
-                                i
-                            });
-                        keepers[i].1 |= bit;
-                        keepers[i].0.indirect |=
-                            kind == BorrowKind::Mutable && restriction.indirect;
-                        keepers[i].0.lifetime |= restriction.lifetime;
+                    for r in restrictions {
+                        atoms.extend(r.holders.iter().map(|k| (r.access, k, bit)));
                     }
                 }
                 Line::Invalid {
@@ -298,18 +310,18 @@ impl Arrivals<'_> {
                     );
                     let (prefix, triple) = w.sites.split_at(w.sites.len() - 3);
                     if let Some(call) = via {
-                        sources.push((call, &prefix[1 + usize::from(self.winner.is_some())..]));
+                        supplier
+                            .get_or_insert((call, prefix[1 + usize::from(self.winner.is_some())]));
                     }
                     let links: [Site; 3] = triple.try_into().unwrap();
                     if !obstructions.contains(&links) {
                         obstructions.push(links);
                     }
-                    // Read the required loans of the signature.
-                    // Every direct input from this owner meets the
-                    // same incompatible operation, including repeats.
                     let State::Full(receipt) = a.state else {
-                        bail!("missing reference")
+                        bail!("absent reference")
                     };
+                    // Read the signature to recover every required
+                    // direct address of this owner on this visit.
                     if let Some(history::Origin::Result(call)) = h
                         .shared
                         .references
@@ -329,34 +341,45 @@ impl Arrivals<'_> {
                             }
                         }
                     }
-                    let certain = self.certain(forks, *w.sites.last().unwrap());
-                    if certain {
-                        proof.certain.insert(n);
-                    }
-                    let why = cause.phrase_key().clone();
-                    let key = (
-                        owner.clone(),
-                        *through,
-                        certain.then_some((why.clone(), *line)),
+                    let local = &visits[bit.trailing_zeros() as usize].1.conflicts[&receipt];
+                    let Claim::Between(_, Stretch::Conflict(loss)) = &local.claim else {
+                        bail!("missing first conflict")
+                    };
+                    let [act] = loss.acts.as_slice() else {
+                        bail!("not one obstacle")
+                    };
+                    ensure!(
+                        act.visits & bit != 0
+                            && act.declaration == triple[0].start
+                            && act.site == triple[2].start
+                            && act.owner == *owner
+                            && act.through == *through
+                            && act.line == *line,
+                        "wrong conflict links"
                     );
-                    let (mask, rows) = causes.entry(key.clone()).or_insert_with(|| {
-                        groups.push(key);
-                        (0u64, Vec::<(Change, BTreeSet<usize>)>::new())
-                    });
-                    *mask |= bit;
-                    if let Some((_, v)) = rows.iter_mut().find(|(r, _)| *r == why) {
-                        v.insert(*line);
-                    } else {
-                        rows.push((why, BTreeSet::from([*line])));
+                    occurrences::verify(act, self.ways, visits.len(), forks)?;
+                    proof.obstacles.insert(n, act.clone());
+                    let mut entry = act.clone();
+                    if *cause == Change::Assignment && updates.contains(&entry.site) {
+                        entry.change = Change::Update;
                     }
+                    obstacles.arrivals = self.ways;
+                    obstacles.acts.push(entry);
                     all_loans = false;
                 }
                 _ => all_loans = false,
             }
         }
-        if self.loss.empty | self.loss.moved != 0 || !groups.is_empty() {
-            proof.targets.clear();
-        } else {
+        if self.loss.empty | self.loss.moved == 0 && obstacles.is_empty() {
+            let mut objects = vec![];
+            for ((slot, _), target) in origins {
+                if !proof.targets.contains(&target) {
+                    proof.targets.push(target);
+                }
+                if let Some(owner) = f.bindings.get(slot) {
+                    objects.push(owner.token);
+                }
+            }
             if proof.targets.len() > 1 {
                 output = output.with_sites(&objects);
             } else {
@@ -381,16 +404,31 @@ impl Arrivals<'_> {
             } else {
                 Access::Read
             };
-            let (reason, links) = extension(file, f, h, c, s, x)?;
+            let (mut reason, links) =
+                extension(file, f, h, c, s, x, occurrences, position, self.ways)?;
+            for act in std::iter::once(&reason.issue).chain(&reason.conflict) {
+                ensure!(
+                    act.visits & (1u64 << x.visit) != 0,
+                    "cited action absent on example"
+                );
+                occurrences::verify(act, self.ways, visits.len(), forks)?;
+            }
+            ensure!(
+                reason.witnesses & (1 << x.visit) != 0,
+                "missing selected witness"
+            );
+            reason.other = occurrences::scope(&reason, forks)?;
             proof.extension = Some(reason);
             extra = links;
         }
         // Check the supplying expression against every actual installation,
         // including arrivals where a different obstacle came first.
-        if let Some(&(why, prefix)) = sources.first() {
-            let mut common = true;
+        let mut required = Vec::new();
+        if let Some((why, written)) = supplier {
+            required.push(written);
+            let mut sets = Vec::new();
             for &(bit, w) in &self.reasons {
-                let (h, contract) = visits[bit.trailing_zeros() as usize];
+                let (h, c) = visits[bit.trailing_zeros() as usize];
                 let Fact::Gap(k, _) = w.fact else {
                     unreachable!()
                 };
@@ -404,110 +442,63 @@ impl Arrivals<'_> {
                     },
                     _ => None,
                 };
-                let Some(call) = call else {
-                    common = false;
+                let Some(call) = call else { break };
+                let (head, site) = &c.calls[&call];
+                if *site != written || why.signature.as_ref().is_some_and(|x| x != head) {
                     break;
-                };
-                let (head, site) = &contract.calls[&call];
-                let mut owners = vec![];
-                for i in &h.shared.results[&call] {
-                    let label = &f.bindings[h.shared.loans[i].owner].label;
-                    if !owners.contains(label) {
-                        owners.push(label.clone());
-                    }
                 }
-                if *site != prefix[0]
-                    || owners != why.owners
-                    || why.signature.as_ref().is_some_and(|x| x != head)
-                {
-                    common = false;
-                    break;
+                sets.push(h.result_owners(f, call)?);
+                for &issue in &h.shared.results[&call] {
+                    let Action::Borrow { source, .. } = h.events[issue].action else {
+                        bail!("missing required input");
+                    };
+                    required.push(source.token);
                 }
             }
-            if common {
-                proof.via = Some(why.clone());
+            if sets.len() == self.reasons.len() {
+                let (owners, alternatives) = super::payments::owner_groups(&sets);
+                proof.via = Some(crate::steps::words::WouldKeep {
+                    signature: why.signature.clone(),
+                    owners,
+                    alternatives,
+                });
             }
         }
         let mut general =
-            proof.extension.is_some() || !proof.targets.is_empty() || !groups.is_empty();
+            proof.extension.is_some() || !proof.targets.is_empty() || !obstacles.is_empty();
         if !general && !last.is_empty() {
             if all_loans {
-                let Claim::AtBreak(
-                    Line::Borrowed {
-                        until, restriction, ..
-                    },
-                    _,
-                ) = &mut output.claim
-                else {
+                let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut output.claim else {
                     bail!("missing premise")
                 };
                 for &(_, w) in &self.reasons {
-                    let Line::Borrowed {
-                        until,
-                        restriction: r,
-                        ..
-                    } = line(w)?
-                    else {
+                    let Line::Borrowed { until, .. } = line(w)? else {
                         unreachable!()
                     };
                     let mut reference = self.premises[0].clone();
-                    let Claim::AtBreak(
-                        Line::Borrowed {
-                            until: dates,
-                            restriction: limit,
-                            ..
-                        },
-                        _,
-                    ) = &mut reference
+                    let Claim::AtBreak(Line::Borrowed { until: dates, .. }, _) = &mut reference
                     else {
                         unreachable!()
                     };
                     *dates = until.clone();
-                    limit.lifetime = r.lifetime;
                     general |= reference != w.claim;
                 }
                 *until = last.iter().copied().collect();
-                restriction.lifetime = lifetime;
             } else {
                 general = true;
             }
         }
         let joined = |form| Claim::AtBreak(Line::Joined(form, self.winner.clone()), self.rights);
         if general {
-            let mut obstacles = vec![];
-            for key in groups {
-                let (mask, mut clauses) = causes.remove(&key).unwrap();
-                clauses.sort_by_key(|(_, lines)| *lines.first().unwrap());
-                obstacles.push(Obstruction {
-                    owner: key.0,
-                    through: key.1,
-                    possible: key.2.is_none() && mask != self.ways,
-                    causes: clauses
-                        .into_iter()
-                        .map(|(k, lines)| (k, lines.into_iter().collect()))
-                        .collect(),
-                });
-            }
-            for conjuncts in obstacles.chunk_by_mut(|a, b| !a.possible && !b.possible) {
-                conjuncts
-                    .sort_by_key(|o| o.causes.iter().flat_map(|(_, rows)| rows).min().copied());
-            }
-            let keepers = keepers
-                .into_iter()
-                .map(|(mut k, w)| {
-                    k.possible = w != self.ways;
-                    k
-                })
-                .collect::<Vec<_>>();
+            let restrictions = clauses(atoms, self.ways);
             let opposite = self.ways.count_ones() == 2
                 && self.loss.moved != 0
                 && !several
-                && keepers.len() == 1
-                && keepers[0].access.direct_shared()
-                && !keepers[0].lifetime;
+                && matches!(restrictions.as_slice(),[r] if r.access.direct_shared()
+                   && matches!(r.holders.as_slice(),[k] if k.need<Need::Lifetime));
             output.claim = joined(Join::Across(Box::new(Across {
                 name: name.clone(),
-                keepers,
+                restrictions,
                 until: last.into_iter().collect(),
                 several,
                 via: proof.via.clone(),
@@ -527,16 +518,14 @@ impl Arrivals<'_> {
                     output.sites.push(f.bindings[k].token);
                 }
                 if proof.via.is_some() {
-                    for (_, prefix) in sources {
-                        for &s in prefix {
-                            if !obstructions.iter().any(|links| links.contains(&s)) {
-                                output = output.to(Some(s));
-                            }
+                    for site in required {
+                        if !obstructions.iter().any(|links| links.contains(&site)) {
+                            output = output.to(Some(site));
                         }
                     }
                 }
                 output.sites.extend(obstructions.into_iter().flatten());
-                output = output.with_sites(&restrictions);
+                output = output.with_sites(&related);
             }
             for &site in issues.values() {
                 output = output.to(Some(site));
@@ -555,7 +544,10 @@ impl Arrivals<'_> {
                 (m, e) => joined(Join::Unavailable {
                     name: name.clone(),
                     lines: self.loss.dates(),
-                    possible: m | e != self.ways,
+                    moved: Coverage {
+                        arrivals: self.ways,
+                        on: m,
+                    },
                     empty: e != 0,
                 }),
             };

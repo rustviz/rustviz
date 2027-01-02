@@ -57,6 +57,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/storing_lists", 10),
         lesson!("84/setting_the_table", 4),
         lesson!("84/who_lends_a_number", 4),
+        lesson!("84/replacing_a_receiver", 4),
     ];
     common::run("short circuit", &files, "RV_JOBS", |path, &count, rv, r| {
         assert_eq!(r.drawn, count, "{path}");
@@ -67,6 +68,11 @@ fn short_circuit_expressions_reach_the_library() {
             assert!(inventory.iter().take(4).all(|f| f.notice.is_some()));
             assert_eq!(inventory[2].notice, Some(rustviz_lib::Notice::DropCall));
             assert!(inventory[4].notice.is_none());
+        } else if path == "84/replacing_a_receiver" {
+            assert_eq!(r.bodies, 5);
+            let entries = rv.inventory();
+            assert!(entries[..4].iter().all(|f| f.notice.is_none()));
+            assert_eq!(entries[4].notice, Some(rustviz_lib::Notice::IndexChoice));
         } else if path == "80/patterns" {
             assert_eq!(r.bodies, 3);
             assert_eq!(
@@ -84,7 +90,8 @@ fn short_circuit_expressions_reach_the_library() {
             "84/storing_a_slice" => {
                 let text = rv.timeline_panel_string();
                 assert!(text.contains("result is passed to push, so this borrow ends on L4."));
-                assert!(text.contains("result is passed to insert, so this borrow ends on L11."));
+                assert!(text.contains("Rust borrows name immutably through name[..] for insert. This borrow ends on L11."));
+                assert!(text.contains("An immutable reference to name[..] is passed to insert. Using it keeps name borrowed."));
             }
             "80/first_steps" => {
                 assert!(!gap(r, "s", 12));

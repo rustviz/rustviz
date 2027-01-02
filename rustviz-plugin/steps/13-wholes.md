@@ -219,8 +219,8 @@ insertion splits either sequence.
   forwarding and discard, including a Copy result. A glue-free unused
   read gets a dot on its source and an unused call gets a free ƒ.
   The latter uses the next free space at the edge, even without a
-  column. Consecutive forwarded results can join it under the same
-  ordering rule as a kept result. A discarded value with glue has a
+  column. A result passed on gets an [arrow between calls](19-arrows.md)
+  and the sign for an unkept result stands apart. A discarded value with glue has a
   temporary column and one closing triangle. Its type participates
   in the width bound. The existing [placement proof](delivery-proof.md)
   applies to each of these moments.

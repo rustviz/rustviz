@@ -459,7 +459,7 @@ why `a` or `b` stays borrowed for `q` without claiming two
 live mutable addresses on either visit.
 
 For a [run of
-releases](../src/steps/page/branch/releases.rs) between
+releases](../src/steps/page/branch/table/payments.rs) between
 ordinary actions, take the union of the precedence relations
 on each contributing word. The result is acyclic.
 
@@ -494,8 +494,9 @@ when present, and one occurrence per member. Check the
 qualified claim against the partition. In particular “this
 borrow ends here” speaks of the linked issue. A reason naming
 a last reader in one alternative needs “In this branch” or
-“In this arm” when a later source line elsewhere still uses
-that name. No condition is repeated in the sentence.
+“In this arm” when a later source line on a competing
+[visit](68-here.md) still uses that name. No condition
+is repeated in the sentence.
 
 **The extra clause has a different extent.** Subtract all
 ends at the operation before testing for a surviving borrow
@@ -509,7 +510,7 @@ paying it, `q` still borrows `a`. Yet the clause must say
 “`a` may still be borrowed”. In `certain` on 28 the same
 payment has the same support. This time `q` borrows `a`
 on both visits. The writer
-[intersects](../src/steps/page/branch/after.rs) active
+[intersects](../src/steps/page/branch/table/consequences.rs) active
 places at corresponding operations. The reader checks
 [the other arrivals](../src/steps/audit/marks/branch/family/remaining.rs)
 directly from their issues and completions.

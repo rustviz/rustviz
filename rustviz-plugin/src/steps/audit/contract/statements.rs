@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     history::{Answer, Through},
-    words::Line,
+    words::{Coverage, KeptBy, Line, Need},
 };
 
 mod suppliers;
@@ -23,6 +23,7 @@ impl Contract {
                 let interval = columns[s].next().context("missing statement answer")?;
                 ensure!(
                     interval.word.fact == Fact::Gap(i, s)
+                        && interval.inline == gap.inline
                         && (interval.first, interval.last) == (gap.first, gap.last),
                     "wrong statement or column"
                 );
@@ -36,8 +37,9 @@ impl Contract {
                             builds: &self.builds,
                         },
                         s,
-                        gap.cut,
+                        gap,
                         a,
+                        &self.calls,
                     )
                     .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
                 // Additional demands, even on a single visit, owe
@@ -57,8 +59,16 @@ impl Contract {
 }
 
 impl Interval {
-    fn assertions(&self, words: &Wording<'_>, s: Slot, cut: usize, a: &Answer) -> Result<()> {
+    fn assertions(
+        &self,
+        words: &Wording<'_>,
+        s: Slot,
+        gap: &history::Gap,
+        a: &Answer,
+        calls: &BTreeMap<Id, (String, Site)>,
+    ) -> Result<()> {
         let (f, h) = (words.f, words.h);
+        let cut = gap.cut;
         let Claim::AtBreak(line, rights) = &self.word.claim else {
             bail!("missing line explanation");
         };
@@ -127,7 +137,7 @@ impl Interval {
                     && free
                     && hidden.is_none()
                     && no_use
-                    && matches!(a.state, State::Moved(k) if h.events[k].row == *line)
+                    && matches!(a.state, State::Moved(k) if h.moved(k)? == *line)
             }
             Line::Shadow {
                 name,
@@ -137,7 +147,7 @@ impl Interval {
             } => {
                 let occupied = match (value, a.state) {
                     (Hidden::Full, State::Full(_)) | (Hidden::Empty, State::Empty) => true,
-                    (Hidden::Moved(line), State::Moved(k)) => *line == h.events[k].row,
+                    (Hidden::Moved(line), State::Moved(k)) => *line == h.moved(k)?,
                     _ => false,
                 };
                 name == label && free && occupied && hidden == Some((spelling, by)) && no_use
@@ -191,38 +201,178 @@ impl Interval {
             }
             Line::Borrowed {
                 owner,
-                restriction,
+                restrictions,
+                elements,
+                via,
                 until,
                 several,
                 hidden,
-                holders,
             } => {
                 // Maximize over every connected continuation of
                 // each contributing issue.
+                use super::loans::lifetime;
+                let owners = lifetime::elements(f, h, gap, s, &a.demands, &mut Vec::new())?;
+                let list = lifetime::via(h, &a.demands).map(|slot| &f.bindings[slot].label);
+                ensure!(
+                    *elements == owners && via.as_ref() == list,
+                    "wrong owners or list of an element"
+                );
                 let last = a
                     .demands
                     .iter()
-                    .map(|d| Ok(h.loan_end(d.issue)?.demand(&h.turns)))
-                    .collect::<Result<Vec<_>>>()?
-                    .into_iter()
+                    .map(|d| h.through_use[&(d.issue, d.by)])
                     .max()
                     .context("no holder for borrow date")?;
                 let many = a.demands.iter().any(|d| d.issue != a.demands[0].issue);
-                words.holders(a, restriction, holders)?;
-                let lifetime = a.demands.iter().any(|d| {
-                    if matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) { return true; }
-                    let Holder::Named { receipt, .. } = d.by else { return false };
-                    h.events[receipt+1..cut].iter().any(|e|
-                        matches!(e.action, Action::Read {receipt:r,mode:Mode::Move,..} if r==receipt))
-                });
-                ensure!(
-                    lifetime == restriction.lifetime,
-                    "claim about a moved holder"
-                );
-                let active = matches!(restriction.mutable, Some((_, BorrowKind::Mutable)));
+                // An indirect use, a move and a reservation can
+                // coexist at a break. Check each asserted reason
+                // against precisely its own demands.
+                let mut labels = BTreeMap::new();
+                let mut builds = BTreeMap::new();
+                let mut actual = BTreeSet::new();
+                let mut needs = BTreeMap::new();
+                let mut sources = BTreeMap::new();
+                let mut through = None;
+                let mut active = false;
+                for d in &a.demands {
+                    let Action::Borrow { access, .. } = h.events[d.issue].action else {
+                        bail!("missing issue")
+                    };
+                    ensure!(
+                        *through.get_or_insert(access.through) == access.through,
+                        "mixed places"
+                    );
+                    active |= access.kind == BorrowKind::Mutable;
+                    let mut call_site = |i: Id| -> Result<KeptBy> {
+                        let Action::Call { path, .. } = h.events[i].action else {
+                            bail!("unrelated call")
+                        };
+                        let (name, token) = calls.get(&i).context("missing call")?;
+                        ensure!(path == *token, "wrong call occurrence");
+                        labels.insert(path.start, name);
+                        Ok(KeptBy::Call(path.start))
+                    };
+                    let (by, need) = match d.by {
+                        Holder::Contribution { operand, build } => {
+                            let Action::Build { ref shape, .. } = h.events[build].action else {
+                                bail!("missing construction")
+                            };
+                            ensure!(operand < cut && cut <= build, "unavailable contribution");
+                            let name = &words
+                                .builds
+                                .get(&build)
+                                .context("missing construction")?
+                                .label;
+                            builds.insert(shape.head.start, name);
+                            (KeptBy::Construction(shape.head.start), Need::Enclosed)
+                        }
+                        Holder::Named { slot, receipt } => {
+                            ensure!(actual.insert((slot, d.issue)), "repeated actual name");
+                            let lost=h.events[receipt+1..cut].iter().any(|e|
+                                matches!(e.action,Action::Read{receipt:r,mode:Mode::Move,..} if r==receipt));
+                            let direct = matches!(f.bindings[slot].ty, Kind::Mutable(_))
+                                && h.shared
+                                    .references
+                                    .get(&receipt)
+                                    .is_some_and(|r| r.origin == Origin::Issue(d.issue));
+                            let need = if lost {
+                                Need::Lifetime
+                            } else if access.kind == BorrowKind::Mutable && !direct {
+                                Need::Derived
+                            } else {
+                                Need::Address
+                            };
+                            if !lost && h.shared.references.contains_key(&receipt) {
+                                if let Some(call) = words.supplied_by(receipt, access.through)? {
+                                    sources.insert((access, KeptBy::Name(slot)), call);
+                                }
+                            }
+                            (KeptBy::Name(slot), need)
+                        }
+                        Holder::Argument { operand, call } => {
+                            let indirect = operand != d.issue
+                                || h.shared
+                                    .forwarded
+                                    .get(&operand)
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|step| step.kind == BorrowKind::Shared);
+                            let need = if access.kind == BorrowKind::Mutable && indirect {
+                                Need::Derived
+                            } else {
+                                Need::Address
+                            };
+                            (call_site(call)?, need)
+                        }
+                        Holder::Lifetime { slot, argument, .. } => {
+                            let by = if let Some((_, call)) = argument {
+                                call_site(call)?
+                            } else {
+                                KeptBy::Name(slot)
+                            };
+                            (by, Need::Lifetime)
+                        }
+                        Holder::Parameter { slot } => {
+                            ensure!(slot < f.parameters, "not an input lifetime");
+                            (KeptBy::Name(slot), Need::Input)
+                        }
+                        Holder::Tested { .. }
+                        | Holder::Element { .. }
+                        | Holder::Storage { .. }
+                        | Holder::Replaced { .. } => bail!("end as holder"),
+                    };
+                    let enclosing = match d.by {
+                        Holder::Named { receipt, .. } => Some(receipt),
+                        Holder::Contribution { operand, .. } | Holder::Argument { operand, .. } => {
+                            Some(operand)
+                        }
+                        _ => None,
+                    };
+                    let need = if enclosing
+                        .and_then(|r| h.shared.enclosed.get(&r))
+                        .is_some_and(|p| p.by == d.by && p.issues.contains(&d.issue))
+                    {
+                        Need::Enclosed
+                    } else {
+                        need
+                    };
+                    let expected = needs.entry((access, by)).or_insert(need);
+                    *expected = (*expected).max(need);
+                }
+                let mut modes = BTreeSet::new();
+                for r in restrictions {
+                    ensure!(
+                        r.coverage == Coverage::LOCAL
+                            && !r.holders.is_empty()
+                            && modes.insert(r.access),
+                        "unwitnessed restriction"
+                    );
+                    for k in &r.holders {
+                        let name = match k.by {
+                            KeptBy::Name(s) => &f.bindings.get(s).context("unknown keeper")?.label,
+                            KeptBy::Construction(at) => {
+                                *builds.get(&at).context("missing construction")?
+                            }
+                            KeptBy::Call(at) => *labels.get(&at).context("missing keeper")?,
+                        };
+                        ensure!(
+                            name == &k.name && needs.remove(&(r.access, k.by)) == Some(k.need),
+                            "wrong keeper or route"
+                        );
+                        let from = sources
+                            .remove(&(r.access, k.by))
+                            .filter(|_| k.need < Need::Lifetime);
+                        if r.access.kind == BorrowKind::Mutable {
+                            ensure!(from == k.from, "wrong borrow explanation");
+                        } else {
+                            ensure!(from == k.from, "wrong or missing holder");
+                        }
+                    }
+                }
+                ensure!(needs.is_empty(), "missing keeper");
                 let permission = if hidden.is_some() {
                     no_use
-                } else if restriction.through {
+                } else if through == Some(true) {
                     // This is one premise of the meet. Another
                     // arrival may rule out the read as well.
                     a.through

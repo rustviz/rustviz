@@ -4,15 +4,11 @@ use super::*;
 use history::{Action::*, Element};
 
 impl Scan<'_> {
-    pub(super) fn input(&mut self, expression: &Expr) -> Result<Input> {
-        Ok(match self.expression(expression)? {
-            Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
-                Input::Computed(i)
-            }
-            Some(i) => Input::From(i),
-            None => Input::Constant,
-        })
+    fn expression_input(&mut self, expression: &Expr) -> Result<Input> {
+        let source = self.expression(expression)?;
+        Ok(self.input(source))
     }
+
     pub(super) fn temporary_input(&mut self, arg: &Expr) -> Result<Id> {
         let Form::Lend {
             value,
@@ -124,7 +120,7 @@ impl Scan<'_> {
                 && !access.through,
             "wrong temporary supplier"
         );
-        let Input::From(k) = self.input(x)? else {
+        let Input::From(k) = self.expression_input(x)? else {
             bail!("missing temporary")
         };
         let loan = self.need(At::Lend(k))?;
@@ -144,7 +140,7 @@ impl Scan<'_> {
             Form::Build { shape, fields } => {
                 let supply = fields
                     .iter()
-                    .map(|f| self.input(&f.value))
+                    .map(|f| self.expression_input(&f.value))
                     .collect::<Result<Vec<_>>>()?;
                 let id = self.need(At::Build(e.site))?;
                 for arg in &supply {
@@ -188,7 +184,7 @@ impl Scan<'_> {
             Form::Calculate { op, args } => {
                 let supply = args
                     .iter()
-                    .map(|x| self.input(x))
+                    .map(|x| self.expression_input(x))
                     .collect::<Result<Vec<_>>>()?;
                 let id = self.need(At::Compute(e.site))?;
                 let Compute {
@@ -250,7 +246,7 @@ impl Scan<'_> {
                     if whole(&x.ty) {
                         self.owner(x, history::Access::SHARED, at)?
                     } else {
-                        self.input(x)?
+                        self.expression_input(x)?
                     }
                 }
             };

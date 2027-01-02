@@ -3,28 +3,28 @@
 //! owe a sentence. Check the claims actually assigned to the marks,
 //! after the choice of a sign and the combination of a borrow and end.
 use super::*;
+use crate::steps::words::EndCause;
 mod basic;
 mod ends;
 mod places;
 
 struct Application<'a> {
     file: &'a File,
+    grid: &'a Grid,
     f: &'a Function,
     h: &'a Facts<'a>,
     builds: &'a BTreeMap<Id, Diamond>,
     columns: &'a [Column],
     transfers: &'a BTreeMap<Id, Transfer>,
-    reads_through: &'a [usize],
+    reads_through: &'a [Vec<usize>],
+    peers: &'a [Facts<'a>],
     stores: BTreeMap<Id, Id>,
     finish: BTreeMap<Id, (Id, usize)>,
 }
 
 impl Application<'_> {
-    fn name(&self, path: Site) -> Result<String> {
-        Ok(spelling(
-            fragment(self.file, path).context("missing call name")?,
-            self.f,
-        ))
+    fn name(&self, call: Id) -> Result<String> {
+        callee(self.file, self.f, self.h, call)
     }
 
     fn target(&self, k: Id, to: &Receipt) -> Result<Option<Site>> {
@@ -44,7 +44,7 @@ impl Application<'_> {
                 Ok(Some(shape.head))
             }
             (Receipt::Argument(name), Some(Action::Call { path, .. }))
-                if *name == self.name(*path)? =>
+                if *name == self.name(user.context("missing consumer")?)? =>
             {
                 Ok(Some(*path))
             }
@@ -119,7 +119,7 @@ impl Application<'_> {
         };
         let h = self.h;
         ensure!(
-            *call == self.name(*path)?
+            *call == self.name(k)?
                 && brackets.is_none_or(|b| b == self.file.snippet(*path).starts_with('[')),
             "wrong function returning a reference"
         );
@@ -143,12 +143,16 @@ impl Application<'_> {
         let mut seen = BTreeSet::new();
         let mut labels = owners.iter();
         for issue in h.issues(&Origin::Result(k))? {
-            let Action::Borrow { source, .. } = h.events[*issue].action else {
+            let Action::Borrow { source, access, .. } = h.events[*issue].action else {
                 bail!("no borrowed owner")
             };
-            if seen.insert(source.slot) {
+            if seen.insert((source.slot, access.through)) {
                 ensure!(
-                    labels.next() == Some(&self.f.bindings[source.slot].label),
+                    labels.next()
+                        == Some(&crate::steps::audit::borrowed_name(
+                            &self.f.bindings[source.slot].label,
+                            access.through
+                        )),
                     "missing or wrong result owner"
                 );
             }
@@ -162,9 +166,13 @@ impl Application<'_> {
             ResultForm::Mutable => matches!(result, Kind::Mutable(_)),
             ResultForm::Converted => converted,
             ResultForm::Into(x) => view.is_some_and(|b| *x == b.label && b.ty == Kind::STRING),
-            ResultForm::Through(x) => {
-                view.is_some_and(|b| *x == b.label && b.ty == Kind::Shared(Ground::String))
-            }
+            ResultForm::Through(x) => view.is_some_and(|b| {
+                *x == b.label
+                    && matches!(
+                        b.ty,
+                        Kind::Shared(Ground::String) | Kind::Mutable(Ground::String)
+                    )
+            }),
             ResultForm::Original => {
                 matches!(result, Kind::Shared(_)) && view.is_none() && !converted
             }
@@ -216,25 +224,29 @@ impl Application<'_> {
             bail!("no call")
         };
         let owner = &self.columns[s].label;
-        let name = self.name(path)?;
+        let name = self.name(call)?;
         let expected = if back {
             ensure!(
                 access.kind == BorrowKind::Reserved && word.sites == [path, site],
                 "wrong activation"
             );
-            Claim::Returned {
+            Claim::Release {
+                arguments: None,
+                issued: vec![],
                 access,
                 owner: owner.clone(),
-                call: name,
-                unused: false,
+                why: EndCause::Call(name),
                 still: None,
             }
         } else {
             ensure!(
-                args.contains(&Input::From(loan)) && word.sites == [site, path],
+                args.iter()
+                    .any(|arg| arg.address(h.events) == &Input::From(loan))
+                    && word.sites == [site, path],
                 "wrong consumer"
             );
             Claim::CallBorrow {
+                argument: None,
                 access,
                 owner: owner.clone(),
                 call: name,
@@ -260,6 +272,7 @@ impl Application<'_> {
             .context("missing saved operand")?;
         let issues = h.shared.results.get(&saved.call);
         let Claim::CallBorrow {
+            argument,
             owner,
             call,
             access,
@@ -296,13 +309,14 @@ impl Application<'_> {
             self.columns
                 .get(source.slot)
                 .is_some_and(|b| *owner == b.label)
-                && *call == self.name(path)?
+                && *call == self.name(saved.call)?
+                && *argument == Contract::argument_number(h, saved.call, k)?
                 && *access == kind
                 && *as_slice == h.shared.slices.contains(&k)
                 && *weakened == h.weakened.contains(&k)
                 && *closes == (result.is_none() && h.shared.ends.iter().any(|e|
                     e.issue==k && !matches!(e.last(),Some(history::LastUse{by:Holder::Argument{call,..},..}) if call==saved.call)
-                        && !matches!(e.last(),Some(history::LastUse{by:Holder::Replaced{last:history::Requirement::Use(at),..},..}) if at+1==saved.call))),
+                        && !matches!(e.last(),Some(history::LastUse{by:Holder::Replaced{last:history::Requirement::Use(at),..},..}) if matches!(h.events[at].action,Action::Complete{call} if call==saved.call)))),
             "wrong borrow for call"
         );
         self.readers(k, readers)?;
@@ -312,16 +326,85 @@ impl Application<'_> {
         }
         if let Some(c) = result {
             let to = self.target(saved.call, &c.to)?;
-            let (expected, last) =
-                Contract::continuation_date(self.file, self.f, h, saved.call, k)?;
+            if matches!(c.to, Receipt::Caller) {
+                ensure!(
+                    to.is_none()
+                        && !c.slice_result
+                        && !joined
+                        && h.shared.returned == Some(k)
+                        && c.until == BorrowDate::Return
+                        && word.sites == [source.token, path],
+                    "wrong evidence of a returned loan"
+                );
+                return Ok(());
+            }
+            let holder = Holder::Argument {
+                call: saved.call,
+                operand: k,
+            };
+            let mut end = *h
+                .through_use
+                .get(&(k, holder))
+                .context("missing end through result")?;
+            // Check the first test for which this operand is still
+            // required, from the independently dated uses of the result.
+            // A reassignment can end the restriction through a name
+            // before the final use of the result itself.
+            let mut reset = false;
+            if kind.through {
+                for (i, e) in h.events.iter().enumerate().skip(k + 1) {
+                    if (i, usize::MAX) > end {
+                        break;
+                    }
+                    match e.action {
+                        Action::Write { target, .. } if target.slot == source.slot => {
+                            end = (i, usize::MAX);
+                            reset = true;
+                            break;
+                        }
+                        Action::Retire { slot } if slot == source.slot => {
+                            end = (i, usize::MAX);
+                            break;
+                        }
+                        _ => (),
+                    }
+                }
+            }
+            let test = h
+                .turns
+                .iter()
+                .find(|t| t.start > saved.call && (t.start, t.fork.test.end) <= end)
+                .map(|t| t.fork.test);
+            let (expected, last, finish) = match test {
+                Some(site) => (BorrowDate::AtChoice { line: site.first }, site, None),
+                None => {
+                    ensure!(end.1 == usize::MAX, "result borrow lost on entry");
+                    let (last, finish) =
+                        Contract::last_tokens(self.file, self.grid, self.f, h, end.0)?;
+                    (
+                        if reset {
+                            BorrowDate::Reassigned {
+                                assignment: h.date(end)?.0,
+                            }
+                        } else {
+                            BorrowDate::End(h.date(end)?.0)
+                        },
+                        last,
+                        finish,
+                    )
+                }
+            };
             ensure!(
                 c.slice_result == h.shared.slices.contains(&saved.call) && c.until == expected,
                 "wrong adjustment or date through result"
             );
             let mut links = vec![source.token, path];
             links.extend(to);
-            if !links.contains(&last) {
-                links.push(last);
+            let finish = finish.filter(|end| end.end != path.end);
+            for site in [Some(last), finish].into_iter().flatten() {
+                if !links.contains(&site) {
+                    links.push(site);
+                }
             }
             ensure!(
                 word.sites == links,
@@ -341,9 +424,7 @@ impl Application<'_> {
         else {
             bail!("no call behind end")
         };
-        let Action::Call { path, .. } = h.events[call].action else {
-            bail!("missing call at release")
-        };
+
         let Action::Borrow {
             source,
             access: kind,
@@ -352,20 +433,21 @@ impl Application<'_> {
         else {
             bail!("missing borrowed argument")
         };
-        let Claim::Returned {
-            call: name,
-            owner,
-            access,
-            unused,
-            ..
+        let Claim::Release {
+            owner, access, why, ..
         } = claim
         else {
             bail!("missing release by call")
         };
+        let (name, unused) = match why {
+            EndCause::Call(name) => (name, false),
+            EndCause::Unused(name) => (name, true),
+            _ => bail!("missing call behind release"),
+        };
 
         ensure!(
             matches!(h.events[after].action,Action::Complete{call:k} if k==call)
-                && *name == self.name(path)?
+                && *name == self.name(call)?
                 && self
                     .columns
                     .get(source.slot)
@@ -378,7 +460,7 @@ impl Application<'_> {
                 .results
                 .get(&call)
                 .is_some_and(|v| v.contains(&end.issue));
-        ensure!(*unused == discarded, "wrong reason for release");
+        ensure!(unused == discarded, "wrong reason for release");
         Ok(())
     }
 }
@@ -387,18 +469,22 @@ impl Contract {
     pub(in crate::steps::audit) fn check_sentences(
         &self,
         file: &File,
+        grid: &Grid,
         f: &Function,
         h: &Facts<'_>,
-        reads_through: &[usize],
+        reads_through: &[Vec<usize>],
+        peers: &[Facts<'_>],
     ) -> Result<()> {
         let check = Application {
             file,
+            grid,
             f,
             h,
             builds: &self.builds,
             columns: &self.columns,
             transfers: &self.transfers,
             reads_through,
+            peers,
             stores: h
                 .events
                 .iter()
@@ -451,11 +537,16 @@ impl Contract {
                     check.result(k, word)?;
                     shown.insert(k);
                 }
-                (Fact::Event(k), Claim::CallBorrow { .. } | Claim::Returned { .. })
-                    if matches!(
-                        h.events[k].action,
-                        Action::Lend { .. } | Action::Complete { .. }
-                    ) =>
+                (
+                    Fact::Event(k),
+                    Claim::CallBorrow { .. }
+                    | Claim::Release {
+                        arguments: None, ..
+                    },
+                ) if matches!(
+                    h.events[k].action,
+                    Action::Lend { .. } | Action::Complete { .. }
+                ) =>
                 {
                     check.temporary(k, word)?
                 }
@@ -475,7 +566,7 @@ impl Contract {
                     _,
                     Claim::ReferenceResult { .. }
                     | Claim::CallBorrow { .. }
-                    | Claim::Returned { .. },
+                    | Claim::Release { .. },
                 ) => bail!("wrong fact for call"),
                 _ => {}
             }

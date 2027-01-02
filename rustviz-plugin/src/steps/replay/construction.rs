@@ -28,7 +28,7 @@ pub(super) struct SiteOfBuild {
 // parenthesis depth is the number of pairs enclosing the entire
 // expression. E.g. ((A)(x)) reaches depth one between A and x.
 // A tuple needs one of those pairs for its own list of positions.
-fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
+pub(super) fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let span = e.span;
     let text = file.original_text(site(file, span)?).ok_or(Error::Source)?;
@@ -211,7 +211,7 @@ pub(super) fn locate(
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
-    pub(super) fn constant(&self, c: &mir::ConstOperand<'tcx>) -> Check<Option<Constant>> {
+    pub(super) fn constant(&self, c: &mir::ConstOperand<'tcx>) -> Check<Option<Immediate>> {
         let ty = c.const_.ty();
         // A string literal can pass through a temporary and a shared
         // reborrow, even in the same list as a direct slice constant.
@@ -225,9 +225,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                 .try_get_slice_bytes_for_diagnostics(self.tcx)
                 .ok_or(Error::Operand)?;
             let text = std::str::from_utf8(bytes).map_err(|_| Error::Operand)?;
-            return Ok(Some(Constant {
+            return Ok(Some(Immediate::String {
                 site: site(self.file, c.span)?,
-                value: Literal::Text(text.to_owned()),
+                text: text.to_owned(),
+                row: token(self.file, c.span, false)?.first,
             }));
         }
         if ty.is_ref() {
@@ -249,10 +250,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                     bits: format!("{bits:x}"),
                 }
             };
-        Ok(Some(Constant {
+        Ok(Some(Immediate::Ground(Constant {
             site: site(self.file, c.span)?,
             value,
-        }))
+        })))
     }
 
     fn shape(
@@ -398,10 +399,10 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Ok(Value {
                 input: Input::Constant,
                 row: None,
-                constant: Some(Constant {
+                constant: Some(Immediate::Ground(Constant {
                     site: at,
                     value: Literal::Unit,
-                }),
+                })),
             });
         }
         let syntax = self.outline.builds.pop_front().ok_or(Error::Source)?;
@@ -420,8 +421,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             .map(|op| self.argument(op, span).map(Some))
             .collect::<Check<Vec<_>>>()?;
         let fields = self.contributions(syntax.inputs, labels, values)?;
-        let row = syntax.finish;
-        if let Some((target, left, assign)) = syntax.direct {
+        let row = if let Some((target, left, assign)) = syntax.direct {
             if self.outline.named(dst.local) != Some(target.place.slot)
                 || target.through != !dst.projection.is_empty()
                 || self.outline.stores.front().map(|s| s.target) != Some(target)
@@ -429,10 +429,14 @@ impl<'tcx> Machine<'_, 'tcx> {
             {
                 return Err(Error::Destination);
             }
-            self.replace(target, site.end, row)?;
-        } else if at != site || self.replacement.is_some() {
-            return Err(Error::Order);
-        }
+            self.replace(target, site.end, site.last)?;
+            site.last
+        } else {
+            if at != site || self.replacement.is_some() {
+                return Err(Error::Order);
+            }
+            syntax.finish
+        };
         Ok(self.product(site, row, shape, fields, result))
     }
 
@@ -472,7 +476,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                     Element::Produced(k)
                 }
-                (Input::Constant, Some(value)) => {
+                (Input::Constant, Some(immediate)) => {
+                    let value = match immediate {
+                        Immediate::Ground(c) => c,
+                        Immediate::String { site, text, .. } => Constant {
+                            site,
+                            value: Literal::Text(text),
+                        },
+                    };
                     if value.site.start < raw.site.start || value.site.end > raw.site.end {
                         return Err(Error::Operand);
                     }

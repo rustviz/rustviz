@@ -113,16 +113,27 @@ fn tracked_result(t: rustc_middle::ty::Ty<'_>) -> bool {
         || matches!(t.kind(), ty::Ref(_, _, mir::Mutability::Mut))
 }
 
+// The string token may start below the opening parenthesis.
+// Keep the entire value for construction, and its own row.
+enum Immediate {
+    Ground(Constant),
+    String {
+        site: Site,
+        text: String,
+        row: usize,
+    },
+}
+
 struct Value {
     input: Input,
     row: Option<usize>,
     // Preserve the actual immediate, including across a tail block.
-    constant: Option<Constant>,
+    constant: Option<Immediate>,
 }
 
 struct Installation {
     turn: usize,
-    place: Place,
+    target: Target,
     point: mir::Location,
     value: Id,
 }
@@ -241,7 +252,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
             let outer = site(self.file, span)?;
             let mut reads = self.outline.loads.range(outer.start..outer.end);
-            let (&at, &(source, row)) = reads.next().ok_or(Error::Operand)?;
+            let (&at, &(source, base)) = reads.next().ok_or(Error::Operand)?;
+            let row = base.last;
             if reads.next().is_some()
                 || source.token.end > outer.end
                 || self.outline.named(local) != Some(source.slot)
@@ -259,6 +271,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     receipt,
                     result,
                     implicit: false,
+                    base_end: base.end,
                     direct: None,
                 },
             );
@@ -342,8 +355,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         let Some(leaf) = leaf else { return Ok(None) };
         let at = match value.input {
             Input::Constant => match value.constant.as_ref() {
-                Some(c) => c.site,
-                _ => return Err(Error::Operand),
+                Some(Immediate::Ground(c)) => c.site,
+                Some(Immediate::String { site, .. }) => *site,
+                None => return Err(Error::Operand),
             },
             Input::Computed(i) => match self.events[i].action {
                 Compute { site, .. } if site == leaf => site,
@@ -376,10 +390,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         span: Span,
     ) -> Check<Value> {
         let turn = self
-            .open
+            .turns
             .iter()
-            .copied()
-            .find(|&t| self.turns[t].fork.extent == stage.choice)
+            .position(|t| t.fork.extent == stage.choice)
             .ok_or(Error::Choices)?;
         let leaf = self
             .supplier(stage.supply.arm_value, &value)?
@@ -390,11 +403,30 @@ impl<'tcx> Machine<'_, 'tcx> {
         };
         let result = lowered::classify(self.tcx, self.file, self.body.local_decls[dst].ty, span)
             .map_err(|_| Error::Operand)?;
-        if result.is_reference() || result == Kind::Value(Ground::Unit) || self.install.is_some() {
+        if (result.is_reference() && !matches!(stage.receiver, outline::Receiver::Argument { .. }))
+            || result == Kind::Value(Ground::Unit)
+            || self.install.is_some()
+        {
             return Err(Error::Destination);
         }
+        // An adjustment of the whole choice can place the actual
+        // reference argument in a new local at the join. Its
+        // supplier still has to belong to this particular arm.
+        let (point, row) = if self.open.contains(&turn) {
+            (stage.supply.point, row)
+        } else {
+            let t = &self.turns[turn];
+            if !result.is_reference()
+                || !matches!(value.input, Input::From(i) if t.start<=i && i<t.end)
+                || t.end != self.events.len()
+                || site(self.file, span)? != stage.choice
+            {
+                return Err(Error::Choices);
+            }
+            (stage.choice.end, stage.choice.last)
+        };
         let saved = self.record(
-            stage.supply.point,
+            point,
             row,
             Save {
                 choice: stage.choice,
@@ -405,10 +437,10 @@ impl<'tcx> Machine<'_, 'tcx> {
         self.events[saved].arm_value = Some(leaf);
         let point = stage.consume;
         match stage.receiver {
-            outline::Receiver::Assignment(place) => {
+            outline::Receiver::Assignment(target) => {
                 self.install = Some(Installation {
                     turn,
-                    place,
+                    target,
                     point,
                     value: saved,
                 })
@@ -448,15 +480,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                     return Ok(())
                 }
                 Some(row) => row,
-                None => token(self.file, span, false)?.first,
+                // The final reborrow can span the whole choice.
+                // The string literal retains its own token.
+                None => match &value.constant {
+                    Some(Immediate::String { row, .. }) => *row,
+                    _ => token(self.file, span, false)?.first,
+                },
             };
             if value.input == Input::Constant {
                 let operand = match value.constant.as_ref() {
-                    Some(c) if matches!(c.value, Literal::Scalar { .. }) => c.site,
-                    Some(Constant {
-                        value: Literal::Text(_),
-                        site,
-                    }) if self.body.return_ty().is_ref() => *site,
+                    Some(Immediate::Ground(c)) if matches!(c.value, Literal::Scalar { .. }) => {
+                        c.site
+                    }
+                    Some(Immediate::String { site, .. }) if self.body.return_ty().is_ref() => *site,
                     _ => return Err(Error::Operand),
                 };
                 if self.literal.replace(operand).is_some() {
@@ -466,12 +502,10 @@ impl<'tcx> Machine<'_, 'tcx> {
             let tail = self.outline.tail.take().ok_or(Error::Scope)?;
             // Follow the selected producer. A unit tail can have an
             // insertion before delivery to the caller.
-            let leaf = self.supplier(tail.arm_value, &value)?;
-            let id = self.record(tail.point, row, Return { input: value.input });
+            let leaf = self.supplier(tail.receipt.arm_value, &value)?;
+            self.delivery(dst, &tail.transfers, &value.input)?;
+            let id = self.record(tail.receipt.point, row, Return { input: value.input });
             self.events[id].arm_value = leaf;
-            if let (Some(site), Kind::Shared(_)) = (leaf, &self.program.result) {
-                self.return_from_arm(id, site)?;
-            }
         } else if let Some(slot) = self.outline.named(dst) {
             let store = self.outline.stores.pop_front().ok_or(Error::Destination)?;
             let target = store.target.place;
@@ -479,10 +513,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return Err(Error::Destination);
             }
             if let Some(install) = self.install.take() {
+                // A built-in update stores the result of the operation.
+                // Recover its right operand before comparing receipts.
+                let supplied = match value.input {
+                    Input::Computed(k) => match &self.events[k].action {
+                        Compute { args, .. } if args.len() == 2 => &args[1],
+                        _ => return Err(Error::Destination),
+                    },
+                    _ => &value.input,
+                };
                 if self.open.contains(&install.turn)
-                    || target != install.place
+                    || store.target != install.target
                     || self.path.last() != Some(&install.point)
-                    || value.input != Input::From(install.value)
+                    || *supplied != Input::From(install.value)
                 {
                     return Err(Error::Destination);
                 }
@@ -490,17 +533,15 @@ impl<'tcx> Machine<'_, 'tcx> {
             let leaf = self.supplier(store.receipt.arm_value, &value)?;
             let part = store.receipt.point;
             let text = match &value.constant {
-                Some(Constant {
-                    value: Literal::Text(_),
-                    site,
-                }) => Some(site.first),
+                Some(Immediate::String { row, .. }) => Some(*row),
                 _ => None,
             };
             let row = match (store.receipt.brace, &value.input) {
                 (Some(b), _) if !store.transfers.is_empty() => {
-                    self.delivery(dst, &store.transfers)?;
+                    self.delivery(dst, &store.transfers, &value.input)?;
                     b.last
                 }
+                _ if target.token != self.outline.vars[slot].token => store.rhs.last,
                 (_, Input::Constant)
                     if text.is_some() && (leaf.is_some() || store.receipt.brace.is_some()) =>
                 {
@@ -515,7 +556,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 (_, Input::Constant) if store.receipt.arm_value.is_some() => {
                     token(self.file, span, false)?.first
                 }
-                _ => value.row.unwrap_or(target.token.first),
+                _ => value.row.unwrap_or(store.rhs.last),
             };
             // Which, if any, visible slot received this copy at
             // the very same instruction? A scratch transfer or an
@@ -552,6 +593,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     Store {
                         target,
                         receipt,
+                        rhs: store.rhs,
                         input: value.input,
                     },
                 );
@@ -566,6 +608,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 row,
                 Write {
                     target,
+                    rhs: store.rhs,
                     input: value.input,
                 },
             );
@@ -637,7 +680,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             args.push(self.argument(left, span)?.input);
         }
         let right = self.argument(last, span)?;
-        let row = calc.last.or(right.row).ok_or(Error::Operand)?;
+        let row = calc.finish;
         let at = calc.site.end;
         if let Some(target) = calc.target {
             if !matches!(first,Some(Operand::Copy(p)) if *p==dst)
@@ -658,6 +701,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     receipt,
                     result,
                     implicit: true,
+                    base_end: source.token.end,
                     direct: None,
                 }
             } else {
@@ -1009,8 +1053,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let v = &self.outline.vars[slot];
                     if v.kind.has_lifetimes() {
                         let receipt = self.named[slot].ok_or(Error::Ownership)?;
-                        let row = v.initializer_close.unwrap_or(self.events[receipt].row);
-                        self.record(v.declared.end, row, Inspect { slot, receipt });
+                        let Write { rhs, .. } = self.events[receipt].action else {
+                            return Err(Error::Destination);
+                        };
+                        self.record(v.declared.end, rhs.last, Inspect { slot, receipt });
                     }
                 }
             }
@@ -1542,7 +1588,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let part = call.point;
                     let mut inputs = Vec::new();
                     let mut range = None;
-                    let mut row = path.first.max(call.wait);
+                    let row = call.finish.max(call.wait);
                     for (position, arg) in args.iter().enumerate() {
                         if index && position == 1 {
                             if let Some((key, values)) = self.range.take() {
@@ -1559,7 +1605,6 @@ impl<'tcx> Machine<'_, 'tcx> {
                                     .ok_or(Error::Operand)?,
                                 );
                                 for value in values {
-                                    row = row.max(value.row.unwrap_or(0));
                                     inputs.push(value.input);
                                 }
                                 continue;
@@ -1578,15 +1623,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                                 }
                             }
                         }
-                        if let Some(at) = v.row {
-                            row = row.max(at);
-                        }
                         inputs.push(v.input);
                     }
                     if reference_call {
                         let next = self.events.len() + 1;
                         self.record(part, call.finish, Complete { call: next });
-                        row = row.max(call.finish);
                     }
                     let ty = self.body.local_decls[destination.local].ty;
                     let read_type = if index {
@@ -1606,8 +1647,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                         };
                         Some(match self.events[k].action {
                             Borrow { source, access, .. }
-                                if access.direct_shared()
-                                    && self.outline.vars[source.slot].kind == Kind::STRING =>
+                                if access.kind == BorrowKind::Shared
+                                    && self.outline.vars[source.slot].kind
+                                        == if access.through {
+                                            Kind::Mutable(Ground::String)
+                                        } else {
+                                            Kind::STRING
+                                        } =>
                             {
                                 source.slot
                             }
@@ -1669,6 +1715,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             result,
                         },
                     );
+                    self.outline.inputs.insert(path.start, call.sites);
                     self.store(
                         *destination,
                         Value {
@@ -1683,7 +1730,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 T::Return if self.range.is_none() => {
                     for slot in (0..body.arg_count).rev() {
                         let v = &self.outline.vars[slot];
-                        if v.mutable && v.kind.is_mutable_reference() {
+                        if !body.return_ty().is_ref() && v.mutable && v.kind.is_mutable_reference()
+                        {
                             self.record(v.scope.end - 1, v.scope.last, Retire { slot });
                         }
                     }

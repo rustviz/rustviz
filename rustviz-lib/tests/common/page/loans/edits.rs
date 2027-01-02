@@ -3,79 +3,99 @@
 //! ends of an actual compiler diagnostic.
 use super::*;
 
-fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
-    let n = |k: &str| span[k].as_u64().unwrap() as usize;
-    n("byte_start") <= at.start && n("byte_end") >= at.end
-}
+mod alternatives;
+mod demand;
 
-// Rustc can report just one of several immutable borrows of the
-// same owner at one conflicting operation. Keep the original test
-// and isolate each further issue by changing only the competing
-// receivers. The helper supplies a fresh place of the same type.
-fn isolated(
-    source: &Source<'_>,
-    offset: usize,
-    stmt: &str,
-    inserted: &Bytes,
-    issue: &Bytes,
-    obstruction: &Bytes,
-    code: &str,
-    mut other: Vec<&Bytes>,
-) {
-    assert!(!other.is_empty());
-    other.sort_by_key(|at| at.start);
-    let mut supply = String::from("__rv_place");
-    while source.text.contains(&supply) {
-        supply.push('_');
+impl Action {
+    fn code(self, exclusive: bool) -> Option<&'static str> {
+        use Action::*;
+        Some(match (self, exclusive) {
+            (Move, _) => "E0505",
+            (End, _) => "E0597",
+            (Update, true) | (Read, true) => "E0503",
+            (Update, false) | (Assign, _) => "E0506",
+            (Mutable, true) => "E0499",
+            (Mutable, false) | (Shared, true) => "E0502",
+            (Read | Shared, false) => return None,
+        })
     }
-    let mut base = source.text.to_owned();
-    let mut changes = Vec::new();
-    let mut previous = obstruction.start;
-    for at in other.into_iter().rev() {
-        assert!(at.end <= previous && (at.end <= issue.start || issue.end <= at.start));
-        let owner = &source.text[at.clone()];
-        assert_eq!(owner, &source.text[issue.clone()]);
-        let place = format!(
-            "(*{{ fn {supply}<T: ?Sized>(_: &T) -> &'static T {{ loop {{}} }} {supply}(&{owner}) }})"
-        );
-        base.replace_range(at.clone(), &place);
-        changes.push((at.end, place.len() - at.len()));
-        previous = at.start;
-    }
-    let shifted = |site: &Bytes| {
-        let delta: usize = changes
+
+    // The primary span of an assignment can include a second
+    // conflicting use, as in n += n. Only its left operand can
+    // explain the diagnostic covering the whole expression.
+    fn write(e: &serde_json::Value, text: &str) -> Option<(Self, Bytes)> {
+        if !matches!(e["code"]["code"].as_str(), Some("E0503" | "E0506")) {
+            return None;
+        }
+        use syn::{spanned::Spanned, BinOp::*};
+        e["spans"]
+            .as_array()
+            .unwrap()
             .iter()
-            .filter(|(end, _)| *end <= site.start)
-            .map(|(_, n)| n)
-            .sum();
-        site.start + delta..site.end + delta
-    };
-    assert!(issue.end <= obstruction.start && obstruction.end <= offset);
-    assert!(diagnostics(&base).unwrap().is_empty());
-    base.insert_str(offset + base.len() - source.text.len(), stmt);
-    let errors = diagnostics(&base).unwrap();
-    assert!(
-        errors.iter().any(|error| {
-            if error["code"]["code"] != code {
-                return false;
-            }
-            let spans = error["spans"].as_array().unwrap();
-            spans
-                .iter()
-                .any(|s| s["is_primary"] == true && covers(s, &shifted(obstruction)))
-                && spans
-                    .iter()
-                    .any(|s| s["is_primary"] == false && covers(s, &shifted(issue)))
-                && spans.iter().any(|s| {
-                    s["is_primary"] == false
-                        && covers(s, &shifted(inserted))
-                        && s["label"]
-                            .as_str()
-                            .is_some_and(|l| l.contains("later used"))
-                })
-        }),
-        "missing separate conflict for {issue:?} and {obstruction:?}: {errors:?}"
-    );
+            .filter(|s| s["is_primary"] == true)
+            .find_map(|s| {
+                let at = |key: &str| s[key].as_u64().unwrap() as usize;
+                let start = at("byte_start");
+                let source = &text[start..at("byte_end")];
+                let (action, left) = match syn::parse_str::<syn::Expr>(source).ok()? {
+                    syn::Expr::Binary(b)
+                        if matches!(
+                            b.op,
+                            AddAssign(_)
+                                | SubAssign(_)
+                                | MulAssign(_)
+                                | DivAssign(_)
+                                | RemAssign(_)
+                                | BitXorAssign(_)
+                                | BitAndAssign(_)
+                                | BitOrAssign(_)
+                                | ShlAssign(_)
+                                | ShrAssign(_)
+                        ) =>
+                    {
+                        (Self::Update, b.left)
+                    }
+                    syn::Expr::Assign(a) => (Self::Assign, a.left),
+                    _ => return None,
+                };
+                let range = left.span().byte_range();
+                Some((action, start + range.start..start + range.end))
+            })
+    }
+
+    fn target(e: &serde_json::Value, text: &str, site: &Bytes) -> bool {
+        Self::write(e, text)
+            .is_none_or(|(_, left)| left.start <= site.start && site.end <= left.end)
+    }
+
+    // Only the write of an update obstructs a shared loan.
+    // If some issue is stopped at the implicit read of the
+    // same update, that broader description covers both.
+    fn claim(self, c: &Conflict, site: &Bytes) -> Self {
+        if self == Self::Update && !c.pairs.iter().any(|p| p.site == *site && p.exclusive) {
+            Self::Assign
+        } else {
+            self
+        }
+    }
+
+    fn observed(e: &serde_json::Value, text: &str, exclusive: bool) -> Self {
+        use Action::*;
+        let code = e["code"]["code"].as_str().unwrap();
+        let action = match code {
+            "E0505" => Move,
+            "E0597" => End,
+            "E0499" => Mutable,
+            "E0502" if exclusive => Shared,
+            "E0502" => Mutable,
+            "E0503" | "E0506" if matches!(Self::write(e, text), Some((Update, _))) => Update,
+            "E0503" => Read,
+            "E0506" => Assign,
+            _ => panic!("unexpected conflict {code}"),
+        };
+        assert_eq!(action.code(exclusive), Some(code));
+        action
+    }
 }
 
 impl Question<'_> {
@@ -114,7 +134,7 @@ impl Question<'_> {
         );
     }
 
-    pub(in super::super) fn check(&self, source: &Source<'_>, row: usize, op: &str) {
+    pub(in super::super) fn check(&self, source: &Source<'_>, offset: usize, op: &str) {
         let name = self.spelling;
         // A leading separator finishes a unit tail. A discarded
         // reference expression exercises a real use by value.
@@ -127,7 +147,7 @@ impl Question<'_> {
             (_, false) => self.read,
         };
         let mut edit = source.text.to_owned();
-        let offset = source.physical[row];
+        let row = source.file_line(offset);
         edit.insert_str(offset, &stmt);
         let mut errors = diagnostics(&edit).unwrap();
         let mut annotation = None;
@@ -187,18 +207,19 @@ impl Question<'_> {
                     format!("{} {spans:?}", e["code"]["code"])
                 })
                 .collect::<Vec<_>>();
-            format!("after row {row}, {stmt}expected allowed={allowed}, got {diagnoses:?}")
+            format!("at L{row} byte {offset}, {stmt}expected allowed={allowed}, got {diagnoses:?}")
         };
         assert_eq!(errors.is_empty(), allowed, "{}", context());
         let mut expired = BTreeSet::new();
         let mut reasons = BTreeSet::new();
-        let mut competing = BTreeMap::new();
         let mut spent = false;
         let mut empty = false;
         let mut loan = false;
         let mut moved = BTreeSet::new();
         let mut collision = false;
-        for err in &errors {
+        let mut additional = BTreeMap::<usize, BTreeSet<usize>>::new();
+        let mut connected = BTreeMap::new();
+        for (index, err) in errors.iter().enumerate() {
             let code = err["code"]["code"].as_str().unwrap_or("");
             let spans = err["spans"].as_array().unwrap();
             let at = |site: &Bytes, primary: bool| {
@@ -209,6 +230,11 @@ impl Question<'_> {
             let primary = |site: &Bytes| at(&translated(site), true);
             let secondary = |site: &Bytes| at(&translated(site), false);
             let on_edit = at(&inserted, true);
+            let issue = |exclusive: bool| {
+                self.active
+                    .iter()
+                    .any(|(site, kind)| *kind == exclusive && secondary(site))
+            };
             if (!self.invalid.is_empty() || self.moved_holder)
                 && !on_edit
                 && matches!(
@@ -226,53 +252,90 @@ impl Question<'_> {
                 let end = code == "E0597";
                 let matches_issue =
                     |site: &Bytes| if end { primary(site) } else { secondary(site) };
-                let issued = self
-                    .path
-                    .iter()
-                    .find(|site| matches_issue(site))
-                    .unwrap_or_else(|| panic!("{}", context()));
+                let original = self.path.iter().find(|site| matches_issue(site));
                 let mut linked = false;
-                let mut later_use = false;
-                for (anchor, c) in self
-                    .invalid
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.codes.contains(code))
-                {
-                    for (i, (issue, site)) in c.pairs.iter().enumerate() {
-                        if matches_issue(issue) && if end { secondary(site) } else { primary(site) }
-                        {
-                            expired.insert((anchor, i));
-                            reasons.insert((anchor, code));
-                            linked = true;
-                            // An edit can fill a hole and reconnect an
-                            // existing use beyond the linked conflict.
-                            // The edit may be on either side of it.
-                            if self.extension {
-                                let after = translated(site).end;
-                                later_use |= spans.iter().any(|s| {
-                                    s["is_primary"] == false
-                                        && s["byte_start"]
-                                            .as_u64()
-                                            .is_some_and(|i| i as usize >= after)
-                                        && s["label"]
-                                            .as_str()
-                                            .is_some_and(|l| l.contains("later used"))
-                                });
+                for (anchor, c) in self.invalid.iter().enumerate() {
+                    for (i, p) in c.pairs.iter().enumerate() {
+                        let (issue, site) = (&p.issue, &p.site);
+                        if matches_issue(issue)
+                            && if end {
+                                secondary(site)
+                            } else {
+                                primary(site) && Action::target(err, &edit, &translated(site))
                             }
-                        } else if matches!(code, "E0502" | "E0506")
-                            && primary(site)
-                            && c.shared.contains(issue)
-                            && c.shared.iter().any(secondary)
                         {
-                            competing.insert((anchor, i), code);
+                            let action = Action::observed(err, &edit, p.exclusive).claim(c, site);
+                            assert!(
+                                c.actions.contains(&action),
+                                "{action:?} outside {:?}: {}",
+                                c.actions,
+                                context()
+                            );
+                            assert!(
+                                original.is_some() && self.path.contains(issue),
+                                "{}",
+                                context()
+                            );
+                            if let Some(line) = c.line {
+                                // The diagnostic just located the place in
+                                // the edited file. The number describes the
+                                // completed operation in the original file.
+                                assert_eq!(
+                                    line,
+                                    super::super::dates::completion(source, site.start),
+                                    "wrong conflict date: {}",
+                                    context()
+                                );
+                            }
+                            expired.insert((anchor, i));
+                            reasons.insert((anchor, action));
+                            linked = true;
                         }
                     }
                 }
-                assert!(later || later_use, "{}", context());
+                if self.extension && linked {
+                    // A newly connected component can have a later
+                    // requirement already in the unedited program.
+                    assert!(
+                        later
+                            || spans.iter().any(|s| s["is_primary"] == false
+                                && s["label"]
+                                    .as_str()
+                                    .is_some_and(|l| l.contains("later used"))),
+                        "{}",
+                        context()
+                    );
+                } else if linked && !later {
+                    // Even a conflict on the actual chain can
+                    // connect a later demand. Require the label
+                    // on the insertion under a separate control.
+                    assert!(annotation.is_none() && !self.extension, "{}", context());
+                    connected.insert(index, original.unwrap());
+                } else {
+                    assert!(later, "{}", context());
+                }
                 if !linked {
-                    // A further diagnostic must still name an issue
-                    // on this path and a specific intervening action.
+                    // The edited use can need a lifetime beyond
+                    // the actual chain. Such an error must be extra,
+                    // uniquely identified and separately reproducible.
+                    let issued = if let Some(site) = original {
+                        site
+                    } else {
+                        assert!(!self.extension && annotation.is_none(), "{}", context());
+                        let mut found = self
+                            .demanded
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, s)| matches_issue(s));
+                        let (j, issue) = found.next().unwrap_or_else(|| panic!("{}", context()));
+                        assert!(
+                            found.next().is_none() && issue.end <= offset,
+                            "{}",
+                            context()
+                        );
+                        additional.entry(j).or_default().insert(index);
+                        issue
+                    };
                     assert!(
                         spans.iter().any(|s| {
                             let start = s["byte_start"].as_u64().unwrap() as usize;
@@ -295,6 +358,22 @@ impl Question<'_> {
                 }
             } else {
                 assert!(on_edit, "{}", context());
+                if let Some(site) = self.transfer.as_ref().filter(|_| code == "E0382") {
+                    if !secondary(site) {
+                        assert!(annotation.is_none());
+                        assert!(
+                            spans.iter().any(|s| s["is_primary"] == false
+                                && s["label"]
+                                    .as_str()
+                                    .is_some_and(|l| l.ends_with("moved due to this method call"))),
+                            "{}",
+                            context()
+                        );
+                        super::super::dates::braced(
+                            source, site, offset, &stmt, &inserted, &errors,
+                        );
+                    }
+                }
                 if self.self_conflict.as_ref().is_some_and(secondary)
                     && matches!(code, "E0499" | "E0502" | "E0503")
                 {
@@ -329,18 +408,9 @@ impl Question<'_> {
                             && self.spent.is_empty()
                             && !self.moved_holder => {}
                     "E0596" if mutable && self.fixed && !pointed => {}
-                    "E0499" if mutable && self.active.iter().any(secondary) => loan = true,
-                    "E0503"
-                        if !self.read
-                            && pointed
-                            && !op.contains('&')
-                            && self.active.iter().any(secondary) =>
-                    {
-                        loan = true
-                    }
-                    "E0502" if (mutable || !self.read) && self.active.iter().any(secondary) => {
-                        loan = true
-                    }
+                    "E0499" if mutable && issue(true) => loan = true,
+                    "E0503" if pointed && !op.contains('&') && issue(true) => loan = true,
+                    "E0502" if issue(!mutable) => loan = true,
                     _ => panic!("{}", context()),
                 }
             }
@@ -356,29 +426,34 @@ impl Question<'_> {
             assert_eq!(empty, self.may_be_empty, "{}", context());
         }
         assert_eq!(collision, self.self_conflict.is_some(), "{}", context());
-        let mut separate = BTreeSet::new();
-        for (owner, conflict) in self.invalid.iter().enumerate() {
-            for (i, (issue, site)) in conflict.pairs.iter().enumerate() {
-                if expired.contains(&(owner, i)) {
-                    continue;
-                }
-                // Before isolating the issue require the same error
-                // at this operation on this owner's other shared loan.
-                assert!(annotation.is_none(), "{}", context());
-                let code = *competing
-                    .get(&(owner, i))
-                    .unwrap_or_else(|| panic!("{}", context()));
-                let others = conflict
-                    .shared
-                    .iter()
-                    .filter(|second| *second != issue && second.end <= site.start)
-                    .collect();
-                isolated(source, offset, &stmt, &inserted, issue, site, code, others);
-                reasons.insert((owner, code));
-                assert!(separate.insert((owner, i)));
-            }
+        let original = alternatives::Original {
+            source: source.text,
+            edited: &edit,
+            offset,
+            stmt: &stmt,
+            inserted: &inserted,
+            errors: &errors,
+        };
+        for (i, reported) in additional {
+            original.additional(&self.demanded[i], &reported);
         }
-        expired.extend(separate);
+        let control;
+        let original = if connected.is_empty() {
+            original
+        } else {
+            control = demand::separate(source, self, &original, &connected);
+            alternatives::Original {
+                source: &control.source,
+                edited: &control.edited,
+                errors: &control.errors,
+                offset: control.offset,
+                inserted: &control.inserted,
+                ..original
+            }
+        };
+        if annotation.is_none() && !self.invalid.is_empty() {
+            original.check(self, &mut expired, &mut reasons);
+        }
         assert_eq!(
             expired.len(),
             self.invalid.iter().map(|c| c.pairs.len()).sum::<usize>(),
@@ -389,14 +464,21 @@ impl Question<'_> {
             .invalid
             .iter()
             .enumerate()
-            .flat_map(|(i, c)| c.codes.iter().map(move |&code| (i, code)))
+            .flat_map(|(i, c)| c.actions.iter().map(move |&action| (i, action)))
             .collect();
         assert_eq!(reasons, required, "{}", context());
         if !self.spent.is_empty() {
             assert_eq!(moved.len(), self.spent.len(), "{}", context());
-            assert_eq!(loan, mutable && !self.active.is_empty(), "{}", context());
-        } else if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
-            assert!(loan, "{}", context());
         }
+        // At an edit before activation, only a mutable loan that
+        // has already begun can object to a read. Any current loan
+        // can object to a new mutable borrow, even on a fixed slot.
+        // This is independent of E0381, E0382 and E0596.
+        let conflicts = if mutable {
+            !self.active.is_empty()
+        } else {
+            self.active_mut
+        };
+        assert_eq!(loan, conflicts, "{}", context());
     }
 }

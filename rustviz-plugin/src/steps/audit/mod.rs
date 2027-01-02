@@ -3,7 +3,8 @@
 //! SVGs. No layout object, renderer proof flag or list of marks can
 //! tell this reader what to require.
 use super::{
-    file::{File, Site},
+    drawing,
+    file::{File, Listing, Site},
     history::{self, Id},
     page::{Entry, Page},
     words::{Claim, Kind, Notice},
@@ -27,7 +28,9 @@ mod elements;
 mod listing;
 pub(super) use listing::DropHint;
 mod marks;
+mod occurrences;
 mod roles;
+use occurrences::Occurrences;
 mod speech;
 mod storage;
 #[cfg(test)]
@@ -42,14 +45,24 @@ use xml::{children, leaf, number, text, Element, Tag};
 
 type Px = i64;
 
+// A shared view through a mutable name keeps the referent
+// borrowed. The pointer variable and the referent are distinct.
+fn borrowed_name(label: &str, through: bool) -> String {
+    if through {
+        format!("what {label} points to")
+    } else {
+        label.to_owned()
+    }
+}
+
 // Always read from the exact normalized bytes that must appear
 // on the page, independently of either producer's token helper.
-fn fragment(file: &File, site: Site) -> Option<&str> {
+fn fragment(file: &Listing, site: Site) -> Option<&str> {
     file.text.get(site.start..site.end)
 }
 
 // Find a leading operator or keyword inside any written grouping.
-fn leading(file: &File, site: Site) -> Result<(usize, &str)> {
+fn leading(file: &Listing, site: Site) -> Result<(usize, &str)> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = fragment(file, site).context("missing expression")?;
     let mut at = 0;
@@ -70,7 +83,7 @@ fn leading(file: &File, site: Site) -> Result<(usize, &str)> {
 // a corresponding open can only close grouping that started before
 // this head. Keep every matched ')' including the tuple's own close.
 // The last remaining token determines the completion row.
-fn end_row(file: &File, site: Site, head: usize) -> Result<usize> {
+fn end_row(file: &Listing, site: Site, head: usize) -> Result<usize> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = fragment(file, site).context("missing expression")?;
     let mut at = head.checked_sub(site.start).context("early head")?;
@@ -102,7 +115,7 @@ struct Verified<'a> {
     notes: Vec<String>,
     inventory: Vec<Entry<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    author_warnings: Vec<(usize, &'static str)>,
+    author_warnings: Vec<(usize, String)>,
 }
 
 struct Member<'a> {
@@ -110,15 +123,14 @@ struct Member<'a> {
     top: usize,
     f: &'a Function,
     visits: Vec<Facts<'a>>,
-    // The latest source token for a read of each name, including
-    // uses on visits other than the one being described.
-    reads_through: Vec<usize>,
+    // Last source line of a use of the name on each complete visit.
+    reads_through: Vec<Vec<usize>>,
     // Exact written operand and binding required by at least
     // one first conflict or intervening change.
     required_reads: BTreeMap<(usize, usize), Slot>,
     starts: BTreeSet<usize>,
-    end_order: BTreeMap<usize, usize>,
     contracts: Vec<Contract>,
+    occurrences: Occurrences,
     forks: BTreeMap<usize, marks::Fork>,
 }
 
@@ -145,9 +157,28 @@ impl<'a> Member<'a> {
             witnesses::verify(file, f, &p.value, &future)
                 .with_context(|| format!("reference evidence of {}", r.name))?;
         }
-        // Nothing computed there is an input to the page reader.
-        let visits = Facts::check(tcx, r.def, file, f, histories)?;
-        let mut reads_through = vec![0; f.bindings.len()];
+        witnesses::compiler_edges(tcx, r.def, histories)
+            .with_context(|| format!("compiler edges of {}", r.name))?;
+        // Only the owned declarations and immutable listing cross
+        // the boundary of a recoverable page check. Compiler queries
+        // and their caches stay outside it.
+        let program = Program::read(tcx, file, r.def, f)?;
+        let listing: &Listing = file;
+        drawing::one(r.owner, || {
+            Self::from_visits(listing, grid, r, f, histories, &program)
+        })
+    }
+
+    fn from_visits(
+        file: &Listing,
+        grid: &Grid,
+        r: &'a Record,
+        f: &'a Function,
+        histories: &'a crate::steps::paths::Paths<crate::steps::replay::Proof>,
+        program: &Program,
+    ) -> Result<Self> {
+        let visits = Facts::reconstruct(file, f, histories, program)?;
+        let mut reads_through = Vec::with_capacity(visits.len());
         let mut required_reads = BTreeMap::new();
         for h in &visits {
             let stale = super::replay::earlier_reads(h.events, &h.turns, f.bindings.len())
@@ -178,9 +209,7 @@ impl<'a> Member<'a> {
                     );
                 }
             }
-            if h.turns.is_empty() {
-                continue;
-            }
+            let mut lines = vec![0; f.bindings.len()];
             for event in h.events {
                 if let history::Action::Read { source, .. }
                 | history::Action::Borrow { source, .. }
@@ -190,7 +219,7 @@ impl<'a> Member<'a> {
                 | history::Action::DropThrough { target: source, .. } = event.action
                 {
                     // A borrowed statement temporary has no named column.
-                    let Some(through) = reads_through.get_mut(source.slot) else {
+                    let Some(through) = lines.get_mut(source.slot) else {
                         ensure!(
                             matches!(event.action, history::Action::Borrow { .. }),
                             "unnamed pointer read"
@@ -200,13 +229,14 @@ impl<'a> Member<'a> {
                     *through = (*through).max(source.token.first);
                 }
             }
+            reads_through.push(lines);
         }
         let mut member = Member {
             owner: r.owner,
             top: r.heading.first,
             f,
-            end_order: Contract::end_order(&visits)?,
             starts: Contract::starts(&visits)?,
+            occurrences: Occurrences::collect(file, &visits)?,
             visits,
             reads_through,
             required_reads,
@@ -216,7 +246,8 @@ impl<'a> Member<'a> {
         let places = results(file, grid, f, &member.visits)?;
         let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
         let tests = subjects(file, grid, &member, first)?;
-        let products = Contract::products(file, &member)?;
+        let mut products = Contract::products(file, &member)?;
+        Contract::order_releases(&member.visits, &mut products)?;
         for (h, c) in member.visits.iter().zip(products) {
             let contract = c
                 .derive(file, &member, h, grid, &places, &tests)
@@ -274,11 +305,11 @@ fn members<'a>(
         );
         let (drawn, why) = match decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
-                let member = Member::derive(tcx, file, grid, r)?;
-                bodies.push(member);
+                bodies.push(Member::derive(tcx, file, grid, r)?);
                 (true, None)
             }
             Decision::Author { .. } => (false, None),
+            Decision::InternalError => (false, Some(Notice::InternalError)),
             Decision::Outside => (false, Some(listing::notice(r)?)),
             Decision::TooLarge {
                 dimension: "marks" | "page",
@@ -288,12 +319,12 @@ fn members<'a>(
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
         };
+        let site = match decision {
+            Decision::Outside => r.obstacle.map(|o| o.site),
+            _ => None,
+        };
         ensure!(
-            (entry.drawn, entry.notice) == (drawn, why)
-                && entry.notice_site
-                    == r.obstacle
-                        .filter(|_| decision == Decision::Outside)
-                        .map(|o| o.site),
+            (entry.drawn, entry.notice, entry.notice_site) == (drawn, why, site),
             "wrong disposition for {}",
             r.name
         );
@@ -338,7 +369,7 @@ fn inspect(
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
     let mut grid = Grid::new(file);
-    let mut bodies = members(tcx, file, &grid, records, &page, limits)?;
+    let bodies = members(tcx, file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
@@ -358,11 +389,21 @@ fn inspect(
     let requests = bodies
         .iter()
         .flat_map(|m| m.contracts[0].requests.iter().copied());
-    let author_warnings = file.author.warnings(requests);
+    // A binding of a failed drawing has no column left to skip.
+    // Use the original declarations, never the abandoned contract.
+    let absent = records
+        .iter()
+        .filter(|r| r.decision == Decision::InternalError)
+        .filter_map(|r| r.written.as_ref().ok())
+        .flat_map(|f| f.bindings.iter().skip(f.parameters))
+        .map(|b| b.declared.first)
+        .filter(|row| file.author.skip.contains(row))
+        .map(|row| (row, true));
+    let author_warnings = file.author.warnings(requests.chain(absent));
     let measured = marks::inspect(
         file,
         &Document::parse(&page.timeline_panel)?,
-        &mut bodies,
+        bodies,
         &mut grid,
         height,
     )

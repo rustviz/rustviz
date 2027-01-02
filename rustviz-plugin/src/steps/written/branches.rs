@@ -394,14 +394,15 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             Ok(cost)
         }
-        Form::Call { args, .. } => {
-            // An earlier argument can wait through a later choice.
-            // An ordinary selected result needs its own temporary.
-            let borrowed = args.iter().any(|a| a.ty.is_reference());
+        Form::Call { path, args, .. } => {
             let mut cost = Cost::ONE;
             for arg in args {
                 let at = match &arg.form {
-                    Form::Choose { arms, .. } if arg.arm_result() && borrowed => {
+                    Form::Choose { arms, .. }
+                        if arg.arm_result()
+                            && arg.site.start < path.end
+                            && (arg.site.start >= path.start || arg.ty.is_reference()) =>
+                    {
                         return Err((
                             match arms[0].label {
                                 Label::Case { .. } => MatchWithReference,
@@ -432,9 +433,16 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         }
         Form::Slice(inner) | Form::Element(inner) => expression(inner, position.operand()),
         Form::FieldAddress { .. } | Form::BorrowTemporary(_) => Err((Branch, e.site)),
-        Form::Assign { value, target }
+        // The whole right side runs before selecting the place.
+        // A built-in update also reads the current contents after
+        // this choice. Neither operation carries an address over it.
+        Form::Update { value, .. }
+            if position == Position::Unit && matches!(value.form, Form::Choose { .. }) =>
+        {
+            expression(value, Position::Result)
+        }
+        Form::Assign { value, .. }
             if position == Position::Unit
-                && !target.through
                 && matches!(value.form, Form::Choose { .. } | Form::Call { .. })
                 && value.ty != Kind::UNIT =>
         {

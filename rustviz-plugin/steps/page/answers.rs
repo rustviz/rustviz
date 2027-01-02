@@ -43,10 +43,13 @@ fn only_the_second_reader_was_returned_by_trim() {
 fn a_subscript_can_keep_its_receiver_borrowed() {
     let page = draw("62/keep_first");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    for (kind, name) in [("arrow", "Index::index"), ("dot", "first")] {
+    for (kind, name) in [("arrow", "v[0]"), ("dot", "first")] {
         let result = answer(&doc, kind, "4", name);
         let text = result["items"][0]["text"].as_str().unwrap();
-        assert!(text.ends_with(". Using first keeps v borrowed.") && !text.contains("signature"));
+        assert_eq!(
+            text,
+            "first is assigned a reference into v. Using first keeps v borrowed."
+        );
     }
     let lost = answer(&doc, "line", "6", "first");
     assert!(lost["items"][0]["text"]
@@ -56,7 +59,132 @@ fn a_subscript_can_keep_its_receiver_borrowed() {
     assert!(!page["timeline_panel"]
         .as_str()
         .unwrap()
-        .contains("By Index::index’s signature"));
+        .contains("Index::index"));
+}
+
+#[test]
+fn the_two_bracket_pairs_have_their_own_dates_and_underlines() {
+    let page = draw("76/two_positions_in_a_row");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrows = marks(&doc, "arrow")
+        .filter(|&m| at(m, "5", "items"))
+        .map(|m| (m.attribute("data-rv-to-label").unwrap(), details(m)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(arrows.len(), 2);
+    for (key, who, end, links) in [
+        (
+            "items[0]",
+            "left",
+            6,
+            json!([[[5, 16, 21]], [[5, 21, 24]], [[5, 8, 12]], [[6, 4, 12]]]),
+        ),
+        (
+            "items[1]",
+            "right",
+            7,
+            json!([[[5, 39, 44]], [[5, 44, 47]], [[5, 30, 35]], [[7, 4, 12]]]),
+        ),
+    ] {
+        assert_eq!(arrows[key]["pieces"], links);
+        assert_eq!(
+            arrows[key]["items"][0]["text"],
+            format!("{who} borrows items immutably through {key}. This borrow ends on L{end}.")
+        );
+        let result = answer(&doc, "arrow", "5", key);
+        assert_eq!(
+            result["items"][0]["text"],
+            format!("{who} is assigned a reference into items. Using {who} keeps items borrowed.")
+        );
+    }
+    let src = include_str!("../76/two_positions_in_a_row.rs");
+    check_insertion(src, 7, "items.push(9);", false, &[("E0502", 7, 5)]);
+    check_insertion(src, 8, "items.push(9);", true, &[]);
+}
+
+#[test]
+fn two_ranges_of_the_same_string_still_require_that_string() {
+    let page = draw("76/part_of_text");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let view = answer(&doc, "line", "15", "piece");
+    assert_eq!(
+        view["items"][0]["text"],
+        "piece is an immutable reference to text[..1] or text[1..]."
+    );
+    let owner = answer(&doc, "line", "15", "text");
+    assert_eq!(owner["items"][0]["text"],
+        "What text points to is borrowed immutably by piece. This borrow ends on L16. You can read through text, but you can’t write through it or move it here.");
+    assert_eq!(
+        owner["pieces"],
+        json!([
+            [[14, 10, 14]],
+            [[15, 8, 13]],
+            [[15, 32, 37]],
+            [[16, 4, 12]],
+            [[15, 52, 57]],
+            [[15, 28, 32]],
+            [[15, 48, 52]]
+        ])
+    );
+}
+
+#[test]
+fn copying_an_item_and_passing_a_slice_have_different_results() {
+    let page = draw("76/copy_the_number");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        answer(&doc, "arrow", "5", "values")["items"][0]["text"],
+        "values is borrowed immutably for values[0]. This borrow ends once the element is copied."
+    );
+    assert_eq!(
+        answer(&doc, "arrow", "5", "values[0]")["items"][0]["text"],
+        "values[0] copies an element out of values into n."
+    );
+    let page = draw("76/read_a_range");
+    let timeline = page["timeline_panel"].as_str().unwrap();
+    assert!(timeline.contains(
+        "An immutable reference to text[start..] is passed to show. Using it keeps text borrowed."
+    ));
+    assert!(timeline.contains("The caller receives an immutable reference to text[..end]."));
+    assert!(!timeline.contains("Index::index"));
+}
+
+#[test]
+fn a_slice_can_supply_a_number_or_a_view() {
+    let page = draw("76/bytes_in_a_slice");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, method) in [("5", "len"), ("11", "str::len")] {
+        let borrow = answer(&doc, "arrow", row, "line");
+        assert_eq!(borrow["items"][0]["text"],
+            format!("Rust borrows line immutably through line[..2] for {method}. This borrow ends on L{row}."));
+    }
+    let src = include_str!("../76/bytes_in_a_slice.rs");
+    check_insertion(src, 6, "line.push('!');", true, &[]);
+    let page = draw("76/trim_a_slice");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let borrow = answer(&doc, "arrow", "5", "text");
+    assert_eq!(
+        borrow["pieces"],
+        json!([[[5, 15, 19]], [[5, 19, 24]], [[5, 25, 29]], [[6, 4, 12]]])
+    );
+    assert_eq!(
+        borrow["items"][0]["text"],
+        "Rust borrows text immutably through text[..2] for trim. This borrow ends on L6."
+    );
+    let result = answer(&doc, "arrow", "5", "trim");
+    assert_eq!(
+        result["pieces"],
+        json!([[[5, 25, 29]], [[5, 8, 12]], [[5, 15, 24]]])
+    );
+    let src = include_str!("../76/trim_a_slice.rs");
+    check_insertion(src, 6, "text.push('!');", false, &[("E0502", 6, 5)]);
+    check_insertion(src, 7, "text.push('!');", true, &[]);
+    // The shared reborrow supplies the brackets, whose result goes
+    // to trim. The write conflicts with the earlier exclusive loan.
+    let parent = answer(&doc, "line", "18", "text");
+    assert_eq!(parent["items"][0]["text"],
+        "By trim’s signature, using word keeps text borrowed mutably, so you can’t use text here. This borrow ends on L19.");
+    check_insertion(src, 19, "text.push('!');", false, &[("E0499", 19, 17)]);
+    check_insertion(src, 20, "text.push('!');", true, &[]);
 }
 
 #[test]

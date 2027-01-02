@@ -8,6 +8,141 @@ use crate::steps::{
 use history::Action::Call;
 
 #[test]
+fn a_returned_view_has_no_local_end() {
+    const CASE: &str = "76/item_then_push";
+    reject(
+        CASE,
+        "first",
+        |h| {
+            assert_eq!(h.shared.returned.take(), Some(1));
+        },
+        "wrong shared return",
+        None,
+    );
+    reject(
+        CASE,
+        "first",
+        |h| {
+            h.shared.ends.push(history::LoanEnd::used(
+                1,
+                2,
+                Holder::Argument {
+                    operand: 1,
+                    call: 3,
+                },
+            ));
+        },
+        "wrong last demand",
+        None,
+    );
+    wrong_delivery(
+        CASE,
+        "first",
+        1,
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            assert_eq!(c.until, crate::steps::words::BorrowDate::Return);
+            c.until = crate::steps::words::BorrowDate::End(11);
+            c.to = crate::steps::words::Receipt::Binding("first".into());
+        },
+        "This borrow ends on L11.",
+        "wrong result destination",
+    );
+    wrong_delivery(
+        CASE,
+        "first",
+        1,
+        |w| {
+            w.sites.pop().unwrap();
+        },
+        "This borrow stays active through the return.",
+        "wrong evidence of a returned loan",
+    );
+    wrong_delivery(
+        "76/whole_or_trimmed",
+        "trimmed",
+        3,
+        |w| {
+            let Claim::ReferenceResult { owners, .. } = &mut w.claim else {
+                panic!()
+            };
+            assert_eq!(owners.pop().unwrap(), "what line points to");
+        },
+        "goes to the caller.",
+        "missing or wrong result owner",
+    );
+}
+
+#[test]
+fn a_shared_view_needs_both_loans_but_they_have_different_jobs() {
+    const CASE: &str = "76/through_a_name";
+    reject(
+        CASE,
+        "keep",
+        |h| {
+            let input = h.shared.results.get_mut(&6).unwrap();
+            assert_eq!(input, &[4]);
+            // The mutable borrow is earlier and necessary. It is not
+            // the immediate operand that supplied this call.
+            input[0] = 1;
+        },
+        "wrong issues required by a result",
+        None,
+    );
+    reject(
+        CASE,
+        "keep",
+        |h| {
+            assert_eq!(h.shared.loans.get_mut(&4).unwrap().parent.take(), Some(1));
+        },
+        "wrong loan ancestry",
+        None,
+    );
+    reject(
+        CASE,
+        "keep",
+        |h| {
+            let value = h.shared.references.get_mut(&7).unwrap();
+            assert_eq!(value.conflicts, [(1, Loss::Reservation(12))]);
+            // The reservation is on scores, even though first came
+            // from the call on list. Keep the date and change its cause.
+            value.conflicts[0].0 = 4;
+        },
+        "wrong reference or first obstacle",
+        None,
+    );
+}
+
+#[test]
+fn the_argument_lends_the_string_behind_the_pointer() {
+    wrong_words(
+        "76/without_spaces",
+        "announce",
+        |c| {
+            let Line::Invalid {
+                through,
+                via: Some(via),
+                ..
+            } = line(c, "short", |l| matches!(l, Line::Invalid { .. }))
+            else {
+                panic!()
+            };
+            assert_eq!(via.owners, ["what title points to"]);
+            assert!(*through);
+            *through = false;
+            via.owners[0] = "title".into();
+        },
+        "using short would keep title borrowed.",
+        "sentence contradicts the answer",
+    );
+}
+
+#[test]
 fn a_static_result_is_still_supplied_by_this_call() {
     reject(
         "35/literals",
@@ -389,13 +524,14 @@ fn the_first_holder_and_the_reborrow_make_different_claims() {
         FILE,
         "count",
         |c| {
-            let Line::Borrowed { restriction: r, .. } =
+            let Line::Borrowed { restrictions, .. } =
                 line(c, "total", |l| matches!(l, Line::Borrowed { .. }))
             else {
                 panic!()
             };
-            assert_eq!(r.signature.as_deref(), Some("slot"));
-            r.signature = Some("count".into());
+            let r = &mut restrictions[0].holders[0];
+            assert_eq!(r.from.as_deref(), Some("slot"));
+            r.from = Some("count".into());
         },
         "By count’s signature, using current keeps total borrowed mutably",
         "wrong borrow explanation",
@@ -413,13 +549,15 @@ fn a_holder_needs_the_call_that_returned_this_reference() {
         "52/trim_receivers",
         "check",
         |c| {
-            let Line::Borrowed { holders, .. } =
+            let Line::Borrowed { restrictions, .. } =
                 line(c, "title", |l| matches!(l, Line::Borrowed { .. }))
             else {
                 panic!()
             };
-            assert_eq!(*holders, ["view (from trim)"]);
-            holders[0] = "view (from as_str)".into();
+            let holder = &mut restrictions[0].holders[0];
+            assert_eq!(holder.name, "view");
+            assert_eq!(holder.from.as_deref(), Some("trim"));
+            holder.from = Some("as_str".into());
         },
         "title is borrowed immutably by view (from as_str).",
         "wrong or missing holder",

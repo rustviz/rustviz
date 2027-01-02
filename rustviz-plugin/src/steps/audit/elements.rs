@@ -1,6 +1,7 @@
 //! Recover the unique consumer of a private Index result. Read the
 //! assignment in the evidence, independently of the value schedule.
 use super::*;
+use crate::steps::file::Listing as File;
 use crate::steps::written::Place;
 use history::{Action, Event, Input, Operator};
 
@@ -25,6 +26,7 @@ pub(super) fn copy(f: &Function, events: &[Event], id: Id) -> Result<Option<(Id,
         Action::Write {
             target,
             input: Input::From(k),
+            ..
         } => {
             let b = f.bindings.get(target.slot).context("element destination")?;
             let Some(Action::Call {

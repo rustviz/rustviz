@@ -1,6 +1,7 @@
 //! Check the claims about references against the compiler witnesses
 //! retained before the drawing. Read each operand by position, even
 //! when several actuals have the very same origin.
+mod dates;
 mod holders;
 pub(super) use holders::Continuations;
 
@@ -165,7 +166,9 @@ fn arguments(h: &History) -> Result<()> {
             continue;
         };
         for (position, input) in args.iter().enumerate() {
-            let Input::From(k) = *input else { continue };
+            let Input::From(k) = *input.address(&h.events) else {
+                continue;
+            };
             let mut issues = Vec::new();
             let origin = match h.events[k].action {
                 Borrow { receipt, .. } => {
@@ -238,7 +241,9 @@ fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
             }
             Call { ref args, .. } => {
                 for input in args {
-                    let Input::From(k) = *input else { continue };
+                    let Input::From(k) = *input.address(&h.events) else {
+                        continue;
+                    };
                     if let Borrow { source, access, .. } = h.events[k].action {
                         if access.kind == BorrowKind::Reserved {
                             any.insert(source.slot, (i, Loss::Activation(i)));
@@ -269,10 +274,10 @@ fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
                 ..
             } => (slot, Loss::Replace(i)),
             Write { target, .. } if h.shared.references.contains_key(&i) => {
-                // A shallow write cuts off future operations on this
-                // base. It never writes through the previous pointer.
-                any.remove(&target.slot);
+                // After a new installation, using the pointer says
+                // nothing about access through the former pointer.
                 writes.remove(&target.slot);
+                any.remove(&target.slot);
                 continue;
             }
             Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => {
@@ -301,29 +306,28 @@ fn losses(f: &Function, h: &History) -> Result<()> {
             ensure!(closes.insert(slot, c).is_none(), "repeated close");
         }
     }
+    let moved = h
+        .events
+        .iter()
+        .filter_map(|e| match e.action {
+            Read {
+                mode: Mode::Move,
+                receipt,
+                ..
+            } => Some(receipt),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let mut later = BTreeMap::new();
     let changes = effects(h);
-    for (&id, value) in &h.shared.references {
+    for (&id, value) in h.shared.references.iter().rev() {
         let mut first = None;
         let mut conflicts = Vec::new();
         let stop = closes.get(&value.slot).context("missing reference close")?;
         // A moved pointer is no longer a candidate for extension
         // from this name. Its new holder has its own receipt.
-        let until = h
-            .events
-            .iter()
-            .enumerate()
-            .skip(id + 1)
-            .find_map(|(i, e)| match e.action {
-                Read {
-                    receipt,
-                    mode: Mode::Move,
-                    ..
-                } if receipt == id => Some(None),
-                Write { target, .. } if target.slot == value.slot => Some(Some(i)),
-                _ => None,
-            })
-            .unwrap_or_else(|| (h.exit[value.slot] == State::Full(id)).then_some(stop.cut));
-        if let Some(until) = until {
+        let until = later.insert(value.slot, id).unwrap_or(stop.cut);
+        if !moved.contains(&id) {
             for issue in holders::chain(h, issues(h, &value.origin)?)? {
                 let owner = h.shared.loans[&issue].owner;
                 let end = closes.get(&owner).context("missing owner close")?;
@@ -344,6 +348,9 @@ fn losses(f: &Function, h: &History) -> Result<()> {
             }
         }
         conflicts.sort_by_key(|p| p.0);
+        // Several selected operands can reborrow one mutable
+        // pointer. Its original issue still has just one loss.
+        conflicts.dedup();
         ensure!(value.conflicts == conflicts, "wrong conflicts");
         let parent = first.and_then(|(_, issue, _)| {
             matches!(value.origin, Origin::Issue(head) if head != issue).then_some(issue)
@@ -360,7 +367,11 @@ fn losses(f: &Function, h: &History) -> Result<()> {
                 _ => None,
             };
             let occurred = |loss: &Loss| match *loss {
-                Loss::Close(owner) => closes[&owner].block.last < gap.first,
+                Loss::Close(owner) => {
+                    let block = closes[&owner].block;
+                    gap.inline
+                        .map_or(block.last < gap.first, |byte| block.end <= byte)
+                }
                 Loss::Activation(k)
                 | Loss::Move(k)
                 | Loss::Replace(k)
@@ -592,6 +603,145 @@ fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
         );
     }
     ensure!(loans.next().is_none(), "unaccounted temporary");
+    Ok(())
+}
+
+// When an empty pattern candidate stands between the switch and
+// the chosen arm, either edge gives the same visible entrance.
+// Incoming demand has already been checked at the switch. Rustc's
+// early effect removes loans independently. Apply it to this one
+// loan at the candidate. No statement there can change the set.
+pub(super) fn compiler_edges(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
+    def: rustc_hir::def_id::LocalDefId,
+    paths: &crate::steps::Paths<Proof>,
+) -> Result<()> {
+    use rustc_borrowck::consumers::{BorrowIndex, Borrows};
+    use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
+    use rustc_mir_dataflow::Analysis;
+    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+    dates::verify(&facts, paths)?;
+    let mut analysis = None;
+    let location = |[block, statement_index]: [usize; 2]| -> Result<Location> {
+        ensure!(block < facts.body.basic_blocks.len(), "missing loan block");
+        Ok(Location {
+            block: BasicBlock::from_usize(block),
+            statement_index,
+        })
+    };
+    for path in paths.iter() {
+        let proof = &path.value;
+        let d = &proof.loans.instructions;
+        // A restriction on the old value of a pointer can end at
+        // the store itself even when a derived value is read later.
+        // Identify the index by its reserve, and demand a compiler
+        // kill at the primary effect, never on the following edge.
+        for end in &proof.observed.shared.ends {
+            let Some(last) = end.last() else { continue };
+            let at = || {
+                d.points
+                    .get(last.after)
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|i| d.path.get(i))
+                    .context("missing boundary date")
+            };
+            match last.by {
+                history::Holder::Parameter { .. } => {
+                    let pos = location(*at()?)?;
+                    let block = &facts.body[pos.block];
+                    ensure!(
+                        pos.statement_index == block.statements.len()
+                            && matches!(block.terminator().kind, TerminatorKind::Return),
+                        "missing Return at parameter end"
+                    );
+                }
+                history::Holder::Replaced { slot, .. } => {
+                    let reserve = proof
+                        .loans
+                        .issues
+                        .get(&end.issue)
+                        .context("missing reserve")?;
+                    let (n, _, loan) = facts
+                        .borrow_set
+                        .location_map()
+                        .get_full(&location(reserve.reserve)?)
+                        .context("no loan at reserve")?;
+                    let base = loan.borrowed_place();
+                    let pos = location(*at()?)?;
+                    let statement = facts.body[pos.block]
+                        .statements
+                        .get(pos.statement_index)
+                        .context("missing assignment instruction")?;
+                    let rustc_middle::mir::StatementKind::Assign(a) = &statement.kind else {
+                        bail!("missing shallow write")
+                    };
+                    ensure!(
+                        !base.projection.is_empty()
+                            && a.0.as_local() == Some(base.local)
+                            && d.named.get(&slot) == Some(&base.local.index()),
+                        "replacement of another pointer"
+                    );
+                    let table = facts
+                        .location_table
+                        .as_ref()
+                        .context("missing location table")?;
+                    let raw = facts.input_facts.as_ref().context("missing facts")?;
+                    ensure!(
+                        raw.loan_killed_at
+                            .contains(&(BorrowIndex::from_usize(n), table.mid_index(pos))),
+                        "missing primary effect at replacement"
+                    );
+                }
+                _ => (),
+            }
+        }
+        if !d.switches.iter().any(|[a, b]| a != b) {
+            continue;
+        }
+        let edges: BTreeMap<_, _> = proof.loans.ends.iter().map(|e| (e.issue, e)).collect();
+        for end in &proof.observed.shared.ends {
+            let history::End::Entry { turn, .. } = end.point else {
+                continue;
+            };
+            let [first, entry] = d.switches[turn];
+            if first == entry {
+                continue;
+            }
+            let at = location(d.path[first])?;
+            let b = &facts.body[at.block];
+            ensure!(
+                entry == first + 1
+                    && at.statement_index == 0
+                    && b.statements.is_empty()
+                    && matches!(b.terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
+                        if d.path[entry] == [real_target.index(), 0]),
+                "wrong empty candidate"
+            );
+            let witness = proof.loans.issues.get(&end.issue).context("missing loan")?;
+            let n = facts
+                .borrow_set
+                .location_map()
+                .get_index_of(&location(witness.reserve)?)
+                .context("missing compiler loan")?;
+            let analysis = analysis.get_or_insert_with(|| {
+                Borrows::new(
+                    tcx,
+                    &facts.body,
+                    &facts.region_inference_context,
+                    &facts.borrow_set,
+                )
+            });
+            let loan = BorrowIndex::from_usize(n);
+            let mut live = analysis.bottom_value(&facts.body);
+            live.insert(loan);
+            analysis.apply_early_terminator_effect(&mut live, b.terminator(), at);
+            let edge = edges.get(&end.issue).context("missing compiler edge")?;
+            ensure!(
+                live.contains(loan) == (edge.after == d.path[first]),
+                "wrong side of empty candidate"
+            );
+        }
+    }
     Ok(())
 }
 

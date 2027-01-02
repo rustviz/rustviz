@@ -143,29 +143,19 @@ impl Tested {
         .to(Some(self.pattern.unwrap_or(self.control)));
         let Some(slot) = self.slot else {
             ensure!(
-                !drops(&self.kind)
-                    && c.free
-                        .insert(
-                            i,
-                            FreeSign {
-                                call: i,
-                                row,
-                                consumer: None,
-                                word
-                            }
-                        )
-                        .is_none(),
+                !drops(&self.kind) && c.free.insert(i, FreeSign { call: i, row, word }).is_none(),
                 "wrong temporary sign"
             );
             return Ok(());
         };
+        c.explained.insert(i);
         let transfer = Transfer {
+            sign: None,
             row,
             from: Subject::Call(i),
             to: Subject::Slot(slot),
             moves: true,
             word: word.clone(),
-            sign: vec![word.clone()],
         };
         ensure!(c.transfers.insert(i, transfer).is_none(), "reused test");
         let col = &mut c.columns[slot];

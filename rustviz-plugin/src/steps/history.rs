@@ -111,17 +111,58 @@ pub(super) struct Turn {
     pub end: usize,
 }
 
+/// A refusal names two written actions, or just the issue if
+/// the edit itself conflicts. Event indices vary across visits.
+/// Keep the kind too, since two operations can share a token.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Example {
+    pub issue: usize,
+    conflict: Option<(std::mem::Discriminant<Loss>, usize)>,
+}
+
 impl History {
     pub fn shared_input(&self, call: Id, operand: Id) -> bool {
         self.shared.weakens(operand) || self.events[call].action.saved_pointer(operand)
     }
 
-    /// Ends at an entrance precede the event at the same cut.
-    pub fn ends_after(&self, event: Id) -> bool {
-        self.shared
-            .ends
-            .binary_search_by_key(&(event, usize::MAX), |e| e.at(&self.turns))
-            .is_ok()
+    pub fn example(&self, x: &Interference) -> Option<Example> {
+        use Action::*;
+        let Borrow { source, .. } = self.events[x.issue].action else {
+            return None;
+        };
+        let issue = source.token.start;
+        let conflict = if let Some((cause, _)) = x.conflict {
+            let at = match cause {
+                Loss::Close(s) => s,
+                Loss::Replace(k) | Loss::Update(k) => {
+                    // A replacing drop belongs to the next installation.
+                    self.events[k..].iter().find_map(|e| match e.action {
+                        Write { target, .. } | Store { target, .. } => Some(target.token.start),
+                        _ => None,
+                    })?
+                }
+                Loss::Activation(k) => {
+                    let Call { path, .. } = self.events[k].action else {
+                        return None;
+                    };
+                    path.start
+                }
+                Loss::Read(k)
+                | Loss::Move(k)
+                | Loss::SharedBorrow(k)
+                | Loss::Borrow(k)
+                | Loss::Reservation(k) => match self.events[k].action {
+                    Read { source, .. } | Load { source, .. } | Borrow { source, .. } => {
+                        source.token.start
+                    }
+                    _ => return None,
+                },
+            };
+            Some((std::mem::discriminant(&cause), at))
+        } else {
+            None
+        };
+        Some(Example { issue, conflict })
     }
 
     /// A whole temporary originates at a named use or at the return
@@ -362,6 +403,10 @@ pub(super) enum Action {
     /// read belongs to one built-in compound update.
     Load {
         source: Place,
+        // The grouped base in *(p) can close beyond the name.
+        // For an implicit read retain the target token itself.
+        #[serde(skip)]
+        base_end: usize,
         receipt: Id,
         result: Kind,
         implicit: bool,
@@ -382,6 +427,10 @@ pub(super) enum Action {
     Store {
         target: Place,
         receipt: Id,
+        // The right operand can finish several rows after its value
+        // first appears in the drawing. Compare it in both readings.
+        #[serde(skip)]
+        rhs: Site,
         input: Input,
     },
     Borrow {
@@ -472,6 +521,8 @@ pub(super) enum Action {
     /// input is the reference and the write copies its pointee.
     Write {
         target: Place,
+        #[serde(skip)]
+        rhs: Site,
         input: Input,
     },
     /// A discarded whole whose temporary goes dead without drop glue.
@@ -523,6 +574,22 @@ pub(super) enum Input {
     Computed(Id),
 }
 
+impl Input {
+    /// The selection records where the argument was supplied.
+    /// A loan still belongs to the underlying access. Saving
+    /// the argument gives nobody a new loan or a new binding.
+    pub fn address<'a>(&'a self, events: &'a [Event]) -> &'a Self {
+        if let Self::From(k) = *self {
+            if let Some(Action::Save { result, input, .. }) = events.get(k).map(|e| &e.action) {
+                if result.is_reference() {
+                    return input;
+                }
+            }
+        }
+        self
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Cause {
     Replace(Slot),
@@ -539,6 +606,10 @@ pub(super) enum Cause {
 pub(super) struct Gap {
     pub first: usize,
     pub last: usize,
+    /// Inline edits are at this byte after a complete item on row
+    /// `first == last`. Otherwise insert at the start of any listed row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline: Option<usize>,
     /// Number of events already performed at this insertion point.
     pub cut: usize,
     /// Parallel to slots. Omit the identity map in the trace.
@@ -548,13 +619,29 @@ pub(super) struct Gap {
     pub slots: Vec<Answer>,
 }
 
+// A line can have several inline edits as well as a line start.
+// The cut in the event sequence is local to a single visit.
+pub(super) type Position = (usize, Option<usize>);
+
+impl Gap {
+    pub fn key(&self) -> Position {
+        (self.first, self.inline)
+    }
+
+    pub fn byte(&self, lines: &[usize]) -> usize {
+        self.inline.unwrap_or(lines[self.first - 1])
+    }
+}
+
 fn prefix(slots: &[Slot]) -> bool {
     slots.iter().copied().eq(0..slots.len())
 }
 
-/// Each installation begins a new receipt.
-/// Receipts, loans and ends have independent identities. One
-/// binding can receive several values with enclosed lifetimes.
+/// Public issues crossing a pointer's storage boundary. A value
+/// pending installation has no name yet and can leave a list empty.
+pub(super) type AcrossStorage = std::collections::BTreeMap<Id, Vec<Holder>>;
+
+/// Each installation starts a new receipt.
 /// Each loan either reaches the caller through the return value
 /// or has exactly one local end on the walk that issues it.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -609,6 +696,10 @@ pub(super) struct Shared {
     /// including a requirement carried just by a lifetime.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub at_reservation: std::collections::BTreeMap<Id, Vec<Demand>>,
+    /// At each local retirement, reborrows paid here and the original
+    /// loan of the object if still required. One list per issue.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub at_retirement: std::collections::BTreeMap<Id, AcrossStorage>,
     /// Dereferences, and ordinary uses whose contents no longer
     /// follow just from the slot receipt. A Store observes the old
     /// contents and starts a new version on normal completion.
@@ -636,6 +727,22 @@ pub(super) struct Barrier {
     /// lifetime to a stretch which crosses the conflicting operation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bridge: Option<Id>,
+}
+
+/// Two results installed at the same name can still both be read.
+/// Keep their histories separate even though they share a column.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Object {
+    Binding(Slot),
+    Result { call: Id, first: Slot },
+}
+
+impl Object {
+    pub fn slot(self) -> Slot {
+        match self {
+            Self::Binding(s) | Self::Result { first: s, .. } => s,
+        }
+    }
 }
 
 /// A local object, an incoming pointer's referent, or an unknown
@@ -690,25 +797,32 @@ impl Shared {
     /// Follow moves even when the first public loan is through a
     /// local pointer. Its address can still be an incoming parameter.
     /// A string literal has no slot of its own.
-    pub fn referent(&self, mut receipt: Id) -> Option<Slot> {
+    pub fn referent(&self, receipt: Id) -> Option<Slot> {
+        self.object(receipt).map(Object::slot)
+    }
+
+    pub fn object(&self, mut receipt: Id) -> Option<Object> {
         loop {
             let r = self.references.get(&receipt)?;
             match r.origin {
-                Origin::Parameter(s) => return Some(s),
+                Origin::Parameter(s) => return Some(Object::Binding(s)),
                 // The first name receiving this call's result
                 // supplies its history of contents across copies.
-                Origin::Result(_) | Origin::Element(_) => {
+                Origin::Result(call) | Origin::Element(call) => {
                     return self
                         .references
                         .range(..=receipt)
                         .find(|(_, p)| p.origin == r.origin)
-                        .map(|(_, p)| p.slot);
+                        .map(|(_, p)| Object::Result {
+                            call,
+                            first: p.slot,
+                        });
                 }
                 Origin::Literal => return None,
                 Origin::Issue(k) => {
                     let loan = self.loans.get(&k)?;
                     if !self.references.contains_key(&loan.receipt) {
-                        return Some(loan.owner);
+                        return Some(Object::Binding(loan.owner));
                     }
                     if loan.receipt >= receipt {
                         return None;
@@ -762,6 +876,7 @@ impl Shared {
             && self.enclosed.is_empty()
             && self.blocked.is_empty()
             && self.at_reservation.is_empty()
+            && self.at_retirement.is_empty()
             && self.contents.is_empty()
             && self.writable.is_empty()
     }

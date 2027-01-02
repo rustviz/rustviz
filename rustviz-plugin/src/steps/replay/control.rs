@@ -377,12 +377,17 @@ impl<'tcx> Machine<'_, 'tcx> {
     // reborrow. Only exits and bookkeeping can separate these
     // transfers. Machine::borrow and operand consumed those exact
     // locals, and the loan checker accounts for their full regions.
-    pub(super) fn delivery(&self, mut dst: Local, steps: &[outline::Transfer]) -> Check<()> {
+    pub(super) fn delivery(
+        &self,
+        mut dst: Local,
+        steps: &[outline::Transfer],
+        supplier: &Input,
+    ) -> Check<()> {
         use outline::Transfer;
-        let mut path = self.path.iter().rev();
-        for step in steps {
+        let mut path = self.path.iter().enumerate().rev();
+        'transfers: for step in steps {
             let (a, span) = loop {
-                let loc = *path.next().ok_or(Error::Destination)?;
+                let (i, &loc) = path.next().ok_or(Error::Destination)?;
                 let bb = &self.body[loc.block];
                 if let Some(stmt) = bb.statements.get(loc.statement_index) {
                     match &stmt.kind {
@@ -390,6 +395,32 @@ impl<'tcx> Machine<'_, 'tcx> {
                         S::StorageLive(_) | S::StorageDead(_) => continue,
                         _ => return Err(Error::Destination),
                     }
+                } else if let (
+                    Transfer::Slice,
+                    T::Call {
+                        call_source: mir::CallSource::OverloadedOperator,
+                        args,
+                        destination,
+                        ..
+                    },
+                ) = (step, &bb.terminator().kind)
+                {
+                    let [input] = &args[..] else {
+                        return Err(Error::Destination);
+                    };
+                    let Operand::Move(source) = input.node else {
+                        return Err(Error::Destination);
+                    };
+                    if destination.as_local() != Some(dst)
+                        || !matches!(supplier, Input::From(id) if self.slices.get(&i) == Some(id))
+                    {
+                        return Err(Error::Destination);
+                    }
+                    dst = source.as_local().ok_or(Error::Destination)?;
+                    if self.outline.named(dst).is_some() {
+                        return Err(Error::Destination);
+                    }
+                    continue 'transfers;
                 } else if !matches!(bb.terminator().kind, T::Drop { .. } | T::Goto { .. }) {
                     return Err(Error::Destination);
                 }
@@ -426,82 +457,6 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
-    // A selected parameter can reach _0 through a reborrow of
-    // the whole match. The arm supplies the read and the join supplies the reborrow.
-    // Keep the physical join and the location of every assignment.
-    pub(super) fn return_from_arm(&mut self, id: Id, leaf: Site) -> Check<()> {
-        let Return {
-            input: Input::From(read),
-        } = self.events[id].action
-        else {
-            return Ok(());
-        };
-        let Read {
-            source,
-            mode: Mode::Copy,
-            ..
-        } = self.events[read].action
-        else {
-            return Ok(());
-        };
-        for (turn, visit) in self.turns.iter_mut().zip(&self.visits) {
-            if turn.end != id
-                || turn.start > read
-                || !turn.fork.arms[turn.arm]
-                    .body
-                    .is_some_and(|s| s.start <= leaf.start && leaf.end <= s.end)
-            {
-                continue;
-            }
-            if read + 1 != id
-                || self.points[read] <= visit.first
-                || self.points[read] > visit.after
-                || visit.after >= self.points[id]
-                || source.slot >= self.body.arg_count
-            {
-                return Err(Error::Order);
-            }
-            let mut from = Local::from_usize(source.slot + 1);
-            for &loc in &self.path[self.points[read] - 1..self.points[id]] {
-                let block = &self.body[loc.block];
-                let Some(stmt) = block.statements.get(loc.statement_index) else {
-                    if matches!(block.terminator().kind, T::Goto { .. }) {
-                        continue;
-                    }
-                    return Err(Error::Order);
-                };
-                let S::Assign(a) = &stmt.kind else {
-                    return Err(Error::Destination);
-                };
-                match a.1 {
-                    Rvalue::Ref(_, mir::BorrowKind::Shared, p)
-                        if p.local == from
-                            && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
-                    {
-                        ()
-                    }
-                    Rvalue::Use(Operand::Copy(p))
-                        if from.index() == source.slot + 1 && p.as_local() == Some(from) =>
-                    {
-                        ()
-                    }
-                    _ => return Err(Error::Destination),
-                }
-                from = a.0.as_local().ok_or(Error::Destination)?;
-                if self.outline.named(from).is_some() {
-                    return Err(Error::Destination);
-                }
-            }
-            if from != mir::RETURN_PLACE {
-                return Err(Error::Destination);
-            }
-            // Keep the physical join in the visit. Only the public
-            // attribution of this copy extends the displayed arm.
-            turn.end = id + 1;
-        }
-        Ok(())
-    }
-
     // Between the previous public effect and the next one there
     // can be private work, or a change of arm with no public event.
     // An index n means just after n MIR operations on this visit.
@@ -516,18 +471,20 @@ impl<'tcx> Machine<'_, 'tcx> {
         if turns.len() != self.visits.len() || g.cut > self.points.len() {
             return Err(Error::Choices);
         }
+        let start = g.byte(&self.file.lines);
+        let end_of_gap = g.inline.unwrap_or(self.file.lines[g.last - 1]);
         let mut first = g.cut.checked_sub(1).map_or(0, |k| self.points[k]);
         let mut last = self.path.len().checked_sub(1).ok_or(Error::Order)?;
         let mut entry = None;
         let mut join = None;
         for (turn, visit) in turns.iter().zip(&self.visits) {
-            if g.first > turn.fork.extent.last {
+            if start >= turn.fork.extent.end {
                 first = first.max(visit.after);
-            } else if g.last <= turn.fork.test.last {
+            } else if end_of_gap < turn.fork.test.end {
                 last = last.min(visit.first.checked_sub(1).ok_or(Error::Order)?);
             } else if turn.fork.arms[turn.arm]
                 .body
-                .is_some_and(|arm| arm.first < g.first && g.last <= arm.last)
+                .is_some_and(|arm| arm.start < start && end_of_gap < arm.end)
             {
                 first = first.max(visit.entry);
                 entry = Some(visit.entry);
@@ -541,9 +498,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         // after a nested scope beyond all its silent deaths.
         for v in &self.outline.vars {
             if let Some(&dead) = self.dead.get(&v.local) {
-                if v.scope.last < g.first {
+                if v.scope.end <= start {
                     first = first.max(dead);
-                } else if g.last <= v.scope.last {
+                } else if end_of_gap < v.scope.end {
                     last = last.min(dead - 1);
                 } else {
                     return Err(Error::Scope);
@@ -555,9 +512,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         // named base does. Use the actual StorageDead on this walk.
         for (&after, &original) in &loans.private_ends {
             let end = self.outline.completion(original);
-            if end.last < g.first {
+            if end.end <= start {
                 first = first.max(after);
-            } else if g.last <= end.last {
+            } else if end_of_gap < end.end {
                 last = last.min(after - 1);
             } else {
                 return Err(Error::Scope);
@@ -576,7 +533,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let v = &self.outline.vars[target.slot];
                     if v.kind != Kind::UNIT
                         || v.uninitialized
-                        || v.token.first >= g.first
+                        || v.token.start >= start
                         || g.active.contains(&target.slot)
                     {
                         return Err(Error::Order);
@@ -806,8 +763,9 @@ impl Witnesses {
                         }
                     }
                     let saved = if let Some((operand, call)) = argument {
-                        if !matches!(h.events[operand].action,Read{source,receipt:r,..}|Borrow{source,receipt:r,..}
-                            if source.slot==slot && Some(r)==receipt)
+                        if !h.shared.contributors(operand).iter().any(|&k|
+                            matches!(h.events[k].action,Read{source,receipt:r,..}|Borrow{source,receipt:r,..}
+                                if source.slot==slot && Some(r)==receipt))
                         {
                             return Err(Error::Operand);
                         }
@@ -874,10 +832,12 @@ pub(super) fn join(
             let prefix = h
                 .turns
                 .iter()
-                .take_while(|t| t.fork.test.last < g.first)
+                .take_while(|t| {
+                    (t.fork.test.last, t.fork.test.end) < (g.first, g.inline.unwrap_or(0))
+                })
                 .map(|t| t.arm)
                 .collect::<Vec<_>>();
-            let frontier = visits.entry((g.first, g.last)).or_insert_with(|| Frontier {
+            let frontier = visits.entry(g.key()).or_insert_with(|| Frontier {
                 points: BTreeMap::new(),
                 slots: g
                     .active
@@ -939,7 +899,7 @@ pub(super) fn join(
     }
     for proof in proofs.values_mut() {
         for g in &mut proof.observed.gaps {
-            let slots = &visits[&(g.first, g.last)].slots;
+            let slots = &visits[&g.key()].slots;
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let w = &slots[&slot];
                 let binding = &program.roots[slot];

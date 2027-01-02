@@ -20,6 +20,7 @@ mod conflicts;
 mod contents;
 mod coverage;
 mod declarations;
+pub(in crate::steps::audit) use declarations::Program;
 mod edits;
 mod family;
 mod intervals;
@@ -53,6 +54,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
     pub held: Held,
+    pub through_use: BTreeMap<(Id, Holder), family::When>,
     pub indirect: BTreeMap<Id, (Pointee, Vec<Site>)>,
     pub barriers: BTreeSet<Id>,
     pub saved: BTreeSet<Id>,
@@ -80,16 +82,45 @@ impl<'a> Facts<'a> {
         })
     }
 
+    // Use the immediate input loans in event order. An earlier
+    // loan may also be necessary, but belongs to the reborrow.
+    pub fn result_owners(&self, f: &Function, call: Id) -> Result<Vec<String>> {
+        let mut names = vec![];
+        let mut seen = BTreeSet::new();
+        for &issue in self.issues(&Origin::Result(call))? {
+            let Action::Borrow { source, access, .. } = self.events[issue].action else {
+                bail!("missing result input")
+            };
+            if seen.insert((source.slot, access.through)) {
+                names.push(crate::steps::audit::borrowed_name(
+                    &f.bindings[source.slot].label,
+                    access.through,
+                ));
+            }
+        }
+        Ok(names)
+    }
+
+    #[cfg(test)]
     pub fn check(
         tcx: rustc_middle::ty::TyCtxt<'_>,
         def: rustc_hir::def_id::LocalDefId,
-        file: &File,
+        file: &crate::steps::file::File,
         f: &'a Function,
         proof: &'a Paths<Proof>,
     ) -> Result<Vec<Self>> {
+        let program = Program::read(tcx, file, def, f)?;
+        Self::reconstruct(file, f, proof, &program)
+    }
+
+    pub fn reconstruct(
+        file: &File,
+        f: &'a Function,
+        proof: &'a Paths<Proof>,
+        program: &Program,
+    ) -> Result<Vec<Self>> {
         // Exhaustive on purpose. A candidate word is a premise,
         // subject to a complete check by projection in blocks.
-        let program = declarations::Program::read(tcx, file, def, f)?;
         let mut claims = Vec::new();
         let mut walks = Vec::new();
         for path in proof.iter() {
@@ -113,7 +144,7 @@ impl<'a> Facts<'a> {
         let mut bindings = positions::Bindings::default();
         let mut plans = Vec::with_capacity(walks.len());
         for w in &walks {
-            let syntax = w.syntax(file, &program)?;
+            let syntax = w.syntax(file, program)?;
             let requirements = w.requirements(&syntax.forwarded, &mut bindings)?;
             plans.push((syntax, requirements));
         }
@@ -156,7 +187,11 @@ impl<'a> Facts<'a> {
                 } else if got.slices != shared.slices {
                     "wrong slice adjustments"
                 } else if got.returned != shared.returned {
-                    "wrong mutable return"
+                    if matches!(f.result, Kind::Shared(_)) {
+                        "wrong shared return"
+                    } else {
+                        "wrong mutable return"
+                    }
                 } else if got.references != shared.references {
                     "wrong reference or first obstacle"
                 } else if got.loans != shared.loans {
@@ -175,6 +210,8 @@ impl<'a> Facts<'a> {
                     "wrong needs at dispatch"
                 } else if got.at_reservation != shared.at_reservation {
                     "incomplete group of readers at reservation"
+                } else if got.at_retirement != shared.at_retirement {
+                    "wrong demands at storage death"
                 } else if got.caller_bound != shared.caller_bound {
                     "wrong lifetime bound on a replacement"
                 } else if got.contents != shared.contents {
@@ -216,8 +253,7 @@ impl<'a> Facts<'a> {
     // A cut alone cannot select the right one of two empty arms.
     pub(super) fn date(&self, when: family::When) -> Result<(usize, Option<&history::Turn>)> {
         if when.1 == usize::MAX {
-            let event = self.events.get(when.0).context("missing final use")?;
-            return Ok((event.row, None));
+            return Ok((self.end(when.0)?, None));
         }
         let t = self
             .turns
@@ -290,6 +326,68 @@ impl<'a> Facts<'a> {
             .is_some_and(|p| p.issues.contains(&issue)))
     }
 
+    pub fn moved(&self, id: Id) -> Result<usize> {
+        let Action::Read {
+            source,
+            mode: history::Mode::Move,
+            ..
+        } = self.events[id].action
+        else {
+            bail!("missing move")
+        };
+        Ok(source.token.first)
+    }
+
+    // One source of both the last-use date and the terminal link.
+    // Copying an element ends at ']', even inside a group. Inspection
+    // of a reference reaches the end of the complete initializer.
+    pub fn operand(&self, id: Id) -> Result<Site> {
+        match self.events[id].action {
+            Action::Inspect { receipt, .. } => match self.events[receipt].action {
+                Action::Write { rhs, .. } => Ok(rhs),
+                _ => bail!("missing initializer"),
+            },
+            Action::Write {
+                input: Input::From(call),
+                ..
+            } if self.shared.results.contains_key(&call)
+                && !self.shared.references.contains_key(&id) =>
+            {
+                let Action::Call { path, .. } = self.events[call].action else {
+                    bail!("missing element")
+                };
+                Ok(path)
+            }
+            Action::Store { rhs, .. } | Action::Write { rhs, .. } => Ok(rhs),
+            _ => bail!("not a receipt or inspection"),
+        }
+    }
+
+    pub fn end(&self, id: Id) -> Result<usize> {
+        let event = self.events.get(id).context("missing final use")?;
+        match event.action {
+            Action::Read { source, .. } | Action::Mention { source, .. } => Ok(source.token.first),
+            Action::Inspect { .. } | Action::Write { .. } | Action::Store { .. } => {
+                Ok(self.operand(id)?.last)
+            }
+            Action::Load {
+                implicit: false, ..
+            }
+            | Action::Retire { .. }
+            | Action::Complete { .. } => Ok(event.row),
+            Action::InspectResult { .. }
+            | Action::Build { .. }
+            | Action::Compute {
+                operator: history::Operator::CopyElement,
+                ..
+            }
+            | Action::Borrow { .. } => Ok(event.row),
+            _ => bail!("not a final demand"),
+        }
+    }
+
+    // The initializer inspection precedes every use by name. If it
+    // is the last use, no later written occurrence can be owed.
     pub fn named_after(&self, receipt: Id, at: Id) -> bool {
         self.last
             .get(&receipt)
@@ -339,6 +437,7 @@ impl<'a> Basis<'a> {
         let chains::Coverage {
             arguments,
             held,
+            through: through_use,
             ends,
             keepers,
             spans,
@@ -348,6 +447,7 @@ impl<'a> Basis<'a> {
         let gaps = self.gaps(file, &breaks, &closes, &sources, &keepers, &blocked)?;
         let at_reservation =
             self.reservations(&sources, &turns, &ends, &arguments, &enclosed, &keepers)?;
+        let at_retirement = self.retirements(&sources, &turns, &ends, &keepers)?;
         let carried = later
             .iter()
             .filter_map(|(&id, edge)| {
@@ -385,6 +485,7 @@ impl<'a> Basis<'a> {
                 destruction,
                 paths,
                 held,
+                through_use,
                 last,
                 value_last,
                 indirect: BTreeMap::new(),
@@ -409,6 +510,7 @@ impl<'a> Basis<'a> {
                     carried,
                     arguments,
                     at_reservation,
+                    at_retirement,
                     contents,
                     writable,
                 },

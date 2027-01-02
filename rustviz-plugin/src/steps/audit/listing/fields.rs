@@ -338,11 +338,90 @@ fn returned(
     Ok(())
 }
 
+// A written & can borrow an indexed place. For method syntax check
+// how Rust borrows the slice and which result the method consumes.
+fn indexed_borrow<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    types: &ty::TypeckResults<'tcx>,
+    proof: &crate::steps::replay::Proof,
+    e: &hir::Expr<'tcx>,
+    call: usize,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<bool> {
+    use ty::adjustment::{Adjust, Adjustment, AutoBorrow, AutoBorrowMutability};
+    let hir::Node::Expr(parent) = tcx.parent_hir_node(e.hir_id) else {
+        return Ok(false);
+    };
+    let segment = match parent.kind {
+        E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) => {
+            return Ok(place.hir_id == e.hir_id);
+        }
+        E::MethodCall(segment, receiver, [], _) if receiver.hir_id == e.hir_id => segment,
+        _ => return Ok(false),
+    };
+    let method = types
+        .type_dependent_def_id(parent.hir_id)
+        .context("method on slice")?;
+    let callee = locate(segment.ident.span).context("slice method token")?;
+    let [Adjustment {
+        kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
+        target,
+    }] = types.expr_adjustments(e)
+    else {
+        bail!("wrong adjustment on indexed receiver")
+    };
+    let trim = Some(method) == proof.str_trim;
+    let owner = tcx
+        .inherent_impl_of_assoc(method)
+        .context("expected inherent method")?;
+    ensure!(
+        types.expr_ty(e).is_str()
+            && matches!(*target.kind(), ty::Ref(_, t, hir::Mutability::Not) if t.is_str())
+            && !method.is_local()
+            && tcx
+                .type_of(owner)
+                .instantiate_identity()
+                .skip_norm_wip()
+                .is_str()
+            && (trim || tcx.item_name(method) == rustc_span::sym::len),
+        "expected len or trim on a string slice"
+    );
+    let mut uses = proof
+        .observed
+        .events
+        .iter()
+        .skip(call + 1)
+        .filter_map(|event| match &event.action {
+            Action::Call {
+                path,
+                args,
+                requires,
+                definition,
+                ..
+            } if *path == callee => Some((args, requires, definition)),
+            _ => None,
+        });
+    let (args, requires, definition) = uses.next().context("method on indexed receiver")?;
+    let required = match requires.as_slice() {
+        [r] => trim && r.position == 0 && Some(r.site) == locate(e.span),
+        [] => !trim,
+        _ => false,
+    };
+    ensure!(
+        uses.next().is_none()
+            && definition == &tcx.def_path_str(method)
+            && args.as_slice() == [Input::From(call)]
+            && required,
+        "wrong use of indexed receiver"
+    );
+    Ok(true)
+}
+
 // A subscript has one receiver and either an index or a range.
 // Identify even two occurrences of the same bound by their source spans.
 fn subscript<'tcx>(
+    tcx: TyCtxt<'tcx>,
     types: &ty::TypeckResults<'tcx>,
-    syntax: &Expressions<'tcx>,
     proof: &crate::steps::replay::Proof,
     e: &hir::Expr<'tcx>,
     call: usize,
@@ -370,9 +449,19 @@ fn subscript<'tcx>(
             source,
             mode: Mode::Share,
             ..
-        }) if types.expr_ty(base).is_ref() => source,
+        }) if matches!(
+            types.expr_ty(base).kind(),
+            ty::Ref(_, _, hir::Mutability::Not)
+        ) =>
+        {
+            source
+        }
         Some(Action::Borrow { source, access, .. })
-            if access.direct_shared() && !types.expr_ty(base).is_ref() =>
+            if access.kind == crate::steps::words::BorrowKind::Shared
+                && match types.expr_ty(base).kind() {
+                    ty::Ref(_, _, m) => m.is_mut() && access.through,
+                    _ => !access.through,
+                } =>
         {
             source
         }
@@ -389,7 +478,11 @@ fn subscript<'tcx>(
         let scope = locate(expr.span).context("missing key")?;
         let origin = match *input {
             Input::Constant => {
-                ensure!(matches!(expr.kind, E::Lit(_)), "expected literal index");
+                let mut result = expr;
+                while let E::Block(body, _) = result.kind {
+                    result = body.expr.context("missing index at block end")?;
+                }
+                ensure!(matches!(result.kind, E::Lit(_)), "expected literal index");
                 return Ok(());
             }
             Input::Computed(i) | Input::From(i) if i > *receiver && i < call => {
@@ -438,11 +531,7 @@ fn subscript<'tcx>(
         (_, [position], None) => check(key, position)?,
         _ => bail!("wrong index arguments"),
     }
-    let borrowed = syntax.0.iter().any(|p| {
-        matches!(p.kind,
-            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x)
-            if x.hir_id == e.hir_id)
-    });
+    let borrowed = indexed_borrow(tcx, types, proof, e, call, locate)?;
     let raw = &proof.loans.instructions;
     let copied = raw.elements.values().any(|(date, _, span)| {
         raw.points.get(call + 1) == Some(date)
@@ -486,7 +575,7 @@ fn visit<'tcx>(
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();
-    for event in events {
+    for (index, event) in events.iter().enumerate() {
         if let Some(s) = event.arm_value {
             ensure!(
                 suppliers.insert(s.start, s).is_none(),
@@ -516,6 +605,17 @@ fn visit<'tcx>(
                 );
                 continue;
             }
+            Action::Call { path, result, .. } if *result != Kind::UNIT => {
+                // Even a call with no loans must wait for its last
+                // argument. Complete, if present, has this same date.
+                if let Some(previous) = returns.insert(path.start, (*path, event.row, index)) {
+                    ensure!(
+                        previous == (*path, event.row, index),
+                        "wrong call completion"
+                    );
+                }
+                continue;
+            }
             Action::Complete { call } => {
                 let event_call = h.events.get(*call).context("missing call")?;
                 let Action::Call { path, .. } = event_call.action else {
@@ -533,7 +633,7 @@ fn visit<'tcx>(
         };
         ensure!(
             wanted
-                .insert((span.start, span.end), (span, &event.action))
+                .insert((span.start, span.end), (span, event))
                 .is_none(),
             "two producers at one expression"
         );
@@ -571,7 +671,7 @@ fn visit<'tcx>(
                         && types.type_dependent_def_id(e.hir_id) == proof.index,
                     "wrong subscript or completion"
                 );
-                subscript(types, syntax, proof, e, call, locate)?;
+                subscript(tcx, types, proof, e, call, locate)?;
             }
         }
         // Find the name in the callee, independently of the grouping
@@ -666,6 +766,7 @@ fn visit<'tcx>(
                     match delivery.action {
                         Action::Return { .. } => returned(result, value, s, proof, locate)?,
                         Action::Write { .. } => (),
+                        Action::Save { ref result, .. } if result.is_reference() => (),
                         _ => bail!("wrong reference destination"),
                     }
                 }
@@ -681,15 +782,16 @@ fn visit<'tcx>(
         });
         if let Some(op) = boolean {
             ensure!(
-                matches!(wanted.get(&(at.start, at.end)), Some((_, Action::Compute {operator, ..})) if *operator == op)
+                matches!(wanted.get(&(at.start, at.end)).map(|(_, e)| &e.action), Some(Action::Compute {operator, ..}) if *operator == op)
                     && types.expr_ty(e).is_bool(),
                 "missing Boolean operation"
             );
         }
-        let Some((claimed, action)) = wanted.remove(&(at.start, at.end)) else {
+        let Some((claimed, event)) = wanted.remove(&(at.start, at.end)) else {
             continue;
         };
         ensure!(at == claimed, "expression rows");
+        let action = &event.action;
         let Action::Build { fields, .. } = action else {
             if let Action::Compute {
                 operator: Operator::CopyElement,
@@ -707,12 +809,14 @@ fn visit<'tcx>(
                 );
                 continue;
             }
+            let last = match e.kind {
+                E::Binary(_, _, right) | E::AssignOp(_, _, right) => right,
+                E::Unary(hir::UnOp::Neg | hir::UnOp::Not, arg) => arg,
+                _ => bail!("calculation without an operator"),
+            };
             ensure!(
-                matches!(
-                    e.kind,
-                    E::Binary(..) | E::AssignOp(..) | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
-                ),
-                "calculation without an operator"
+                locate(last.span.source_callsite()).is_some_and(|s| s.last == event.row),
+                "wrong calculation date"
             );
             continue;
         };

@@ -80,6 +80,14 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
             // This series of calls and prints makes more reference
             // expressions than new loans. It fits with all six calls.
             "fn_ret_ref_arg_lists" => assert!(drawn("main")),
+            "moved_ref_state" | "mutref_moved_on" => {
+                assert!(drawn("main"));
+                let timeline = page.timeline_panel_string();
+                assert!(timeline.contains("q moves into q2."));
+                assert!(timeline.contains("q2 is a mutable reference to t."));
+                assert!(timeline.contains("so you can’t use q2."));
+                assert!(!timeline.contains("q2 is a mutable reference to s."));
+            }
             "testMove" => {
                 assert!(drawn("main") && drawn("takes_and_drops"));
                 let timeline = page.timeline_panel_string();
@@ -102,9 +110,9 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
             "return_shared_ref" => {
                 assert!(drawn("make") && drawn("first_word") && drawn("pick") && drawn("main"));
                 let timeline = page.timeline_panel_string();
-                assert!(timeline.contains("Rust borrows through s immutably to call Index::index."));
+                assert!(timeline.contains("Rust borrows through s immutably for s[..1]."));
                 assert!(timeline.contains(
-                    "The immutable reference that Index::index returns goes to the caller."
+                    "The caller receives an immutable reference to s[..1]."
                 ));
                 assert!(timeline.contains("t moves to the caller."));
                 assert!(timeline.contains("r is copied to the caller."));
@@ -118,6 +126,51 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
             _ => {}
         }
     });
+}
+
+#[test]
+fn moved_pointer_and_later_assignment() {
+    // q2 holds just the earlier reference to t. Its lifetime is
+    // constrained by both assignments to q. Remove the two arguments
+    // separately to expose each conflict without changing either loan.
+    for name in ["moved_ref_state", "mutref_moved_on"] {
+        let src = read_corpus(name);
+        let print = r#"println!("{} {}", s, t);"#;
+        assert_eq!(src.matches(print).count(), 1);
+        for (args, owners) in [
+            (print, "st"),
+            (r#"println!("{}", s);"#, "s"),
+            (r#"println!("{}", t);"#, "t"),
+            ("println!();", ""),
+        ] {
+            let edited = src.replace(print, &format!("{args}\n    let _ = &q2;"));
+            let errors = common::rustc::diagnostics(&edited).unwrap();
+            assert_eq!(errors.len(), owners.len(), "{errors:?}");
+            for owner in owners.chars() {
+                let borrow = format!("&mut {owner}");
+                let at = edited.rfind(&borrow).unwrap();
+                let hit = edited.rfind(args).unwrap() + args.rfind(owner).unwrap();
+                assert!(
+                    errors.iter().any(|d| {
+                        let spans = d["spans"].as_array().unwrap();
+                        let has = |start: usize, end: usize, primary: bool| {
+                            spans.iter().any(|s| {
+                                s["byte_start"] == start
+                                    && s["byte_end"] == end
+                                    && s["is_primary"] == primary
+                            })
+                        };
+                        let later = edited.rfind("&q2").unwrap();
+                        d["code"]["code"] == "E0502"
+                            && has(at, at + borrow.len(), false)
+                            && has(hit, hit + 1, true)
+                            && has(later, later + "&q2".len(), false)
+                    }),
+                    "{name} {owner} {errors:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

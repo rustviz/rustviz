@@ -2,6 +2,8 @@
 //! bytes. The lexer supplies starts of lines outside tokens. The
 //! typed syntax supplies the margins of complete items. Neither set
 //! alone suffices, even in a block which emits no instructions.
+//! For adjacent items on a row their shared margin supplies
+//! exactly one byte, just past the first item's final token.
 use super::*;
 use written::{Enclosure, Expr, Form, FormatInput, Forwarding, Outgoing, Scope};
 mod arms;
@@ -14,6 +16,7 @@ pub(super) struct Break {
     pub first: usize,
     pub last: usize,
     pub cut: Id,
+    pub inline: Option<usize>,
 }
 
 #[derive(Default)]
@@ -28,6 +31,7 @@ pub(super) struct Syntax {
 }
 
 struct Scan<'a> {
+    file: &'a File,
     basis: &'a Basis<'a>,
     program: &'a declarations::Program,
     margins: Vec<(usize, usize)>,
@@ -45,6 +49,7 @@ impl Basis<'_> {
             "missing or unordered positions"
         );
         let mut scan = Scan {
+            file,
             basis: self,
             program,
             margins: vec![],
@@ -72,6 +77,22 @@ impl Basis<'_> {
         );
         storage::check(file, self.events, self.positions)?;
         scan.lines(file)?;
+        for block in &scan.result.closes {
+            for pair in block.statements.windows(2) {
+                let row = pair[0].last;
+                if row == pair[1].first {
+                    let p = pair[0].end;
+                    ensure!(p <= pair[1].start, "overlapping item extents");
+                    scan.result.breaks.push(Break {
+                        first: row,
+                        last: row,
+                        inline: Some(p),
+                        cut: self.positions.partition_point(|&at| at <= p),
+                    });
+                }
+            }
+        }
+        scan.result.breaks.sort_by_key(|g| (g.first, g.inline));
         Ok(scan.result)
     }
 }
@@ -111,6 +132,7 @@ impl Scan<'_> {
                 self.result.breaks.push(Break {
                     first: row,
                     last: row,
+                    inline: None,
                     cut,
                 });
             }
@@ -139,15 +161,42 @@ impl Scan<'_> {
                     slots.push(*slot);
                     if let Some(e) = value {
                         let supplied = self.expression(e)?;
-                        let installed = self.need(At::Write(written::Place {
-                            slot: *slot,
-                            token: b.token,
-                        }))?;
+                        let installed = self.need(At::Write(
+                            written::Place {
+                                slot: *slot,
+                                token: b.token,
+                            },
+                            e.site,
+                        ))?;
+                        // A simple let receives the value directly. A
+                        // surrounding group can still delay inspection.
+                        if matches!(
+                            e.form,
+                            Form::Read(_)
+                                | Form::Share(_)
+                                | Form::Borrow { .. }
+                                | Form::Call { .. }
+                                | Form::Element(_)
+                                | Form::Load(_)
+                                | Form::FieldAddress { .. }
+                        ) {
+                            let source = supplied.context("direct receipt without a supplier")?;
+                            ensure!(
+                                matches!(self.basis.events[installed].action, Action::Write { input: Input::From(id), .. } if id == source)
+                                    && self.basis.events[source].row
+                                        == self.basis.events[installed].row,
+                                "wrong direct receipt"
+                            );
+                        }
                         if reference(&b.ty) || matches!(e.form, Form::Element(_)) {
                             self.deliver(supplied, installed)?;
                         }
                         if b.ty.has_lifetimes() {
-                            self.need(At::Inspect(*slot))?;
+                            let id = self.need(At::Inspect(*slot))?;
+                            ensure!(
+                                self.basis.events[id].row == e.site.last,
+                                "inspection before the end of the initializer"
+                            );
                         }
                     } else {
                         self.need(At::Empty(*slot))?;
@@ -269,6 +318,7 @@ impl Scan<'_> {
             }
             Form::Read(p) | Form::Share(p) => {
                 let k = self.need(At::Read(*p))?;
+                ensure!(self.basis.events[k].row == p.token.first, "wrong read date");
                 let Action::Read { mode, .. } = &self.basis.events[k].action else {
                     unreachable!()
                 };
@@ -308,31 +358,68 @@ impl Scan<'_> {
                 );
                 id
             }
-            Form::Load(p) => self.need(At::Load(*p))?,
+            Form::Load(p) => {
+                let id = self.need(At::Load(*p, e.ungrouped.end))?;
+                ensure!(
+                    self.basis.events[id].row == e.ungrouped.last,
+                    "wrong dereference row"
+                );
+                id
+            }
             Form::Lend { .. } => self.temporary_input(e)?,
             Form::Build { .. } | Form::Calculate { .. } => self.product_or_calculation(e)?,
             Form::Call { .. } => self.application(e)?,
-            Form::Update { target, value, .. } => {
-                self.expression(value)?;
-                self.need(if target.through {
-                    At::Load(target.place)
+            Form::Update { target, value, op } => {
+                ensure!(value.site.end == e.ungrouped.end, "incomplete update");
+                let right = self.operand(value)?;
+                let read = self.need(if target.through {
+                    At::Load(target.place, target.place.token.end)
                 } else {
                     At::Read(target.place)
                 })?;
-                self.need(At::Compute(e.site))?;
-                self.store(*target)?;
+                ensure!(
+                    self.basis.events[read].row == value.site.last,
+                    "early read of update target"
+                );
+                let operation = self.need(At::Compute(e.site))?;
+                let installed = self.store(*target, value.site)?;
+                ensure!(
+                    matches!(&self.basis.events[operation].action,
+                    Action::Compute { operator, args, .. }
+                    if operator == op && args.as_slice() == [Input::From(read), self.input(right)]),
+                    "wrong update operands"
+                );
+                ensure!(
+                    matches!(&self.basis.events[installed].action,
+                    Action::Write { input, .. } | Action::Store { input, .. }
+                    if *input == Input::Computed(operation)),
+                    "wrong update result"
+                );
                 return Ok(None);
             }
-            Form::Assign { target, value } => {
+            Form::Assign { target, value, rhs } => {
+                ensure!(
+                    rhs.end == e.ungrouped.end
+                        && rhs.start <= value.site.start
+                        && rhs.end >= value.site.end,
+                    "incomplete right operand"
+                );
                 let supplied = if matches!(value.form, Form::Choose { .. }) && reference(&value.ty)
                 {
                     self.delivered(value, Some(value.site))?
                 } else {
                     self.operand(value)?
                 };
-                let installed = self.store(*target)?;
+                let installed = self.store(*target, *rhs)?;
                 if reference(&value.ty) || matches!(value.form, Form::Element(_)) {
                     self.deliver(supplied, installed)?;
+                } else {
+                    let (Action::Write { input, .. } | Action::Store { input, .. }) =
+                        &self.basis.events[installed].action
+                    else {
+                        bail!("missing assignment")
+                    };
+                    ensure!(*input == self.input(supplied), "wrong assignment supplier");
                 }
                 return Ok(None);
             }

@@ -13,14 +13,15 @@ pub(in crate::steps) struct Instructions {
     /// Source boundaries of public effects and margins between
     /// compiled items on the ordinary path.
     pub parts: Vec<usize>,
-    pub intervals: Vec<[usize; 2]>,
-    pub braces: BTreeMap<Slot, usize>,
+    /// Margin and optional end of a complete preceding statement.
+    pub intervals: Vec<(usize, usize, Option<usize>)>,
+
     /// Prefix at each switch and index of the first instruction
     /// in the selected arm, past any empty candidate.
     pub switches: Vec<[usize; 2]>,
     /// Named mutable pointers with a StorageDead on this path.
     pub storage: BTreeMap<Slot, (usize, rustc_span::Span)>,
-    /// Individual installations in execution order. Dates count instructions
+    /// Pointer definitions in execution order. Dates count instructions
     /// including the defining or using instruction. Zero is entry.
     pub pointers: Vec<Pointer>,
     /// Empty declarations have a compiler local, too. Keep their
@@ -217,34 +218,27 @@ impl Walk<'_, '_> {
                 keep(destination.local, i + 1, from);
             }
         }
-        // A use and a definition in one instruction refer to the old
-        // and new value, respectively. Keep the entire use ledger so a
-        // reader can check each installation against its own interval.
+        // In an assignment to p, any use of p on the right belongs
+        // to the previous value. Dates include the instruction itself.
         let mut next = BTreeMap::new();
         for p in pointers.iter_mut().rev() {
-            let limit = next.insert(p.local, p.defined).unwrap_or(self.path.len());
-            p.used = uses.get(&p.local).and_then(|dates| {
-                let count = dates.partition_point(|&d| d <= limit);
-                dates[..count].last().copied().filter(|&d| d > p.defined)
-            });
+            let until = next.insert(p.local, p.defined).unwrap_or(self.path.len());
+            if let Some(dates) = uses.get(&p.local) {
+                let stop = dates.partition_point(|&d| d <= until);
+                p.used = dates[..stop].last().copied().filter(|&d| p.defined < d);
+            }
         }
         let intervals = self
             .outline
             .intervals
             .iter()
-            .map(|v| [v.start, v.next.start])
+            .map(|v| (v.start, v.next.start, v.left.map(|s| s.end)))
             .collect();
-        let braces = self
-            .outline
-            .vars
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, v)| Some((slot, v.initializer_close?)))
-            .collect();
+
         Ok(Instructions {
             switches,
             storage,
-            braces,
+
             parts: parts.to_vec(),
             intervals,
             path: self.path.iter().copied().map(position).collect(),

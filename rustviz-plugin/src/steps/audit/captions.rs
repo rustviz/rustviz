@@ -25,6 +25,7 @@ pub(super) enum Fact {
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.
     ReleaseAt(usize, usize),
+    ReleaseOn(usize, usize, u64),
     OneEnd(usize, usize, usize),
     Prior(usize),
     Way(usize, usize),
@@ -38,9 +39,22 @@ pub(super) enum Fact {
     Storage(Id, usize),
     StorageAt(Slot, usize),
     StorageOn(Slot, usize, u64),
+    StorageAcross(Slot, usize, u64, u64),
+    StorageFor(Slot, u64),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
+    Inline(usize, Slot),
+    Between(Slot, Id),
+    /// Column and the visitors supporting this particular sentence.
+    Along(Slot, u64),
+    Departure(Slot),
+}
+
+impl Fact {
+    pub fn branch_end(self) -> bool {
+        matches!(self, Self::ReleaseAt(..) | Self::ReleaseOn(..))
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -107,7 +121,18 @@ impl Sentence {
                 Action::Write {
                     target,
                     input: history::Input::From(k),
-                } if matches!(h.events[k].action, Action::Load { .. }) => {
+                    ..
+                } if matches!(
+                    h.events[k].action,
+                    Action::Load { .. }
+                        | Action::Read { .. }
+                        | Action::Borrow { .. }
+                        | Action::Call {
+                            result: crate::steps::Kind::UNIT,
+                            ..
+                        }
+                ) =>
+                {
                     Fact::StoreAt(target.token.start)
                 }
                 _ => Fact::At(self.sites[0].start),
@@ -210,8 +235,16 @@ impl Caption {
                 sentence.fact
             );
             ensure!(
-                matches!(item.fact, Fact::Gap(..)) == matches!(sentence.claim, Claim::AtBreak(..)),
+                matches!(item.fact, Fact::Gap(..) | Fact::Inline(..))
+                    == matches!(sentence.claim, Claim::AtBreak(..)),
                 "statement explanation on the wrong mark"
+            );
+            ensure!(
+                matches!(
+                    item.fact,
+                    Fact::Between(..) | Fact::Departure(_) | Fact::Along(..)
+                ) == matches!(sentence.claim, Claim::Between(..) | Claim::Possible(..)),
+                "expression fact on the wrong mark"
             );
             speech::check(&sentence.claim, &item.text)
                 .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;

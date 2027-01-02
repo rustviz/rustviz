@@ -835,7 +835,9 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
             continue;
         };
         for g in &report.gaps {
-            if g.function != a.func || g.row != row as usize || g.name != place {
+            // This fixture language specifies the break after the
+            // whole row. The compiler oracle tests the inline edits too.
+            if g.inline.is_some() || g.function != a.func || g.row != row as usize || g.name != place {
                 continue;
             }
             let full = match is.as_str() {

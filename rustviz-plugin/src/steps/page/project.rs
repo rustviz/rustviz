@@ -51,15 +51,23 @@ impl Request {
     fn fact(&self, h: &History, f: Fact) -> usize {
         use Fact::*;
         match f {
-            Heading(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
+            Heading(s)
+            | Fixed(s)
+            | Scope(s)
+            | End(s)
+            | Gap(_, s)
+            | Inline(_, s)
+            | Between(s, _)
+            | Along(s, _)
+            | Departure(s) => s,
             Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
                 self.events + i
             }
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
             ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
             At(_) | StartAt(_) | LentAt(_) | EndAt(..) | Calculated(..) | StoreAt(_)
-            | DirectAt(_) | ReleaseAt(..) | StorageAt(..) | StorageOn(..) | OneEnd(..)
-            | Prior(_) | Way(..) => {
+            | DirectAt(_) | ReleaseAt(..) | ReleaseOn(..) | StorageAt(..) | StorageOn(..)
+            | StorageAcross(..) | StorageFor(..) | OneEnd(..) | Prior(_) | Way(..) => {
                 unreachable!("project from complete visits before common marks are folded")
             }
         }
@@ -173,7 +181,12 @@ impl Request {
             if let Some(a) = &moment.arrow {
                 let at = self.port(a.from);
                 self.join(at, self.port(a.to));
-                for &s in &a.returns {
+                if matches!((a.from, a.to), (Port::Function(_), Port::Function(_))) {
+                    // Giving a result to another call is observable
+                    // even if no visible binding keeps either value.
+                    self.join(at, self.fixed);
+                }
+                for &(s, _) in &a.returns {
                     self.join(at, s);
                 }
                 self.word(h, at, &a.word);
@@ -182,9 +195,6 @@ impl Request {
                 let at = self.port(sign.port);
                 for w in &sign.words {
                     self.word(h, at, w);
-                    // A result *on a function sign* goes straight to
-                    // another call. A delivery to a variable has its
-                    // result sentence on the arrow and receipt instead.
                     if matches!(
                         w.claim,
                         Claim::CallStarts(_)
@@ -271,7 +281,7 @@ impl Request {
                         }
                     }
                 }
-                branch::Stage::Point(..) => {}
+                branch::Stage::Point(..) | branch::Stage::Edit { .. } => {}
             }
         }
     }
@@ -316,24 +326,25 @@ impl Request {
         };
         b.moments.retain_mut(restrict);
         if let Some(forest) = &mut b.branches {
-            forest.lost.retain(|_, slots| {
-                slots.retain(|&s| !gone[s]);
-                !slots.is_empty()
-            });
-            restrict_points(&mut forest.root, &restrict);
+            restrict_points(&mut forest.root, &restrict, &gone);
         }
     }
 }
 
-fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> bool) {
+fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> bool, gone: &[bool]) {
     trail.stages.retain_mut(|stage| match stage {
-        branch::Stage::Point(m, _) => keep(m),
+        branch::Stage::Point(m, _, cuts) => {
+            cuts.retain(|&s| !gone[s]);
+            let kept = keep(m);
+            assert!(kept || cuts.is_empty(), "loss without its obstacle");
+            kept
+        }
         branch::Stage::Split { arms, .. } => {
             for arm in arms {
-                restrict_points(arm, keep);
+                restrict_points(arm, keep, gone);
             }
             true
         }
-        branch::Stage::Return { .. } => true,
+        branch::Stage::Return { .. } | branch::Stage::Edit { .. } => true,
     });
 }

@@ -30,6 +30,7 @@ pub(super) fn read(
 ) -> Check<Paths<Vec<Definition>>> {
     paths.try_map(|p| {
         let mut written = b.args_iter().collect::<BTreeSet<_>>();
+        let mut visited = BTreeSet::new();
         let mut word = Vec::new();
         let install = |written: &mut BTreeSet<Local>, target, span| {
             // Only an editable binding can get another value. In
@@ -38,11 +39,14 @@ pub(super) fn read(
                 && (target == mir::RETURN_PLACE
                     || target.index() > b.arg_count && !b.local_decls[target].is_user_variable())
             {
-                return Err((MissingSource, span));
+                return Err((ChangedOperand, span));
             }
             Ok(())
         };
         for &n in &p.value {
+            if !visited.insert(n) {
+                return Err((Cycle, b.span));
+            }
             let block = mir::BasicBlock::from_usize(n);
             for (statement_index, stmt) in b[block].statements.iter().enumerate() {
                 let S::Assign(a) = &stmt.kind else { continue };

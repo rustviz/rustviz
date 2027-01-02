@@ -6,8 +6,19 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::steps::style::keyword;
 
+// Plain ASCII can stay in the left-to-right row. Give each
+// other token its own isolate, even in a list of missing names.
+fn plain(row: &mut String, text: &str) {
+    // A control picture is non-ASCII even when the token was ASCII.
+    let escaped = xml(text);
+    if text.is_ascii() {
+        row.push_str(&escaped);
+    } else {
+        write!(row, "<tspan>{escaped}</tspan>").unwrap();
+    }
+}
+
 fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)], operator: bool) {
-    let raw = xml(text);
     let class = match kind {
         K::LineComment { .. } | K::BlockComment { .. } => "comment",
         K::Literal { .. } => "string",
@@ -18,6 +29,7 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)], operator:
                     K::Ident | K::RawIdent | K::OpenBracket | K::CloseBracket
                 )) =>
         {
+            let raw = xml(text);
             let p = links[0].1;
             let code = links
                 .iter()
@@ -39,17 +51,11 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)], operator:
         }
         K::Ident if keyword(text) => "kw",
         _ => {
-            // Keep unlinked names and directional whitespace in their own
-            // isolates too. Plain ASCII can stay in the left-to-right row.
-            if text.is_ascii() {
-                row.push_str(&raw);
-            } else {
-                write!(row, "<tspan>{raw}</tspan>").unwrap();
-            }
+            plain(row, text);
             return;
         }
     };
-    write!(row, r#"<tspan class="{class}">{raw}</tspan>"#).unwrap();
+    write!(row, r#"<tspan class="{class}">{}</tspan>"#, xml(text)).unwrap();
 }
 
 pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (String, Vec<usize>) {
@@ -76,15 +82,19 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
             .peek()
             .filter(|((a, b), _)| *a <= at && end <= *b)
             .map_or(&[][..], |(_, subjects)| subjects.as_slice());
-        if file.author.ends.get(&(line + 1)) == Some(&at) {
-            at = end;
-            continue;
-        }
+        // A token can cross several empty rows. Split it first so
+        // that every line break still advances the physical address.
+        let mut offset = at;
         for (i, part) in file.text[at..end].split('\n').enumerate() {
             if i > 0 {
                 line += 1;
             }
-            if !part.is_empty() {
+            if !part.is_empty()
+                && file
+                    .author
+                    .limit(line + 1, file.lines[line])
+                    .is_none_or(|end| offset < end)
+            {
                 // Only a whitespace token can indent a row. A literal
                 // or comment can continue with significant spaces.
                 if t.kind == K::Whitespace && contents[line].is_empty() {
@@ -92,6 +102,7 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
                 }
                 token(&mut contents[line], part, t.kind, link, operator);
             }
+            offset += part.len() + 1;
         }
         at = end;
     }
@@ -100,16 +111,45 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
     let mut code = String::from(r#"<g id="code">"#);
     for (i, (raw, text)) in file.text.split('\n').zip(contents).enumerate() {
         let n = i + 1;
-        let row = &scene.rows[i + 1];
+        let row = &scene.rows[n];
+        let y = usize::midpoint(row.first, row.last) + 5;
+        match row.listing {
+            ListingRow::Source => {}
+            ListingRow::Continuation => continue,
+            ListingRow::Omission(last) => {
+                let range = if last == n {
+                    format!("Line {n}")
+                } else {
+                    format!("Lines {n} to {last}")
+                };
+                let mut message = format!("{range} not shown");
+                let mut cells = message.width();
+                let mut separator = ": ";
+                for (_, cut) in file.author.cuts.range(n..=last) {
+                    if let crate::steps::author::Cut::Hidden(Some(name)) = *cut {
+                        let raw = file.snippet(name);
+                        cells += separator.len() + raw.width() + 2;
+                        message.push_str(separator);
+                        message.push('`');
+                        plain(&mut message, raw);
+                        message.push('`');
+                        separator = ", ";
+                    }
+                }
+                let x = 12 + 9 * (digits + 3);
+                width = width.max(x + 9 * (cells + 1) + 20);
+                write!(code, r#"<text class="code" data-rv-kind="omission" x="{x}" y="{y}" style="fill:var(--rv-comment)">{message}.</text>"#).unwrap();
+                continue;
+            }
+        }
         let tracks = row.tracks();
         let spread = if tracks > 1 {
             format!(r#" data-rv-spread="{}""#, row.last - row.first)
         } else {
             String::new()
         };
-        let y = usize::midpoint(row.first, row.last) + 5;
-        let raw = match file.author.ends.get(&(i + 1)) {
-            Some(&end) => &file.text[file.lines[i]..end],
+        let raw = match file.author.limit(n, file.lines[i]) {
+            Some(end) => &file.text[file.lines[i]..end],
             None => raw,
         };
         let cells = raw.width() + 4 * raw.matches('\t').count() + digits + 3;

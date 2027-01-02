@@ -241,7 +241,7 @@ pub(super) fn walks<'tcx>(
             switches,
         });
     }
-    if let Some((dimension, measured, limit)) = size.excess() {
+    if let Some((dimension, measured, limit)) = size.excess(0) {
         return Err((
             Budget {
                 ways,

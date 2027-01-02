@@ -407,3 +407,60 @@ fn a_borrow_through_a_name_constrains_the_other_arm() {
         "wrong lifetime requirements",
     );
 }
+
+#[test]
+fn which_assignment_ends_the_restriction_on_the_name() {
+    with_compiler("71/reassigned_scope", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        assert!(page.inventory.iter().all(|body| body.drawn));
+        publish(tcx, &file, &records, page).unwrap();
+        // The three assignments have the same text. The first
+        // changes a shadowing name. The last follows the call.
+        for other in ["[[8,8,9]]", "[[12,4,5]]"] {
+            let mut wrong = page::render(&file, &records);
+            let panel = &mut wrong.timeline_panel;
+            let mark=Document::parse(panel).unwrap().descendants().find(|n|
+                n.attribute("data-tooltip-text")==Some("p₁ is reassigned, so the mutable borrow on L11 no longer restricts p₁.")
+            ).unwrap().range();
+            let changed = panel[mark.clone()].replace("[[11,13,14]]", other);
+            assert_ne!(panel[mark.clone()], changed);
+            panel.replace_range(mark, &changed);
+            let err = publish(tcx, &file, &records, wrong).unwrap_err();
+            assert!(format!("{err:#}").contains("wrong source range"), "{err:#}");
+        }
+    });
+
+    fn move_end<const ROW: usize>(_: usize, h: &mut history::History) -> Option<usize> {
+        use history::{Action, Holder, Requirement};
+        let other = h
+            .events
+            .iter()
+            .position(|e| e.row == ROW && matches!(e.action, Action::Write { .. }))
+            .unwrap();
+        let end = h
+            .shared
+            .ends
+            .iter_mut()
+            .find(|e| matches!(e.last().map(|u| u.by), Some(Holder::Replaced { .. })))
+            .unwrap()
+            .last_mut();
+        assert_eq!(h.events[end.after].row, 11);
+        assert!(matches!(end.by,Holder::Replaced{last:Requirement::Use(k),..} if k>end.after));
+        end.after = other;
+        None
+    }
+    paths::refused(
+        "71/reassigned_scope",
+        "which",
+        move_end::<8>,
+        "wrong last demand",
+    );
+    paths::refused(
+        "71/reassigned_scope",
+        "which",
+        move_end::<12>,
+        "wrong last demand",
+    );
+}

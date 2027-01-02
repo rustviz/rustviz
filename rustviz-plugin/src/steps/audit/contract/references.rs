@@ -5,32 +5,13 @@ mod claims;
 use crate::steps::words::{BorrowDate, Continuation, Ground, Receipt, ResultForm};
 
 impl Contract {
-    fn continuation_date(
+    pub(super) fn references(
+        &mut self,
         file: &File,
+        grid: &Grid,
         f: &Function,
         h: &Facts<'_>,
-        call: Id,
-        issue: Id,
-    ) -> Result<(BorrowDate, Site)> {
-        let end = h.loan_end(issue)?.at(&h.turns);
-        if let Some(t) = h
-            .turns
-            .iter()
-            .find(|t| call < t.start && (t.start, t.fork.test.end) <= end)
-        {
-            let site = t.fork.test;
-            return Ok((BorrowDate::AtChoice { line: site.first }, site));
-        }
-        ensure!(end.1 == usize::MAX, "result borrow lost on entry");
-        Ok((
-            BorrowDate::End(h.date(end)?.0),
-            Self::last_token(file, f, h, end.0)?,
-        ))
-    }
-
-    // Recover the disposition by looking for the consumer. The calls
-    // used as destinations need names before their inputs are checked.
-    pub(super) fn references(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
+    ) -> Result<()> {
         let mut uses = BTreeMap::new();
         for (i, e) in h.events.iter().enumerate() {
             if let Some((call, target)) = elements::copy(f, h.events, i)? {
@@ -45,6 +26,7 @@ impl Contract {
                 Action::Write {
                     target,
                     input: Input::From(k),
+                    ..
                 } => {
                     uses.insert(
                         *k,
@@ -66,10 +48,10 @@ impl Contract {
                     if text.starts_with('[') && text.ends_with(']') {
                         self.subscripts.insert(i);
                     }
-                    let name = spelling(text, f);
+                    let name = callee(file, f, h, i)?;
                     self.calls.insert(i, (name.clone(), *path));
                     for input in args {
-                        if let Input::From(k) = input {
+                        if let Input::From(k) = input.address(h.events) {
                             uses.insert(*k, (Receipt::Argument(name.clone()), Some(*path)));
                         }
                     }
@@ -126,7 +108,7 @@ impl Contract {
                 );
                 previous = Some(r.position);
                 let operand = args.get(r.position).context("missing argument position")?;
-                let k = match *operand {
+                let k = match *operand.address(h.events) {
                     Input::Constant if !mutable => continue,
                     Input::From(k) if k < i => k,
                     _ => bail!("not a reference operand"),
@@ -157,20 +139,64 @@ impl Contract {
                     } if reference(result) => (Origin::Result(k), path),
                     Action::Borrow { source, access, .. } => {
                         ensure!(
-                            mutable || access.direct_shared(),
-                            "result requires a direct shared loan"
+                            mutable
+                                || (access.kind == BorrowKind::Shared
+                                    && (!access.through
+                                        || f.bindings[source.slot].ty.is_mutable_reference())),
+                            "result needs a shared loan of the selected place"
                         );
-                        ensure!(
-                            h.loan_end(k)?.at(&h.turns).0 < i || !matches!(to, Receipt::Unused),
-                            "discard prolonged a borrow"
-                        );
-                        let (until, mark) = Self::continuation_date(file, f, h, i, k)?;
+                        let end = shared.ends.iter().find(|end| end.issue == k);
+                        let (until, mark, finish) = if shared.returned == Some(k) {
+                            ensure!(
+                                end.is_none()
+                                    && matches!(to, Receipt::Caller)
+                                    && access.through
+                                    && access.kind == BorrowKind::Shared
+                                    && source.slot < f.parameters
+                                    && requires.len() == 1
+                                    && r.position == 0
+                                    && !shared.slices.contains(&i),
+                                "unexpected returned loan"
+                            );
+                            (BorrowDate::Return, None, None)
+                        } else {
+                            let end = end.context("untimed argument")?;
+                            let at = end.at(&h.turns);
+                            ensure!(
+                                at.0 < i || !matches!(to, Receipt::Unused),
+                                "discard prolonged a borrow"
+                            );
+                            if let Some(t) = h
+                                .turns
+                                .iter()
+                                .find(|t| t.start > i && (t.start, t.fork.test.end) <= at)
+                            {
+                                let test = t.fork.test;
+                                (BorrowDate::AtChoice { line: test.first }, Some(test), None)
+                            } else {
+                                let usage = end.last().context("missing intervening test")?;
+                                let last = usage.after;
+                                let (token, finish) = Self::last_tokens(file, grid, f, h, last)?;
+                                (
+                                    if matches!(usage.by, Holder::Replaced { .. }) {
+                                        BorrowDate::Reassigned {
+                                            assignment: h.events[last].row,
+                                        }
+                                    } else {
+                                        BorrowDate::End(h.events[last].row)
+                                    },
+                                    Some(token),
+                                    finish,
+                                )
+                            }
+                        };
                         let continuation = Continuation {
                             slice_result: shared.slices.contains(&i),
                             to: to.clone(),
                             until,
                         };
                         let claim = Claim::CallBorrow {
+                            argument: Self::argument_number(h, i, k)?,
                             joined: false,
                             access,
                             as_slice: shared.slices.contains(&k),
@@ -185,7 +211,8 @@ impl Contract {
                         let word = Sentence::event(k, claim, source.token)
                             .to(Some(*path))
                             .to(target)
-                            .to(Some(mark));
+                            .to(mark)
+                            .to(finish.filter(|s| s.end != path.end));
                         ensure!(
                             self.extended.insert(k, word).is_none(),
                             "shared argument site"
@@ -209,16 +236,12 @@ impl Contract {
                     .eq(shared.results.get(&i).context("missing result")?),
                 "incomplete result requirements"
             );
-            let mut owners = vec![];
-            let mut seen = BTreeSet::new();
-            for issue in issues {
-                let slot = shared.loans[&issue].owner;
-                if seen.insert(slot) {
-                    owners.push(f.bindings[slot].label.clone());
-                }
-            }
+            let owners = h.result_owners(f, i)?;
             if matches!(to, Receipt::Caller) {
-                ensure!(owners.is_empty(), "local borrow escaped");
+                ensure!(
+                    owners.len() == issues.len() && issues.into_iter().eq(shared.returned),
+                    "local borrow escaped"
+                );
             }
             if matches!(to, Receipt::Unused) {
                 self.unused.insert(i);
@@ -245,13 +268,26 @@ impl Contract {
                     Action::Borrow { source, access, .. } => {
                         ensure!(
                             source.slot == slot
-                                && access.direct_shared()
-                                && binding.ty == Kind::STRING
+                                && access.kind == BorrowKind::Shared
+                                && binding.ty
+                                    == if access.through {
+                                        Kind::Mutable(Ground::String)
+                                    } else {
+                                        Kind::STRING
+                                    }
                                 && shared.results[&i] == [k]
-                                && owners.as_slice() == std::slice::from_ref(&binding.label),
+                                && owners
+                                    == [crate::steps::audit::borrowed_name(
+                                        &binding.label,
+                                        access.through
+                                    )],
                             "not the borrowed String"
                         );
-                        ResultForm::Into(binding.label.clone())
+                        if access.through {
+                            ResultForm::Through(binding.label.clone())
+                        } else {
+                            ResultForm::Into(binding.label.clone())
+                        }
                     }
                     Action::Read {
                         source,
@@ -313,6 +349,34 @@ impl Contract {
     // of the writer's input classification. Transfer keys increase
     // in event order, then in the order of separate releases.
     pub(super) fn unused_signs(&mut self, h: &Facts<'_>) -> Result<()> {
+        // Every sign on an index that lends a copied element
+        // identifies the same disposition, including the return.
+        for arrow in self.transfers.values_mut() {
+            for port in [arrow.from, arrow.to] {
+                let Subject::Call(id) = port else { continue };
+                let Some(result) = self.results.get(&id) else {
+                    continue;
+                };
+                if matches!(
+                    result.claim,
+                    Claim::ReferenceResult {
+                        to: Receipt::Element(_),
+                        ..
+                    }
+                ) {
+                    ensure!(
+                        arrow
+                            .sign
+                            .replace(Sentence {
+                                fact: Fact::Function(id),
+                                ..result.clone()
+                            })
+                            .is_none(),
+                        "two results on one arrow"
+                    );
+                }
+            }
+        }
         if self.unused.is_empty() {
             return Ok(());
         }
@@ -323,6 +387,16 @@ impl Contract {
             } else if let (Subject::Call(i), Fact::Release(_)) = (arrow.from, arrow.word.fact) {
                 at.entry(i).or_insert(id);
             }
+        }
+        // The receiving sign on each arm identifies its input.
+        // Date a discarded result at the call in this case.
+        for &k in &self.explained {
+            if let Some(Subject::Call(call)) = self.transfers.get(&k).map(|t| &t.to) {
+                at.remove(call);
+            }
+        }
+        for sign in self.free.values() {
+            at.remove(&sign.call);
         }
         let mut reads = BTreeMap::new();
         for &call in &self.unused {
@@ -335,7 +409,6 @@ impl Contract {
                             FreeSign {
                                 call,
                                 row: h.events[call].row,
-                                consumer: None,
                                 word: result
                             }
                         )
@@ -348,15 +421,15 @@ impl Contract {
                 .transfers
                 .get_mut(&id)
                 .context("missing argument or end")?;
-            let [sign] = transfer.sign.as_mut_slice() else {
-                bail!("missing single function sign");
-            };
             ensure!(
-                sign.fact == Fact::Function(call),
+                transfer.to == Subject::Call(call) || transfer.from == Subject::Call(call),
                 "different call on the arrow"
             );
-            result.fact = sign.fact;
-            *sign = result;
+            result.fact = Fact::Function(call);
+            ensure!(
+                transfer.sign.replace(result).is_none(),
+                "two results on one arrow"
+            );
             if transfer.to != Subject::Call(call) {
                 continue;
             }
@@ -452,8 +525,51 @@ impl Contract {
         })
     }
 
-    pub(super) fn last_token(file: &File, f: &Function, h: &Facts<'_>, k: Id) -> Result<Site> {
-        Ok(match h.events[k].action {
+    // Opposite direction from the renderer. Start at the saved
+    // direct issues for this call, then locate the written input.
+    pub(super) fn argument_number(h: &Facts<'_>, call: Id, id: Id) -> Result<Option<usize>> {
+        let Action::Borrow { source, access, .. } = h.events[id].action else {
+            bail!("missing borrowed argument")
+        };
+        let Action::Call {
+            ref args,
+            ref format,
+            ..
+        } = h.events[call].action
+        else {
+            bail!("missing destination")
+        };
+        if format.is_some() || access.kind != BorrowKind::Shared {
+            return Ok(None);
+        }
+        let another = h.shared.arguments.iter().any(|(&k, saved)| {
+            k != id
+                && saved.call == call
+                && saved.issues.first() == Some(&k)
+                && matches!(h.events[k].action, Action::Borrow { source: p, access: b, .. }
+                if p.slot == source.slot && b == access)
+        });
+        if !another {
+            return Ok(None);
+        }
+        let i = args
+            .iter()
+            .position(|a| *a.address(h.events) == Input::From(id))
+            .context("no position for this borrow")?;
+        Ok(Some(i + 1))
+    }
+
+    // Recover the complete use from the operation and the checked
+    // input of its receipt. A declaration can receive the value
+    // before that initializer has finished.
+    pub(super) fn last_tokens(
+        file: &File,
+        grid: &Grid,
+        f: &Function,
+        h: &Facts<'_>,
+        k: Id,
+    ) -> Result<(Site, Option<Site>)> {
+        let token = match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
             Action::Build { ref shape, .. } => shape.head,
             Action::Borrow { source, .. } => source.token,
@@ -482,55 +598,32 @@ impl Contract {
                 _ => bail!("missing call"),
             },
             _ => bail!("no visible witness for the loan end"),
-        })
-    }
-
-    // Determine the public head by the affected value, without
-    // consulting the conflict list supplied by replay.
-    pub(super) fn conflict(h: &Facts<'_>, origin: Origin, loss: Loss) -> Result<Id> {
-        let issues = h.issues(&origin)?;
-        // A mutable result has just one possible cause. The caller
-        // checks the precise access and its date against this loan,
-        // including a later read, reservation or shared borrow.
-        if let [only] = issues {
-            if matches!(h.events[*only].action, Action::Borrow { access, .. }
-                if access.kind == BorrowKind::Mutable && !access.through)
-            {
-                return Ok(*only);
+        };
+        let finish = match h.events[k].action {
+            Action::Load {
+                base_end,
+                implicit: false,
+                ..
+            } if token.last != h.events[k].row => {
+                let base = file
+                    .range(token.start, base_end)
+                    .context("missing pointer")?;
+                let close = grid.ending(base)?;
+                ensure!(
+                    fragment(file, close) == Some(")"),
+                    "missing close of pointer"
+                );
+                Some(close)
             }
-        }
-        for &issue in issues {
-            let loan = &h.shared.loans[&issue];
-            match loss {
-                Loss::Close(slot) if slot == loan.owner => return Ok(issue),
-                Loss::Borrow(k) => {
-                    if matches!(h.events[k].action, Action::Borrow { source, access, .. }
-                        if source.slot == loan.owner && access.kind == BorrowKind::Mutable)
-                    {
-                        return Ok(issue);
-                    }
-                }
-                Loss::Activation(k) => {
-                    if h.shared.ends.iter().any(|e| {
-                        matches!(e.last().map(|u|u.by), Some(Holder::Argument { call, .. }) if call == k)
-                            && matches!(h.events[e.issue].action, Action::Borrow { source, access, .. }
-                                if source.slot == loan.owner && access.kind == BorrowKind::Reserved)
-                    }) {
-                        return Ok(issue);
-                    }
-                }
-                Loss::Move(k) | Loss::Replace(k) => match h.events[k].action {
-                    Action::Read { receipt, .. } | Action::Drop { value: receipt, .. }
-                        if receipt == loan.receipt =>
-                    {
-                        return Ok(issue)
-                    }
-                    Action::Write { target, .. } if target.slot == loan.owner => return Ok(issue),
-                    _ => {}
-                },
-                _ => {}
+            Action::Inspect { .. } | Action::Store { .. } | Action::Write { .. } => {
+                let rhs = h.operand(k)?;
+                ensure!(rhs.last == h.events[k].row, "last use on the wrong row");
+                (rhs.last != token.last)
+                    .then(|| grid.ending(rhs))
+                    .transpose()?
             }
-        }
-        bail!("no requirement on invalidated value")
+            _ => None,
+        };
+        Ok((token, finish))
     }
 }

@@ -155,8 +155,31 @@ impl Application<'_> {
                         (Action::Read { source, .. }, WriteFrom::Binding(name)) if k == *i => {
                             *name == self.f.bindings[source.slot].label
                         }
-                        (Action::Call { path, .. }, WriteFrom::Call(name)) if k == *i => {
-                            *name == self.name(*path)?
+                        (Action::Read { source, .. }, WriteFrom::Value(name)) if k == write => {
+                            *i < write
+                                && self.h.events[*i].row < self.h.events[write].row
+                                && *name == self.f.bindings[source.slot].label
+                                && self.f.bindings[source.slot].ty == *ty
+                                && word.sites.starts_with(&[source.token, target.token])
+                        }
+                        (Action::Call { .. }, WriteFrom::Call(name)) if k == *i => {
+                            *name == self.name(*i)?
+                        }
+                        (Action::Save { choice, result, .. }, WriteFrom::Choice(keyword))
+                            if k == write =>
+                        {
+                            result == ty
+                                && matches!(*keyword, "if" | "match")
+                                && self.h.turns.iter().any(|t| {
+                                    t.fork.extent == *choice
+                                        && t.start <= *i
+                                        && *i < t.end
+                                        && t.end <= write
+                                        && self
+                                            .file
+                                            .keyword(choice.start, t.fork.test.start, keyword)
+                                            .is_some_and(|site| word.sites.contains(&site))
+                                })
                         }
                         _ => false,
                     },

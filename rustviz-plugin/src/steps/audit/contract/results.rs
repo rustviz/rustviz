@@ -10,6 +10,7 @@ pub(in crate::steps::audit) struct ResultPlace {
     pub(super) anchor: Site,
     kind: Kind,
     target: written::Place,
+    through: bool,
     // A nonempty list witnesses occupancy strictly inside a choice
     // that starts with the destination empty on every visit.
     inner: Vec<Site>,
@@ -27,10 +28,16 @@ pub(in crate::steps::audit) fn results(
     for h in visits {
         let mut used = BTreeSet::new();
         for (i, e) in h.events.iter().enumerate() {
-            let Action::Write {
+            let (Action::Write {
                 target,
                 input: Input::From(k),
-            } = e.action
+                ..
+            }
+            | Action::Store {
+                target,
+                input: Input::From(k),
+                ..
+            }) = e.action
             else {
                 continue;
             };
@@ -55,7 +62,16 @@ pub(in crate::steps::audit) fn results(
                     && used.insert(choice.start),
                 "result outside assignment"
             );
-            let kind = f.bindings[target.slot].ty.clone();
+            let through = h.indirect.contains_key(&i);
+            ensure!(
+                through == matches!(e.action, Action::Store { .. }),
+                "wrong assignment path"
+            );
+            let kind = match (&f.bindings[target.slot].ty, through) {
+                (Kind::Mutable(base), true) => Kind::Value(base.clone()),
+                (_, true) => bail!("store by a nonmutable reference"),
+                (ty, false) => ty.clone(),
+            };
             ensure!(
                 kind == *result && !reference(&kind) && kind != Kind::UNIT,
                 "wrong result place"
@@ -66,39 +82,41 @@ pub(in crate::steps::audit) fn results(
                 _ => bail!("unknown choice"),
             };
             let anchor = grid.control(file, choice.start, root.fork.test.start, keyword)?;
-            // Find the occupant at entry. A move during the expression
-            // cannot undo that witness. Count every inner write too,
-            // even one followed by an immediate move.
-            let mut occupied = false;
-            for event in &h.events[..k] {
-                match event.action {
-                    Action::Enter { slot } if slot == target.slot => occupied = true,
-                    Action::Write { target: p, .. } if p.slot == target.slot => {
-                        if p.token.end <= choice.start {
-                            occupied = true;
-                        } else {
-                            ensure!(
-                                choice.start <= p.token.start && p.token.end <= choice.end,
-                                "write outside choice"
-                            );
-                            inside
-                                .entry(choice.start)
-                                .or_default()
-                                .insert(p.token.start, p.token);
+            if !through {
+                // Find the occupant at entry. A move during the expression
+                // cannot undo that witness. Count every inner write too,
+                // even one followed by an immediate move.
+                let mut occupied = false;
+                for event in &h.events[..k] {
+                    match event.action {
+                        Action::Enter { slot } if slot == target.slot => occupied = true,
+                        Action::Write { target: p, .. } if p.slot == target.slot => {
+                            if p.token.end <= choice.start {
+                                occupied = true;
+                            } else {
+                                ensure!(
+                                    choice.start <= p.token.start && p.token.end <= choice.end,
+                                    "write outside choice"
+                                );
+                                inside
+                                    .entry(choice.start)
+                                    .or_default()
+                                    .insert(p.token.start, p.token);
+                            }
                         }
+                        Action::Read {
+                            source,
+                            mode: Mode::Move,
+                            ..
+                        } if source.slot == target.slot && source.token.end <= choice.start => {
+                            occupied = false
+                        }
+                        _ => {}
                     }
-                    Action::Read {
-                        source,
-                        mode: Mode::Move,
-                        ..
-                    } if source.slot == target.slot && source.token.end <= choice.start => {
-                        occupied = false
-                    }
-                    _ => {}
                 }
-            }
-            if occupied {
-                initial.insert(choice.start);
+                if occupied {
+                    initial.insert(choice.start);
+                }
             }
             let expected = ResultPlace {
                 slot: target.slot,
@@ -107,6 +125,7 @@ pub(in crate::steps::audit) fn results(
                 anchor,
                 kind,
                 target,
+                through,
                 inner: vec![],
             };
             if let Some(prior) = places.get(&choice.start) {
@@ -124,7 +143,7 @@ pub(in crate::steps::audit) fn results(
                 place.inner.extend(writes.into_values());
             }
         }
-        if initial.contains(&start) || !place.inner.is_empty() {
+        if place.through || initial.contains(&start) || !place.inner.is_empty() {
             place.slot = next;
             next += 1;
         }
@@ -148,10 +167,17 @@ impl ResultPlace {
         }
         let mut title = Sentence::at(
             Fact::ResultColumn(self.choice.start),
-            Claim::ResultColumn {
-                name: f.bindings[self.target.slot].label.clone(),
-                keyword: self.keyword,
-                still: self.inner.is_empty(),
+            if self.through {
+                Claim::StoreColumn {
+                    pointer: f.bindings[self.target.slot].label.clone(),
+                    keyword: self.keyword,
+                }
+            } else {
+                Claim::ResultColumn {
+                    name: f.bindings[self.target.slot].label.clone(),
+                    keyword: self.keyword,
+                    still: self.inner.is_empty(),
+                }
             },
             self.target.token,
         )
@@ -199,13 +225,24 @@ impl ResultPlace {
         i: Id,
         old: Option<Id>,
     ) -> Result<()> {
-        let Action::Write {
+        let (Action::Write {
             target,
             input: Input::From(k),
-        } = h.events[i].action
+            ..
+        }
+        | Action::Store {
+            target,
+            input: Input::From(k),
+            ..
+        }) = h.events[i].action
         else {
             bail!("missing assignment")
         };
+        ensure!(
+            target == self.target
+                && self.through == matches!(h.events[i].action, Action::Store { .. }),
+            "different assignment"
+        );
         let col = &c.columns[self.slot];
         ensure!(
             col.changes
@@ -213,17 +250,28 @@ impl ResultPlace {
                 .is_some_and(|change| change.marks(k) && change.after == Some(Access::Waiting))
                 && h.events[k + 1..i]
                     .iter()
-                    .all(|e| matches!(e.action, Action::Drop { .. })),
+                    .all(|e| matches!(e.action, Action::Drop { .. } | Action::DropThrough { .. })),
             "missing or interrupted result"
         );
         let row = h.events[i].row;
         let moves = takes(&self.kind);
-        let claim = Claim::Install {
-            name: c.columns[target.slot].label.clone(),
-            keyword: self.keyword,
-            moved: moves,
+        let word = if let Some((pointer, owners)) = h.indirect.get(&i) {
+            let claim = Claim::IndirectWrite(
+                pointer.clone(),
+                self.kind.clone(),
+                WriteFrom::Choice(self.keyword),
+            );
+            Sentence::event(i, claim, target.token)
+                .to(Some(self.anchor))
+                .with_sites(owners)
+        } else {
+            let claim = Claim::Install {
+                name: c.columns[target.slot].label.clone(),
+                keyword: self.keyword,
+                moved: moves,
+            };
+            Sentence::event(i, claim, target.token).to(Some(self.anchor))
         };
-        let word = Sentence::event(i, claim, target.token).to(Some(self.anchor));
         if self.slot == target.slot {
             ensure!(
                 old.is_none() && !col.result(),
@@ -233,18 +281,18 @@ impl ResultPlace {
             return Ok(());
         }
         c.columns[self.slot].close(i, row, vec![word.clone()], None);
-        c.columns[target.slot].install(i, row, word.clone(), old.map(|j| (j, target.token)));
+        c.accept(h, i, target, old, word.clone());
         ensure!(
             c.transfers
                 .insert(
                     i,
                     Transfer {
+                        sign: None,
                         row,
                         from: Subject::Slot(self.slot),
                         to: Subject::Slot(target.slot),
                         moves,
                         word,
-                        sign: vec![],
                     }
                 )
                 .is_none(),
@@ -273,16 +321,20 @@ fn supply<'h>(
     };
     let leaf = e.arm_value.context("which arm supplied this value?")?;
     ensure!(
-        !reference(result)
-            && result != &Kind::UNIT
-            && choice.start < leaf.start
-            && leaf.end <= choice.end,
+        result != &Kind::UNIT && choice.start < leaf.start && leaf.end <= choice.end,
         "wrong result"
     );
     if let Input::From(k) = *input {
-        ensure!(k < i && h.events[k].row == e.row, "wrong supplying row");
+        ensure!(
+            k < i
+                && (h.events[k].row == e.row
+                    || (reference(result) && c.deliveries.get(&i) == Some(&(k, usize::MAX)))),
+            "wrong supplying row"
+        );
         let (kind, source) = match &h.events[k].action {
             Action::Read { source, .. } => (&c.columns[source.slot].kind, source.token),
+            Action::Borrow { source, .. } if reference(result) => (result, source.token),
+            Action::Load { source, result, .. } => (result, source.token),
             Action::Call { path, result, .. } => (result, *path),
             Action::Build { shape, result, .. } => (result, shape.head),
             _ => bail!("wrong supplier"),
@@ -293,13 +345,53 @@ fn supply<'h>(
         );
         Ok((result, leaf, Some(k)))
     } else {
-        ensure!(scalar(result), "missing whole operand");
+        ensure!(
+            scalar(result) || (*result == Kind::STR && *input == Input::Constant),
+            "missing whole operand"
+        );
         if let Input::Computed(k) = *input {
             let (ty, site) = Contract::calculated(h, k, i, seen)?;
             ensure!(ty == *result && site == leaf, "wrong result of calculation");
         }
         Ok((result, leaf, None))
     }
+}
+
+// Only the right operand of a built-in update can be a saved
+// choice here. It is ready before the target read after the join.
+// The caller checks the actual input to the operation.
+pub(super) fn update(
+    c: &Contract,
+    h: &Facts<'_>,
+    saved: Id,
+    read: Id,
+    kind: &Kind,
+    seen: &mut BTreeSet<Id>,
+) -> Result<Option<Id>> {
+    let Action::Save { choice, .. } = h.events[saved].action else {
+        bail!("missing update operand")
+    };
+    let turn = h
+        .turns
+        .iter()
+        .find(|t| t.fork.extent == choice)
+        .context("no choice for update")?;
+    let arm = turn.fork.arms[turn.arm]
+        .body
+        .context("missing update arm")?;
+    let (ty, leaf, source) = supply(c, h, saved, seen)?;
+    ensure!(
+        ty == kind
+            && scalar(ty)
+            && turn.start <= saved
+            && saved < turn.end
+            && turn.end <= read
+            && seen.insert(saved)
+            && arm.start <= leaf.start
+            && leaf.end <= arm.end,
+        "wrong selected update operand"
+    );
+    Ok(source)
 }
 
 pub(super) fn argument(
@@ -323,7 +415,11 @@ pub(super) fn argument(
         .context("no arm for argument")?;
     ensure!(
         turn.start <= i
-            && i < turn.end
+            && (i < turn.end
+                || (i == turn.end
+                    && reference(kind)
+                    && source.is_some_and(|k| turn.start <= k && k < turn.end)
+                    && h.positions[i] == choice.end))
             && turn.end <= call
             && seen.insert(i)
             && arm.start <= leaf.start
@@ -333,19 +429,16 @@ pub(super) fn argument(
     );
     if let Some(k) = source {
         c.use_input(h, k, Destination::Argument(call), seen)?;
-        if matches!(
-            h.events[k].action,
-            Action::Read { .. } | Action::Build { .. }
-        ) {
-            let tr = c
-                .transfers
-                .get_mut(&k)
-                .context("missing argument transfer")?;
-            tr.sign = vec![tr.word.clone()];
-            return Ok(());
-        }
-        if !scalar(kind) {
-            // A forwarded whole result was paid by the inner call.
+        // The receiving sign identifies the argument on this arm.
+        // A whole result has a second sign for its own supplier.
+        if !scalar(kind)
+            || matches!(
+                h.events[k].action,
+                Action::Read { .. } | Action::Build { .. }
+            )
+        {
+            ensure!(c.transfers.contains_key(&k), "missing argument transfer");
+            c.explained.insert(k);
             return Ok(());
         }
     }
@@ -362,7 +455,6 @@ pub(super) fn argument(
     let sign = FreeSign {
         call,
         row: h.events[i].row,
-        consumer: None,
         word,
     };
     ensure!(c.free.insert(i, sign).is_none(), "reused argument sign");

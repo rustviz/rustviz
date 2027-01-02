@@ -57,6 +57,10 @@ pub(super) struct Function {
     pub parameters: usize,
     pub bindings: Vec<Binding>,
     pub busiest: Option<(usize, usize)>,
+    /// Extra places to insert a statement, even in a run of `();`
+    /// which may require no MIR locations at all.
+    #[serde(skip)]
+    pub inline: usize,
 }
 
 #[derive(Serialize)]
@@ -151,6 +155,42 @@ pub(super) struct Expr {
     pub ungrouped: Site,
     pub ty: Kind,
     pub form: Form,
+}
+
+impl Expr {
+    // The exact &String to &str adjustment can sit on braces.
+    // The block delivers its tail, and that expression still owns
+    // the source token, the loan and any written call signature.
+    fn into_slice(mut self, at: Span) -> Check<Self> {
+        if self.ty != Kind::Shared(Ground::String) {
+            return Err((Adjustment, at));
+        }
+        match &mut self.form {
+            Form::Block(block) => {
+                let tail = block.tail.take().ok_or((Adjustment, at))?;
+                block.tail = Some(tail.into_slice(at)?);
+            }
+            // One leaf supplies the block on each visit. The test
+            // and statements on the way keep their own types.
+            Form::Choose { arms, .. } => {
+                for arm in arms {
+                    let tail = arm.body.take().ok_or((Adjustment, at))?;
+                    arm.body = Some(tail.into_slice(at)?);
+                }
+            }
+            Form::Borrow { .. } | Form::Read(_) | Form::Call { .. } | Form::FieldAddress { .. } => {
+                return Ok(Self {
+                    site: self.site,
+                    ungrouped: self.ungrouped,
+                    ty: Kind::STR,
+                    form: Form::Slice(Box::new(self)),
+                });
+            }
+            _ => return Err((Adjustment, at)),
+        }
+        self.ty = Kind::STR;
+        Ok(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -278,6 +318,9 @@ pub(super) enum Form {
     Slice(Box<Expr>),
     Assign {
         target: Target,
+        // Includes grouping that expansion can strip from value.site.
+        #[serde(skip)]
+        rhs: Site,
         value: Box<Expr>,
     },
     Format {
@@ -560,9 +603,14 @@ fn independent_inputs(sig: ty::PolyFnSig<'_>) -> bool {
             .any(|r| !r.is_erased())
 }
 
-// A caller needs the callee's interface, even when its body uses
-// operations outside this lesson. Do not recursively check callees.
-
+pub(super) fn ordinary_header(sig: &hir::FnSig<'_>) -> bool {
+    sig.decl.opt_delegation_sig_id().is_none()
+        && sig.header.is_safe()
+        && !sig.header.is_const()
+        && !sig.header.is_async()
+        && sig.header.abi == rustc_abi::ExternAbi::Rust
+        && !sig.decl.c_variadic()
+}
 fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
     match t.kind {
         hir::TyKind::Ref(..) | hir::TyKind::Infer(()) => Ok(()),
@@ -596,6 +644,63 @@ enum Supplier {
 }
 
 impl Reader<'_, '_> {
+    // Admit a shared result through &mut only for a direct standard
+    // operation. Its receiver has a fresh shared loan, and any bounds
+    // are ordinary scalar copies. Nothing else may borrow the input.
+    fn returned_view(&self, node: &hir::Expr<'_>, value: &Expr) -> bool {
+        let Form::Call { args, selected, .. } = &value.form else {
+            return false;
+        };
+        let operation = match node.kind {
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, p) => {
+                matches!(p.kind, E::Index(..))
+            }
+            E::MethodCall(..) => self
+                .types
+                .type_dependent_def_id(node.hir_id)
+                .is_some_and(|id| {
+                    !id.is_local()
+                        && (self.on_str(id)
+                            || self.cx.is_diagnostic_item(
+                                rustc_span::Symbol::intern("string_as_str"),
+                                id,
+                            ))
+                }),
+            _ => false,
+        };
+        let Some((receiver, bounds)) = args.split_first() else {
+            return false;
+        };
+        operation
+            && selected == &[0]
+            && self.shared_input(receiver)
+            && self.supplier(receiver) == Supplier::ThroughMutable
+            && self
+                .bindings
+                .iter()
+                .all(|b| b.ty.is_mutable_reference() || b.ty == Kind::Value(Ground::Usize))
+            && bounds
+                .iter()
+                .all(|e| matches!(e.form, Form::Read(_) | Form::Literal(_)))
+    }
+
+    // A fresh shared issue has a dated edge of its own to the
+    // formal input. The place can be reached through a mutable
+    // reference. This is different from passing a mutable borrow.
+    fn shared_input(&self, e: &Expr) -> bool {
+        if self.supplier(e) == Supplier::Direct {
+            return true;
+        }
+        let base = match &e.form {
+            Form::Slice(inner) => inner,
+            _ => e,
+        };
+        matches!(&base.form, Form::Borrow { source, access, forward: None }
+            if access.through && access.kind == BorrowKind::Shared
+                && self.bindings[source.slot].ty.is_mutable_reference()
+                && matches!(base.ty, Kind::Shared(_)))
+    }
+
     fn supplier(&self, mut e: &Expr) -> Supplier {
         while e.ty.is_reference() {
             if e.ty.is_mutable_reference() {
@@ -642,6 +747,7 @@ struct Reader<'a, 'tcx> {
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
+    inline: usize,
     changes: Vec<usize>,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
@@ -1116,10 +1222,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
+                        // A discarded &v[i] also creates a private &*result
+                        // after the call. There is no receiver for that loan.
                         if matches!(
                             leaf.form,
                             Form::Borrow { .. } | Form::Share(_) | Form::Slice(_)
-                        ) {
+                        ) || matches!(leaf.form, Form::Call { path, .. }
+                        if self.file.snippet(path).starts_with('['))
+                        {
                             return Err((Expression, e.span));
                         }
                     }
@@ -1176,7 +1286,17 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 _ => (e, Enclosure::TailStatement(extent)),
             };
-            (Some(self.expr_in(operand, Some(usage))?), Some(enclosure))
+            let value = self.expr_in(operand, Some(usage))?;
+            if outer
+                && matches!(value.ty, Kind::Shared(_))
+                && self.bindings[..self.parameters]
+                    .iter()
+                    .any(|b| b.ty.is_mutable_reference())
+                && (!statements.is_empty() || !self.returned_view(operand, &value))
+            {
+                return Err((Type, operand.span));
+            }
+            (Some(value), Some(enclosure))
         } else {
             (None, None)
         };
@@ -1188,13 +1308,25 @@ impl<'tcx> Reader<'_, 'tcx> {
                     .pop();
             }
         }
-        Ok(Scope {
+        let scope = Scope {
             block: site,
             statements,
             tail,
             outgoing: None,
             enclosure,
-        })
+        };
+        let items = scope
+            .statements
+            .iter()
+            .map(|s| s.site)
+            .chain(scope.tail_extent());
+        let extra = items
+            .clone()
+            .zip(items.skip(1))
+            .filter(|(a, b)| a.last == b.first)
+            .count();
+        self.inline = self.inline.saturating_add(extra);
+        Ok(scope)
     }
 
     fn activate(&mut self, slot: Slot) {
@@ -1409,7 +1541,11 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return self.reference(e, ty);
         }
-        let outgoing = if enclosing && !self.types.expr_adjustments(e).is_empty() {
+        // A slice on a block still delays delivery until the
+        // closing brace. Only its supplier moves to the tail.
+        let outgoing = if enclosing && slice {
+            Some(Outgoing::Shared)
+        } else if enclosing && !self.types.expr_adjustments(e).is_empty() {
             Some(self.outgoing(e, &ty)?)
         } else {
             None
@@ -1511,9 +1647,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 let value = Box::new(self.expr(right)?);
                 let target = self.destination(left)?;
                 if !target.through {
-                    self.suppliers[target.place.slot] = self.supplier(&value);
+                    let slot = target.place.slot;
+                    self.suppliers[slot] = self.supplier(&value);
                 }
-                Form::Assign { value, target }
+                let rhs = self
+                    .file
+                    .right_operand(ungrouped, value.site)
+                    .ok_or((MissingSource, right.span))?;
+                Form::Assign { value, target, rhs }
             }
 
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
@@ -1562,14 +1703,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             Form::Choose {
                 outgoing: finish, ..
-            } => {
-                // A shared return is attributed to the selected
-                // expression. Its adjustment after the join uses
-                // only private locals and has no named destination.
-                if usage != Use::Return || !matches!(outgoing, Some(Outgoing::Shared)) {
-                    *finish = outgoing;
-                }
-            }
+            } => *finish = outgoing,
             _ if outgoing.is_some() => return Err((Adjustment, e.span)),
             _ => {}
         }
@@ -1588,12 +1722,12 @@ impl<'tcx> Reader<'_, 'tcx> {
                 {
                     return Err((MutableSupplier, e.span));
                 }
-            } else if selected
-                .iter()
-                .any(|&i| self.supplier(&args[i]) == Supplier::ThroughMutable)
-            {
+            } else if selected.iter().any(|&i| !self.shared_input(&args[i])) {
                 return Err((MutableSupplier, e.span));
             }
+            // An index checks its own inputs, including when used
+            // directly as the receiver of a string operation.
+            if matches!(e.kind, E::Call(..) | E::MethodCall(..)) {}
             for arg in args {
                 if let Form::Borrow { source, access, .. } = arg.form {
                     if !access.through && access.kind != BorrowKind::Shared {
@@ -1630,18 +1764,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             form,
         };
         if slice {
-            if !matches!(
-                value.form,
-                Form::Borrow { .. } | Form::Read(_) | Form::Call { .. } | Form::FieldAddress { .. }
-            ) {
-                return Err((Adjustment, e.span));
-            }
-            Ok(Expr {
-                site,
-                ungrouped,
-                ty: Kind::STR,
-                form: Form::Slice(Box::new(value)),
-            })
+            value.into_slice(e.span)
         } else {
             Ok(value)
         }
@@ -1680,6 +1803,7 @@ pub(super) fn at_positions(
         locals: HashMap::new(),
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
+        inline: 0,
         changes: vec![],
         suppliers: vec![],
         exposed: BTreeSet::new(),
@@ -1805,5 +1929,6 @@ pub(super) fn at_positions(
         parameters: body.params.len(),
         bindings: r.bindings,
         busiest,
+        inline: r.inline,
     })
 }

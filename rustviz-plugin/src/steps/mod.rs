@@ -15,6 +15,7 @@ mod barriers;
 mod call_types;
 #[cfg(test)]
 mod compiler_test;
+mod drawing;
 mod expansion;
 pub(crate) mod facts;
 mod file;
@@ -136,11 +137,12 @@ enum Decision {
     Inside,
     Author {
         line: usize,
-        // Retained for readers of the existing wire format. Always false.
+        // A hide also takes the declaration off the page.
         hidden: bool,
     },
     Outside,
     Unchecked,
+    InternalError,
     Crowded {
         line: usize,
         transfers: usize,
@@ -185,12 +187,13 @@ struct Record {
 impl Record {
     // Prefer an independently locatable obstruction. Otherwise
     // retain only specific source refusals.
-    fn outside_notice(&self) -> words::Notice {
+    fn outside_notice(&self) -> (words::Notice, Option<Site>) {
         use words::Notice;
         if let Some(o) = self.obstacle {
-            return o.kind;
+            return (o.kind, Some(o.site));
         }
-        match self.written.as_ref().err().map(|e| e.reason) {
+        let refusal = self.written.as_ref().err();
+        let kind = match refusal.map(|e| e.reason) {
             Some(Reason::Repeated) => Notice::Repeated,
             Some(Reason::Substitution) => Notice::Substitution,
             Some(Reason::DropHint) => Notice::DropHint,
@@ -204,7 +207,8 @@ impl Record {
             Some(Reason::MutableSupplier) => Notice::MutableSupplier,
             Some(Reason::DropCall) => Notice::DropCall,
             _ => Notice::Outside,
-        }
+        };
+        (kind, None)
     }
 }
 
@@ -294,7 +298,7 @@ fn decide(source: &Check<written::Function>, code: &Check<lowered::Program>) -> 
             limit: PER_ROW,
         };
     }
-    if let Some((dimension, measured, limit)) = chain.size.excess() {
+    if let Some((dimension, measured, limit)) = chain.size.excess(written.inline) {
         return Decision::TooLarge {
             dimension,
             measured,
@@ -328,7 +332,7 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
     // A literal elsewhere in the file can select the type of a
     // local through a macro. Check the entire input once.
     let substituted = file.text.chars().any(|c| file::xml_char(c) != c);
-    file.author = author::plan(tcx, file, &owners);
+    file.listing.author = author::plan(tcx, file, &owners);
     file.names = whole::names(tcx, file);
     let explain = |(reason, span): (Reason, Span)| Exclusion {
         reason,
@@ -361,16 +365,16 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             let decision = decide(&written, &lowered);
             Record {
                 def: d,
-                positions,
                 name: tcx.def_path_str(d),
                 owner,
                 heading,
                 decision,
                 obstacle: if boundary.is_none() && decision == Decision::Outside {
-                    barriers::first(tcx, file, d)
+                    barriers::first(tcx, file, d, &positions)
                 } else {
                     None
                 },
+                positions,
                 written: written.map_err(explain),
                 lowered: lowered.map_err(explain),
                 values: None,
@@ -423,12 +427,16 @@ pub(super) fn emit(
     };
     let mut records = read(tcx, &mut file);
     evidence(tcx, &file, &mut records, trace);
+    let mut diagnostics = drawing::Diagnostics::for_command(args.snippet);
     let json = match trace {
-        Trace::Page => audit::deliver(tcx, &file, &records, args.page_bytes),
+        Trace::Page => audit::deliver(tcx, &file, &mut records, args.page_bytes, &mut diagnostics),
         // A trace reports membership and evidence for the original
         // file. Only the page has an author projection.
         _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
+    if json.is_err() {
+        eprint!("{}", diagnostics.text);
+    }
     match json {
         Ok(text) => {
             if tcx.dcx().has_errors().is_some() {
@@ -439,7 +447,7 @@ pub(super) fn emit(
                     .err(format!("rustviz: cannot verify the source inputs: {e}"));
                 return;
             }
-            if let Err(e) = selection::write(tcx, args, &file, text) {
+            if let Err(e) = selection::write(tcx, args, &file, text, diagnostics.text) {
                 tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }
         }
@@ -561,6 +569,7 @@ mod tests {
                 mutable: false,
             }],
             busiest: Some((1, 1)),
+            inline: 0,
         });
         let compare = |local, ty, mutable| {
             let chain = lowered::Program {

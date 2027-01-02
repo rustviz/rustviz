@@ -121,8 +121,14 @@ and keep different arguments borrowed. Other field access and features
 beyond the lesson get a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave out a function's drawing. On a `let`, the directive asks
 to omit its variables when every other drawing can still be read.
-`// rustviz: hide` means the same thing. The code and its line
-numbers stay. See the [rules for excerpts](steps/15-excerpts.md).
+Use `// rustviz: hide` on the first line of a [simple helper at
+the crate root](steps/19-hide.md) to leave out both its code and
+drawing. Consecutive ordinary `//` lines immediately above the helper
+leave with it. A blank line separates a note you want to keep.
+One row identifies each gap. Later lines keep their numbers.
+If a name could be ambiguous, including in code removed by `cfg`,
+RustViz keeps the helper and tells the author why.
+See the [rules for excerpts](steps/15-excerpts.md).
 
 Start with [membership](steps/1-membership.md), then [follow each value](steps/2-values.md),
 [compare the instructions](steps/3-instructions.md),
@@ -195,8 +201,13 @@ history and SVG fields. Identifiers are local to one output.
 
 ## If verification fails
 
-A failed compiler comparison stays visible in the inventory. A
-disagreement about the delivered panels blocks publication. Report
-such a failure with the source, toolchain and command. For the
+A failed compiler comparison stays visible in the inventory. If a
+single drawing fails, RustViz names the function in a notice, reports
+the error on standard error and [checks the page again](steps/19-errors.md)
+without that drawing. A verified page exits successfully. Set
+`RUSTVIZ_STRICT=1` to fail the command on any such internal error.
+A failure of the whole page always stops publication.
+
+Report a failure with the source, toolchain and command. For the
 original panic diagnostics when debugging the plugin, set
 `RUSTVIZ_DEBUG=1` or `RUST_BACKTRACE=1`.

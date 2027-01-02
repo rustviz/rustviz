@@ -116,6 +116,12 @@ impl Edges {
         edges
     }
 
+    pub(super) fn contains(&self, from: usize, to: usize, point: usize) -> bool {
+        self.outgoing
+            .get(&from)
+            .is_some_and(|es| es.contains(&(to, point)))
+    }
+
     /// A String dereference instantiates one fresh lifetime for
     /// both its receiver and its result. Attribute both edges to
     /// this instruction, including the one to the actual result.
@@ -276,11 +282,7 @@ impl Edges {
             .iter()
             .flat_map(|&pair| (0..self.points).map(move |point| (pair, point)));
         for ([a, b], point) in singles.chain(uniform) {
-            if !self
-                .outgoing
-                .get(&a)
-                .is_some_and(|es| es.contains(&(b, point)))
-            {
+            if !self.contains(a, b, point) {
                 return Err(bad(i, "missing call constraint"));
             }
             incoming.entry(b).or_default().insert((a, point));
@@ -313,6 +315,15 @@ impl Edges {
         }
         need
     }
+}
+
+// Actual loans carried by the selected MIR operands, including
+// loans retained through a reborrow and private adjustments.
+pub(super) struct Delivery {
+    pub dest: Local,
+    pub call: Id,
+    pub output: usize,
+    pub trail: Vec<usize>,
 }
 
 impl<'tcx> Walk<'_, 'tcx> {
@@ -423,7 +434,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         edges: &mut Edges,
         i: usize,
         mid: usize,
-    ) -> Check<Option<(Local, Id, usize)>> {
+    ) -> Check<Option<Delivery>> {
         let b = &self.facts.body;
         let loc = self.path[i];
         let mir::TerminatorKind::Call {
@@ -503,7 +514,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let input = inputs
                 .get(argument)
-                .ok_or(bad(i, "missing reference argument"))?;
+                .ok_or(bad(i, "missing reference argument"))?
+                .address(&h.events);
             // A literal can occupy the operand directly. It has its
             // own region, but no variable access and no owner.
             let (actual, origin, from, carrier) = match &arg.node {
@@ -588,7 +600,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             instance.bind(formal, region, i)?;
             required.here.push([actual, region]);
-            actuals.push((argument, region, origin));
+            actuals.push((argument, region, origin, carrier.map(|(local, _)| local)));
             self.evidence.formals.push(Formal {
                 call,
                 span: arg.span,
@@ -761,14 +773,29 @@ impl<'tcx> Walk<'_, 'tcx> {
         let mut needs = BTreeSet::<Id>::new();
         let mut leaves = BTreeSet::new();
         let mut selected = vec![];
+        let mut trail = Vec::new();
+        let mut seen = BTreeSet::new();
         if let Some(from) = output {
             let longer = edges.suppliers(&instance.private, from, mid);
             let permanent = edges.suppliers(&instance.private, 0, mid);
-            for (position, region, origin) in actuals {
+            for (position, region, origin, local) in actuals {
                 if longer.contains(&region) && !permanent.contains(&region) {
                     let origin = origin.ok_or(bad(i, "temporary escapes in result"))?;
                     selected.push(position);
-                    if let Input::From(k) = inputs[position] {
+                    if let Some(l) = local {
+                        // Two operands can keep the same earlier loan alive.
+                        // Preserve the order along each chain, once per issue.
+                        trail.extend(
+                            self.carriers
+                                .at(l, i)
+                                .ok_or(bad(i, "missing saved operand"))?
+                                .trail
+                                .iter()
+                                .copied()
+                                .filter(|k| seen.insert(*k)),
+                        );
+                    }
+                    if let Input::From(k) = *inputs[position].address(&h.events) {
                         leaves.extend(h.shared.contributors(k));
                     }
                     if result.is_mutable_reference() {
@@ -785,7 +812,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         needs.insert(issue);
                     } else {
                         for &issue in origin.issues(&h.shared.results) {
-                            if !matches!(h.events[issue].action, Borrow { access, .. } if access.direct_shared())
+                            if !matches!(h.events[issue].action, Borrow { access, .. } if access.kind == BorrowKind::Shared)
                             {
                                 return Err(bad(i, "expected shared result input"));
                             }
@@ -806,7 +833,12 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         h.shared.results.insert(call, needs.into_iter().collect());
         h.shared.contributing.insert(call, leaves);
-        Ok(Some((destination.local, call, output)))
+        Ok(Some(Delivery {
+            dest: destination.local,
+            call,
+            output,
+            trail,
+        }))
     }
 }
 
@@ -910,7 +942,7 @@ fn a_join_requires_both_input_edges_and_the_output_edge_on_this_call() {
             let Actual::Local(local) = evidence.formals[i].from else {
                 unreachable!()
             };
-            *evidence.flows[&local][0].last().unwrap()
+            *evidence.single_path(local).unwrap().last().unwrap()
         };
         for source in [from(0), from(1), join] {
             assert!(check(&|input, _| {

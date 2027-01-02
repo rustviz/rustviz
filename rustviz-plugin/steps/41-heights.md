@@ -6,11 +6,12 @@ two inner choices is drawn in the same unlabelled column. The
 There is no outer fork in it. In particular there are no outer
 slopes to lead the eye to one inner fork or the other.
 
-Take the four ring heights relative to the first. In source order
-they are 0, 36, 72 and 108. Imagine exchanging the second and
-third heights, taking along the slants and the ends of the verticals.
+Take the four ring heights relative to the first. With the
+[ordinary gap between forks](82-spacing.md) they are 0, 36, 58
+and 94. Put the first join at 72 and the second split at 36,
+taking along their slants and the ends of their verticals.
 The first fork would go from 0 to 72. The second would go from
-36 to 108. The coincident verticals from 52 to 56 would promise
+36 to 94. The coincident verticals from 52 to 56 would promise
 two different answers at one place. Yet each projection onto a
 complete visit sees its rings in order. An exchange of the two
 whole forks would avoid even the coincidence, while losing their

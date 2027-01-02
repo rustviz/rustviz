@@ -1,0 +1,127 @@
+//! Partition a measured edge by the fact that holds on each
+//! arrival. The visit numbers here come from following the rings,
+//! independently of the masks, words and dates printed on the mark.
+use super::*;
+use crate::steps::words::Stretch;
+
+pub(super) struct Readings<'a> {
+    f: &'a Function,
+    visits: &'a [Visit<'a>],
+    forks: &'a BTreeMap<usize, Fork>,
+    columns: BTreeMap<(usize, Slot), Inside<'a>>,
+}
+
+impl<'a> Readings<'a> {
+    pub fn new(f: &'a Function, family: &'a Family<'a>) -> Self {
+        Self {
+            f,
+            visits: &family.visits,
+            forks: &family.forks,
+            columns: BTreeMap::new(),
+        }
+    }
+
+    pub fn between(
+        &mut self,
+        grid: &Grid,
+        slot: Slot,
+        ways: Ways,
+        a: Px,
+        b: Px,
+    ) -> Result<Vec<Sentence>> {
+        if slot == self.visits[0].c.columns.len() {
+            return Ok(vec![]); // Bare control has only an arm label.
+        }
+        let mut expected = vec![];
+        for (i, v) in self.visits.iter().enumerate() {
+            let bit = 1 << i;
+            if ways & bit == 0 {
+                continue;
+            }
+            let inside = match self.columns.entry((i, slot)) {
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert(Inside::read(self.f, &v.history, &v.c, &v.geo, slot)?)
+                }
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+            };
+            expected.push((bit, inside.fact(grid, a, b, v.losses.get(&slot))?));
+        }
+        let mut missing = ways;
+        let mut facts = vec![];
+        for (bit, w) in &expected {
+            if missing & bit == 0 {
+                continue;
+            }
+            let mut support = 0;
+            let mut fact = w.clone();
+            let mut dates = std::collections::BTreeSet::new();
+            let mut acts = Vec::new();
+            let Claim::Between(_, mut summary) = w.claim.clone() else {
+                bail!("missing line fact")
+            };
+            for (bit, other) in &expected {
+                let Claim::Between(_, part) = &other.claim else {
+                    bail!("missing line fact")
+                };
+                match (&mut summary, part) {
+                    (Stretch::Moved { call, .. }, Stretch::Moved { lines, call: into }) => {
+                        dates.extend(lines.iter().copied());
+                        if call != into {
+                            *call = None;
+                        }
+                    }
+                    (
+                        Stretch::Borrow { access, .. },
+                        Stretch::Borrow {
+                            access: kind,
+                            until,
+                        },
+                    ) if access == kind => {
+                        dates.extend(until.iter().copied());
+                    }
+                    (Stretch::Conflict(_), Stretch::Conflict(reason)) => {
+                        let [act] = reason.acts.as_slice() else {
+                            bail!("not one first conflict")
+                        };
+                        occurrences::verify(act, ways, self.visits.len(), self.forks)?;
+                        ensure!(act.visits & bit != 0, "first conflict absent on its visit");
+                        acts.push(act.clone());
+                    }
+                    (left, right) if left == right => {}
+                    _ => continue,
+                }
+                support |= bit;
+                fact = fact.with_sites(&other.sites);
+            }
+            match &mut summary {
+                Stretch::Moved { lines, .. } | Stretch::Borrow { until: lines, .. } => {
+                    *lines = dates.into_iter().collect()
+                }
+                Stretch::Conflict(reason) => {
+                    reason.arrivals = ways;
+                    reason.acts = acts;
+                }
+                _ => {}
+            }
+            let Claim::Between(_, inner) = &mut fact.claim else {
+                unreachable!()
+            };
+            *inner = summary;
+            ensure!(support & missing == support, "overlapping alternatives");
+            missing ^= support;
+            fact.fact = Fact::Along(slot, support);
+            if support != ways {
+                let Claim::Between(name, what) = fact.claim else {
+                    bail!("wrong expression fact")
+                };
+                if matches!(what, Stretch::Full(_)) {
+                    continue;
+                }
+                fact.claim = Claim::Possible(name, what);
+            }
+            facts.push(fact);
+        }
+        ensure!(missing == 0 && !facts.is_empty(), "incomplete alternatives");
+        Ok(facts)
+    }
+}

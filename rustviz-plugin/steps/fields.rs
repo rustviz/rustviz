@@ -51,7 +51,7 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
             .as_object()
             .unwrap()
             .values()
-            .flat_map(|history| history.as_array().unwrap())
+            .map(one_definition)
             .filter(|e| e.get("field").is_some())
             .collect::<Vec<_>>();
         assert_eq!(projections.len(), 1);

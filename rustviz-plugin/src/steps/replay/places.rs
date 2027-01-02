@@ -290,7 +290,7 @@ impl<'tcx> Census<'tcx> {
         // must remain. These neither take nor install a value.
         for slot in (0..b.arg_count).rev() {
             let var = &m.outline.vars[slot];
-            if var.mutable && var.kind.is_mutable_reference() {
+            if !b.return_ty().is_ref() && var.mutable && var.kind.is_mutable_reference() {
                 let (id, e) = events.next().ok_or(Error::Ownership)?;
                 if !matches!(e.action, Retire { slot: s } if s == slot)
                     || m.points[id] != m.path.len()
@@ -372,6 +372,7 @@ fn a_borrow_cannot_reinitialize_the_receipt() {
         };
         h.events[2].action = Write {
             target: Place { slot, token },
+            rhs: token,
             input: super::Input::Constant,
         };
         assert!(matches!(

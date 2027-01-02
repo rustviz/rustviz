@@ -137,3 +137,78 @@ fn a_test_can_turn_over_without_changing_its_operands() {
         }
     });
 }
+
+#[test]
+fn a_receiver_and_the_two_sides_of_the_brackets_are_distinct() {
+    use crate::steps::Reason;
+    use Notice::*;
+    for (fixture, wrong) in [
+        (
+            "75/before_dot",
+            vec![(1, IndexedChoice), (2, FieldChoice), (3, IndexChoice)],
+        ),
+        (
+            "75/before_brackets",
+            vec![(1, IndexChoice), (2, IndexedChoice)],
+        ),
+        (
+            "75/in_a_field",
+            vec![(1, IndexedChoice), (3, ReceiverChoice)],
+        ),
+    ] {
+        with_compiler(fixture, |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+            for &(i, other) in &wrong {
+                let actual = records[i].obstacle.unwrap();
+                records[i].obstacle.as_mut().unwrap().kind = other;
+                rejects(tcx, &file, &records, "wrong obstacle");
+                records[i].obstacle = Some(actual);
+                let why = records[i].written.as_mut().err().unwrap();
+                let reason = why.reason;
+                why.reason = match reason {
+                    Reason::IfWithReference => Reason::IfArgument,
+                    Reason::IfArgument => Reason::IfWithReference,
+                    Reason::MatchWithReference => Reason::MatchArgument,
+                    // The index reader first asked for a simple place.
+                    Reason::Projection => continue,
+                    _ => panic!("{reason:?}"),
+                };
+                rejects(tcx, &file, &records, "no source witness");
+                records[i].written.as_mut().err().unwrap().reason = reason;
+            }
+        });
+    }
+}
+
+#[test]
+fn assignments_with_the_same_operand_have_different_parents() {
+    with_compiler("75/through_a_star", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = &mut records[1];
+        let root = tcx.hir_body_owned_by(r.def).value;
+        let E::Block(block, _) = root.kind else {
+            panic!()
+        };
+        let input = |i: usize| {
+            let S::Semi(expr) = block.stmts[i].kind else {
+                panic!()
+            };
+            let E::Assign(_, value, _) = expr.kind else {
+                panic!()
+            };
+            value.hir_id
+        };
+        let (first, second) = (input(1), input(2));
+        let a = r.positions.edges[&first];
+        let b = r.positions.edges[&second];
+        assert_eq!(a.role, Role::Assigned);
+        assert_eq!(b.role, a.role);
+        assert_ne!(a.parent, b.parent);
+        r.positions.edges.insert(second, a);
+        rejects(tcx, &file, &records, "wrong expression parent");
+    });
+}

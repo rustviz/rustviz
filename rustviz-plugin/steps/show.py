@@ -26,7 +26,7 @@ svg { display: block; }
 </style>
 <h1>Moves, copies and borrows</h1>
 <p>Hover over a mark on the right to read its explanation.
-Numbers in the explanation link each statement to its source.</p>
+If you see small numbers, they show which parts of the code go with each statement.</p>
 <p>Thick solid arrows move values. Thin solid arrows pass copies. <i>ƒ</i> marks a call.
 A triangle marks where Rust drops a whole value. A numbered diamond
 identifies one construction in this function. Follow the inputs in

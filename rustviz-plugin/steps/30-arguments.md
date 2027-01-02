@@ -8,6 +8,9 @@ will get the String that came from `u`. The first argument still
 gets its own original String. Nothing about a shared destination
 licenses using the same receipt twice.
 
+[83](83-arguments.md) extends the rule to reference inputs and
+[84](84-waiting.md) lets an earlier address wait through a later choice.
+
 ## The rule
 
 Keep [assignments](29-stored.md), [the check of first

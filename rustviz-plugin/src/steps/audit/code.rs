@@ -28,20 +28,31 @@ impl Row {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Grid {
     rows: Vec<Row>,
+    // Heights with a checked access through a reference.
+    pub stars: BTreeSet<Px>,
+    // A statement break has no track in its interior.
+    pub inline: BTreeSet<(Px, Px)>,
+    // Leave 16 px after the two endpoint dots on a column.
+    pub pairs: BTreeSet<(Px, Px)>,
+    // Boundaries in the complete lexical scan, before colouring.
+    // Used to check a link to the end of a right operand.
+    edges: Vec<u32>,
     // Full visible tokens recovered from the code SVG and file.
     controls: BTreeMap<usize, Site>,
     // Token starts indexing the full, checked source panel.
     words: BTreeMap<usize, usize>,
-    // Two measured dots on a column still awaiting its semicolon.
-    pub scope_pairs: BTreeSet<(Px, Px)>,
-    pub fixed_pitch: BTreeSet<usize>,
+    pub paired_returns: BTreeSet<usize>,
+    // Heights where the next or previous gap contains a slope.
+    pub slope_below: BTreeSet<Px>,
+    pub slope_above: BTreeSet<Px>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
 impl Grid {
-    pub fn control(&self, file: &File, start: usize, end: usize, word: &str) -> Result<Site> {
+    pub fn control(&self, file: &Listing, start: usize, end: usize, word: &str) -> Result<Site> {
         ensure!(start < end, "missing {word} interval");
         let mut tokens = self.controls.range(start..end);
         let (_, &site) = tokens.next().context("missing control token")?;
@@ -52,19 +63,32 @@ impl Grid {
         Ok(site)
     }
 
-    pub fn new(file: &File) -> Self {
+    pub fn ending(&self, rhs: Site) -> Result<Site> {
+        let end = u32::try_from(rhs.end)?;
+        let [.., start, stop] = &self.edges[..self.edges.partition_point(|&b| b <= end)] else {
+            bail!("missing last token")
+        };
+        let start = *start as usize;
+        let row = self.rows.get(rhs.last - 1).context("missing final line")?;
+        ensure!(
+            *stop == end && start >= rhs.start && row.start < rhs.end && rhs.end <= row.end,
+            "right operand ends inside a token or outside its row"
+        );
+        Ok(Site {
+            first: rhs.last,
+            start: start.max(row.start),
+            ..rhs
+        })
+    }
+
+    pub fn new(file: &Listing) -> Self {
         let rows = file
             .text
             .split('\n')
             .enumerate()
             .map(|(i, raw)| {
                 let start = file.lines[i];
-                let end = file
-                    .author
-                    .ends
-                    .get(&(i + 1))
-                    .copied()
-                    .unwrap_or(start + raw.len());
+                let end = file.author.limit(i + 1, start).unwrap_or(start + raw.len());
                 Row {
                     start,
                     end,
@@ -82,8 +106,10 @@ impl Grid {
         // tokens first. The panel must reproduce each of them.
         let mut controls = BTreeMap::new();
         let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
+        let mut edges = vec![at as u32];
         for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
             let end = at + t.len as usize;
+            edges.push(end as u32);
             if t.kind == K::Ident && matches!(&file.text[at..end], "if" | "match" | "else") {
                 controls.insert(at, file.range(at, end).expect("whole token"));
             }
@@ -91,10 +117,15 @@ impl Grid {
         }
         Self {
             rows,
+            edges,
+            stars: BTreeSet::new(),
+            inline: BTreeSet::new(),
+            pairs: BTreeSet::new(),
             controls,
             words: BTreeMap::new(),
-            scope_pairs: BTreeSet::new(),
-            fixed_pitch: BTreeSet::new(),
+            paired_returns: BTreeSet::new(),
+            slope_below: BTreeSet::new(),
+            slope_above: BTreeSet::new(),
             call_colors: BTreeMap::new(),
         }
     }
@@ -127,7 +158,18 @@ impl Grid {
     }
 
     pub fn complete(&self) -> Result<()> {
+        for &(a, b) in &self.inline {
+            let row = &self.rows[self.row(a) - 1];
+            ensure!(
+                row.tracks.range(a..=b).count() == 2,
+                "intervening track at inline edit"
+            );
+        }
         for (i, r) in self.rows.iter().enumerate() {
+            if r.count == 0 {
+                ensure!(r.tracks.is_empty(), "track on hidden row");
+                continue;
+            }
             ensure!(
                 r.count == r.tracks.len().max(1) as Px
                     && r.tracks.keys().next().is_none_or(|&p| p == r.first)
@@ -141,9 +183,12 @@ impl Grid {
                     let step: Px = y - at;
                     // The rectangles are disjoint, and moving the lower
                     // track two pixels up must violate a constraint.
-                    let floor = if self.fixed_pitch.contains(&(i + 1)) {
+                    let floor = if self.paired_returns.contains(&(i + 1))
+                        || self.slope_below.contains(&at)
+                        || self.slope_above.contains(&y)
+                    {
                         36
-                    } else if self.scope_pairs.contains(&(at, y)) {
+                    } else if self.stars.contains(&y) || self.pairs.contains(&(at, y)) {
                         12 + 16
                     } else {
                         22
@@ -189,6 +234,26 @@ pub(super) fn visible_text(raw: &str) -> impl Iterator<Item = char> + '_ {
 
 type Spans<'a> = BTreeMap<(usize, usize), Element<'a>>;
 
+fn read_text<'a>(
+    parts: impl Iterator<Item = Element<'a>>,
+    n: usize,
+    spans: &mut Spans<'a>,
+) -> Result<String> {
+    let mut s = String::new();
+    let mut column = 0;
+    for part in parts {
+        let body = if part.is_text() {
+            part.text().context("source text")?
+        } else {
+            ensure!(spans.insert((n, column), part).is_none(), "repeated span");
+            text(part)?
+        };
+        s.push_str(body);
+        column += body.encode_utf16().count();
+    }
+    Ok(s)
+}
+
 fn read_line<'a>(
     node: Element<'a>,
     n: usize,
@@ -219,18 +284,7 @@ fn read_line<'a>(
     num.expect("class", "line-number")?;
     num.finish()?;
     ensure!(text(gutter)? == format!("{n:>digits$}  "), "line number");
-    let mut s = String::new();
-    let mut column = 0;
-    for part in parts {
-        let body = if part.is_text() {
-            part.text().context("source text")?
-        } else {
-            ensure!(spans.insert((n, column), part).is_none(), "repeated span");
-            text(part)?
-        };
-        s.push_str(body);
-        column += body.encode_utf16().count();
-    }
+    let s = read_text(parts, n, spans)?;
     ensure!(
         s.chars().eq(visible_text(raw)),
         "source changed on line {n}"
@@ -246,9 +300,9 @@ struct Links {
 }
 
 impl Links {
-    fn gather(file: &File, bodies: &[Member<'_>], grid: &mut Grid) -> Result<Self> {
-        let mut links = Self::default();
-        for m in bodies {
+    fn gather(file: &Listing, bodies: &[Member<'_>], grid: &mut Grid) -> Result<Self> {
+        type Colors = BTreeMap<usize, usize>;
+        let gather = |m: &Member<'_>, mut links: Self, mut colors: Colors| {
             let mut add = |at: usize, subject: Subject| {
                 if matches!(subject,Subject::Slot(s) if m.contracts[0].omitted.contains(&s)) {
                     return;
@@ -333,7 +387,7 @@ impl Links {
                         }
                         Call { path, .. } if c.calls.contains_key(&id) => {
                             let id = if m.visits.len() == 1 { id } else { path.start };
-                            grid.call_colors
+                            colors
                                 .entry(path.start)
                                 .or_insert(Subject::Call(id).color());
                             let raw = fragment(file, path).context("call name")?;
@@ -360,21 +414,23 @@ impl Links {
                     }
                 }
             }
+            Ok((links, colors))
+        };
+        let mut links = Self::default();
+        let mut colors = Colors::new();
+        for m in bodies {
+            (links, colors) = drawing::one(m.owner, || gather(m, links, colors))?;
         }
+        grid.call_colors = colors;
         Ok(links)
     }
 }
-fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
+fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
     let mut offset = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
     let mut row = 0;
     for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
         let end = offset + token.len as usize;
         let raw = &file.text[offset..end];
-        if offset == grid.rows[row].end && matches!(token.kind, K::LineComment { doc_style: None })
-        {
-            offset = end;
-            continue;
-        }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
             K::Eq | K::Bang | K::Lt | K::Gt | K::Plus
@@ -422,6 +478,11 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
                 offset += 1;
             }
             let at = &mut grid.rows[row];
+            if offset >= at.end {
+                ensure!(subjects.is_none(), "link outside the listing");
+                offset += piece.len();
+                continue;
+            }
             if token.kind != K::Whitespace && !piece.is_empty() {
                 at.content = at.content.min(offset);
             }
@@ -466,8 +527,59 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
     Ok(())
 }
 
+fn read_omission(
+    file: &Listing,
+    node: Element<'_>,
+    first: usize,
+    last: usize,
+    digits: usize,
+) -> Result<(Px, String)> {
+    let mut tag = Tag::open(node, "text")?;
+    tag.expect("class", "code")?;
+    tag.expect("data-rv-kind", "omission")?;
+    tag.expect("x", (12 + 9 * (digits + 3)).to_string())?;
+    tag.expect("style", "fill:var(--rv-comment)")?;
+    let y = tag.coord("y")?;
+    tag.finish()?;
+    let range = if first == last {
+        format!("Line {first}")
+    } else {
+        format!("Lines {first} to {last}")
+    };
+    let mut spans = Spans::new();
+    let actual = read_text(node.children(), first, &mut spans)?;
+    let mut expected = format!("{range} not shown: ");
+    let mut units = expected.len();
+    let mut names = 0;
+    for row in first..=last {
+        if let crate::steps::author::Cut::Hidden(Some(site)) = file.author.cuts[&row] {
+            if names > 0 {
+                expected.push_str(", ");
+                units += 2;
+            }
+            let name = file.snippet(site);
+            if !name.is_ascii() {
+                let span = spans
+                    .remove(&(first, units + 1))
+                    .context("missing name isolate")?;
+                Tag::open(span, "tspan")?.finish()?;
+                ensure!(text(span)? == name, "split helper name");
+            }
+            expected.push_str(&format!("`{name}`"));
+            units += name.encode_utf16().count() + 2;
+            names += 1;
+        }
+    }
+    expected.push('.');
+    ensure!(
+        names > 0 && spans.is_empty() && actual == expected,
+        "wrong omission"
+    );
+    Ok((y - 5, actual))
+}
+
 pub(super) fn inspect(
-    file: &File,
+    file: &Listing,
     doc: &Document<'_>,
     bodies: &[Member<'_>],
     grid: &mut Grid,
@@ -490,24 +602,47 @@ pub(super) fn inspect(
         .flat_map(|m| m.forks.values())
         .flat_map(|t| [t.syntax.test.last, t.syntax.join])
         .collect();
-    grid.fixed_pitch.extend(&ends);
     let mut spans = Spans::new();
     let digits = file.lines.len().to_string().len();
     let mut expected_width = 160;
     let mut previous: Option<&Row> = None;
+    let mut previous_fork = false;
+    let mut omitted_through = 0;
     for (i, row) in grid.rows.iter_mut().enumerate() {
+        let n = i + 1;
+        let hidden = file.author.hidden(n);
+        ensure!(!hidden || !headers.contains(&n), "heading on hidden row");
+        if n <= omitted_through {
+            // No baseline. Searches by height still find the marker.
+            row.last = previous.context("missing omission")?.last;
+            row.first = row.last + 1;
+            continue;
+        }
         let start = row.start;
-        let raw = &file.text[start..row.end];
         let line = elements.next().context("missing code line")?;
-        let (center, tracks, spread) = read_line(line, i + 1, digits, &mut spans, raw)?;
-        // Every advertised track must be occupied (see complete).
-        ensure!(
-            (1..=height / 22 + 1).contains(&tracks)
-                && spread % 2 == 0
-                && (22 * (tracks - 1)..=36 * (tracks - 1)).contains(&spread),
-            "invalid track count or extent"
-        );
-        row.count = tracks;
+        let message;
+        let (center, spread, raw) = if hidden {
+            omitted_through = (n..=file.lines.len())
+                .take_while(|&k| file.author.hidden(k))
+                .last()
+                .unwrap();
+            // Leave count at zero. Even the marker has no track.
+            let (center, caption) = read_omission(file, line, n, omitted_through, digits)?;
+            message = caption;
+            (center, 0, message.as_str())
+        } else {
+            let raw = &file.text[start..row.end];
+            let (center, tracks, spread) = read_line(line, n, digits, &mut spans, raw)?;
+            // Every advertised track must be occupied (see complete).
+            ensure!(
+                (1..=height / 22 + 1).contains(&tracks)
+                    && spread % 2 == 0
+                    && (22 * (tracks - 1)..=36 * (tracks - 1)).contains(&spread),
+                "invalid track count or extent"
+            );
+            row.count = tracks;
+            (center, spread, raw)
+        };
         let half = spread / 2;
         row.first = center - half;
         row.last = center + half;
@@ -520,7 +655,7 @@ pub(super) fn inspect(
                 "ambiguous source row"
             );
             let room = row.first - above.last;
-            let pitch = if ends.contains(&i) || ends.contains(&(i + 1)) {
+            let pitch = if previous_fork || ends.contains(&(i + 1)) {
                 54
             } else {
                 36
@@ -538,7 +673,7 @@ pub(super) fn inspect(
         expected_width = expected_width.max(
             32 + 9 * (digits + 3 + raw.width() + 4 * raw.bytes().filter(|&b| b == b'\t').count()),
         );
-        if !raw.is_ascii() {
+        if !hidden && !raw.is_ascii() {
             let mut units = 0;
             for (byte, c) in raw.char_indices() {
                 units += c.len_utf16();
@@ -547,6 +682,7 @@ pub(super) fn inspect(
                 }
             }
         }
+        previous_fork = ends.contains(&(i + 1));
         previous = Some(row);
     }
     if let Some(p) = previous {

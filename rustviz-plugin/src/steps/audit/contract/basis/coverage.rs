@@ -180,7 +180,9 @@ impl Reasons {
                 continue;
             };
             for (position, arg) in args.iter().enumerate() {
-                let Input::From(operand) = *arg else { continue };
+                let Input::From(operand) = *arg.address(b.events) else {
+                    continue;
+                };
                 ensure!(operand < call, "argument position");
                 let (token, issues) = match b.events[operand].action {
                     Borrow {
@@ -279,6 +281,7 @@ struct Run {
 struct Checked {
     ends: Vec<LoanEnd>,
     keepers: Vec<Need>,
+    through: BTreeMap<(Id, Holder), When>,
 }
 
 impl Checked {
@@ -311,6 +314,9 @@ impl Checked {
             }
             ensure!(n.until <= run.right.0, "partial lifetime overlap");
             n.from = n.from.max(issue);
+            // An earlier interval can still lengthen this component
+            // (a list accepting a result after it was installed).
+            self.through.insert((issue, n.demand.by), run.right.0);
             self.keepers.push(n);
         }
         Ok(run.right)
@@ -353,9 +359,10 @@ impl Basis<'_> {
             mut held,
         } = reasons;
         ensure!(
-            per_issue
+            per_issue.keys().eq(s
+                .loans
                 .keys()
-                .eq(s.loans.keys().filter(|&&k| Some(k) != s.returned)),
+                .filter(|&&k| Some(k) != s.returned || arguments.contains_key(&k))),
             "missing final demand"
         );
         let spans = edits::spans(&per_issue);
@@ -363,10 +370,26 @@ impl Basis<'_> {
         let mut checked = Checked {
             ends: vec![],
             keepers: vec![],
+            through: BTreeMap::new(),
         };
         for (issue, needs) in per_issue {
             let slot = s.loans[&issue].owner;
             let (when, _, by) = checked.sweep(issue, needs)?;
+            if s.returned == Some(issue) {
+                // The operand lasts through the operation. Its result
+                // then carries the loan out of this function.
+                let Holder::Argument { operand, call } = by else {
+                    bail!("returned loan without an argument")
+                };
+                ensure!(
+                    operand == issue
+                        && when == operation(call - 1)
+                        && matches!(self.events.last().map(|e| &e.action),
+                            Some(Return { input: Input::From(k) }) if *k == call),
+                    "wrong last local demand on a returned borrow"
+                );
+                continue;
+            }
             let last = if when.1 == usize::MAX {
                 Requirement::Use(when.0)
             } else {
@@ -378,7 +401,7 @@ impl Basis<'_> {
             };
             // Find the next definition on this word, even when
             // the old value was moved through another name.
-            // Discarded temporary owners have no editable binding.
+            // A borrowed temporary has an owner number but no binding.
             let next = s
                 .changes
                 .get(slot)
@@ -435,13 +458,10 @@ impl Basis<'_> {
         let Checked {
             mut ends,
             mut keepers,
+            through,
         } = checked;
         // An independently traced chain of actual deliveries cannot
         // outrun this date. Additional obligations can extend it.
-        let dates = ends
-            .iter()
-            .map(|e| (e.issue, (e.at(turns), e.demand(turns))))
-            .collect::<BTreeMap<_, _>>();
         for n in &keepers {
             let d = n.demand;
             if product_holders.contains(&(d.issue, d.by)) {
@@ -468,16 +488,28 @@ impl Basis<'_> {
                 }
             } else if !matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) {
                 let last = actual.get(&d.by).context("unknown actual keeper")?;
-                ensure!(*last <= dates[&d.issue].1, "lost a descendant's use");
+                ensure!(
+                    *last <= through[&(d.issue, d.by)],
+                    "lost a descendant's use"
+                );
             }
         }
         // Further lifetime requirements must not restrict another
         // installation of the pointer. Keep their unclipped dates
         // for the object, its ancestors and the extra-use test.
-        keepers.retain_mut(|n| {
-            n.until = n.until.min(dates[&n.demand.issue].0);
-            operation(n.from) < n.until
-        });
+        let stops = ends
+            .iter()
+            .map(|e| (e.issue, e.at(turns)))
+            .collect::<BTreeMap<_, _>>();
+        // A result sent back to the caller has no local end.
+        for n in &mut keepers {
+            if Some(n.demand.issue) != s.returned {
+                n.until = n
+                    .until
+                    .min(*stops.get(&n.demand.issue).context("missing local end")?);
+            }
+        }
+        keepers.retain(|n| operation(n.from) < n.until);
         ends.sort_by_key(|e| (e.at(turns), e.issue));
         keepers.sort_by_key(|n| (n.demand.by, std::cmp::Reverse(n.demand.issue)));
         for operands in held.values_mut() {
@@ -490,6 +522,7 @@ impl Basis<'_> {
             held,
             ends,
             keepers,
+            through,
         })
     }
 }

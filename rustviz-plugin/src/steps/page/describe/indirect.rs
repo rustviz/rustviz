@@ -2,35 +2,9 @@
 //! arrow attached to it carries the pointee, never the pointer.
 use super::*;
 
-// A copy arrow places both dots at the same height. Keep the
-// two steps separate if we need that interval for a release or
-// would put two dots on one column. Loading straight into a new
-// binding always happens in one instruction.
 impl Book<'_> {
-    pub(super) fn separate(&self, read: Id, write: Id, target: Place) -> bool {
-        let h = self.h;
-        let Load {
-            source,
-            direct: None,
-            ..
-        } = h.events[read].action
-        else {
-            return false;
-        };
-        let same = match h.events[write].action {
-            Store { .. } => source.slot == target.slot,
-            _ => self.plan.objects[&source.token.start].contains(&target.slot),
-        };
-        same || self.plan.end_after(h, read)
-    }
-
     fn objects(&self, id: Id) -> impl Iterator<Item = (Slot, &crate::steps::written::Binding)> {
-        let (Load { source, .. } | Store { target: source, .. }) = self.h.events[id].action else {
-            unreachable!()
-        };
-        self.plan.objects[&source.token.start]
-            .iter()
-            .map(|&s| (s, &self.f.bindings[s]))
+        self.view.objects(id).map(|s| (s, &self.f.bindings[s]))
     }
     pub(super) fn pointed(&self, id: Id, slot: Slot) -> Pointee {
         let objects: Vec<_> = self.objects(id).collect();
@@ -73,7 +47,7 @@ impl Book<'_> {
     // All other loads supply a transfer in the ordinary way.
     pub(super) fn lone_star(&self, id: Id, source: Place) -> Option<Dot> {
         let (usage, link) = match self.to[id] {
-            Destination::Store(write, p) if self.separate(id, write, p) => {
+            Destination::Store(_, p) if self.view.separate(id) => {
                 (ReadFor::Assignment, Some(p.token))
             }
             Destination::Calculation => (ReadFor::Calculation, None),
@@ -93,29 +67,44 @@ impl Book<'_> {
         Some(self.starred(id, source.slot, self.link_owner(id, word)))
     }
 
-    pub(super) fn receive_copy(&self, id: Id, target: Place, input: &Input) -> Dot {
+    pub(super) fn receive_saved(&self, id: Id, target: Place, input: &Input) -> Dot {
         let Input::From(k) = *input else {
             unreachable!()
         };
-        let Load {
-            source, ref result, ..
-        } = self.h.events[k].action
-        else {
-            unreachable!()
-        };
-        let pointer = self.f.bindings[source.slot].label.clone();
         let via = matches!(self.h.events[id].action, Store { .. });
-        let claim = if via {
-            Claim::IndirectWrite(
-                self.pointed(id, target.slot),
-                result.clone(),
-                WriteFrom::Saved(pointer),
-            )
-        } else {
-            Claim::SavedCopy {
-                pointer,
-                owner: self.f.bindings[target.slot].label.clone(),
+        let dest = &self.f.bindings[target.slot];
+        let (source, claim) = match &self.h.events[k].action {
+            Read { source, .. } => {
+                let var = &self.f.bindings[source.slot];
+                let claim = if via {
+                    Claim::IndirectWrite(
+                        self.pointed(id, target.slot),
+                        var.ty.clone(),
+                        WriteFrom::Value(var.label.clone()),
+                    )
+                } else {
+                    Claim::Received(var.label.clone(), dest.label.clone())
+                };
+                (source, claim)
             }
+            Borrow { source, .. } => (source, Claim::Assigned(dest.label.clone(), dest.ty.clone())),
+            Load { source, result, .. } => {
+                let pointer = self.f.bindings[source.slot].label.clone();
+                let claim = if via {
+                    Claim::IndirectWrite(
+                        self.pointed(id, target.slot),
+                        result.clone(),
+                        WriteFrom::Saved(pointer),
+                    )
+                } else {
+                    Claim::SavedCopy {
+                        pointer,
+                        owner: dest.label.clone(),
+                    }
+                };
+                (source, claim)
+            }
+            _ => unreachable!(),
         };
         let mut word = Word::new(Fact::Event(id), claim, source.token).also(target.token);
         if via {

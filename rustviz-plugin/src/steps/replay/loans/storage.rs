@@ -1,0 +1,118 @@
+//! The end of a local pointer's storage can charge several
+//! reborrows. Separately read the outstanding loan on the object
+//! from the trail of the last MIR definition of that pointer.
+use super::*;
+
+impl Walk<'_, '_> {
+    pub(super) fn retirement(
+        &self,
+        h: &mut History,
+        i: usize,
+        live: &BTreeSet<usize>,
+    ) -> Check<()> {
+        let loc = self.path[i];
+        let body = &self.facts.body;
+        let Some(S::StorageDead(pointer)) = body[loc.block]
+            .statements
+            .get(loc.statement_index)
+            .map(|s| &s.kind)
+        else {
+            return Ok(());
+        };
+        let Some(slot) = self.outline.named(*pointer) else {
+            return Ok(());
+        };
+        if !self.outline.vars[slot].kind.is_mutable_reference() {
+            return Ok(());
+        }
+        let at = self
+            .events(i)
+            .find(|&k| matches!(h.events[k].action, Retire { slot: s } if s == slot))
+            .ok_or(bad(i, "unnamed pointer retirement"))?;
+        let root = self.carriers.at(*pointer, i).and_then(|c| {
+            c.trail
+                .iter()
+                .copied()
+                .find(|k| self.issued.contains_key(k))
+        });
+        let map = self.facts.borrow_set.location_map();
+        let mut record = AcrossStorage::new();
+        for &index in live {
+            let Some(&issue) = self.issued.get(&index) else {
+                continue;
+            };
+            let place = map
+                .get_index(index)
+                .ok_or(bad(i, "missing issue"))?
+                .1
+                .borrowed_place();
+            if place.local == *pointer {
+                if self.killed.get(&index) != Some(&(i + 1)) {
+                    return Err(bad(i, "storage did not kill the reborrow"));
+                }
+            } else if root != Some(index) {
+                continue;
+            }
+            let mut users = BTreeSet::new();
+            if let Some(&slot) = self.universal.get(&index) {
+                users.insert(Holder::Parameter { slot });
+            }
+            for (&local, origins) in &self.origins {
+                if !origins.contains(&index)
+                    || self.formats.private.contains_key(&local)
+                    || !self.live.needed(local, loc)
+                {
+                    continue;
+                }
+                if let Some(slot) = self.outline.named(local) {
+                    users.insert(self.named_holder(slot, index, i));
+                } else if let Some(operand) = self.carriers.at(local, i).and_then(|c| c.operand) {
+                    // The first scratch of a block result can still be
+                    // live before the final adjustment to the formal.
+                    let Some(&actual) = self.saved.iter().find_map(|(l, by)| match by {
+                        Holder::Argument { operand: k, .. }
+                        | Holder::Contribution { operand: k, .. }
+                            if *k == operand =>
+                        {
+                            Some(l)
+                        }
+                        _ => None,
+                    }) else {
+                        continue;
+                    };
+                    let by = self
+                        .saved_holder(&h.shared, &h.events, actual, issue)
+                        .ok_or(bad(i, "unidentified argument on retirement"))?;
+                    let (first, last) = match by {
+                        Holder::Argument { operand, call }
+                        | Holder::Lifetime {
+                            argument: Some((operand, call)),
+                            ..
+                        } => (operand, call),
+                        Holder::Contribution { operand, build } => (operand, build),
+                        _ => return Err(bad(i, "unknown saved operand")),
+                    };
+                    if !(first < at && at < last) {
+                        return Err(bad(i, "unavailable argument on retirement"));
+                    }
+                    users.insert(by);
+                }
+            }
+            for period in self.lifetimes.iter().filter(|p| p.live(i)) {
+                if self.interior[&period.local].contains(&index) {
+                    users.extend(self.product_holder(period));
+                }
+            }
+            for operand in &self.packed {
+                if operand.index == index && operand.live(i) {
+                    users.extend(operand.by);
+                }
+            }
+            record.insert(issue, users.into_iter().collect());
+        }
+        if !record.is_empty() && h.shared.at_retirement.insert(at, record).is_some() {
+            return Err(bad(i, "repeated retirement"));
+        }
+        Ok(())
+    }
+}

@@ -17,7 +17,12 @@ use rustc_hir::{
 use rustc_middle::ty::{self, TypeckResults};
 use std::collections::HashSet;
 
-pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obstacle> {
+pub(super) fn first(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    def: LocalDefId,
+    positions: &super::roles::Positions,
+) -> Option<Obstacle> {
     let hir::Node::Item(item) = tcx.hir_node_by_def_id(def) else {
         return None;
     };
@@ -29,6 +34,7 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         tcx,
         nesting: Default::default(),
         file,
+        positions,
         part: false,
         types: tcx.typeck(def),
         choice: false,
@@ -61,6 +67,7 @@ struct Search<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     nesting: expressions::Nesting,
     file: &'a File,
+    positions: &'a super::roles::Positions,
     part: bool,
     types: &'tcx TypeckResults<'tcx>,
     choice: bool,

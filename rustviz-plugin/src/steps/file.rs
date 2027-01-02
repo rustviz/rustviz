@@ -14,9 +14,7 @@ pub(super) struct File {
     pub inputs: Vec<Identity>,
     pub identity: Option<Identity>,
     pub path: Option<std::path::PathBuf>,
-    pub text: String,
-    pub lines: Vec<usize>,
-    pub author: author::Plan,
+    pub listing: Listing,
     pub names: BTreeMap<u32, Option<whole::Title>>,
     // Last non-trivia token end before each written closing brace.
     before_close: BTreeMap<usize, usize>,
@@ -110,9 +108,12 @@ impl File {
             path,
             inputs,
             identity,
-            text,
-            lines,
-            author: Default::default(),
+            listing: Listing {
+                boundaries: vec![],
+                text,
+                lines,
+                author: Default::default(),
+            },
             names: BTreeMap::new(),
             before_close: BTreeMap::new(),
             parentheses: BTreeMap::new(),
@@ -125,10 +126,12 @@ impl File {
     // many more blocks. Comments cannot supply a brace or a value.
     fn index(&mut self) {
         let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
+        self.listing.boundaries.push(offset as u32);
         let mut last = offset;
         let mut opens = Vec::new();
-        for token in tokenize(&self.text[offset..], FrontmatterAllowed::Yes) {
+        for token in tokenize(&self.listing.text[offset..], FrontmatterAllowed::Yes) {
             let end = offset + token.len as usize;
+            self.listing.boundaries.push(end as u32);
             match token.kind {
                 K::CloseBrace => {
                     self.before_close.insert(offset, last);
@@ -188,8 +191,21 @@ impl File {
         pair.filter(|_| tuple).ok_or(missing)
     }
 
-    fn line(&self, byte: usize) -> usize {
-        self.lines.partition_point(|&start| start <= byte)
+    // Expansion gives the invocation, without parentheses around
+    // it. The last token of a right operand is also the last token
+    // of the ungrouped assignment. Recover its matching opening.
+    pub fn right_operand(&self, assignment: Site, input: Site) -> Option<Site> {
+        if assignment.start >= input.start || input.end > assignment.end {
+            return None;
+        }
+        if assignment.end == input.end {
+            return Some(input);
+        }
+        let (&start, _) = self
+            .parentheses
+            .range(assignment.start..input.start)
+            .find(|&(_, &(end, _))| end == assignment.end)?;
+        self.range(start, assignment.end)
     }
 
     pub fn site(&self, span: Span) -> Option<Site> {
@@ -212,16 +228,6 @@ impl File {
                     .nth(1)
                     .is_some()
             })
-    }
-
-    pub fn range(&self, start: usize, end: usize) -> Option<Site> {
-        self.text.get(start..end)?;
-        Some(Site {
-            first: self.line(start),
-            last: self.line(end.saturating_sub(1).max(start)),
-            start,
-            end,
-        })
     }
 
     pub fn written(&self, span: Span) -> Check<Site> {
@@ -325,6 +331,56 @@ impl File {
         let range = self.written(span)?;
         self.keyword(range.start, range.end, "self")
             .ok_or((Reason::MissingSource, span))
+    }
+}
+
+// Everything a drawing can read. In particular nobody catching a
+// panic has access to rustc's interior-mutable SourceFile caches.
+pub(super) struct Listing {
+    // Keep the byte boundaries so several uses of one completed
+    // value never need to lex its operand again.
+    boundaries: Vec<u32>,
+    pub text: String,
+    pub lines: Vec<usize>,
+    pub author: author::Plan,
+}
+
+impl std::ops::Deref for File {
+    type Target = Listing;
+
+    fn deref(&self) -> &Listing {
+        &self.listing
+    }
+}
+
+impl Listing {
+    // Highlight the token at the end of an operand, restricted to
+    // its final row if a literal itself crosses a line break.
+    pub fn final_token(&self, operand: Site) -> Site {
+        let i = self
+            .boundaries
+            .binary_search(&(operand.end as u32))
+            .expect("complete token");
+        let start = self.boundaries[i - 1] as usize;
+        Site {
+            first: operand.last,
+            start: start.max(self.lines[operand.last - 1]),
+            ..operand
+        }
+    }
+
+    fn line(&self, byte: usize) -> usize {
+        self.lines.partition_point(|&start| start <= byte)
+    }
+
+    pub fn range(&self, start: usize, end: usize) -> Option<Site> {
+        self.text.get(start..end)?;
+        Some(Site {
+            first: self.line(start),
+            last: self.line(end.saturating_sub(1).max(start)),
+            start,
+            end,
+        })
     }
 
     // Parentheses belong to an expression span. Locate the keyword

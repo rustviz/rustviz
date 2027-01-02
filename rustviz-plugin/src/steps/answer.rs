@@ -45,6 +45,10 @@ pub struct Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Interference {
     pub visit: usize,
+    /// All visits on which this edit connects the same written
+    /// issue to the same first conflict. A reason can run on more
+    /// visits than the ones on which it prevents the edit.
+    pub witnesses: u64,
     pub issue: Id,
     pub owner: Slot,
     pub through: bool,

@@ -80,7 +80,7 @@ impl Scan<'_> {
         let points = self.basis.positions;
         let start = points.partition_point(|&p| p <= subject_site.end);
         ensure!(subject.is_none_or(|k| k < start), "late test result");
-        let input = source(self.basis.events, subject);
+        let input = self.input(subject);
         if matches!(test.form, Form::Call { .. })
             && matches!(test.ty, Kind::Value(Ground::Whole(_)))
         {
@@ -198,8 +198,11 @@ impl Scan<'_> {
                 body.site.start <= leaf.start
                     && leaf.end <= body.site.end
                     && match &event.action {
-                        Action::Write { target, input } =>
+                        Action::Write { target, input, .. } =>
                             reference(&self.basis.f.bindings[target.slot].ty)
+                                && *input == supplied.map_or(Input::Constant, Input::From),
+                        Action::Save { result, input, .. } =>
+                            *result == e.ty
                                 && *input == supplied.map_or(Input::Constant, Input::From),
                         Action::Return { input } =>
                             reference(&self.basis.f.result)
@@ -209,8 +212,16 @@ impl Scan<'_> {
                 "wrong receiver of chosen reference"
             );
             if let Some(wait) = delay {
+                let row = if matches!(event.action, Action::Return { .. }) {
+                    match supplied {
+                        Some(id) => self.basis.events[id].row,
+                        None => literals::result(self.file, leaf)?.first,
+                    }
+                } else {
+                    wait.last
+                };
                 ensure!(
-                    end <= k && points[k] == wait.end && event.row == wait.last,
+                    end <= k && points[k] == wait.end && event.row == row,
                     "wrong deferred installation"
                 );
             } else {
@@ -231,12 +242,59 @@ impl Scan<'_> {
         Ok(supplied)
     }
 
-    // An immediate value argument or assignment can require
-    // a visible temporary. A reference has its own private chain.
+    // Follow the syntax to its own supplying event. A literal has
+    // no producer and a calculated value has its own operation.
+    pub(super) fn input(&self, source: Option<Id>) -> Input {
+        match source {
+            Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
+                Input::Computed(i)
+            }
+            Some(i) => Input::From(i),
+            None => Input::Constant,
+        }
+    }
+
+    // A constant has no event of its own. Follow the selected
+    // tails to distinguish it from an earlier literal in the
+    // same arm, even when both share a line.
+    fn selected_tail(&self, mut e: &Expr) -> Result<Site> {
+        loop {
+            e = match &e.form {
+                Form::Block(b) => b.tail.as_ref().context("missing tail of selected block")?,
+                Form::Mention { body, .. } => body,
+                Form::Choose { arms, .. } => {
+                    let turn = self
+                        .result
+                        .turns
+                        .iter()
+                        .find(|t| t.fork.extent == e.site)
+                        .context("missing visit to result choice")?;
+                    arms[turn.arm]
+                        .body
+                        .as_ref()
+                        .context("missing result on selected arm")?
+                }
+                _ => return Ok(e.site),
+            };
+        }
+    }
+
+    // An immediate argument, update or assignment can require
+    // a temporary. A selected address can have private reborrows.
     pub(super) fn operand(&mut self, value: &Expr) -> Result<Option<Id>> {
         let producer = self.expression(value)?;
-        if value.arm_result() && !reference(&value.ty) {
-            return Ok(Some(self.need(At::Save(value.site))?));
+        if value.arm_result() {
+            let saved = self.need(At::Save(value.site))?;
+            ensure!(
+                self.basis.events[saved].arm_value == Some(self.selected_tail(value)?),
+                "wrong selected tail"
+            );
+            ensure!(
+                matches!(&self.basis.events[saved].action, Action::Save { input, result, .. }
+    if *input == self.input(producer) && *result == value.ty),
+                "wrong arm supplier"
+            );
+            return Ok(Some(saved));
         }
         Ok(producer)
     }

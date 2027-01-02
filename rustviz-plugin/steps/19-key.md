@@ -33,8 +33,9 @@ Copying a value leaves it there. Apply the four line rows at
 a break where a statement can be added. As in [2](2-values.md),
 finish a tail of type `()` with a semicolon before inserting the
 statement. By the [partition of the strokes](delivery-proof.md),
-each such answer has full ink and a hover. Within an expression
-even a full join can have no hover, as on p above line 8 of
+each such answer has full ink and a hover. Every [join](19-strokes.md) has a hover too. Within an
+expression it gives a fact without offering an edit. This holds
+even where the join has full ink, as on p above line 8 of
 [through](18/store_tracks.rs). A faded stroke gives no permission
 information. It can still locate a declaration's semicolon.
 
@@ -44,8 +45,7 @@ and again just above 143. Between the two, the dashes above 141
 are at full strength. The first argument of keep has taken the
 String and the assignment has yet to restore it. Neither nearby
 answer applies. The [test](page.rs) tries a use there on both
-sides of the line break. The two rows that mention a line's hover
-promise it only where a statement can be added.
+sides of the line break. The two rows that mention a line's hover promise the edit explanation only where a statement can be added.
 
 At a break take the [reader's derivation](../src/steps/audit/contract/basis/permissions.rs)
 of the contents and the restrictions still needed. Call a value
@@ -116,6 +116,13 @@ Project each occurrence as follows.
   reborrow. A numbered diamond identifies a construction.
   A function sign identifies a call, including the call made
   by a formatting macro. Several signs can have the same call.
+  A solid arrow [between two such signs](19-arrows.md) carries
+  the first call’s result into the second as an argument.
+  For a ƒ with no arrow the [check](../src/steps/audit/marks.rs)
+  requires a result that isn't kept. This implication goes one
+  way. An unused String with a destructor can have an arrow to
+  a temporary. Different calls can share a colour. The occurrence
+  linked by each sign identifies the call.
 * For a dashed arrow find the borrowed place. It can be x or
   `*r`. On issue the arrow leaves its column. Thin means shared.
   Thick means a mutable borrow. For a two-phase borrow this
@@ -147,8 +154,9 @@ a copy arrow. See [compare](18/compare.rs) on line 33.
 In [swap](19/swap.rs) compare line 5 with lines 24 and 29.
 The two stars need different heights on a single column or
 across an intervening end. The same rule about an intervening
-end applies to a copy into an ordinary variable. The
-[delivery rules](delivery-proof.md) also explain the omissions
+end applies to a copy into an ordinary variable. The key names
+both this case and the [two dots](19-rows.md) for a transfer
+across rows. The [delivery rules](delivery-proof.md) also explain the omissions
 between calls and calls with no displayed transfers or result.
 
 The [key tests](page/key.rs) require a row for each kind encountered

@@ -69,7 +69,6 @@ impl Contract {
         let sign = FreeSign {
             call,
             row: h.events[id].row,
-            consumer: None,
             word,
         };
         ensure!(self.free.insert(id, sign).is_none(), "two activation dates");

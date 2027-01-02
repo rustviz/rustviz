@@ -6,7 +6,6 @@ use crate::steps::{
     replay::{Instructions, Source},
 };
 
-mod bindings;
 mod lifetimes;
 pub(in crate::steps::audit) use lifetimes::Continuations;
 use lifetimes::Obligations;
@@ -225,6 +224,41 @@ fn empty_names(
     Ok(())
 }
 
+// Attribute each compiler use to the latest strictly earlier
+// installation. In p = p that puts the read on the old receipt.
+// A mention before any installation belongs to the empty binding.
+fn periods(d: &Instructions) -> Result<Vec<Option<usize>>> {
+    let mut by_local = BTreeMap::<_, Vec<_>>::new();
+    let mut last = vec![None; d.pointers.len()];
+    let mut next = vec![None; d.pointers.len()];
+    for (n, p) in d.pointers.iter().enumerate() {
+        let dates = by_local.entry(p.local).or_default();
+        ensure!(
+            p.defined <= d.path.len() && (p.defined == 0) == matches!(p.from, Source::Parameter),
+            "wrong pointer definition date"
+        );
+        if let Some(&(date, previous)) = dates.last() {
+            ensure!(date < p.defined, "unordered pointer definitions");
+            next[previous] = Some(p.defined);
+        }
+        dates.push((p.defined, n));
+    }
+    for (l, dates) in by_local {
+        for &use_at in d.uses.get(&l).into_iter().flatten() {
+            ensure!(use_at > 0 && use_at <= d.path.len(), "unknown pointer use");
+            let before = dates.partition_point(|&(date, _)| date < use_at);
+            if let Some(&(_, n)) = dates[..before].last() {
+                last[n] = Some(use_at);
+            }
+        }
+    }
+    ensure!(
+        last.into_iter().eq(d.pointers.iter().map(|p| p.used)),
+        "wrong last use of a pointer"
+    );
+    Ok(next)
+}
+
 fn names(
     proof: &Proof,
     future: &Continuations,
@@ -236,7 +270,7 @@ fn names(
     let mut locals = BTreeMap::<usize, Value>::new();
     let d = &proof.loans.instructions;
     let mut used_lent = BTreeSet::new();
-    for (index, ptr) in d.pointers.iter().enumerate() {
+    for (ptr, next) in d.pointers.iter().zip(periods(d)?) {
         let at = ptr.defined;
         let mut slice = false;
         let (origin, operand) = match ptr.from {
@@ -245,7 +279,7 @@ fn names(
                 None,
             ),
             Source::Literal => (Some(Origin::Literal), None),
-            Source::Borrow(_) => {
+            Source::Borrow(base) => {
                 let k = event(proof, at, |a| matches!(a, Borrow { .. } | Lend { .. }))?;
                 let origin = if let Lend { value, .. } = h.events[k].action {
                     let loan = proof.loans.lent.get(&k).context("missing private issue")?;
@@ -258,6 +292,18 @@ fn names(
                     );
                     None
                 } else {
+                    if let Some(l) = base {
+                        let Borrow {
+                            source, receipt, ..
+                        } = h.events[k].action
+                        else {
+                            unreachable!()
+                        };
+                        ensure!(
+                            locals.get(&l).and_then(|v| v.name) == Some((source.slot, receipt)),
+                            "superseded reborrow base"
+                        );
+                    }
                     Some(Origin::Issue(k))
                 };
                 (origin, Some(k))
@@ -331,7 +377,7 @@ fn names(
         if let Some(slot) = ptr.slot {
             let receipt = event(proof, at, |a| match a {
                 Enter { slot: s } => at == 0 && *s == slot,
-                Write { target, input } => {
+                Write { target, input, .. } => {
                     at != 0
                         && target.slot == slot
                         && *input == operand.map_or(Input::Constant, Input::From)
@@ -389,19 +435,7 @@ fn names(
                         .collect(),
                 });
             }
-            let next = d.pointers[index + 1..]
-                .iter()
-                .find(|p| p.local == ptr.local)
-                .map(|p| p.defined);
-            let used = d
-                .uses
-                .get(&ptr.local)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|&date| at < date && next.is_none_or(|stop| date <= stop))
-                .next_back();
-            ensure!(used == ptr.used, "wrong extent of a reference value");
+            let used = ptr.used;
             let end = if let Some(date) = used {
                 last_use(proof, date, slot, receipt)?
             } else {
@@ -433,10 +467,11 @@ fn names(
                 });
             }
         }
-        if let Some(old) = locals.insert(ptr.local, value) {
+        if let Some(previous) = locals.insert(ptr.local, value) {
+            let (slot, before) = previous.name.context("repeated anonymous pointer")?;
             ensure!(
-                old.name.is_some() && old.name < value.name,
-                "repeated private definition"
+                value.name.is_some_and(|(to, id)| to == slot && id > before),
+                "unordered reference receipts"
             );
         }
     }
@@ -468,7 +503,10 @@ fn operands(
         let Call { args, .. } = &h.events[call].action else {
             bail!("missing operand call")
         };
-        let input = args.get(formal.argument).context("missing formal input")?;
+        let input = args
+            .get(formal.argument)
+            .context("missing formal input")?
+            .address(&h.events);
         let operand = if let Some(l) = formal.local() {
             let v = locals.get(&l).context("missing operand local")?;
             ensure!(v.name.is_none(), "unsaved argument");
@@ -505,7 +543,7 @@ fn operands(
             continue;
         };
         for input in args {
-            let Input::From(operand) = *input else {
+            let Input::From(operand) = *input.address(&h.events) else {
                 continue;
             };
             let mut extra = required.inputs(h, operand)?;
@@ -650,10 +688,82 @@ fn location(dates: &Instructions, k: Id) -> Result<[usize; 2]> {
     dates.path.get(i).copied().context("missing instruction")
 }
 
+// A mutable parameter has no StorageDead. A local reborrow
+// assigned into its lifetime can still be needed at Return, even
+// on a visit that never actually transfers it to the parameter.
+fn inputs(
+    f: &Function,
+    proof: &Proof,
+    required: &Obligations,
+    held: &mut Vec<Holding>,
+) -> Result<usize> {
+    let h = &proof.observed;
+    let d = &proof.loans.instructions;
+    let mut terminal = h.events.len();
+    if !f.result.is_reference() {
+        for slot in 0..f.parameters {
+            let b = &f.bindings[slot];
+            if !b.ty.is_mutable_reference() {
+                continue;
+            }
+            if !b.mutable {
+                ensure!(
+                    required.for_slot(slot).next().is_none(),
+                    "transfer to a fixed parameter"
+                );
+                continue;
+            }
+            terminal = terminal.checked_sub(1).context("absent parameter end")?;
+            let e = &h.events[terminal];
+            ensure!(
+                matches!(e.action, Retire{slot:s} if s == slot)
+                    && e.row == b.scope.last
+                    && d.points[terminal] == d.path.len(),
+                "wrong parameter end at Return"
+            );
+            for issue in required.for_slot(slot) {
+                ensure!(issue < terminal, "late parameter obligation");
+                held.push(Holding {
+                    start: issue,
+                    end: terminal,
+                    departure: None,
+                    by: Holder::Parameter { slot },
+                    issues: vec![issue],
+                });
+            }
+        }
+    }
+    Ok(h.events.len() - terminal)
+}
+
+// Only the next installation can end a restriction on this pointer.
+// Its former referent may still be needed by a different name.
+fn replacements(h: &History) -> Result<BTreeMap<Id, Id>> {
+    let mut current = BTreeMap::new();
+    let mut replaced = BTreeMap::new();
+    for (id, e) in h.events.iter().enumerate() {
+        if let Some(r) = h.shared.references.get(&id) {
+            if let Some(old) = current.insert(r.slot, id) {
+                ensure!(
+                    matches!(e.action, Write { target, .. } if target.slot == r.slot),
+                    "wrong replacement"
+                );
+                replaced.insert(old, id);
+            }
+        }
+    }
+    Ok(replaced)
+}
+
 // A compiler StorageDead is a primary effect. It must correspond
 // to exactly one public retirement at the closing brace of this name.
 // An earlier final use can release a restriction before this limit.
-fn retirements(file: &File, f: &Function, proof: &Proof) -> Result<BTreeMap<Slot, Id>> {
+fn retirements(
+    file: &File,
+    f: &Function,
+    proof: &Proof,
+    terminal: usize,
+) -> Result<BTreeMap<Slot, Id>> {
     let dates = &proof.loans.instructions;
     let mut retired = BTreeMap::new();
     for (&slot, &(date, span)) in &dates.storage {
@@ -673,6 +783,13 @@ fn retirements(file: &File, f: &Function, proof: &Proof) -> Result<BTreeMap<Slot
         );
         retired.insert(slot, e);
     }
+    let total = proof
+        .observed
+        .events
+        .iter()
+        .filter(|e| matches!(e.action, Retire { .. }))
+        .count();
+    ensure!(retired.len() + terminal == total, "extra retirement");
     Ok(retired)
 }
 
@@ -683,7 +800,8 @@ fn gaps(
     h: &History,
     held: &[Holding],
     last: &BTreeMap<Id, &Holding>,
-    limits: &BTreeMap<Id, bindings::Limit>,
+    retired: &BTreeMap<Slot, Id>,
+    replaced: &BTreeMap<Id, Id>,
 ) -> Result<()> {
     for g in &h.gaps {
         ensure!(g.active.len() == g.slots.len(), "wrong holder columns");
@@ -707,7 +825,10 @@ fn gaps(
                     continue;
                 }
                 let owner = h.shared.loans[&issue].owner;
-                if !limits.get(&issue).is_some_and(|end| end.at() < g.cut) {
+                let receipt = h.shared.loans[&issue].receipt;
+                if !retired.get(&owner).is_some_and(|&end| end < g.cut)
+                    && !replaced.get(&receipt).is_some_and(|&end| end < g.cut)
+                {
                     due.entry(owner)
                         .or_default()
                         .push(Demand { issue, by: v.by });
@@ -724,96 +845,88 @@ fn gaps(
     Ok(())
 }
 
-// For a call follow its written head to its own final delimiter,
-// leaving outer grouping in the expression span. A let inspection
-// can instead follow the final brace of an initializer block.
+// The call span ends at the final delimiter. Assignments and
+// inspections instead wait for the complete right operand. The
+// syntax scan checks that operand against the typed expression.
 fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
     let dates = &proof.loans.instructions;
     let events = &proof.observed.events;
-    let receipt = match events[id].action {
-        Inspect { slot, receipt } => {
-            if let Some(&row) = dates.braces.get(&slot) {
-                return Ok(row);
+    match events[id].action {
+        Complete { call } | InspectResult { call } => {
+            ensure!(
+                match events[id].action {
+                    Complete { .. } =>
+                        id + 1 == call
+                            || matches!(
+                                events.get(id + 1).map(|e| &e.action),
+                                Some(EndTemporary { .. })
+                            ) && id < call
+                                && events[id + 1..call]
+                                    .iter()
+                                    .all(|e| matches!(e.action, EndTemporary { .. })),
+                    _ => call + 1 == id,
+                },
+                "wrong side of a call"
+            );
+            let Call { path, .. } = events[call].action else {
+                bail!("missing call at completion")
+            };
+            if file.snippet(path).starts_with('[') {
+                return Ok(path.last);
             }
-            receipt
-        }
-        DropThrough { target, .. } => {
-            let next = events[id + 1..]
-                .iter()
-                .position(|e| {
-                    matches!(
-                        e.action, Store { target: p, .. } if p == target
-                    )
-                })
-                .context("missing installation through a pointer")?;
-            id + 1 + next
-        }
-        _ => id,
-    };
-    // If the selected address was ready in the arm but its
-    // assignment waited for the join, the old pointer ends at
-    // that installation. Parentheses on an ordinary supplier
-    // do not establish this delay.
-    if let (
-        Write {
-            input: Input::From(k),
-            ..
-        },
-        Some(leaf),
-    ) = (&events[receipt].action, events[receipt].arm_value)
-    {
-        if *k < receipt
-            && proof.observed.shared.references.contains_key(&receipt)
-            && dates.points[*k] < dates.points[receipt]
-            && leaf.end < dates.parts[receipt]
-        {
-            let end = dates.parts[receipt];
-            return Ok(file
-                .range(leaf.start, end)
-                .context("missing deferred write")?
-                .last);
-        }
-    }
-    let k = match events[receipt].action {
-        Complete { call } if call > receipt => call,
-        InspectResult { call } if call + 1 == receipt => call,
-        ref a @ Compute { .. } => elements::operand(a)
-            .filter(|&k| k + 1 == receipt)
-            .context("wrong source of copied element")?,
-        Read { .. } | Load { .. } | Mention { .. } | Retire { .. } | Build { .. } => receipt,
-        Write {
-            input: Input::From(k),
-            ..
-        }
-        | Store {
-            input: Input::From(k) | Input::Computed(k),
-            ..
-        } if k < receipt => k,
-        Store {
-            target,
-            input: Input::Constant,
-            ..
-        } => return Ok(target.token.first),
-        _ => bail!("missing source for a loan end"),
-    };
-    match events[k].action {
-        Call { path, .. }
-            if k > 0 && matches!(events[k-1].action, Complete { call } if call == k) =>
-        {
             let site = file
-                .range(path.start, dates.parts[k])
+                .range(path.start, dates.parts[call])
                 .context("call extent")?;
             super::super::end_row(file, site, path.start)
         }
-        Read { source, .. } | Borrow { source, .. } | Mention { source, .. } => {
-            Ok(source.token.first)
+        Inspect { slot, receipt } if receipt < id => {
+            let Write { target, rhs, .. } = events[receipt].action else {
+                bail!("missing inspected value")
+            };
+            ensure!(target.slot == slot, "inspection of another binding");
+            Ok(rhs.last)
         }
-        // The checked producer supplies the value even when a drop
-        // or a private transfer intervenes. Listing checks the end
-        // of each explicit load against its source star. Retirement
-        // dates were independently checked against StorageDead.
-        Load { .. } | Compute { .. } | Build { .. } | Call { .. } | Retire { .. } => {
-            Ok(events[k].row)
+        DropThrough { target, receipt } => events[id + 1..]
+            .iter()
+            .find_map(|e| match e.action {
+                Store {
+                    target: p,
+                    receipt: r,
+                    rhs,
+                    ..
+                } if target == p && r == receipt => Some(rhs.last),
+                _ => None,
+            })
+            .context("missing installation through a pointer"),
+        // A copied subscript in a let receives its value at the
+        // bracket, even if the initializer has outer parentheses.
+        Write {
+            input: Input::From(call),
+            ..
+        } if proof.observed.shared.results.contains_key(&call)
+            && !proof.observed.shared.references.contains_key(&id) =>
+        {
+            let Call { path, .. } = events[call].action else {
+                bail!("missing subscript")
+            };
+            ensure!(
+                call + 1 == id && file.snippet(path).starts_with('['),
+                "missing element copy"
+            );
+            Ok(path.last)
+        }
+        Store { rhs, .. } | Write { rhs, .. } => Ok(rhs.last),
+        Read { source, .. } | Mention { source, .. } => Ok(source.token.first),
+        // The listing checks the last byte of the written star.
+        // Retirement is dated independently against StorageDead.
+        Load { .. } | Retire { .. } | Build { .. } => Ok(events[id].row),
+        ref a @ Compute { .. } => {
+            let call = elements::operand(a).context("wrong source of copied element")?;
+            let Call { path, .. } = events[call].action else {
+                bail!("missing subscript")
+            };
+            ensure!(call + 1 == id, "wrong date of copied element");
+            Ok(path.last)
         }
         _ => bail!("undated delivery"),
     }
@@ -855,7 +968,8 @@ fn ends(
     file: &File,
     proof: &Proof,
     last: &BTreeMap<Id, &Holding>,
-    limits: &BTreeMap<Id, bindings::Limit>,
+    retired: &BTreeMap<Slot, Id>,
+    replaced: &BTreeMap<Id, Id>,
 ) -> Result<()> {
     let h = &proof.observed;
     let dates = &proof.loans.instructions;
@@ -863,11 +977,19 @@ fn ends(
     for (&k, &v) in last {
         let slot = h.shared.loans[&k].owner;
         let (mut point, mut by) = (v.until(h), v.by);
-        if let Some(&limit) = limits.get(&k) {
-            if let Some(reason) = limit.clip(h, slot, v) {
-                by = reason;
-                point = (limit.at(), usize::MAX);
-            }
+        let last = match v.departure {
+            Some(turn) => history::Requirement::Entrance { turn },
+            None => history::Requirement::Use(point.0),
+        };
+        if let Some(&d) = replaced
+            .get(&h.shared.loans[&k].receipt)
+            .filter(|&&d| (d, usize::MAX) <= point)
+        {
+            by = Holder::Replaced { slot, last };
+            point = (d, usize::MAX);
+        } else if let Some(&d) = retired.get(&slot).filter(|&&d| (d, usize::MAX) < point) {
+            by = Holder::Storage { slot, last };
+            point = (d, usize::MAX);
         }
         expected.push((point, k, by, v.departure));
     }
@@ -893,7 +1015,7 @@ fn ends(
         let edge = edges.get(&k).context("missing loan edge")?;
         let primary = matches!(
             by,
-            Holder::Storage { .. } | Holder::Replaced { .. } | Holder::Parameter { .. }
+            Holder::Storage { .. } | Holder::Parameter { .. } | Holder::Replaced { .. }
         );
         let date = if let Some(n) = turn.filter(|_| !primary) {
             let history::End::Entry { turn, departed } = &end.point else {
@@ -946,14 +1068,16 @@ fn ends(
 // The compiler groups statements into blocks. In each interval
 // between two statements an insertion is possible at the start
 // of a line just after whitespace, never inside a block comment.
+// An adjacent pair on the same row also allows one edit just
+// past the full statement, including any detached semicolon.
 fn check_cuts(file: &File, h: &History, raw: &Instructions) -> Result<()> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
     let mut supplied = h
         .gaps
         .iter()
-        .flat_map(|g| (g.first..=g.last).map(move |row| (row, g.cut)));
+        .flat_map(|g| (g.first..=g.last).map(move |row| (row, g.inline, g.cut)));
     let mut cut = 0;
-    for &[start, stop] in &raw.intervals {
+    for &(start, stop, previous) in &raw.intervals {
         while raw.parts.get(cut).is_some_and(|&p| p <= start) {
             cut += 1;
         }
@@ -964,10 +1088,24 @@ fn check_cuts(file: &File, h: &History, raw: &Instructions) -> Result<()> {
                 let first = file.lines.partition_point(|&b| b <= left);
                 let last = file.lines.partition_point(|&b| b <= right);
                 for row in first + 1..=last {
-                    ensure!(supplied.next() == Some((row, cut)), "wrong insertion point");
+                    ensure!(
+                        supplied.next() == Some((row, None, cut)),
+                        "wrong insertion point"
+                    );
                 }
             }
             left = right;
+        }
+        if let Some(end) = previous {
+            ensure!(start <= end && end <= stop, "wrong statement margin");
+            let row = file.lines.partition_point(|&b| b <= stop);
+            if file.lines[row - 1] < end {
+                let after = raw.parts.partition_point(|&p| p <= end);
+                ensure!(
+                    supplied.next() == Some((row, Some(end), after)),
+                    "wrong inline insertion point"
+                );
+            }
         }
     }
     ensure!(supplied.next().is_none(), "extra insertion point");
@@ -1013,6 +1151,7 @@ pub(super) fn verify(
         );
     }
     let mut held = vec![];
+    future.check_inputs(f, proof)?;
     let required = future.obligations(proof)?;
     empty_names(proof, future, &required, &mut held)?;
     let locals = names(proof, future, &required, &mut held)?;
@@ -1029,7 +1168,7 @@ pub(super) fn verify(
             bail!("element supplier")
         };
         let write = event(proof, date, |a| {
-            matches!(a, Write { target, input: Input::From(k) }
+            matches!(a, Write { target, input: Input::From(k), .. }
                 if Some(target.slot) == slot && *k == call)
                 || elements::operand(a) == Some(call)
         })?;
@@ -1097,8 +1236,49 @@ pub(super) fn verify(
                 && raw.returned_parameter(source.slot, k),
             "wrong mutable return"
         );
+    } else if let Some(k) = h.shared.returned {
+        let output = locals.get(&0).context("missing return place")?;
+        let Some(origin @ Origin::Result(call)) = output.origin else {
+            bail!("missing returned operation")
+        };
+        ensure!(
+            k < call && h.shared.loans.contains_key(&k),
+            "missing returned receiver"
+        );
+        let Borrow {
+            source,
+            receipt,
+            access,
+        } = h.events[k].action
+        else {
+            bail!("missing loan of the receiver")
+        };
+        ensure!(
+            matches!(f.result, Kind::Shared(_))
+                && h.shared.loans.len() == 1
+                && h.turns.is_empty()
+                && source.slot < f.parameters
+                && matches!(f.bindings[source.slot].ty, Kind::Mutable(_))
+                && access.through
+                && access.kind == BorrowKind::Shared
+                && matches!(h.events[receipt].action, Enter { slot } if slot == source.slot)
+                && output.operand == Some(call)
+                && output.name.is_none()
+                && !output.slice
+                && matches!(h.events.last().map(|e| &e.action), Some(Return { input: Input::From(i) }) if *i == call)
+                && h.gaps.iter().all(|g| g.cut <= k)
+                && issues(h, &origin)? == [k]
+                && raw.returned_view(source.slot, k, call),
+            "wrong shared return"
+        );
     } else {
-        ensure!(h.shared.returned.is_none(), "unpromised mutable loan");
+        ensure!(
+            !matches!(f.result, Kind::Shared(_))
+                || !f.bindings[..f.parameters]
+                    .iter()
+                    .any(|b| matches!(b.ty, Kind::Mutable(_))),
+            "missing returned loan"
+        );
     }
     // For a choice, even a literal may go through several unnamed
     // pointers. Recover the last public operand from their definitions
@@ -1170,9 +1350,10 @@ pub(super) fn verify(
     }
     operands(proof, &locals, &required, &mut held)?;
     contents(proof, &mut held)?;
-    let retired = retirements(file, f, proof)?;
-    let limits = bindings::limits(f, proof, &retired, &required, &mut held)?;
+    let terminal = inputs(f, proof, &required, &mut held)?;
+    let retired = retirements(file, f, proof, terminal)?;
+    let replaced = replacements(h)?;
     let last = connected(h, &held)?;
-    ends(file, proof, &last, &limits)?;
-    gaps(h, &held, &last, &limits)
+    ends(file, proof, &last, &retired, &replaced)?;
+    gaps(h, &held, &last, &retired, &replaced)
 }

@@ -53,8 +53,8 @@ fn storing_the_result_continues_the_borrow_until_the_list_is_used() {
                 "result is passed to push, so this borrow ends on L3",
             ),
             (
-                "result is passed to insert, so this borrow ends on L11",
-                "result is passed to insert, so this borrow ends on L9",
+                "through name[..] for insert. This borrow ends on L11",
+                "through name[..] for insert. This borrow ends on L9",
             ),
         ] {
             let mut p = draw();

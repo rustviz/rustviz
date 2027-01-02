@@ -43,7 +43,7 @@ numbers by symbol and byte offset. Require the declared extent and
 scope of each local to agree with the enclosing statement and block.
 Recover the end of a terminal return from its tokens. The
 [listing cost](../src/steps/audit/listing/cost.rs) recomputes
-the busiest row. The page reader ignores the source walk's set
+the busiest row and the extra height for adjacent items on one row. The page reader ignores the source walk's set
 of rows inside tokens. It checks the saved discard sites against
 the expression statements.
 
@@ -65,7 +65,7 @@ with no hover and fields omitted in the serialized trace.
 | Required answer | Independent derivation |
 |---|---|
 | Every close with its statements, slots, cut and outer flag, the discard sites and every private forwarding step | [Blocks and adjustments](../src/steps/audit/contract/basis/blocks.rs) |
-| Every break with its first and last row, cut and active slots | Whole-body token stream, complete item extents and operation positions |
+| Every break with its first and last row, optional same-row byte, cut and active slots | Whole-body token stream, complete item extents and operation positions |
 | State at exit, reference suppliers, loans and their parents | [Installations and uses](../src/steps/audit/contract/basis/chains.rs) |
 | First loss and the affected link of every reference, including absence | [Next incompatible access](../src/steps/audit/contract/basis/conflicts.rs) |
 | Waiting operands, each restriction end and its witness, including a later demand across the close | The intervals of all holders on all paths from suppliers and a reverse scan over deliveries between holders |
@@ -103,10 +103,18 @@ is still ahead. A child block in an item has its own margins,
 disjoint from those of its parent. Taking consecutive starts
 in each margin gives all and only the runs of [2](2-values.md).
 Even two successive margins with the same cut remain distinct.
-A declaration is in scope if its last row is past and the row
+For two consecutive items ending and starting on one row, take
+one more break, immediately after the last token of the left item.
+At this byte p include operation positions **through** p.
+[Strokes](19-strokes.md) gives the tie rule, the independent
+derivations and the account of the resulting ink.
+
+At a line start a declaration is in scope if its last row is past and the row
 of its closing brace has not passed. There is no break on the
 row of the declaration before the semicolon that would admit
-the declaration itself. The last active declaration of a name
+the declaration itself. For the extra break compare bytes instead.
+The declaration ends at or before p and its scope ends strictly later.
+The last active declaration of a name
 wins. A close includes the operations at its brace and excludes
 those just beyond it. Thus closes can be ordered even at one cut.
 
@@ -172,7 +180,7 @@ of the base of i, taking an absent retirement as infinity.
 These dates are **events**, ordered by evaluation. Printed row
 numbers need not increase. The restriction, its effect on edit
 answers and its closing mark use R. The sentence “this borrow
-ends” at a break uses U. When R precedes U, record both in
+ends” on a line or a connecting stroke uses U. When R precedes U, record both in
 the storage end. Charge the end of the restriction at the
 intermediate pointer's closing dot. Do not draw a return to a
 column after it has closed.
@@ -306,6 +314,7 @@ the suffix too.
 
 | Phrase family | What it asserts and where compared |
 |---|---|
+| Fact on an intervening stroke, including a release date, withdrawal of a value, or an unfinished operation | Each row of the [stroke table](19-strokes.md) gives the subject, the evidence and the comparison at the two measured ends of the stroke. A `Between` or `Departure` fact never carries `Permissions`. |
 | Type, “can be moved”, “can be copied”, “isn’t mut”, scope and numbered names | A property of the declaration, type or lookup order. [Declarations](../src/steps/audit/contract.rs) check these against bindings and source, including the semicolon. |
 | “reading it makes a copy”, “can’t move the … out of `*r`” | The transfer mode of the pointee and the [rule for a direct read](18-dereference.md). This says nothing about calling a function that replaces the contents. |
 | Entry, installation, move, copy, calculation, transfer across a block, result and return, “isn’t kept” | The named operation, receipt, consumer and type in the [contract](../src/steps/audit/contract.rs). “Point to the same value” at a copy means the same referent then. |

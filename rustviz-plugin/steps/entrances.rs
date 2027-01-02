@@ -63,3 +63,36 @@ fn the_load_and_the_departure_can_lose_loans_together() {
         .iter()
         .all(|r| r["drawn"] == true && r["notice"].is_null()));
 }
+
+#[test]
+fn the_quiet_arm_releases_the_callers_loans_after_the_test() {
+    for (source, name, issues, flag, load, print) in [
+        ("68/at_the_switch", "announce", [3, 4], 9, 12, 14),
+        ("68/at_the_desk", "check_in", [2, 8], 5, 13, 15),
+    ] {
+        let rows = checked(source);
+        let r = rows.iter().find(|r| r["name"] == name).unwrap();
+        branches::family(r);
+        let paths = r["values"]["Ok"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        for (arm, path) in paths.iter().enumerate() {
+            let h = &path["value"];
+            let ends = h["shared"]["ends"].as_array().unwrap();
+            assert_eq!(ends[0]["issue"], flag);
+            assert_eq!(ends[0]["after"], load);
+            assert_eq!(h["events"][load]["op"], "Load");
+            assert_eq!(h["turns"][0]["start"], load + 1);
+            for (end, issue) in ends[1..3].iter().zip(issues) {
+                assert_eq!(end["issue"], issue);
+                if arm == 0 {
+                    assert_eq!(end["after"], print);
+                    assert_eq!(h["events"][print]["op"], "Complete");
+                } else {
+                    assert_eq!(end["turn"], 0);
+                    assert_eq!(end["departed"][0]["uses"].as_array().unwrap().len(), 1);
+                }
+            }
+            assert_eq!(ends[1]["departed"], ends[2]["departed"]);
+        }
+    }
+}

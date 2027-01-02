@@ -126,11 +126,38 @@ impl Continuations {
         Ok(all)
     }
 
+    // Work back through the compiler transfer graph from mutable
+    // inputs, including copies of parameters without a local issue.
+    pub(super) fn check_inputs(&self, f: &Function, proof: &Proof) -> Result<()> {
+        let d = &proof.loans.instructions;
+        let mut pending = vec![];
+        for s in 0..f.parameters {
+            if f.bindings[s].ty.is_mutable_reference() {
+                pending.push(*d.named.get(&s).context("missing input pointer")?);
+            }
+        }
+        let mut bound = BTreeSet::new();
+        while let Some(l) = pending.pop() {
+            if bound.insert(l) {
+                pending.extend(self.incoming.get(&l).into_iter().flatten().copied());
+            }
+        }
+        let names = d
+            .named
+            .iter()
+            .filter_map(|(&s, l)| bound.contains(l).then_some(s));
+        ensure!(
+            proof.observed.shared.caller_bound.iter().copied().eq(names),
+            "wrong caller lifetimes"
+        );
+        Ok(())
+    }
+
     // Start at each name and walk back to the issues that can reach
     // its region. Never follow a definition to an issue on another visit.
     pub(super) fn obligations(&self, proof: &Proof) -> Result<Obligations> {
         let d = &proof.loans.instructions;
-        let mut seeds = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut seeds = BTreeMap::<usize, BTreeSet<Id>>::new();
         for p in &d.pointers {
             if let Source::Borrow(base) = p.from {
                 let k = event(proof, p.defined, |a| {
@@ -152,7 +179,7 @@ impl Continuations {
                 );
                 ensure!(
                     seeds.entry(p.local).or_default().insert(k),
-                    "repeated issue"
+                    "repeated issue at one installation"
                 );
             }
         }
@@ -215,7 +242,7 @@ impl Obligations {
             match &h.events[id].action {
                 Call { args, requires, .. } => {
                     for input in requires.iter().rev() {
-                        if let Input::From(i) = args[input.position] {
+                        if let Input::From(i) = *args[input.position].address(&h.events) {
                             ensure!(i < id, "late contributor");
                             stack.push(i);
                         }

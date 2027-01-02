@@ -3,6 +3,7 @@
 //! at any return glyph or counting any marks.
 use super::*;
 use crate::steps::history::{End, Holder, Origin};
+use crate::steps::words::EndCause;
 
 struct Tip {
     owner: Slot,
@@ -71,7 +72,7 @@ fn tip(f: &Function, v: &mut Visit<'_>, arm: usize, slot: Slot) -> Result<Tip> {
         tr.from == Subject::Call(call)
             && tr.to == Subject::Slot(owner)
             && !tr.moves
-            && matches!(&tr.word.claim,Claim::Returned{access,still:None,..} if access.direct_shared())
+            && matches!(&tr.word.claim,Claim::Release{access,still:None,why:EndCause::Call(_),issued,..} if access.direct_shared() && issued.is_empty())
             && tr.word.sites == [*path, source.token, input.token],
         "wrong returning arrow"
     );
@@ -108,6 +109,7 @@ pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Ret
     // Exactly two direct supplies, followed by one common, unary
     // use. Other releases have independent arrow or dot obligations.
     let mut holder = None;
+    let mut owners = BTreeSet::new();
     for v in [&*a, &*b] {
         let h = &v.history;
         let ([t], [end]) = (h.turns.as_slice(), h.shared.ends.as_slice()) else {
@@ -154,7 +156,7 @@ pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Ret
         {
             return Ok(None);
         }
-        if *holder.get_or_insert(source) != source {
+        if !owners.insert(owner.slot) || *holder.get_or_insert(source) != source {
             return Ok(None);
         }
     }

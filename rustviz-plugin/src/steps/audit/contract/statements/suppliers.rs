@@ -81,25 +81,7 @@ pub(super) struct Wording<'a> {
 
 impl Wording<'_> {
     fn name(&self, k: Id) -> Result<String> {
-        let Action::Call { path, .. } = self.h.events[k].action else {
-            bail!("missing call behind name")
-        };
-        Ok(spelling(
-            fragment(self.file, path).context("missing name")?,
-            self.f,
-        ))
-    }
-
-    fn pending(&self, k: Id) -> Result<String> {
-        let Action::Call { path, .. } = self.h.events[k].action else {
-            bail!("missing pending operand")
-        };
-        if fragment(self.file, path)
-            .is_some_and(|text| text.starts_with('[') && text.ends_with(']'))
-        {
-            return Ok(format!("the brackets on L{}", path.first));
-        }
-        self.name(k)
+        callee(self.file, self.f, self.h, k)
     }
 
     pub(super) fn points_to(&self, a: &Answer, target: &Referent) -> Result<bool> {
@@ -212,11 +194,14 @@ impl Wording<'_> {
         let mut seen = BTreeSet::new();
         let mut owners = vec![];
         for &k in required {
-            let Action::Borrow { source, .. } = self.h.events[k].action else {
+            let Action::Borrow { source, access, .. } = self.h.events[k].action else {
                 bail!("missing result loan")
             };
-            if seen.insert(source.slot) {
-                owners.push(self.f.bindings[source.slot].label.clone());
+            if seen.insert((source.slot, access.through)) {
+                owners.push(crate::steps::audit::borrowed_name(
+                    &self.f.bindings[source.slot].label,
+                    access.through,
+                ));
             }
         }
         let Action::Call { path, .. } = self.h.events[call].action else {
@@ -230,143 +215,17 @@ impl Wording<'_> {
                 Some(self.name(call)?)
             },
             owners,
+            alternatives: vec![],
         }))
     }
 
-    // Reconstruct the list from the demands at this particular
-    // break. A name can require two loans of the same owner. A call
-    // can be waiting for two occurrences of the same operand.
-    pub(super) fn holders(&self, a: &Answer, rule: &Restriction, shared: &[String]) -> Result<()> {
-        let Self { f, h, .. } = self;
-        let mut by_name = BTreeSet::new();
-        let mut by_call = BTreeSet::new();
-        let mut readers = shared.iter();
-        let mut borrowers = rule.mutable.iter().flat_map(|(names, _)| names);
-        let mut indirect = false;
-        let mut signature = None;
-        let mut kind = None;
-        for d in &a.demands {
-            let Action::Borrow { access, .. } = h.events[d.issue].action else {
-                bail!("missing borrow")
-            };
-            ensure!(rule.through == access.through, "wrong borrowed place");
-            let exclusive = access.kind == BorrowKind::Mutable;
-            let expected = match d.by {
-                Holder::Named { slot, receipt } => {
-                    let r = h.shared.references.get(&receipt);
-                    indirect |= exclusive
-                        && (r.is_none_or(|r| r.origin != Origin::Issue(d.issue))
-                            || !matches!(f.bindings[slot].ty, Kind::Mutable(_)));
-                    if !by_name.insert(slot) {
-                        continue;
-                    }
-                    let label = &f.bindings[slot].label;
-                    let supplier = if r.is_some() {
-                        Delivery::of(f, h, receipt)?.signature(access.through)
-                    } else {
-                        None
-                    };
-                    match supplier {
-                        Some(call) if exclusive && a.demands.len() == 1 => {
-                            signature = Some(self.name(call)?);
-                            label.clone()
-                        }
-                        Some(call) => format!("{label} (from {})", self.name(call)?),
-                        None => label.clone(),
-                    }
-                }
-                Holder::Argument { call, operand } => {
-                    let weakened = h
-                        .shared
-                        .forwarded
-                        .get(&operand)
-                        .and_then(|steps| steps.last())
-                        .is_some_and(|x| x.kind == BorrowKind::Shared);
-                    indirect |= exclusive && (operand != d.issue || weakened);
-                    if !by_call.insert(call) {
-                        continue;
-                    }
-                    self.pending(call)?
-                }
-                Holder::Contribution { build, .. } => {
-                    indirect |= exclusive;
-                    if !by_call.insert(build) {
-                        continue;
-                    }
-                    self.builds
-                        .get(&build)
-                        .context("assembly without name")?
-                        .label
-                        .clone()
-                }
-                Holder::Lifetime { slot, argument, .. } => {
-                    if let Some((_, call)) = argument {
-                        if !by_call.insert(call) {
-                            continue;
-                        }
-                        self.pending(call)?
-                    } else {
-                        if !by_name.insert(slot) {
-                            continue;
-                        }
-                        f.bindings[slot].label.clone()
-                    }
-                }
-                Holder::Parameter { slot } => {
-                    ensure!(slot < f.parameters, "not an input lifetime");
-                    if !by_name.insert(slot) {
-                        continue;
-                    }
-                    f.bindings[slot].label.clone()
-                }
-                Holder::Tested { .. }
-                | Holder::Element { .. }
-                | Holder::Storage { .. }
-                | Holder::Replaced { .. } => {
-                    bail!("no such holder at a break")
-                }
-            };
-            let named = match d.by {
-                Holder::Named { slot, .. }
-                | Holder::Lifetime {
-                    slot,
-                    argument: None,
-                    ..
-                }
-                | Holder::Parameter { slot } => Some(slot),
-                _ => None,
-            };
-            let expected = if named.is_some_and(|slot| {
-                a.demands
-                    .iter()
-                    .any(|x| x.issue == d.issue && x.by == Holder::Parameter { slot })
-            }) {
-                format!("the lifetime of {expected}")
-            } else {
-                expected
-            };
-            let actual = if access.kind == BorrowKind::Shared {
-                readers.next()
-            } else {
-                ensure!(
-                    kind.get_or_insert(access.kind) == &access.kind,
-                    "mixed mutable loans"
-                );
-                borrowers.next()
-            };
-            ensure!(actual == Some(&expected), "wrong or missing holder");
-        }
-        ensure!(
-            readers.next().is_none()
-                && borrowers.next().is_none()
-                && rule.mutable.as_ref().map(|(_, k)| *k) == kind,
-            "extra holder or wrong borrow kind"
-        );
-        ensure!(
-            rule.indirect == indirect && rule.signature == signature,
-            "wrong borrow explanation"
-        );
-        Ok(())
+    // The signature is a property of the actual supplying chain.
+    // A required lifetime alone cannot identify that call.
+    pub(super) fn supplied_by(&self, receipt: Id, through: bool) -> Result<Option<String>> {
+        Delivery::of(self.f, self.h, receipt)?
+            .signature(through)
+            .map(|call| self.name(call))
+            .transpose()
     }
 }
 
@@ -389,11 +248,11 @@ impl Wording<'_> {
                 let (through, at) = events[i..]
                     .iter()
                     .find_map(|e| match e.action {
-                        Action::Write { target, .. } if target.slot == owner => {
-                            Some((false, target.token.first))
+                        Action::Write { target, rhs, .. } if target.slot == owner => {
+                            Some((false, rhs.last))
                         }
-                        Action::Store { target, .. } if target.slot == owner => {
-                            Some((true, target.token.first))
+                        Action::Store { target, rhs, .. } if target.slot == owner => {
+                            Some((true, rhs.last))
                         }
                         _ => None,
                     })
@@ -414,10 +273,30 @@ impl Wording<'_> {
                 };
                 let verb = match access.kind {
                     BorrowKind::Mutable => Why::Borrow,
+                    BorrowKind::Shared if source.token.first != events[i].row => {
+                        let call = self
+                            .h
+                            .shared
+                            .arguments
+                            .get(&i)
+                            .context("formatting call")?
+                            .call;
+                        ensure!(
+                            matches!(
+                                events[call].action,
+                                Action::Call {
+                                    format: Some(_),
+                                    ..
+                                }
+                            ) && events[call - 1].row == events[i].row,
+                            "wrong formatting date"
+                        );
+                        Why::Formatting
+                    }
                     BorrowKind::Shared => Why::SharedBorrow,
                     BorrowKind::Reserved => Why::Reservation,
                 };
-                (verb, access.through, source.token.first)
+                (verb, access.through, events[i].row)
             }
             Loss::Activation(i) => {
                 let Action::Call { path, ref args, .. } = events[i].action else {

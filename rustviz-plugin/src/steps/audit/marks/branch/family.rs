@@ -6,6 +6,7 @@ mod gaps;
 pub(in crate::steps::audit::marks) use gaps::Gap;
 mod payments;
 mod remaining;
+mod storage;
 mod support;
 use super::*;
 use crate::steps::{
@@ -17,7 +18,10 @@ use crate::steps::{
 pub(super) struct Visit<'a> {
     pub history: Facts<'a>,
     pub c: Contract,
+    // Expected public text and links for each local release.
+    returns: BTreeMap<Id, (Sentence, Sentence)>,
     pub geo: Geometry,
+    pub losses: BTreeMap<Slot, BTreeMap<Px, Px>>,
     pub stops: Vec<Vec<lane::Stop>>,
 }
 
@@ -92,7 +96,7 @@ impl Dot {
     ) -> Result<(usize, Vec<Sentence>)> {
         let mut before = None;
         let mut last_field: Option<Option<Sentence>> = None;
-        let mut storage = Vec::<(Ways, Sentence)>::new();
+        let mut storage = Vec::<(usize, Sentence)>::new();
         let mut main: Option<(usize, Sentence)> = None;
         let mut exits = Losses::default();
         for &(v, i) in &self.changes {
@@ -104,10 +108,10 @@ impl Dot {
                     .next_if(|w| matches!(w.fact, Fact::Storage(..)))
                     .map(|w| w.printed(&visit.history));
                 if let Some(w) = remains {
-                    storage.push((1 << v, w));
+                    storage.push((v, w));
                 }
             }
-            let word = iter.next().context("empty change")?.printed(&visit.history);
+            let word = visit.caption(s, iter.next().context("empty change")?)?;
             ensure!(word.fact == fact, "wrong evidence key");
             let (row, common) = main.get_or_insert((change.row, word.clone()));
             ensure!(
@@ -148,13 +152,17 @@ impl Dot {
                     "wrong end of temporary result"
                 );
             } else if visit.c.columns[s].result() {
-                let installed = matches!(word.claim, Claim::Install { .. });
+                let installed = matches!(
+                    word.claim,
+                    Claim::Install { .. }
+                        | Claim::IndirectWrite(_, _, crate::steps::words::WriteFrom::Choice(_))
+                );
                 ensure!(
                     change.destruction.is_none()
                         && word.claim == common.claim
                         && change.after == (!installed).then_some(Access::Waiting)
                         && match visit.history.events[change.order].action {
-                            Action::Write { .. } => installed,
+                            Action::Write { .. } | Action::Store { .. } => installed,
                             Action::Save { .. } => !installed,
                             _ => false,
                         },
@@ -210,12 +218,15 @@ impl Dot {
             } else {
                 Exit::Departed {
                     lines: exits.dates(),
-                    possible: exits.moved != self.ways,
+                    moved: crate::steps::words::Coverage {
+                        arrivals: self.ways,
+                        on: exits.moved,
+                    },
                 }
             };
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
             let mut wording = vec![exits.link(word)];
-            wording.extend(payments::survivors(s, self.ways, storage)?);
+            wording.extend(storage::survivors(f, s, self.ways, &storage, visits)?);
             wording
         } else if let Some(mut old) = before {
             let b = f.bindings.get(s).context("replacing an unnamed result")?;
@@ -269,7 +280,7 @@ pub(super) struct Family<'a> {
     pub arms: BTreeMap<Ways, (usize, Sentence)>,
     pub dots: BTreeMap<(Slot, Fact, Ways), Dot>,
     pub(super) payments: payments::Payments,
-    pub gaps: BTreeMap<(Slot, usize), Gap>,
+    pub gaps: BTreeMap<(Slot, history::Position), Gap>,
     pub glyphs: BTreeMap<Fact, Ways>,
     pub paired: Option<fresh::Return>,
 }
@@ -475,6 +486,8 @@ impl<'a> Family<'a> {
             let stops = (0..=neutral).map(|_| vec![]).collect();
             family.visits.push(Visit {
                 history: h,
+                returns: BTreeMap::new(),
+                losses: BTreeMap::new(),
                 c,
                 geo,
                 stops,
@@ -507,26 +520,26 @@ impl<'a> Family<'a> {
         }
         family.paired = fresh::derive(f, &mut family)?;
         family.collect_ends()?;
-        family.calls()?;
+        family.calls(f)?;
         family.results(f)?;
         for (v, visit) in family.visits.iter().enumerate() {
             let bit = 1 << v;
             let c = &visit.c;
-            let h = &visit.history;
             for (s, col) in c.columns.iter().enumerate() {
                 if c.omitted.contains(&s) {
                     continue;
                 }
                 for (i, d) in col.changes.iter().enumerate() {
-                    let word = d
-                        .words
-                        .iter()
-                        .rev()
-                        .find(|w| !matches!(w.fact, Fact::Storage(..)))
-                        .context("missing change word")?
-                        .printed(h);
-                    let group = if matches!(word.fact, Fact::ReleaseAt(..)) {
-                        family.payment(word.fact, bit)?.0
+                    let word = visit.caption(
+                        s,
+                        d.words
+                            .iter()
+                            .rev()
+                            .find(|w| !matches!(w.fact, Fact::Storage(..)))
+                            .context("missing change word")?,
+                    )?;
+                    let group = if word.fact.branch_end() {
+                        family.payments.get(word.fact, bit)?.at(s)
                     } else {
                         0
                     };
@@ -548,7 +561,7 @@ impl<'a> Family<'a> {
             .iter()
             .map(|v| (&v.history, &v.c))
             .collect::<Vec<_>>();
-        family.gaps = Gap::collect(file, f, &visits, &family.forks)?;
+        family.gaps = Gap::collect(file, f, &visits, &family.forks, &m.occurrences)?;
         Ok(family)
     }
 }

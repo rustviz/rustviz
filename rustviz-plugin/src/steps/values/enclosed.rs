@@ -190,7 +190,7 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 };
                 flow.transfer(&values[*k].cells, &value.cells)?;
             }
-            Write { target, input } => {
+            Write { target, input, .. } => {
                 let slot = target.slot;
                 receipts.insert(id, slot);
                 if let Input::From(k) = *input {
@@ -277,6 +277,7 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 target,
                 receipt,
                 input,
+                ..
             } => {
                 last.insert(*receipt, id);
                 if let Input::From(k) = *input {

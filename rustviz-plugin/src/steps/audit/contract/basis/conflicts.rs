@@ -120,7 +120,7 @@ impl Basis<'_> {
                         bail!("missing activation")
                     };
                     for arg in args {
-                        if let Input::From(k) = *arg {
+                        if let Input::From(k) = *arg.address(self.events) {
                             if let Borrow { source, access, .. } = self.events[k].action {
                                 if access.kind == BorrowKind::Reserved {
                                     next[source.slot].write(call, Loss::Activation(call));

@@ -94,14 +94,20 @@ impl Scan<'_> {
                 path.first
             );
             for (n, a) in args.iter().enumerate() {
+                let first = self.result.turns.len();
                 let k = self.operand(a)?;
-                inputs.push(match k {
-                    Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
-                        Input::Computed(i)
-                    }
-                    Some(i) => Input::From(i),
-                    None => Input::Constant,
-                });
+                // Record ownership of each switch before crossing
+                // into the next actual argument. This includes tests
+                // which never supply an address or a saved value.
+                let operand = site.operands[n];
+                for t in &self.result.turns[first..] {
+                    let extent = t.fork.extent;
+                    ensure!(
+                        operand.start <= extent.start && extent.end <= operand.end,
+                        "choice outside its argument"
+                    );
+                }
+                inputs.push(self.input(k));
                 self.view(a, views.get(&n), &inputs[n])?;
             }
         }
@@ -125,8 +131,13 @@ impl Scan<'_> {
                         source,
                         access,
                         forward: None,
-                    } if *access == history::Access::SHARED
-                        && self.basis.f.bindings[source.slot].ty == Kind::STRING =>
+                    } if access.kind == crate::steps::words::BorrowKind::Shared
+                        && self.basis.f.bindings[source.slot].ty
+                            == if access.through {
+                                Kind::Mutable(Ground::String)
+                            } else {
+                                Kind::STRING
+                            } =>
                     {
                         source.slot
                     }
@@ -170,7 +181,7 @@ impl Scan<'_> {
         }
         let k = self.checked_call(e, *path, definition, borrowed)?;
         for input in &inputs {
-            if let Input::From(i) = *input {
+            if let Input::From(i) = *input.address(self.basis.events) {
                 self.recipient(Some(i), Some(k))?;
             }
         }

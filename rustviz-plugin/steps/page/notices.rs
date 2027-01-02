@@ -27,13 +27,60 @@ fn examples(path: &str, text: &str, cases: &[(&str, &str, &str)]) {
 }
 
 #[test]
+fn choices_in_receivers_fields_and_stores_leave_the_other_functions_drawn() {
+    examples(
+        "75/before_dot",
+        include_str!("../75/before_dot.rs"),
+        &[
+            ("separate", "", ""),
+            ("either", "ReceiverChoice", "(if c { a } else { b })"),
+            (
+                "count",
+                "ReceiverChoice",
+                "(match c {\n        true => a,\n        false => b,\n    })",
+            ),
+            ("part", "ReceiverChoice", "if c { a } else { b }"),
+        ],
+    );
+    examples(
+        "75/before_brackets",
+        include_str!("../75/before_brackets.rs"),
+        &[
+            ("separate", "", ""),
+            ("inline", "IndexedChoice", "(if c { a } else { b })"),
+            ("inside", "IndexChoice", "if c { 0 } else { 1 }"),
+        ],
+    );
+    let choice = "if c { 1 } else { 2 }";
+    examples(
+        "75/in_a_field",
+        include_str!("../75/in_a_field.rs"),
+        &[
+            ("id", "", ""),
+            ("named", "FieldChoice", choice),
+            ("numbered", "IfArgument", choice),
+            ("pair", "FieldChoice", choice),
+        ],
+    );
+    examples(
+        "75/through_a_star",
+        include_str!("../75/through_a_star.rs"),
+        &[
+            ("id", "", ""),
+            ("store", "", ""),
+            ("local", "", ""),
+        ],
+    );
+}
+
+#[test]
 fn a_choice_in_brackets_leaves_the_named_version_available() {
     examples(
         "65/chosen_index",
         include_str!("../65/chosen_index.rs"),
         &[
             ("separate", "", ""),
-            ("inline", "IfWithReference", "if c { 0 } else { 1 }"),
+            ("inline", "IndexChoice", "if c { 0 } else { 1 }"),
         ],
     );
     examples(
@@ -41,7 +88,7 @@ fn a_choice_in_brackets_leaves_the_named_version_available() {
         include_str!("../65/choosing_start.rs"),
         &[
             ("separate", "", ""),
-            ("inline", "IfWithReference", "if c { 0 } else { n }"),
+            ("inline", "IndexChoice", "if c { 0 } else { n }"),
         ],
     );
     examples(
@@ -51,7 +98,7 @@ fn a_choice_in_brackets_leaves_the_named_version_available() {
             ("separate", "", ""),
             (
                 "inline",
-                "MatchWithReference",
+                "IndexChoice",
                 "match n {\n        0 => 1,\n        _ => 2,\n    }",
             ),
         ],
@@ -61,8 +108,8 @@ fn a_choice_in_brackets_leaves_the_named_version_available() {
         include_str!("../65/two_limits.rs"),
         &[
             ("separate", "", ""),
-            ("inline", "IfWithReference", "if c { 0 } else { 1 }"),
-            ("inclusive", "IfWithReference", "if c { 0 } else { 1 }"),
+            ("inline", "IndexChoice", "if c { 0 } else { 1 }"),
+            ("inclusive", "IndexChoice", "if c { 0 } else { 1 }"),
         ],
     );
 }

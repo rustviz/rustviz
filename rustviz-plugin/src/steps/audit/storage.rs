@@ -1,6 +1,7 @@
 //! Ordering at a common close. The compiler listing also identifies
 //! each particular scope, even for a loan nested in a right operand.
 use super::*;
+use crate::steps::file::Listing as File;
 use history::{Action::*, Event};
 use std::cmp::Reverse;
 

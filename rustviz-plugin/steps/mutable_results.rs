@@ -34,7 +34,10 @@ fn returns_parameter(body: &Value, forwards: usize) {
         place = r["source"].as_u64().unwrap().to_string();
     }
     assert_eq!(place, "1");
-    assert_eq!(p["flows"][&place], json!([[p["promise"][1], region]]));
+    assert_eq!(
+        *one_definition(&p["flows"][&place]),
+        json!([p["promise"][1], region])
+    );
 }
 
 #[test]

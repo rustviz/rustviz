@@ -15,8 +15,8 @@ pub(super) struct Conflict {
 }
 
 impl Conflict {
-    pub fn precedes(&self, gap: &history::Gap) -> bool {
-        self.after < (gap.cut, gap.first)
+    pub fn precedes(&self, gap: &history::Gap, file: &File) -> bool {
+        self.after < (gap.cut, gap.byte(&file.lines))
     }
 }
 
@@ -35,7 +35,20 @@ impl Loans<'_> {
                 }
                 Origin::Result(_) => {
                     ensure!(r.ancestor.is_none(), "result with mutable ancestor");
-                    Contract::conflict(h, r.origin, lost)?
+                    // Basis derived these losses from the ordered accesses
+                    // on this path, including the parents of the immediate
+                    // inputs. On a tie use the first issue in event order.
+                    let issue = r
+                        .conflicts
+                        .iter()
+                        .filter_map(|&(k, cause)| (cause == lost).then_some(k))
+                        .min()
+                        .context("no requirement on invalidated value")?;
+                    ensure!(
+                        h.issues(&r.origin)?.iter().any(|&k| self.keeps(k, issue)),
+                        "lost loan outside the result's inputs"
+                    );
+                    issue
                 }
                 Origin::Parameter(_) | Origin::Literal | Origin::Element(_) => {
                     bail!("expired external reference")
@@ -97,7 +110,7 @@ fn obstacle(
     // An event at k is beyond a gap of cut k. A block can
     // have closed at just this cut. Resolve this order by its brace.
     let mut at = usize::MAX;
-    let (cut, cause, through, date, token) = match lost {
+    let (cut, cause, through, token, line) = match lost {
         Loss::Move(k) => {
             let Action::Read {
                 source,
@@ -108,10 +121,10 @@ fn obstacle(
                 bail!("missing move")
             };
             ensure!(source.slot == x, "wrong move");
-            (k, Why::Move, false, h.events[k].row, source.token)
+            (k, Why::Move, false, source.token, h.events[k].row)
         }
         Loss::Replace(k) => {
-            let target = c.assignment(h, k)?;
+            let (row, target) = c.assignment(h, k)?;
             ensure!(target.slot == x, "wrong replacement");
             let source = h.shared.loans[&issue].receipt;
             let same = match h.events[k].action {
@@ -131,13 +144,7 @@ fn obstacle(
                 h.events[k].action,
                 Action::DropThrough { .. } | Action::Store { .. }
             );
-            (
-                k,
-                Why::Assignment,
-                indirect,
-                target.token.first,
-                target.token,
-            )
+            (k, Why::Assignment, indirect, target.token, row)
         }
         Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Reservation(k) => {
             let Action::Borrow { source, access, .. } = h.events[k].action else {
@@ -149,7 +156,23 @@ fn obstacle(
                 (Loss::SharedBorrow(_), BorrowKind::Shared)
                     if initial.kind == BorrowKind::Mutable =>
                 {
-                    Why::SharedBorrow
+                    if source.token.first == h.events[k].row {
+                        Why::SharedBorrow
+                    } else {
+                        let call = h.shared.arguments.get(&k).context("missing call")?.call;
+                        ensure!(
+                            matches!(
+                                h.events[call].action,
+                                Action::Call {
+                                    format: Some(_),
+                                    ..
+                                }
+                            ) && matches!(h.events[call-1].action, Action::Complete {call: id} if id == call)
+                                && h.events[call - 1].row == h.events[k].row,
+                            "missing grouped return"
+                        );
+                        Why::Formatting
+                    }
                 }
                 (Loss::Reservation(_), BorrowKind::Reserved)
                     if initial.kind == BorrowKind::Mutable =>
@@ -158,7 +181,7 @@ fn obstacle(
                 }
                 _ => bail!("compatible loans"),
             };
-            (k, why, access.through, source.token.first, source.token)
+            (k, why, access.through, source.token, h.events[k].row)
         }
         Loss::Read(k) => {
             let (Action::Read {
@@ -179,12 +202,13 @@ fn obstacle(
                 "compatible read"
             );
             let indirect = matches!(h.events[k].action, Action::Load { .. });
-            (k, Why::Read, indirect, h.events[k].row, source.token)
+            (k, Why::Read, indirect, source.token, h.events[k].row)
         }
         Loss::Update(k) => {
             let (Action::Write {
                 target,
                 input: Input::Computed(id),
+                ..
             }
             | Action::Store {
                 target,
@@ -203,7 +227,13 @@ fn obstacle(
                 "different compound store"
             );
             let indirect = matches!(h.events[k].action, Action::Store { .. });
-            (k, Why::Update, indirect, target.token.first, target.token)
+            (
+                k,
+                Why::Update,
+                indirect,
+                target.token,
+                c.assignment(h, k)?.0,
+            )
         }
         Loss::Activation(call) => {
             let (_, source, access) = activations::reservations(h, call)
@@ -218,7 +248,7 @@ fn obstacle(
             let Action::Call { path, .. } = h.events[call].action else {
                 bail!("activation without a call")
             };
-            let date = h.events[after].row;
+            let date = h.end(after)?;
             let name = &c.calls[&call].0;
             let why = if owner.mutable && access.through {
                 Why::Checked(name.clone())
@@ -229,7 +259,7 @@ fn obstacle(
                         .then(|| name.clone()),
                 )
             };
-            (call, why, access.through, date, path)
+            (call, why, access.through, path, date)
         }
         Loss::Close(s) => {
             ensure!(s == x, "wrong end of storage");
@@ -242,17 +272,21 @@ fn obstacle(
                 close.block == owner.scope && !initial.through,
                 "wrong closing block"
             );
-            at = close.block.last;
+            at = close.block.end - 1;
             (
                 close.cut,
                 Why::End,
                 false,
-                owner.scope.last,
                 end_token(file, owner.scope, "}")?,
+                owner.scope.last,
             )
         }
     };
     ensure!(issue < cut, "the conflict must follow the issue");
+
+    // The date and the address need not be on the same line.
+    let place = file.lines.partition_point(|&start| start <= token.start);
+    ensure!(place == token.first, "wrong conflict link");
 
     Ok(Conflict {
         after: (cut, at),
@@ -263,7 +297,7 @@ fn obstacle(
         through,
         links: [owner.token, source.token, token],
         cause,
-        line: date,
+        line,
     })
 }
 
@@ -276,6 +310,9 @@ pub(in crate::steps::audit) fn extension(
     c: &Contract,
     slot: Slot,
     x: &history::Interference,
+    occurrences: &Occurrences,
+    gap: history::Position,
+    arrivals: u64,
 ) -> Result<(crate::steps::words::Extension, Vec<Site>)> {
     let Action::Borrow { source, access, .. } = h.events[x.issue].action else {
         bail!("missing possible issue")
@@ -284,9 +321,30 @@ pub(in crate::steps::audit) fn extension(
         x.owner == source.slot && x.through == access.through && h.events[x.issue].row == x.from,
         "wrong proposed extension"
     );
-    let (conflict, links) = if let Some((cause, _)) = x.conflict {
+    let issue = occurrences.cite(
+        &f.bindings[x.owner],
+        access.through,
+        match access.kind {
+            BorrowKind::Mutable => Why::Borrow,
+            BorrowKind::Shared => Why::SharedBorrow,
+            BorrowKind::Reserved => bail!("reserved receiver in an extension"),
+        },
+        source.token,
+        x.from,
+        Some(gap),
+    )?;
+    let (conflict, links) = if let Some((cause, line)) = x.conflict {
         let w = obstacle(file, f, h, c, slot, x.issue, cause)?;
-        (Some((w.cause, w.line)), Vec::from(w.links))
+        ensure!(w.line == line, "wrong date of proposed conflict");
+        let act = occurrences.cite(
+            &f.bindings[w.owner],
+            w.through,
+            w.cause,
+            w.links[2],
+            w.line,
+            Some(gap),
+        )?;
+        (Some(act), Vec::from(w.links))
     } else {
         ensure!(
             x.owner == slot && access.through && access.kind == BorrowKind::Mutable,
@@ -296,10 +354,11 @@ pub(in crate::steps::audit) fn extension(
     };
     Ok((
         crate::steps::words::Extension {
-            owner: f.bindings[x.owner].label.clone(),
-            access,
-            from: x.from,
+            arrivals,
+            witnesses: x.witnesses,
+            issue,
             conflict,
+            other: None,
         },
         links,
     ))

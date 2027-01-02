@@ -86,6 +86,8 @@ function pluginFingerprint(): string {
   const crateVersion = read('../../rustviz-plugin/Cargo.toml', /^version\s*=\s*"([^"]+)"/m);
   const toolchain = read('../../rust-toolchain.toml', /channel\s*=\s*"([^"]+)"/);
   const digest = createHash('sha256');
+  // Never reuse a manifest that could have accepted a failed drawing.
+  digest.update('RUSTVIZ_STRICT=1\0');
   const cargoPlugin = findExecutable('cargo-rv-plugin', CARGO_SUBCOMMAND_DIRS);
   // rustc_plugin looks for the driver next to cargo-rv-plugin.
   const driver = findExecutable('rv-plugin-driver', [
@@ -145,6 +147,7 @@ function renderOne(code: string, label: string): Pair {
     try {
       const result = spawnSync('rustviz', ['svg', srcPath, '-o', dir, '--notes-json'], {
         encoding: 'utf8',
+        env: { ...process.env, RUSTVIZ_STRICT: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       if (result.error || result.status !== 0) throw result;

@@ -32,10 +32,10 @@ pub(super) struct Occurrence {
     pub addresses: Vec<Site>,
 }
 
-pub(super) struct Program {
-    pub calls: BTreeMap<usize, Occurrence>,
-    pub selected: BTreeMap<u32, Vec<usize>>,
-    pub fields: BTreeMap<usize, (Slot, Site, history::ProjectedField)>,
+pub(in crate::steps::audit) struct Program {
+    pub(super) calls: BTreeMap<usize, Occurrence>,
+    pub(super) selected: BTreeMap<u32, Vec<usize>>,
+    pub(super) fields: BTreeMap<usize, (Slot, Site, history::ProjectedField)>,
 }
 
 // The arguments that an additional use of this return value needs.
@@ -148,9 +148,9 @@ fn declaration<'tcx>(tcx: TyCtxt<'tcx>, id: DefId) -> Result<Signature> {
 }
 
 impl Program {
-    pub(super) fn read(
+    pub(in crate::steps::audit) fn read(
         tcx: TyCtxt<'_>,
-        file: &File,
+        file: &crate::steps::file::File,
         def: LocalDefId,
         f: &Function,
     ) -> Result<Self> {

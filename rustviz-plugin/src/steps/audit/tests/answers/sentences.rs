@@ -43,11 +43,88 @@ pub(super) fn altered(
             }
             assert!(found, "missing fact {selected:?} in {name} of {example}");
             let err = c
-                .check_sentences(&file, m.f, h, &m.reads_through)
+                .check_sentences(
+                    &file,
+                    &Grid::new(&file),
+                    m.f,
+                    h,
+                    &m.reads_through,
+                    &m.visits,
+                )
                 .unwrap_err();
             assert!(format!("{err:#}").contains(why), "{err:#}");
         }
     });
+}
+
+#[test]
+fn a_later_print_does_not_prolong_the_restriction_on_the_pointer() {
+    use crate::steps::words::BorrowDate;
+    altered(
+        "68/new_pen",
+        "remember",
+        Fact::Event(5),
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            assert_eq!(c.until, BorrowDate::Reassigned { assignment: 6 });
+            c.until = BorrowDate::Reassigned { assignment: 7 };
+        },
+        "From the assignment on L7, this borrow no longer restricts pen.",
+        "wrong adjustment or date through result",
+    );
+}
+
+#[test]
+fn two_subscripts_on_one_row_cannot_exchange_their_keys_or_dates() {
+    use crate::steps::words::BorrowDate;
+    let example = "76/two_positions_in_a_row";
+    altered(
+        example,
+        "pair",
+        Fact::Event(1),
+        |w| {
+            let Claim::CallBorrow { call, .. } = &mut w.claim else {
+                panic!()
+            };
+            *call = "items[1]".into();
+        },
+        "left borrows items immutably through items[1]",
+        "wrong borrow for call",
+    );
+    altered(
+        example,
+        "pair",
+        Fact::Event(6),
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            c.until = BorrowDate::End(6);
+        },
+        "right borrows items immutably through items[1]. This borrow ends on L6.",
+        "wrong adjustment or date through result",
+    );
+    altered(
+        example,
+        "pair",
+        Fact::Event(8),
+        |w| {
+            let Claim::ReferenceResult { call, .. } = &mut w.claim else {
+                panic!()
+            };
+            *call = "other[1]".into();
+        },
+        "right is assigned a reference to other[1].",
+        "wrong function returning a reference",
+    );
 }
 
 #[test]
@@ -144,7 +221,14 @@ fn the_last_use_names_this_reference_this_line_and_this_borrow() {
     };
     check(
         |w| {
-            let Claim::Release { line, .. } = &mut w.claim else {
+            let Claim::Release {
+                why:
+                    crate::steps::words::EndCause::Last {
+                        line: Some(line), ..
+                    },
+                ..
+            } = &mut w.claim
+            else {
                 panic!()
             };
             *line -= 1;
@@ -154,10 +238,14 @@ fn the_last_use_names_this_reference_this_line_and_this_borrow() {
     );
     check(
         |w| {
-            let Claim::Release { last, .. } = &mut w.claim else {
+            let Claim::Release {
+                why: crate::steps::words::EndCause::Last { names, .. },
+                ..
+            } = &mut w.claim
+            else {
                 panic!()
             };
-            *last = "a".into();
+            names[0] = "a".into();
         },
         "a isn’t used",
         "wrong reference at last use",
@@ -179,7 +267,7 @@ fn the_last_use_names_this_reference_this_line_and_this_borrow() {
             };
             *still = Some(crate::steps::words::Remaining {
                 place: crate::steps::words::BorrowedPlace::Binding,
-                possible: false,
+                coverage: crate::steps::words::Coverage::LOCAL,
             });
         },
         "but a is still borrowed",
@@ -194,7 +282,7 @@ fn a_print_can_end_an_earlier_borrow_and_leave_another_live() {
         "main",
         Fact::Release(0),
         |w| {
-            let Claim::Returned { owner, .. } = &mut w.claim else {
+            let Claim::Release { owner, .. } = &mut w.claim else {
                 panic!()
             };
             *owner = "d".into();
@@ -207,7 +295,7 @@ fn a_print_can_end_an_earlier_borrow_and_leave_another_live() {
         "main",
         Fact::Release(0),
         |w| {
-            let Claim::Returned { still, .. } = &mut w.claim else {
+            let Claim::Release { still, .. } = &mut w.claim else {
                 panic!()
             };
             assert!(still.take().is_some());
@@ -225,7 +313,7 @@ fn a_print_can_end_an_earlier_borrow_and_leave_another_live() {
             };
             *still = Some(crate::steps::words::Remaining {
                 place: crate::steps::words::BorrowedPlace::Binding,
-                possible: false,
+                coverage: crate::steps::words::Coverage::LOCAL,
             });
         },
         "After that, d is still borrowed.",
@@ -288,7 +376,7 @@ fn a_name_a_field_and_a_reservation_have_different_evidence() {
             };
             *brackets = false;
         },
-        "By Index::index’s signature",
+        "By v[0]’s signature",
         "wrong function returning a reference",
     );
 }

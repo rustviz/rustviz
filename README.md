@@ -568,11 +568,36 @@ on one arm. When is `a` free again? Try the commented read in
 [two](rustviz-plugin/steps/68/two_intervals.rs). Why can it
 [conflict with line 13](rustviz-plugin/steps/68-receipts.md)
 even though `p` already points to `b` there?
+Two [arms](rustviz-plugin/steps/68/teams.rs) borrow `red`.
+How many [return arrows](rustviz-plugin/steps/68-releases.md)
+should lead back to it on line 7? Compare `duplicate` in
+[several ends](rustviz-plugin/steps/68/several_ends.rs).
+In [first](rustviz-plugin/steps/68/direct_order.rs), both arms
+go on to the same call. Why are the two arrows back [in this
+order](rustviz-plugin/steps/68-picture.md) even though the
+borrow of `a` for the first argument has no arrow back?
+In [all](rustviz-plugin/steps/68/reserving.rs), which of
+`p` and `q` [still needs](rustviz-plugin/steps/68-sentences.md)
+`a` when `push` reserves its mutable borrow?
+In [mixed](rustviz-plugin/steps/68/on_leaving.rs), `p`
+goes out of scope. Why does `a` [stay borrowed for both
+names](rustviz-plugin/steps/68-kept.md) even when `y` points to `b`?
+In [another_arm](rustviz-plugin/steps/68/competing.rs), which
+[choice](rustviz-plugin/steps/68-here.md) accounts for “In this arm”
+on L15?
+In [owner](rustviz-plugin/steps/68/objections.rs), why
+can’t you [read or replace](rustviz-plugin/steps/68-reasons.md)
+`book` just before L11? Which answer changes after the call?
+In [first_kept](rustviz-plugin/steps/69/first_kept.rs),
+why does [a borrow on just one branch](rustviz-plugin/steps/69-witnesses.md)
+rule out `show(first);` after L11?
 
 What changes when the reference comes from a call? In
 [print_title](rustviz-plugin/steps/75/common_input.rs), `choose`
 always returns its first argument. Why must a use of `title`
 [keep the second argument borrowed](rustviz-plugin/steps/75-choices.md)?
+If both arguments borrow the same `String`, how do you tell
+[which borrow ends](rustviz-plugin/steps/71-joined.md)?
 
 Why can `items[0]` work as an initializer and as the object of `&`,
 yet still need another rule on the left of `=`? See the
@@ -582,9 +607,11 @@ Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a function leaves out its
 drawing. On a `let` it requests omission of that variable. All
-variables needed for a surviving explanation stay. `// rustviz: hide`
-means the same thing as `// rustviz: skip`. Both keep all the code.
-See the [author rules](rustviz-plugin/steps/15-excerpts.md).
+variables needed for a surviving explanation stay. On the first line
+of a simple helper at the crate root, `// rustviz: hide` can also
+omit its code and the ordinary `//` lines immediately above it. One
+quiet row identifies each gap. Later lines keep their numbers. When
+RustViz keeps a requested helper, it tells the author why. See the [author rules](rustviz-plugin/steps/15-excerpts.md).
 
 See the [full list of known
 limitations](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Alimitation)

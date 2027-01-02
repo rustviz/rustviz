@@ -2,10 +2,11 @@
 //! can occur on another column. The later access supplies the place,
 //! the change of shape and its date, even for questions after a join.
 use super::*;
+use crate::steps::words::{Act, Relative};
 use history::Loss;
 
 #[derive(Clone)]
-pub(super) struct Obstruction {
+pub(in crate::steps::page) struct Obstruction {
     pub dot: Fact,
     pub source: Place,
     pub through: bool,
@@ -31,26 +32,61 @@ pub(in crate::steps::page) fn activation(h: &History, slot: Slot, call: Id) -> (
             }
             // A return on the former base would be false. Give
             // the start of the call itself the date instead.
-            check = Some((Fact::Event(call - 1), source.token, access.through));
+            let Call { path, .. } = h.events[call].action else {
+                unreachable!("missing activation")
+            };
+            check = Some((Fact::StartAt(path.start), source.token, access.through));
         }
     }
     check.expect("reservation for the activating call")
 }
 
 impl Obstruction {
-    fn new(file: &File, f: &Function, h: &History, issue: Id, loss: Loss) -> Self {
+    pub(in crate::steps::page) fn act(
+        &self,
+        f: &Function,
+        visits: branch::Ways,
+        order: Relative,
+    ) -> Act {
+        let owner = &f.bindings[self.source.slot];
+        Act {
+            owner: owner.label.clone(),
+            declaration: owner.token.start,
+            through: self.through,
+            change: self.cause.clone(),
+            site: self.site.start,
+            line: self.line,
+            visits,
+            order,
+        }
+    }
+
+    pub(in crate::steps::page) fn new(
+        file: &File,
+        f: &Function,
+        h: &History,
+        issue: Id,
+        loss: Loss,
+    ) -> Self {
         let Borrow { source, .. } = h.events[issue].action else {
             unreachable!()
         };
         let mark = |i: Id, cause| {
             let site = argument(h, i);
-            let (through, line) = match h.events[i].action {
-                Borrow { access, .. } => (access.through, site.first),
-                Read { .. } => (false, h.events[i].row),
-                Load { .. } => (true, h.events[i].row),
+            let through = match h.events[i].action {
+                Borrow { access, .. } => access.through,
+                Read { .. } => false,
+                Load { .. } => true,
                 _ => unreachable!("access invalidating a reference"),
             };
-            (Fact::Event(i), through, cause, site, line)
+            // A grouped formatting mark names the end of the call.
+            let row = h.events[i].row;
+            let cause = if cause == Change::SharedBorrow && site.first < row {
+                Change::Formatting
+            } else {
+                cause
+            };
+            (Fact::Event(i), through, cause, site, row)
         };
         let (dot, through, cause, site, line) = match loss {
             Loss::Move(i) => mark(i, Change::Move),
@@ -78,14 +114,16 @@ impl Obstruction {
                 } else {
                     Change::Assignment
                 };
-                (Fact::Event(i), through, verb, token, token.first)
+                // The name identifies the place. The receipt
+                // and any replacing drop share the date of the act.
+                (Fact::Event(i), through, verb, token, h.events[i].row)
             }
             Loss::Activation(call) => {
                 let (when, receiver, through) = activation(h, source.slot, call);
                 let Call { path: site, .. } = h.events[call].action else {
                     unreachable!()
                 };
-                let row = h.events[call - 1].row;
+                let row = demand(f, h, call - 1).end;
                 let cause = if through && f.bindings[source.slot].mutable {
                     Change::Checked(path(file, site, f))
                 } else {
@@ -110,50 +148,43 @@ impl Obstruction {
     }
 }
 
-pub(super) fn losses(file: &File, f: &Function, h: &History) -> BTreeMap<Id, Obstruction> {
-    let mut losses: BTreeMap<_, _> = h
-        .shared
-        .references
-        .iter()
-        .filter_map(|(&receipt, r)| {
-            let loss = r.lost?;
-            let issue = r.obstacle().expect("a conflict on a local loan");
-            Some((receipt, Obstruction::new(file, f, h, issue, loss)))
-        })
-        .collect();
-    for (&receipt, barrier) in &h.shared.blocked {
-        if let history::Holder::Named { .. } = h.shared.enclosed[&receipt].by {
-            let mut obstruction = Obstruction::new(file, f, h, barrier.issue, barrier.cause);
-            if let Some(id) = barrier.bridge {
-                obstruction.dot = Fact::Event(id);
-            }
-            losses.insert(receipt, obstruction);
-        }
+// One obligation per installed value. A blocked product can
+// also be a pointer, e.g. a reference copied out of a list.
+pub(in crate::steps::page) fn obstruction(h: &History, receipt: Id) -> Option<history::Barrier> {
+    if let Some(&b) = h.shared.blocked.get(&receipt) {
+        return matches!(h.shared.enclosed[&receipt].by, Holder::Named { .. }).then_some(b);
     }
-    losses
+    let r = h.shared.references.get(&receipt)?;
+    Some(history::Barrier {
+        issue: r.obstacle()?,
+        cause: r.lost?,
+        bridge: None,
+    })
 }
 
-pub(in crate::steps::page) fn extension(
-    file: &File,
-    f: &Function,
+pub(in crate::steps::page) fn obstructions(
     h: &History,
-    witness: &history::Interference,
-    links: &mut Vec<Site>,
-) -> crate::steps::words::Extension {
-    let Borrow { source, access, .. } = h.events[witness.issue].action else {
-        unreachable!()
-    };
-    let owner = &f.bindings[source.slot];
-    links.extend([owner.token, source.token]);
-    let conflict = witness.conflict.map(|(lost, _)| {
-        let why = Obstruction::new(file, f, h, witness.issue, lost);
-        links.push(why.site);
-        (why.cause, why.line)
-    });
-    crate::steps::words::Extension {
-        owner: owner.label.clone(),
-        access,
-        from: witness.from,
-        conflict,
-    }
+) -> impl Iterator<Item = (Id, history::Barrier)> + '_ {
+    h.shared
+        .references
+        .keys()
+        .chain(
+            h.shared
+                .blocked
+                .keys()
+                .filter(|k| !h.shared.references.contains_key(*k)),
+        )
+        .filter_map(|&id| Some((id, obstruction(h, id)?)))
+}
+
+pub(super) fn losses(file: &File, f: &Function, h: &History) -> BTreeMap<Id, Obstruction> {
+    obstructions(h)
+        .map(|(id, b)| {
+            let mut loss = Obstruction::new(file, f, h, b.issue, b.cause);
+            if let Some(at) = b.bridge {
+                loss.dot = Fact::Event(at);
+            }
+            (id, loss)
+        })
+        .collect()
 }

@@ -114,8 +114,9 @@ the diagnostic for the assignment can come first.
 
 **There is one result arrow or one result sign.** The [writer](../src/steps/page/describe/results.rs)
 links the call, destination and selected inputs, including repeated
-positions. A forwarded or unused result gets a sign. An [unused
-reference](37-unused.md) shares an existing ƒ whenever possible. Each end links
+positions. A [forwarded result](79-joined.md) has an arrow between
+the two function signs. An [unused reference](37-unused.md)
+shares an existing ƒ whenever possible. Each end links
 its original issue. A gap identifies the current holders. The first
 conflict links the call, the other required issues and the exact cause.
 The [reader](../src/steps/audit/contract/results.rs) recovers consumers

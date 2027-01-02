@@ -905,7 +905,8 @@ fn comparing_pointers_preserves_both_the_pointer_and_its_older_borrow() {
     let xml = panel("20/comparing_titles");
     check_arrows(&xml,&[
         ("== borrows other immutably until it returns.","2",Some("5 3"),1),
-        ("== borrows r immutably until it returns.","2",Some("5 3"),2),
+        ("== borrows r immutably for argument 1 until it returns.","2",Some("5 3"),1),
+        ("== borrows r immutably for argument 2 until it returns.","2",Some("5 3"),1),
         ("other is copied into <.","2",None,1),
         (">= receives an immutable reference. What last points to is borrowed mutably until >= returns.","4",Some("5 3"),1),
     ]);
@@ -939,10 +940,16 @@ fn two_operands_can_refer_to_one_ticket_but_occupy_different_slots() {
         p["timeline_panel"].as_str().unwrap(),
         &[
             (
-                "== borrows first immutably until it returns.",
+                "== borrows first immutably for argument 1 until it returns.",
                 "2",
                 Some("5 3"),
-                2,
+                1,
+            ),
+            (
+                "== borrows first immutably for argument 2 until it returns.",
+                "2",
+                Some("5 3"),
+                1,
             ),
             (
                 "< borrows first immutably until it returns.",

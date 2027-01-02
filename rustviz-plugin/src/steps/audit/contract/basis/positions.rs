@@ -232,6 +232,7 @@ impl Basis<'_> {
                 Write {
                     target,
                     input: Input::From(k),
+                    ..
                 }
                 | Store {
                     target,
