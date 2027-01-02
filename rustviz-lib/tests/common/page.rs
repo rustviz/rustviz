@@ -23,6 +23,7 @@ pub struct Gap {
     // Physical row after which an edit is offered.
     pub row: usize,
     pub full: bool,
+    pub partial: bool,
     pub exclusive: bool,
     pub borrowed_mutably: bool,
 }
@@ -1035,6 +1036,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         name: name.to_owned(),
                         row,
                         full: read,
+                        partial: !question.missing.is_empty(),
                         exclusive,
                         borrowed_mutably: active_mut,
                     });

@@ -605,20 +605,51 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
             if g.function != a.func || g.row != row as usize || g.name != place {
                 continue;
             }
+            assert_eq!(g.partial, matches!(is.as_str(), "partly" | "partly*"), "{}", a.what);
             let full = match is.as_str() {
                 "own" => true,
                 "mut" => {
                     assert!(g.borrowed_mutably && !g.exclusive, "{}", a.what);
                     false
                 }
+                "partly" | "partly*" => {
+                    assert!(!g.exclusive, "{}", a.what);
+                    false
+                }
                 "moved" | "moved*" | "unassigned" | "unassigned*" => false,
-                _ => panic!("unexpected state for a simple binding: {}", a.what),
+                _ => panic!("unexpected state for this binding: {}", a.what),
             };
             assert_eq!(g.full, full, "{} in {} ({})", a.what, a.func, a.src);
             matched += 1;
         }
     }
     matched
+}
+
+/// #1804. Two bools survive moving the nested String. Require
+/// both of them and check the distinct closing dot of that String.
+fn nested_remainder(case: &Case, rv: &rustviz_lib::Rustviz) {
+    let f = rv.inventory().iter().find(|f| f.name == "f").unwrap();
+    assert!(f.drawn);
+    let d = &case.drop[0];
+    assert!(d.absent && d.place == "t" && d.how == "any" && d.row == 6);
+    let panel = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&panel).unwrap();
+    let closing = |label: &str| {
+        let mut dots = doc.descendants().filter(|n|
+            n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-rv-line") == Some("6")
+            && n.attribute("data-rv-label") == Some(label));
+        let close = dots.next().unwrap();
+        assert!(dots.next().is_none());
+        close
+    };
+    let string = closing("_s");
+    assert_eq!(string.attribute("data-rv-drop"), Some("true"));
+    let whole = closing("t");
+    assert_ne!(whole.attribute("data-rv-drop"), Some("true"));
+    assert_eq!(whole.attribute("data-tooltip-text"),
+        Some("t goes out of scope. t.0.1 and t.1 need no drop."));
 }
 
 /// #1620. Read the events in *visual* order. Three receipts, two
@@ -723,6 +754,10 @@ fn rv3_issue_cases_against_pages() {
             "1621_two_phase_push_len_b" => {
                 assert_eq!(matched, 5);
                 two_phase(&case, rv);
+            }
+            "1804_rest_needs_no_drop_nested" => {
+                assert_eq!(matched, 3);
+                nested_remainder(&case, rv);
             }
             "1781_user_string_from" => {
                 let main = rv.inventory().iter().find(|f| f.name == "main").unwrap();
