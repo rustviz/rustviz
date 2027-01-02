@@ -402,31 +402,65 @@ fn accepted(dir: &Path, group: &[&Case]) {
     }
 }
 
+// Each context and each group has its own directory, its own compiler
+// processes and no result another one reads. The order of the answers
+// is the order of the questions, whichever finishes first.
+fn side_by_side<T: Sync, R: Send>(jobs: &[T], ask: impl Fn(&Path, &T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let lanes = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8);
+    let mut answers: Vec<_> = std::thread::scope(|s| {
+        let lanes: Vec<_> = (0..lanes)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = vec![];
+                    while let Some((i, job)) = {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        jobs.get(i).map(|job| (i, job))
+                    } {
+                        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+                        mine.push((i, ask(dir.path(), job)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        lanes
+            .into_iter()
+            .flat_map(|lane| lane.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    answers.sort_by_key(|&(i, _)| i);
+    assert_eq!(answers.len(), jobs.len());
+    answers.into_iter().map(|(_, answer)| answer).collect()
+}
+
 #[test]
 fn every_place_and_kind_of_use() {
-    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let mut all = vec![];
+    let mut contexts = vec![];
     for test in [true, false] {
-        let mut plans = vec![Free, Refill];
+        contexts.extend([(test, Free), (test, Refill)]);
         for until in [Leaving, Skipping, After, Test] {
             if until == Test && !test {
                 continue;
             }
             for exclusive in [false, true] {
-                plans.push(Held { until, exclusive });
+                contexts.push((test, Held { until, exclusive }));
             }
         }
-        for plan in plans {
-            all.extend(cases(dir.path(), test, plan));
-        }
     }
+    let all: Vec<_> = side_by_side(&contexts, |dir, &(test, plan)| cases(dir, test, plan))
+        .into_iter()
+        .flatten()
+        .collect();
     assert_eq!(all.len(), 950);
     let positive: Vec<_> = all.iter().filter(|case| case.allowed).collect();
     assert_eq!(positive.len(), 532);
     assert_eq!(positive.iter().filter(|c| c.at.unreachable()).count(), 180);
-    for group in positive.chunks(14) {
-        accepted(dir.path(), group);
-    }
+    let groups: Vec<_> = positive.chunks(14).collect();
+    side_by_side(&groups, |dir, group| accepted(dir, group));
 }
 
 #[test]

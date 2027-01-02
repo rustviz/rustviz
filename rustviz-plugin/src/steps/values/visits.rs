@@ -66,7 +66,10 @@ impl Frame<'_> {
                     return Ok(result);
                 }
             }
-            if let Some(d) = self.departing.take() {
+            if let Some(mut d) = self.departing.take() {
+                // Everything between the jump and this loop has
+                // closed by now, innermost first, each in its frame.
+                d.end = self.events.len();
                 if d.target != keyword {
                     return Err(Error::Choices);
                 }

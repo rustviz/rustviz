@@ -219,15 +219,7 @@ struct Machine<'a, 'tcx> {
 impl<'tcx> Machine<'_, 'tcx> {
     fn record(&mut self, part: usize, row: usize, action: Action) -> Id {
         let id = self.events.len();
-        let row = self
-            .departure
-            .filter(|_| {
-                self.program
-                    .iteration
-                    .as_ref()
-                    .is_some_and(|p| p.syntax.in_body(part))
-            })
-            .map_or(row, |d| d.site.first);
+        let row = self.leaving_row(&action).unwrap_or(row);
         self.events.push(Event {
             row,
             action,

@@ -271,15 +271,34 @@ impl<'tcx> Machine<'_, 'tcx> {
         if t.input != Input::From(value) {
             return Err(Error::Operand);
         }
+        // A jump out of the selected arm has closed its turn. What it
+        // leaves is settled by complete_departure from these ends.
+        let jumped = self.departure.is_some_and(|d| {
+            t.fork.arms[t.arm]
+                .body
+                .is_some_and(|b| b.start <= d.site.start && d.site.end <= b.end)
+        });
         let scope = match t.fork.arms[0].label {
             Label::Let { .. } => {
-                if self.open.last() != Some(&i) {
+                if jumped {
+                    // The else branch runs after this drop.
+                    if t.arm != 0 {
+                        return Err(Error::Choices);
+                    }
+                } else if self.open.last() != Some(&i) {
                     return Err(Error::Choices);
                 }
                 t.fork.arms[0].body.ok_or(Error::Choices)?
             }
             Label::Case { .. } => {
-                if self.visits[i].join != bb || self.open.contains(&i) || self.events.len() != t.end
+                // With a jump in some arm there may be no block where
+                // all arms meet. The recovered edge at the end of the
+                // arm has then closed this turn, just before the drop.
+                let v = &self.visits[i];
+                if !jumped
+                    && ((!v.interrupted && v.join != bb)
+                        || self.open.contains(&i)
+                        || self.events.len() != t.end)
                 {
                     return Err(Error::Choices);
                 }

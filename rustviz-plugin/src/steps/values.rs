@@ -943,11 +943,11 @@ impl Frame<'_> {
             },
         };
         if let Some((row, d)) = after {
-            self.emit(row, d);
+            self.emit(self.departing.map_or(row, |jump| jump.site.first), d);
         }
         self.turns[index].end = self.events.len();
         if let Some((row, d)) = joined {
-            self.emit(row, d);
+            self.emit(self.departing.map_or(row, |jump| jump.site.first), d);
         }
         if let Some(p) = &mut pending {
             p.row = Some(e.site.last);
@@ -1158,8 +1158,7 @@ impl Frame<'_> {
             cut: self.events.len(),
             outer,
         });
-        if let Some(d) = &mut self.departing {
-            d.end = self.events.len();
+        if self.departing.is_some() {
             return Ok(Some(Pending {
                 input: Input::Constant,
                 row: None,

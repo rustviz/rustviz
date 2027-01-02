@@ -524,6 +524,16 @@ pub(in crate::steps::audit) fn forks(
                             "missing end of tested value"
                         );
                         fork.columns.insert(s);
+                    } else if let (true, Some(d), [taken, .., end]) =
+                        (leaves, h.departure, &col.changes[..])
+                    {
+                        // The value was waiting before this choice and
+                        // this leg takes it along to its end. On the
+                        // other legs it goes on past the choice.
+                        if taken.order < t.start && (d.first..d.end).contains(&end.order) {
+                            ensure!(end.destruction == Some(end.order), "value left behind");
+                            fork.columns.insert(s);
+                        }
                     }
                 } else if col.result() {
                     let place = places

@@ -2028,12 +2028,20 @@ impl Book<'_> {
                     let (call, path) = &self.body.calls[value];
                     let arm =
                         matches!(t.fork.arms[0].label, history::Label::Let { .. }).then_some(t.arm);
+                    // Leaving the scope early ends the temporary at
+                    // the jump. Link the word that leaves, not a brace
+                    // this way never reaches.
+                    let jump = h
+                        .piece
+                        .as_ref()
+                        .and_then(|p| p.departure)
+                        .filter(|d| (d.first..d.end).contains(&id));
                     let mut word = Word::new(
-                        Fact::TestEnd(path.start, arm),
+                        Fact::TestEnd(path.start, arm, jump.map(|d| d.site.start)),
                         Claim::TestEnd(call.clone()),
                         *path,
                     )
-                    .also(last_byte(*completed));
+                    .also(jump.map_or_else(|| last_byte(*completed), |d| d.site));
                     if arm == Some(1) {
                         word = word.also(branch::entrance(self.file, &t.fork, 1).1);
                     }

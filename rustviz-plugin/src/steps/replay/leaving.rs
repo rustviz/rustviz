@@ -3,7 +3,39 @@
 //! ordered construction edges recovered on this actual path.
 use super::*;
 
+/// The construct closed by an end, read from the instruction's own
+/// record. Two ends can share a closing brace, and on one line even
+/// the brace of an outer block can have the same byte as the end of
+/// an inner one. A position alone never says what was left.
+fn closed(outline: &Outline, action: &Action) -> Option<Site> {
+    match action {
+        Drop {
+            cause: Cause::Exit(slot),
+            ..
+        }
+        | Retire { slot } => Some(outline.vars[*slot].scope),
+        Drop {
+            cause: Cause::Test { completed, .. },
+            ..
+        } => Some(*completed),
+        _ => None,
+    }
+}
+
+fn leaves(d: &Departure, closed: Site) -> bool {
+    d.target.start < closed.start && closed.start <= d.site.start && d.site.end <= closed.end
+}
+
 impl Machine<'_, '_> {
+    /// An end on the way out happens at the jump, not at the brace
+    /// where the same construct would have ended without it.
+    pub(super) fn leaving_row(&self, action: &Action) -> Option<usize> {
+        let d = self.departure.as_ref()?;
+        closed(&self.outline, action)
+            .is_some_and(|c| leaves(d, c))
+            .then_some(d.site.first)
+    }
+
     pub(super) fn resume_after_arm(&mut self) -> Check<()> {
         let mut used = 0;
         let ordinal = self
@@ -97,14 +129,26 @@ impl Machine<'_, '_> {
                 Err(Error::Choices)
             };
         };
-        let p = self.program.iteration.as_ref().ok_or(Error::Choices)?;
-        d.end = d.first + self.parts[d.first..].partition_point(|&at| p.syntax.in_body(at));
+        // The ends of the constructs left by this jump follow it
+        // immediately. The first other operation is after the jump.
+        let ends: Vec<_> = self.events[d.first..]
+            .iter()
+            .map_while(|e| closed(&self.outline, &e.action).filter(|&c| leaves(d, c)))
+            .collect();
+        d.end = d.first + ends.len();
         for (i, t) in self.turns.iter_mut().enumerate() {
             if !(t.fork.extent.start <= d.site.start && d.site.end <= t.fork.extent.end) {
                 continue;
             }
             let arm = t.fork.arms[t.arm].body.ok_or(Error::Choices)?;
-            t.end = d.first + self.parts[d.first..d.end].partition_point(|&at| at < arm.end);
+            // An arm owns what closes inside it. That includes the
+            // tested value of an if let, whose scope is the first
+            // arm. The tested value of a match outlives every arm.
+            t.end = d.first
+                + ends
+                    .iter()
+                    .take_while(|c| arm.start <= c.start && c.end <= arm.end)
+                    .count();
             if t.end > d.first {
                 self.visits[i].after = self.points[t.end - 1];
             }

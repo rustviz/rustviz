@@ -189,11 +189,16 @@ impl Tested {
                 .unwrap_or(self.choice);
             (t.end, scope, None)
         };
+        // The place of the drop among the closes is the same with a
+        // jump. Only its date moves, to the word that leaves.
+        let jump = h
+            .departure
+            .filter(|d| (d.first..d.end).contains(&at));
         let event = h.events.get(at).context("missing temporary drop")?;
         ensure!(
             matches!(event.action,Action::Drop{value,cause:Cause::Test{turn,completed}} if
             value==i && n==turn && completed==boundary)
-                && event.row == boundary.last,
+                && event.row == jump.map_or(boundary.last, |d| d.site.first),
             "wrong temporary end"
         );
         let last = match fragment(file, boundary)
@@ -207,11 +212,14 @@ impl Tested {
             _ => bail!("wrong end token"),
         };
         let mut end = Sentence::at(
-            Fact::TestEnd(self.path.start, leg),
+            Fact::TestEnd(self.path.start, leg, jump.map(|d| d.site.start)),
             Claim::TestEnd(self.call.clone()),
             self.path,
         )
-        .to(Some(end_token(file, boundary, last)?));
+        .to(Some(match jump {
+            Some(d) => d.site,
+            None => end_token(file, boundary, last)?,
+        }));
         if leg == Some(1) {
             end = end.to(Some(arm_label(file, grid, &t.fork, t.arm)?.1));
         }

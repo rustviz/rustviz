@@ -391,8 +391,31 @@ impl Scan<'_> {
                     site: e.site,
                     target: s.keyword,
                     first,
-                    end: self.basis.cut(|&at| at < s.body.end),
+                    end: first,
                 });
+                // Count the ends of blocks and tests around this
+                // token. A drop that closes anything else is later.
+                let ends = self.basis.events[first..]
+                    .iter()
+                    .take_while(|e| {
+                        let block = match e.action {
+                            Action::Drop {
+                                cause: Cause::Exit(slot),
+                                ..
+                            }
+                            | Action::Retire { slot } => self.basis.f.bindings[slot].scope,
+                            Action::Drop {
+                                cause: Cause::Test { completed, .. },
+                                ..
+                            } => completed,
+                            _ => return false,
+                        };
+                        self.abandoned(block)
+                    })
+                    .count();
+                if let Some(d) = &mut self.result.departure {
+                    d.end = first + ends;
+                }
                 return Ok(None);
             }
             Form::Block(b) => return self.scope(b, false, delay),

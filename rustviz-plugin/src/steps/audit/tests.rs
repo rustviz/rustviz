@@ -4016,12 +4016,22 @@ fn the_field_and_the_entire_input_have_independent_source_witnesses() {
     }
 }
 
+// Full ink requires a known state and every known state requires
+// full ink. Change every stroke, including those wholly within a
+// row. The three files are independent questions.
 #[test]
-fn full_ink_requires_a_known_state_and_every_known_state_requires_full_ink() {
-    // Change every stroke, including those wholly within a row.
-    for name in ["15/lines", "15/joins", "15/stops"] {
-        ink(name);
-    }
+fn full_ink_and_known_states_on_lines() {
+    ink("15/lines");
+}
+
+#[test]
+fn full_ink_and_known_states_at_joins() {
+    ink("15/joins");
+}
+
+#[test]
+fn full_ink_and_known_states_at_stops() {
+    ink("15/stops");
 }
 
 fn ink(name: &'static str) {

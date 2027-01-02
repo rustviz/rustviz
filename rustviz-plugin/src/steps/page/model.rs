@@ -10,7 +10,8 @@ pub(super) enum Fact {
     ResultColumn(usize),
     TestColumn(usize),
     /// The same call can have two alternative ends at one brace.
-    TestEnd(usize, Option<usize>),
+    /// An end on the way out of a jump also names that jump.
+    TestEnd(usize, Option<usize>, Option<usize>),
     Fixed(Slot),
     Scope(Slot),
     Event(Id),

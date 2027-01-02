@@ -8,7 +8,8 @@ pub(super) enum Fact {
     Control(usize, usize),
     ResultColumn(usize),
     TestColumn(usize),
-    TestEnd(usize, Option<usize>),
+    /// Call, arm of an if let, and the jump paying an early end.
+    TestEnd(usize, Option<usize>, Option<usize>),
     Fixed(Slot),
     Scope(Slot),
     Event(Id),
