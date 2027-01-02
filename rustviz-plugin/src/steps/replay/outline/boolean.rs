@@ -19,8 +19,8 @@ pub(in crate::steps::replay) struct Stored {
 
 #[derive(Default)]
 pub(in crate::steps::replay) struct Boolean {
-    pub inputs: BTreeMap<usize, Vec<Finish>>,
-    pub stored: BTreeMap<usize, Stored>,
+    pub inputs: BTreeMap<Site, Vec<Finish>>,
+    pub stored: BTreeMap<Site, Stored>,
     omitted: HashSet<hir::HirId>,
 }
 
@@ -101,7 +101,7 @@ impl Boolean {
             }
         }
         steps.reverse();
-        if self.inputs.insert(key.test.start, steps).is_some() {
+        if self.inputs.insert(key.test, steps).is_some() {
             return Err(Error::Choices);
         }
         Ok(())
@@ -118,15 +118,17 @@ impl Boolean {
             .values()
             .flatten()
             .filter_map(|s| match s {
-                Finish::Right(token) => Some(token.start),
+                Finish::Right(token) => Some(*token),
                 Finish::Not(..) => None,
             })
             .collect();
         let mut due = BTreeMap::new();
         for (_, f) in tests {
             if let Label::Right(op) = f.arms[0].label {
-                if !direct.contains(&f.test.start) {
-                    due.insert((f.extent.start, f.extent.end), (f.test, op));
+                if !direct.contains(&f.test) {
+                    if due.insert(f.extent, (f.test, op)).is_some() {
+                        return Err(Error::Choices);
+                    }
                 }
             }
         }
@@ -148,7 +150,7 @@ impl Boolean {
                     continue;
                 }
                 let outer = site(file, s.source_info.span)?;
-                let Some(&(key, op)) = due.get(&(outer.start, outer.end)) else {
+                let Some(&(key, op)) = due.get(&outer) else {
                     continue;
                 };
                 let bits = c.const_.try_to_scalar_int().ok_or(Error::Operand)?;
@@ -158,7 +160,7 @@ impl Boolean {
                     || self
                         .stored
                         .insert(
-                            key.start,
+                            key,
                             Stored {
                                 place,
                                 bypass: mir::Location {

@@ -127,7 +127,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             .outline
             .boolean
             .inputs
-            .remove(&test.start)
+            .remove(&test)
             .ok_or(Error::Choices)?;
         for step in steps {
             value = Some(match step {
@@ -166,7 +166,7 @@ impl<'tcx> Machine<'_, 'tcx> {
     ) -> Check<()> {
         if let Some(&i) = self.open.last() {
             let t = &self.turns[i];
-            let key = t.fork.test.start;
+            let key = t.fork.test;
             if let Some(saved) = self.outline.boolean.stored.get(&key) {
                 if Some(saved.place) == p.as_local() {
                     let physical = self.path[step - 1];
@@ -213,7 +213,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             .outline
             .boolean
             .stored
-            .remove(&test.start)
+            .remove(&test)
             .ok_or(Error::Choices)?;
         let Pending { step, span, right } =
             self.booleans.active.remove(&i).ok_or(Error::Destination)?;

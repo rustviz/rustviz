@@ -3,6 +3,7 @@
 //! In particular an earlier pop can depend on a later push.
 use super::{Check, Error, Function, Kind, Paths, Slot};
 use crate::steps::history::{Action::*, *};
+use crate::steps::Site;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
@@ -21,7 +22,7 @@ struct Value {
 #[derive(Default)]
 struct Flow {
     edges: Vec<Vec<usize>>,
-    selected: BTreeMap<usize, Value>,
+    selected: BTreeMap<Site, Value>,
     // The pointed-to value becomes the value of a reference name.
     // Requirements crossing this edge count even at its first lifetime.
     opens: BTreeSet<(usize, usize)>,
@@ -182,11 +183,11 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 input,
                 result,
             } => {
-                value = if let Some(place) = flow.selected.get(&choice.start) {
+                value = if let Some(place) = flow.selected.get(choice) {
                     place.clone()
                 } else {
                     let place = flow.value(result);
-                    flow.selected.insert(choice.start, place.clone());
+                    flow.selected.insert(*choice, place.clone());
                     place
                 };
                 if let Input::From(k) = *input {
@@ -295,7 +296,9 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 }
             }
             PrepareList { head } => {
-                storage.insert(head.start, id);
+                if storage.insert(*head, id).is_some() {
+                    return Err(Error::Carrier);
+                }
             }
             Build {
                 fields,
@@ -304,7 +307,7 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 ..
             } => {
                 value = flow.value(result);
-                let array = storage.remove(&shape.head.start);
+                let array = storage.remove(&shape.head);
                 if let Some(k) = array {
                     // Moving the array into the vector is directional.
                     // A later push need not constrain the earlier storage.

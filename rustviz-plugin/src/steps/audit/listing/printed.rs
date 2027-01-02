@@ -73,7 +73,7 @@ pub(super) fn inspect(
             } = &event.action
             {
                 ensure!(
-                    claims.insert(path.start, (*path, format, args)).is_none(),
+                    claims.insert(*path, (format, args)).is_none(),
                     "duplicate print"
                 );
             }
@@ -91,7 +91,8 @@ pub(super) fn inspect(
             if !super::entered(h, at) {
                 continue;
             }
-            let (path, format, args) = claims.remove(&at.start).context("missing print")?;
+            let (head, body) = invocation(file, at)?;
+            let (format, args) = claims.remove(&head).context("missing print")?;
             ensure!(fields.len() == args.len(), "missing printed argument");
             let expected = if !fields.is_empty() {
                 sym::new
@@ -116,7 +117,7 @@ pub(super) fn inspect(
                     explicit.push(source);
                 }
             }
-            coverage(file, at, path, format, &explicit)?;
+            coverage(file, &body, format, &explicit)?;
         }
         ensure!(
             claims.is_empty() && packages.addresses.is_empty(),
@@ -143,7 +144,7 @@ fn supplier(h: &History, input: &Input, source: Site) -> Result<()> {
     Ok(())
 }
 
-fn coverage(file: &File, at: Site, path: Site, format: &Format, explicit: &[Site]) -> Result<()> {
+fn invocation(file: &File, at: Site) -> Result<(Site, Vec<(K, Site)>)> {
     let mut tokens = Vec::new();
     let mut pos = at.start;
     for t in tokenize(
@@ -171,7 +172,11 @@ fn coverage(file: &File, at: Site, path: Site, format: &Format, explicit: &[Site
     let [(K::Bang, bang), _, body @ .., _] = &tokens[first..] else {
         bail!("print delimiters")
     };
-    ensure!(path.start == at.start && path.end == bang.end, "print path");
+    let head = file.range(at.start, bang.end).context("print path")?;
+    Ok((head, body.to_vec()))
+}
+
+fn coverage(file: &File, body: &[(K, Site)], format: &Format, explicit: &[Site]) -> Result<()> {
     let Some(template) = format.template else {
         ensure!(
             body.is_empty() && explicit.is_empty() && format.inlined.is_empty(),

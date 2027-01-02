@@ -46,7 +46,7 @@ impl Ends {
             let mut tails = Vec::new();
             supplied_by(arg, &mut tails);
             self.selected
-                .entry(m.path.span().byte_range().start)
+                .entry(head(m))
                 .or_default()
                 .push(Input { position, tails });
         }
@@ -64,12 +64,12 @@ pub(in crate::common::page) fn check(
         return;
     }
     let (&start, &end) = ends.blocks.range(f.heading.end - prefix..).next().unwrap();
-    for (&head, fields) in ends.selected.range(start..end) {
+    for (&head, fields) in ends.selected.range((start, 0)..(end, 0)) {
         let all = group
             .children()
             .filter(|m| m.has_attribute("data-rv-ways"))
             .fold(0, |set, m| set | mask(m, "data-rv-ways"));
-        let required = arms.reaching(head + prefix, all);
+        let required = arms.reaching(head.0 + prefix, all);
         let mut complete = None;
         let mut paid = BTreeMap::new();
         for m in group
@@ -77,7 +77,7 @@ pub(in crate::common::page) fn check(
             .filter(|m| m.attribute("data-rv-kind") == Some("build"))
         {
             let d = caption(m, source);
-            let start = |i: usize| source.bytes(d.pieces[i - 1][0]).start - prefix;
+            let link = |i: usize| extent(source, *prefix, &d.pieces[i - 1]);
             let label = m.attribute("data-rv-label").unwrap();
             let ways = mask(m, "data-rv-ways");
             // Both ends of an arrow between diamonds name the
@@ -87,14 +87,14 @@ pub(in crate::common::page) fn check(
                 .iter()
                 .find(|item| item.fact["ResultType"].is_number())
             {
-                if start(done.pieces[0]) == head {
+                if link(done.pieces[0]) == head {
                     assert!(complete.replace((label, ways)).is_none());
                 }
                 continue;
             }
             for item in &d.items {
-                let from = start(item.pieces[0]);
-                if from == head || !item.pieces.iter().skip(1).any(|&i| start(i) == head) {
+                let from = link(item.pieces[0]);
+                if from == head || !item.pieces.iter().skip(1).any(|&i| link(i) == head) {
                     continue;
                 }
                 if let Some(field) = fields
@@ -104,10 +104,10 @@ pub(in crate::common::page) fn check(
                     let leaf = field
                         .tails
                         .iter()
-                        .find(|tail| tail.contains(&from))
+                        .find(|tail| tail.start <= from.0 && from.1 <= tail.end)
                         .expect("input supplied at the wrong position");
                     assert!(item.text.contains(label));
-                    assert!(paid.insert(leaf.start, (label, ways)).is_none());
+                    assert!(paid.insert((leaf.start, leaf.end), (label, ways)).is_none());
                 }
             }
         }
@@ -120,7 +120,7 @@ pub(in crate::common::page) fn check(
                 assert_eq!(seen & ways, 0);
                 seen |= ways;
                 assert_eq!(
-                    paid.remove(&tail.start),
+                    paid.remove(&(tail.start, tail.end)),
                     Some((which, ways)),
                     "missing or misplaced supplier of {} in {}",
                     field.position,

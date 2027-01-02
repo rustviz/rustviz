@@ -22,7 +22,10 @@ pub(super) struct File {
     parentheses: BTreeMap<usize, (usize, usize)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+// A key for one role, such as call path or choice of a saved
+// value. This is the whole spelling. Its order for map lookups
+// does not give the evaluation order of expressions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub(super) struct Site {
     pub first: usize,
     pub last: usize,

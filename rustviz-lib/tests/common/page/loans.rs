@@ -477,6 +477,7 @@ pub(super) struct Question<'a> {
     invalid: Vec<Conflict>,
     moved_holder: bool,
     pub may_be_empty: bool,
+    pub may_have_moved: bool,
     // A rejected use can impose additional constraints even if
     // checking initialization already fails.
     path: Vec<Bytes>,
@@ -895,13 +896,16 @@ impl<'a> Loans<'a> {
         if may_be_empty {
             assert!(visits.len() >= 2 && !read && !exclusive);
         }
-        let moved = sentence.split(". ").any(|s| {
-            s.starts_with(&format!("{name} moved on L"))
-                || s.starts_with(&format!("{name} may have moved on L"))
+        let may_have_moved = sentence.split(". ").any(|s| {
+            s.starts_with(&format!("{name} may have moved on L"))
                 || s.starts_with(&format!(
                     "{name} may have no value yet or may have moved on L"
                 ))
         });
+        let moved = may_have_moved
+            || sentence
+                .split(". ")
+                .any(|s| s.starts_with(&format!("{name} moved on L")));
         let container = self.containers.contains(slot);
         let moved_holder = (pointer || container) && moved;
         let trace_inputs = container
@@ -1446,6 +1450,7 @@ impl<'a> Loans<'a> {
             invalid: invalid.into_values().collect(),
             moved_holder,
             may_be_empty,
+            may_have_moved,
             path,
             demanded,
             actual: origins.actual,

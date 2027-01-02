@@ -35,6 +35,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/storing_a_slice", 7),
         lesson!("84/written_in_macros", 4),
         lesson!("84/returning_a_book", 15),
+        lesson!("84/reading_two_scores", 12),
         lesson!("84/choosing_scores", 13),
         lesson!("84/choosing_the_ending", 10),
         lesson!("84/the_third_name", 12),
@@ -279,4 +280,28 @@ fn short_circuit_expressions_reach_the_library() {
             _ => {}
         }
     });
+}
+
+#[test]
+fn a_printed_place_needs_the_whole_occurrence() {
+    let source = include_str!("../../../rustviz-plugin/steps/84/reading_two_scores.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 12);
+    let panel = page.timeline_panel_string();
+    // Keep the same first letters, date and words. Then try the
+    // other occurrence of [0] on the same row, or a sibling binding.
+    for (right, wrong) in [
+        ("[[5,22,28]]", "[[5,22,27]]"),
+        ("[[41,4,16],[42,4,5]]", "[[41,4,16]]"),
+        ("[[5,28,31]]", "[[5,39,42]]"),
+        ("scores₁[0]", "scores₂[0]"),
+    ] {
+        let changed = panel.replace(right, wrong);
+        assert_ne!(changed, panel, "{right}");
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err(),
+            "accepted {wrong}"
+        );
+    }
 }

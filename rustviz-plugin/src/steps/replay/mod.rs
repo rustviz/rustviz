@@ -1768,7 +1768,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                             result,
                         },
                     );
-                    self.outline.inputs.insert(path.start, call.sites);
+                    if self.outline.inputs.insert(path, call.sites).is_some() {
+                        return Err(Error::Operand);
+                    }
                     self.store(
                         *destination,
                         Value {

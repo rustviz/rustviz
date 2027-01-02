@@ -617,16 +617,13 @@ fn visit<'tcx>(
         } => Some((source.token, pattern)),
         _ => None,
     });
-    let mut suppliers = BTreeMap::new();
+    let mut suppliers = std::collections::BTreeSet::new();
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();
     for (index, event) in events.iter().enumerate() {
         if let Some(s) = event.arm_value {
-            ensure!(
-                suppliers.insert(s.start, s).is_none(),
-                "two receipts for one arm value"
-            );
+            ensure!(suppliers.insert(s), "two receipts for one arm value");
         }
         let span = match &event.action {
             Action::Build { shape, site, .. }
@@ -816,10 +813,7 @@ fn visit<'tcx>(
                         _ => bail!("wrong reference destination"),
                     }
                 }
-                ensure!(
-                    suppliers.remove(&s.start) == Some(s),
-                    "incomplete arm value"
-                );
+                ensure!(suppliers.remove(&s), "incomplete arm value");
             }
         }
         let boolean = logical.map(Operator::Logical).or_else(|| {

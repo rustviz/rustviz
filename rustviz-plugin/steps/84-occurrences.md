@@ -64,3 +64,32 @@ the base. The page has no drawing for it. Rustc copies
 text into len and sends the number to show. The common
 repair belongs with the general rule in core 1. There is
 no second version of that rule for a vector or a print.
+
+## What remains a position
+
+For a switch the test is the whole operator token or
+condition. In the replay the entry in a list of pending
+results is a visit number. Neither kind of entry uses the
+first letter of its left operand. The original syntax
+check on a unique bang still uses its byte. The page
+format uses a byte in the identifiers of labels and
+columns, such as a bracket sign, a constructor and a
+particular switch. A single punctuation token or path
+can start at such a byte. A larger operation there is
+checked by its own evidence before making that label.
+The public position is never permission to use the first
+action at that byte as a supplier.
+
+In the first run on [these programs](84/reading_two_scores.rs),
+the first arm delivered len to the list correctly. It is
+an array store. The first score in number_twice has an
+address which lasts through printing. The second score
+only needs a copy. Change a link to the other brackets,
+leave off the final bang of the two-line call or cite the
+wrong declaration of scores. Check the resulting page
+without consulting the plugin. A separate test recovers
+the first r of two sibling blocks. The original reader
+rejected the page because r in the source was labelled
+r₁ in the picture. Rustc accepts both blocks with their own
+r. Resolve the receiver at its occurrence before comparing
+the label with the one in the heading.

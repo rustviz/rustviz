@@ -16,13 +16,13 @@ pub(super) struct Ends {
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
     initializers: BTreeMap<usize, Bytes>,
-    ranges: BTreeSet<usize>,
+    ranges: BTreeSet<Extent>,
     dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
-    printed: BTreeMap<usize, printing::Place>,
+    printed: BTreeMap<Extent, printing::Place>,
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
     blocks: BTreeMap<usize, usize>,
-    selected: BTreeMap<usize, Vec<lists::Input>>,
+    selected: BTreeMap<Extent, Vec<lists::Input>>,
     calculations: BTreeMap<(usize, usize), usize>,
     tails: BTreeMap<usize, Tail>,
 }
@@ -311,7 +311,7 @@ impl<'a> Visit<'a> for Ends {
             Expr::Index(i) => {
                 let at = i.bracket_token.span.open();
                 if matches!(ungroup(&i.index), Expr::Range(_)) {
-                    self.ranges.insert(at.byte_range().start);
+                    self.ranges.insert(brackets(i));
                 }
                 self.add(at, e);
             }
@@ -439,9 +439,33 @@ pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
 
 /// A range such as [..end] gives a view into the list. A
 /// single position can supply a reference stored in the list.
-pub(super) fn range_key(source: &Source<'_>, key: [usize; 3]) -> bool {
+type Extent = (usize, usize);
+
+fn brackets(i: &syn::ExprIndex) -> Extent {
+    (
+        i.bracket_token.span.open().byte_range().start,
+        i.bracket_token.span.close().byte_range().end,
+    )
+}
+
+fn head(m: &syn::Macro) -> Extent {
+    (
+        m.path.span().byte_range().start,
+        m.bang_token.span.byte_range().end,
+    )
+}
+
+// Pieces are UTF-16 ranges in the original file. A path or a pair
+// of brackets can have several pieces on different rows.
+fn extent(source: &Source<'_>, prefix: usize, pieces: &[[usize; 3]]) -> Extent {
+    let first = source.bytes(pieces[0]);
+    let last = source.bytes(*pieces.last().unwrap());
+    (first.start - prefix, last.end - prefix)
+}
+
+pub(super) fn range_key(source: &Source<'_>, key: &[[usize; 3]]) -> bool {
     let (prefix, ends) = index(source);
-    ends.ranges.contains(&(source.bytes(key).start - prefix))
+    ends.ranges.contains(&extent(source, *prefix, key))
 }
 
 /// Was the whole initializer this subscript? For a later

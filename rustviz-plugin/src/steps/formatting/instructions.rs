@@ -16,7 +16,7 @@ use rustc_middle::{
     ty::{self, Ty, TyCtxt},
 };
 use rustc_span::{sym, Span, SyntaxContext};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
@@ -804,7 +804,11 @@ impl Program {
         // argument dies on return. The scope of that slot can
         // end in the expansion after the consumer. Index the
         // written calls whose results it has actually consumed.
-        let mut consumed = BTreeMap::<_, (Site, SyntaxContext)>::new();
+        // Each expansion consumes its written inputs in order.
+        // Within one expansion the ranges are disjoint. A later
+        // StorageDead must belong to this very expansion and lie
+        // inside exactly one consumed input, including its end.
+        let mut consumed = HashMap::<SyntaxContext, Vec<Site>>::new();
         let mut visits = Touches::default();
         // Every anonymous whole needs a unique end after this sink.
         // Numbers leave no public storage, even when interspersed.
@@ -871,11 +875,12 @@ impl Program {
                             || l.index() <= b.arg_count
                             || site.from_expansion()
                             || !file.original_site(site).is_some_and(|s| {
-                                consumed.range(..=s.start).next_back().is_some_and(
-                                    |(_, &(call, context))| {
-                                        s.end <= call.end && at.ctxt() == context
-                                    },
-                                )
+                                consumed.get(&at.ctxt()).is_some_and(|fields| {
+                                    let n = fields.partition_point(|field| field.end <= s.start);
+                                    fields.get(n).is_some_and(|field| {
+                                        field.start <= s.start && s.end <= field.end
+                                    })
+                                })
                             })
                         {
                             return Err((Expansion, at));
@@ -916,13 +921,13 @@ impl Program {
                         if value.whole() {
                             pending.push((a.source, i, at.ctxt()));
                         }
+                        let fields = consumed.entry(at.ctxt()).or_default();
                         if !live.contains(&a.source)
-                            || consumed
-                                .insert(a.token.start, (a.token, at.ctxt()))
-                                .is_some()
+                            || fields.last().is_some_and(|s| s.end > a.token.start)
                         {
                             return Err((UnsupportedOperand, at));
                         }
+                        fields.push(a.token);
                     }
                 }
             }

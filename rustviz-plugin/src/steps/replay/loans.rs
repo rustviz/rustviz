@@ -1832,7 +1832,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Call { args, path, .. } = &h.events[f.call].action else {
                 return false;
             };
-            let Some(sites) = self.outline.inputs.get(&path.start) else {
+            let Some(sites) = self.outline.inputs.get(&path) else {
                 return false;
             };
             args.get(f.argument)

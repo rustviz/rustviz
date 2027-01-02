@@ -135,13 +135,13 @@ pub(super) struct Outline {
     // Base token to its place and the end of the operand of '*'.
     pub loads: BTreeMap<usize, (Place, Site)>,
     pub calculations: VecDeque<Calculation>,
-    pub calls: BTreeMap<usize, Call>,
+    pub calls: BTreeMap<Site, Call>,
     // The call has been consumed exactly once by the instruction walk.
     // Keep the actual expression ranges for the later lifetime walk.
-    pub inputs: BTreeMap<usize, Vec<Site>>,
+    pub inputs: BTreeMap<Site, Vec<Site>>,
     /// The full source of each element copied into a larger expression,
     /// indexed by the brackets of the call that supplies the address.
-    pub elements: BTreeMap<usize, Site>,
+    pub elements: BTreeMap<Site, Site>,
     // A resolved operator has the extent of its entire expression
     // as the constant operand of its call instruction.
     operators: inputs::Operators,
@@ -1084,11 +1084,7 @@ impl Outline {
                 continue;
             };
             let at = site(file, e.span)?;
-            if operators
-                .0
-                .insert((at.start, at.end), site(file, token)?)
-                .is_some()
-            {
+            if operators.0.insert(at, site(file, token)?).is_some() {
                 return Err(Error::Source);
             }
             syntax.calls.push(e);
@@ -1293,7 +1289,7 @@ impl Outline {
             .vectors
             .calls
             .values()
-            .map(|v| (v.site.start, v))
+            .map(|v| (v.site, v))
             .collect::<BTreeMap<_, _>>();
         if vectors.len() != program.vectors.calls.len() {
             return Err(Error::Operand);
@@ -1301,7 +1297,7 @@ impl Outline {
         let mut generated = formats
             .calls
             .iter()
-            .map(|op| (op.site.start, op))
+            .map(|op| (op.site, op))
             .collect::<BTreeMap<_, _>>();
         if generated.len() != formats.calls.len() {
             return Err(Error::Operand);
@@ -1311,7 +1307,7 @@ impl Outline {
         for e in syntax.calls {
             if e.span.from_expansion() {
                 let outer = site(file, e.span.source_callsite())?;
-                if let Some(v) = vectors.remove(&outer.start) {
+                if let Some(v) = vectors.remove(&outer) {
                     let (head, args) = super::construction::vector(file, b, types, e, v)?;
                     if route.entered(e.span) {
                         inputs::collect(file, types, &route, v.path, args, &mut arguments)?;
@@ -1319,7 +1315,7 @@ impl Outline {
                     }
                     continue;
                 }
-                let op = generated.remove(&outer.start).ok_or(Error::Operand)?;
+                let op = generated.remove(&outer).ok_or(Error::Operand)?;
                 if op.site != outer {
                     return Err(Error::Operand);
                 }
@@ -1330,7 +1326,7 @@ impl Outline {
                 if op.site != outer
                     || calls
                         .insert(
-                            op.path.start,
+                            op.path,
                             Call {
                                 definition: None,
                                 sites: vec![],
@@ -1363,7 +1359,7 @@ impl Outline {
                     // An element that is itself a pointer can be read.
                     _ if !types.expr_ty(e).is_ref() && types.expr_ty_adjusted(e).is_ref() => {}
                     _ => {
-                        if elements.insert(path.start, site(file, e.span)?).is_some() {
+                        if elements.insert(path, site(file, e.span)?).is_some() {
                             return Err(Error::Operand);
                         }
                     }
@@ -1375,7 +1371,7 @@ impl Outline {
                     finish: path.last,
                     wait: 0,
                 };
-                if calls.insert(path.start, call).is_some() {
+                if calls.insert(path, call).is_some() {
                     return Err(Error::Operand);
                 }
                 continue;
@@ -1430,7 +1426,7 @@ impl Outline {
             let point = outer.end;
             if calls
                 .insert(
-                    path.start,
+                    path,
                     Call {
                         definition: Some(definition),
                         sites: receiver
@@ -1532,7 +1528,7 @@ impl Outline {
 
     pub fn take_call(&mut self, path: Site, definition: Option<DefId>) -> Check<Call> {
         self.calls
-            .remove(&path.start)
+            .remove(&path)
             .filter(|call| call.definition == definition)
             .ok_or(Error::Operand)
     }

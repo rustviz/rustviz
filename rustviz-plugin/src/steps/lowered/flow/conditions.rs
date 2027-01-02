@@ -12,16 +12,15 @@ use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_span::BytePos;
 
 struct Consumer {
-    operand: Site,
     test: Site,
     first: bool,
 }
 
 #[derive(Default)]
 pub(in crate::steps::lowered) struct Conditions {
-    consumers: BTreeMap<usize, Consumer>,
+    consumers: BTreeMap<Site, Consumer>,
     // Operator byte -> decision following its bypass, if any.
-    consequence: BTreeMap<usize, Choice>,
+    consequence: BTreeMap<Site, Choice>,
 }
 
 #[derive(Default)]
@@ -97,7 +96,7 @@ impl Conditions {
                             arity: 2,
                             determined: true,
                         };
-                        let key = file.written(op.span)?.start;
+                        let key = file.written(op.span)?;
                         if out.consequence.insert(key, edge).is_some() {
                             return Err((Branch, op.span));
                         }
@@ -109,14 +108,7 @@ impl Conditions {
             let operand = file.written(operand.span)?;
             if out
                 .consumers
-                .insert(
-                    operand.start,
-                    Consumer {
-                        operand,
-                        test,
-                        first,
-                    },
-                )
+                .insert(operand, Consumer { test, first })
                 .is_some()
             {
                 return Err((Branch, e.span));
@@ -129,11 +121,8 @@ impl Conditions {
         if switch.matching.is_some() {
             return Ok(());
         }
-        let c = self
-            .consumers
-            .remove(&switch.test.start)
-            .ok_or((Branch, at))?;
-        if c.operand != switch.test || switch.then_value() != Some(true) {
+        let c = self.consumers.remove(&switch.test).ok_or((Branch, at))?;
+        if switch.then_value() != Some(true) {
             return Err((Branch, at));
         }
         switch.test = c.test;
@@ -150,7 +139,7 @@ impl Conditions {
     pub(super) fn follow(&self, key: &mut Vec<Choice>, mut edge: Choice) {
         key.push(edge);
         while edge.arm == 1 {
-            let Some(&next) = self.consequence.get(&edge.test.start) else {
+            let Some(&next) = self.consequence.get(&edge.test) else {
                 break;
             };
             // Each next consumer ends farther out in the expression.

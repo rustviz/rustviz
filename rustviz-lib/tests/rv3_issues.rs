@@ -861,6 +861,10 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
                     assert!(g.may_be_empty && !g.exclusive, "{}", a.what);
                     false
                 }
+                "maybe-moved" => {
+                    assert!(g.may_have_moved && !g.exclusive, "{}", a.what);
+                    false
+                }
                 "moved" | "moved*" | "unassigned" | "unassigned*" => false,
                 _ => panic!("unexpected state for a simple binding: {}", a.what),
             };

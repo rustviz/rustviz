@@ -78,7 +78,7 @@ pub(super) fn inspect(
                     shape.constructor,
                     Constructor::List | Constructor::EmptyVector | Constructor::Repeat { .. }
                 ) {
-                    ensure!(wanted.insert(site.start, event).is_none(), "duplicate list");
+                    ensure!(wanted.insert(*site, event).is_none(), "duplicate list");
                 }
             }
         }
@@ -95,7 +95,7 @@ pub(super) fn inspect(
             if !super::entered(h, written) {
                 continue;
             }
-            let event = wanted.remove(&written.start).context("missing vector")?;
+            let event = wanted.remove(&written).context("missing vector")?;
             let Action::Build {
                 site,
                 shape,

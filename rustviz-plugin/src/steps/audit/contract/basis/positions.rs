@@ -9,7 +9,7 @@ use history::{Action::*, Constant, Constructor, Element, Literal};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Position {
     Binding(Slot, usize),
-    Selected(usize, usize),
+    Selected(Site, usize),
     Operand(Id, usize),
     Formal(Id, usize),
 }
@@ -172,7 +172,7 @@ impl Basis<'_> {
                         );
                     }
                     for (n, &both) in shapes[i].invariant.iter().enumerate() {
-                        let cell = Selected(choice.start, n);
+                        let cell = Selected(*choice, n);
                         graph.connect(Operand(i, n), cell, true);
                         if let Input::From(k) = *input {
                             graph.connect(cell, Operand(k, n), both);
@@ -289,10 +289,7 @@ impl Basis<'_> {
                     }
                 }
                 PrepareList { head } => {
-                    ensure!(
-                        storage.insert(head.start, i).is_none(),
-                        "repeated list storage"
-                    );
+                    ensure!(storage.insert(*head, i).is_none(), "repeated list storage");
                 }
                 Build { shape, fields, .. } => {
                     // Read tuple positions from the right. All written
@@ -300,7 +297,7 @@ impl Basis<'_> {
                     let total = shapes[i].width();
                     let target = if total > 0 && shape.constructor == Constructor::List {
                         let at = storage
-                            .remove(&shape.head.start)
+                            .remove(&shape.head)
                             .context("list without storage")?;
                         shapes[at] = shapes[i].clone();
                         for n in 0..total {

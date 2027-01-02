@@ -9,7 +9,7 @@ use rustc_middle::mir::{CallSource, Location, Operand, Rvalue, StatementKind, Te
 /// Both the earlier fill and the final use must use this same key.
 /// take_call consumes the corresponding occurrence exactly once.
 #[derive(Default)]
-pub(super) struct Operators(pub(super) BTreeMap<(usize, usize), Site>);
+pub(super) struct Operators(pub(super) BTreeMap<Site, Site>);
 
 impl Operators {
     pub(super) fn callee(
@@ -19,7 +19,7 @@ impl Operators {
         source: CallSource,
     ) -> Check<Option<Site>> {
         let expression = site(file, span)?;
-        let op = self.0.get(&(expression.start, expression.end));
+        let op = self.0.get(&expression);
         match source {
             CallSource::OverloadedOperator => Ok(op.copied()),
             CallSource::Normal if op.is_none() => token(file, span, true).map(Some),
@@ -78,14 +78,14 @@ pub(super) fn stages<'tcx>(
     }
     let mut by_call = BTreeMap::new();
     for a in arguments {
-        if by_call.insert((a.call.start, a.index), a).is_some() {
+        if by_call.insert((a.call, a.index), a).is_some() {
             return Err(Error::Operand);
         }
     }
     let mut seen = HashSet::new();
     let mut take =
         |call: Site, index, consume: Location, op: &Operand<'tcx>, span: Option<Span>| {
-            let Some(a) = by_call.remove(&(call.start, index)) else {
+            let Some(a) = by_call.remove(&(call, index)) else {
                 return Ok(());
             };
             let Operand::Move(p) = op else {
@@ -99,7 +99,7 @@ pub(super) fn stages<'tcx>(
                 || site(file, span)? != a.choice
                 || slots[src.index()].is_some()
                 || src == rustc_middle::mir::RETURN_PLACE
-                || !seen.insert(a.choice.start)
+                || !seen.insert(a.choice)
             {
                 return Err(Error::Operand);
             }

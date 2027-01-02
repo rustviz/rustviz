@@ -327,7 +327,7 @@ impl Program {
                     continue;
                 };
                 let (reader, ops) = groups
-                    .entry(inv.span.lo())
+                    .entry((inv.span.lo(), inv.span.hi()))
                     .or_insert_with(|| (Reader { tcx, body, inv }, vec![]));
                 if reader.inv.id != inv.id {
                     return Err((Expansion, at));

@@ -34,7 +34,7 @@ impl Machine<'_, '_> {
         {
             return Err(Error::Operand);
         }
-        let Some(whole) = self.outline.elements.remove(&path.start) else {
+        let Some(whole) = self.outline.elements.remove(&path) else {
             let slot = self.outline.named(target).ok_or(Error::Destination)?;
             if !self
                 .outline

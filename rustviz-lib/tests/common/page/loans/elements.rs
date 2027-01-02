@@ -26,7 +26,7 @@ impl<'a> Results<'a> {
             }
             // A bare subscript at the top of a printed argument is
             // borrowed by the expansion, even when its item is Copy.
-            if dates::printing::borrowed(source, key[0]) {
+            if dates::printing::borrowed(source, key) {
                 continue;
             }
             let owner = indexed(source, label, key);
@@ -44,7 +44,7 @@ impl<'a> Results<'a> {
                 .strip_prefix("&mut ")
                 .or_else(|| ty.strip_prefix('&'))
                 .unwrap_or(ty);
-            if dates::range_key(source, key[0]) {
+            if dates::range_key(source, key) {
                 // Leave the transfer to the ordinary call checker.
                 // For a named destination its type can also be read.
                 if let Some(item) = base
