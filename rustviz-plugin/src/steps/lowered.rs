@@ -820,7 +820,18 @@ fn instructions<'tcx>(
                     borrowed_temporaries.insert(dst);
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    if indexing::read(b, &pair.1).is_none() {
+                    if let Some(read) = indexing::read(b, &pair.1) {
+                        if read.via.is_some()
+                            && receivers.get(&read.local) == Some(&borrowing::Receiver::Selected)
+                            && dst.index() > b.arg_count
+                            && !b.local_decls[dst].is_user_variable()
+                        {
+                            receivers.insert(
+                                dst,
+                                borrowing::Receiver::Address(super::history::BorrowKind::Shared),
+                            );
+                        }
+                    } else {
                         borrowing::check(tcx, b, dst, kind, p, loc, temporary, &mut receivers)?;
                     }
                 }

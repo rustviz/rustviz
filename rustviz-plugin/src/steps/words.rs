@@ -280,8 +280,15 @@ pub enum Hidden {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum ElementRead {
+    Copy,
+    Reference,
+    Slice,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Referent {
-    Element(String),
+    Element(String, ElementRead),
     Reborrow(String),
     Result(String),
     ResultSlice(String),
@@ -301,8 +308,14 @@ impl Referent {
                 .iter()
                 .map(|x| match x {
                     Self::Local(name) => name.clone(),
-                    Self::Element(name) => {
+                    Self::Element(name, ElementRead::Copy) => {
                         format!("what the reference copied from {name} points to")
+                    }
+                    Self::Element(name, ElementRead::Reference) => {
+                        format!("what the reference from {name} points to")
+                    }
+                    Self::Element(name, ElementRead::Slice) => {
+                        format!("a string slice from {name}")
                     }
                     Self::External(_, parameter) => format!("what {parameter} pointed to on entry"),
                     Self::Received(name) => format!("what {name} first pointed to"),
@@ -582,6 +595,7 @@ pub enum Supply {
         call: String,
         mutable: bool,
         slice: bool,
+        element: Option<CopiedElement>,
         owners: Vec<String>,
     },
     Calculation,
@@ -610,11 +624,28 @@ pub enum Delivery {
 /// The bracket expression can be omitted for a key containing a block
 /// or another test. Its exact tokens remain linked on the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum ElementUse {
+    Scalar(Option<String>),
+    Copy(String),
+    Binding(String),
+    Argument(String),
+    Caller,
+    Part,
+    Unused,
+}
+
+impl ElementUse {
+    pub fn reads_reference(&self) -> bool {
+        !matches!(self, Self::Scalar(_) | Self::Copy(_))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CopiedElement {
-    pub reference: bool,
     pub owner: String,
     pub expression: Option<String>,
-    pub name: Option<String>,
+    pub use_as: ElementUse,
+    pub as_slice: bool,
 }
 
 /// Where a successful reference result goes. This is independent
@@ -1150,6 +1181,7 @@ pub enum EndCause {
     Call(String),
     Unused(String),
     AfterCopy,
+    AfterReading,
     Last {
         names: Vec<String>,
         here: Option<Alternative>,
@@ -1519,6 +1551,7 @@ fn end_of_borrow(
         }
         EndCause::Unused(name) => format!("The result of {name} isn’t used, so "),
         EndCause::AfterCopy => "The element has been copied, so ".to_string(),
+        EndCause::AfterReading => "The reference has been read, so ".to_string(),
         EndCause::Assembly(n) => format!("◇{n} is complete, so "),
         EndCause::Call(name) => format!("{name} has returned, so "),
         EndCause::Last {
@@ -1884,8 +1917,13 @@ impl Line {
                 name,
                 format!("{name} holds a mutable reborrow of the reference returned by {call}."),
             ),
-            Reference(name, Referent::Element(owner)) => {
-                format!("{name} holds an immutable reference copied out of {owner}.")
+            Reference(name, Referent::Element(owner, how)) => {
+                let what = match how {
+                    ElementRead::Copy => "an immutable reference copied out of",
+                    ElementRead::Reference => "an immutable reference from",
+                    ElementRead::Slice => "a string slice from",
+                };
+                format!("{name} holds {what} {owner}.")
             }
             Reference(name, Referent::Reborrow(call)) => {
                 format!("{name} holds an immutable reborrow of the reference returned by {call}.")
@@ -1912,7 +1950,7 @@ impl Line {
                     Referent::External(ty, _) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
                     Referent::Received(_)
-                    | Referent::Element(_)
+                    | Referent::Element(..)
                     | Referent::Reborrow(_)
                     | Referent::Result(_)
                     | Referent::ResultSlice(_)
@@ -2145,6 +2183,10 @@ impl Claim {
                     Supply::Move(x) => format!("{x} moves"),
                     Supply::Copy(x) => format!("{x} is copied"),
                     Supply::Call(f, ty) => format!("The result of {f} {}", verb(ty)),
+                    Supply::Reference{element:Some(copy),..}=>{
+                        let what = if copy.as_slice { "A string slice" } else { "An immutable reference" };
+                        format!("{what} from {} goes", copy.expression.as_ref().unwrap_or(&copy.owner))
+                    }
                     Supply::Reference{call,mutable,slice,..}=>{
                         let what=if *slice {"A slice through the reference"}else if *mutable {"The mutable reference"}else{"The immutable reference"};
                         format!("{what} from {call} {}",if *mutable {"moves"}else{"goes"})
@@ -2160,7 +2202,7 @@ impl Claim {
                 } else {
                     format!("{action} into {recipient}.")
                 };
-                if let Supply::Reference{owners,..}=from {
+                if let Supply::Reference{owners,element:None,..}=from {
                     if !owners.is_empty() {
                         text.push_str(&format!(" Using it keeps {} borrowed.",conjunction(owners)));
                     }
@@ -2256,7 +2298,8 @@ impl Claim {
                     let end = match until {
                         BorrowDate::Reassigned { assignment } => format!("From the assignment on L{assignment}, this borrow no longer restricts {owner}"),
                         BorrowDate::AtChoice { line } => format!("The borrow is still active at the test on L{line}"),
-                        BorrowDate::End(_) => "This borrow ends once the element is copied".into(),
+                        BorrowDate::End(_) if copy.use_as.reads_reference() => "This borrow ends once the reference is read".into(),
+                            BorrowDate::End(_) => "This borrow ends once the element is copied".into(),
                         BorrowDate::Return => unreachable!("a copy releases the list"),
                     };
                     return format!("{object} is borrowed immutably for {expr}. {end}.");
@@ -2379,9 +2422,21 @@ impl Claim {
                     Receipt::Part=>unreachable!("a contribution has its own words"),
                         Receipt::Element(copy) => {
                             let who = copy.expression.as_deref().unwrap_or("Rust");
-                            let dest = copy.name.as_ref().map_or(String::new(), |x| format!(" into {x}"));
-                            let what = if copy.reference { "a reference" } else { "an element" };
-                            format!("{who} copies {what} out of {}{dest}.", copy.owner)
+                            let from = copy.expression.as_ref().unwrap_or(&copy.owner);
+                            let what = if copy.as_slice { "a string slice" } else { "an immutable reference" };
+                            match &copy.use_as {
+                                ElementUse::Scalar(name) => {
+                                    let dest = name.as_ref().map_or(String::new(), |x| format!(" into {x}"));
+                                    format!("{who} copies an element out of {}{dest}.", copy.owner)
+                                }
+                                ElementUse::Copy(to) => format!("{who} copies a reference out of {} into {to}.", copy.owner),
+                                ElementUse::Binding(to) => format!("{to} receives {what} from {from}."),
+                                ElementUse::Argument(call) if copy.as_slice => format!("A string slice from {from} is passed to {call}."),
+                                ElementUse::Argument(call) => format!("{who} passes an immutable reference from {} to {call}.", copy.owner),
+                                ElementUse::Caller => format!("The caller receives {what} from {from}."),
+                                ElementUse::Unused => format!("The immutable reference from {from} isn’t used."),
+                                ElementUse::Part => format!("{who} supplies {what} from {}.", copy.owner),
+                            }
                         }
                 Receipt::Binding(name) if *brackets => {
                             if let Some(base) = owners.first().filter(|base| owners.len() == 1 && call.strip_prefix(base.as_str()).is_some_and(|s| s.starts_with('['))) {

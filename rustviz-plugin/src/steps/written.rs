@@ -178,7 +178,14 @@ impl Expr {
                     arm.body = Some(tail.into_slice(at)?);
                 }
             }
-            Form::Borrow { .. } | Form::Read(_) | Form::Call { .. } | Form::FieldAddress { .. } => {
+            Form::Borrow { .. }
+            | Form::Read(_)
+            | Form::Call { .. }
+            | Form::FieldAddress { .. }
+            | Form::Calculate {
+                op: Operator::CopyElement,
+                ..
+            } => {
                 return Ok(Self {
                     site: self.site,
                     ungrouped: self.ungrouped,
@@ -1740,22 +1747,17 @@ impl<'tcx> Reader<'_, 'tcx> {
             let call = Expr {
                 site,
                 ungrouped,
-                ty: self.element_address(e, &ty, usage)?,
+                ty: self.element_address(e, &ty)?,
                 form,
             };
-            return Ok(Expr {
-                site,
-                ungrouped,
-                ty,
-                form: if usage == Use::Element {
-                    Form::Element(Box::new(call))
-                } else {
-                    Form::Calculate {
-                        op: Operator::CopyElement,
-                        args: vec![call],
-                    }
-                },
-            });
+            if usage == Use::Element && !slice {
+                form = Form::Element(Box::new(call));
+            } else {
+                form = Form::Calculate {
+                    op: Operator::CopyElement,
+                    args: vec![call],
+                };
+            }
         }
         let value = Expr {
             site,

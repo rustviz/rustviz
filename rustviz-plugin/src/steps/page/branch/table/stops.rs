@@ -60,7 +60,7 @@ impl Stops {
                         let Input::From(k) = *input else {
                             bail!("missing supplier")
                         };
-                        date(k)?
+                        date(h.events[k].action.reference_element().unwrap_or(k))?
                     };
                     ensure!(
                         t.marks.ordinary.contains_key(&supplied),

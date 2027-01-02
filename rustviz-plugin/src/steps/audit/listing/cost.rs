@@ -128,8 +128,13 @@ impl Rows {
                         value.site == f.field.expression
                             && !matches!(value.value, crate::steps::history::Literal::ImplicitUnit)
                     });
+                    let field = if let Form::Slice(input) = &f.value.form {
+                        input
+                    } else {
+                        &f.value
+                    };
                     let charged = matches!(
-                        f.value.form,
+                        field.form,
                         Form::Load(_)
                             | Form::Share(_)
                             | Form::Read(_)

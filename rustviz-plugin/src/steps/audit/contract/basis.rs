@@ -64,6 +64,8 @@ pub(in crate::steps::audit) struct Facts<'a> {
     /// Consumer of each reference result in the written expression.
     /// None records a discarded result, even when there is no drop.
     pub recipients: BTreeMap<Id, Option<Id>>,
+    /// Consumer of a reference read through an element address.
+    pub readings: BTreeMap<Id, Option<Id>>,
     pub(super) last: BTreeMap<Id, Id>,
     pub(super) value_last: BTreeMap<Id, Id>,
     pub weakened: BTreeSet<Id>,
@@ -416,6 +418,7 @@ impl<'a> Basis<'a> {
             forwarded,
             discards,
             recipients,
+            readings,
             slices,
         } = syntax;
         let mut sources = self.sources()?;
@@ -495,6 +498,7 @@ impl<'a> Basis<'a> {
                 targets,
                 returned_by,
                 recipients,
+                readings,
                 shared: Shared {
                     caller_bound,
                     slices,

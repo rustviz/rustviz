@@ -242,6 +242,27 @@ impl Evidence {
                 (pointers::Source::Literal, &[from, to]) if to == wanted => {
                     return Some((Origin::Literal, from, output));
                 }
+                (pointers::Source::Element(address), path) if path.last() == Some(&wanted) => {
+                    // This edge starts in the *stored* region of the
+                    // index result. The outer lifetime ends at the read.
+                    let d = &self.instructions;
+                    let &(date, slot, _) = d.elements.get(&address)?;
+                    if date != p.defined || slot != p.slot {
+                        return None;
+                    }
+                    let pointer = d.pointers.iter().find(|q| q.local == address)?;
+                    if !matches!(pointer.from, pointers::Source::Call) || pointer.defined >= date {
+                        return None;
+                    }
+                    let at = d.path.get(pointer.defined.checked_sub(1)?)?;
+                    let a = self.instances.iter().find(|a| &a.at == at)?;
+                    if d.points.get(a.call) != Some(&pointer.defined)
+                        || d.points.get(a.call + 1) != Some(&date)
+                    {
+                        return None;
+                    }
+                    return Some((Origin::Element(a.call), *path.first()?, output));
+                }
                 (pointers::Source::Call, &[from, to]) if to == wanted => {
                     let at = self.instructions.path.get(p.defined.checked_sub(1)?)?;
                     let mut calls = self.instances.iter().filter(|a| &a.at == at);
@@ -1458,7 +1479,20 @@ impl<'tcx> Walk<'_, 'tcx> {
                         }
                         inner
                     };
-                    (Some(Origin::Element(call)), from, None, Some(call))
+                    // A direct initializer takes the address in the
+                    // write. A private projection supplies the next user.
+                    let input = self
+                        .events(i)
+                        .find(|&k| h.events[k].action.reference_element() == Some(call));
+                    if let Some(k) = input {
+                        h.shared.contributing.insert(k, BTreeSet::new());
+                    }
+                    (
+                        Some(Origin::Element(call)),
+                        from,
+                        None,
+                        input.or(Some(call)),
+                    )
                 }
                 (None, Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p)))) => {
                     if !p.projection.is_empty() {
@@ -1693,6 +1727,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                 mode: Mode::Copy | Mode::Share | Mode::Field(_),
                 ..
             } => Some(h.shared.references[&receipt].origin),
+            ref a @ Compute { .. } => Some(Origin::Element(
+                a.reference_element()
+                    .ok_or(bad(i, "unexpected slice source"))?,
+            )),
             _ => return Err(bad(i, "unexpected slice source")),
         };
         if source.origin != origin {

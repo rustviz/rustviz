@@ -9,6 +9,7 @@ use super::*;
 use crate::steps::{
     history::{Action::*, BorrowKind, Cause, History, Input, Loss, Mode, Origin, State, Waiting},
     replay::Proof,
+    words::Ground,
 };
 use std::cmp::Reverse;
 
@@ -116,10 +117,14 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
                 let [Input::From(k)] = args[..] else {
                     bail!("string argument")
                 };
-                let (Read { source, .. } | Borrow { source, .. }) = &h.events[k].action else {
-                    bail!("missing String receiver")
-                };
-                Some(source.slot)
+                match &h.events[k].action {
+                    Read { source, .. } | Borrow { source, .. } => Some(source.slot),
+                    Compute {
+                        result: Kind::Shared(Ground::String),
+                        ..
+                    } if elements::operand(&h.events[k].action).is_some() => None,
+                    _ => bail!("missing String receiver"),
+                }
             } else {
                 None
             };

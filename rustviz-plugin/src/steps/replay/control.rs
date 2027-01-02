@@ -691,6 +691,7 @@ impl Saved {
             Borrow { source, .. } | Read { source, .. } => source.token,
             Call { path, .. } => path,
             Build { site, .. } | Lend { site, .. } => site,
+            Compute { site, .. } if h.events[source].action.reference_element().is_some() => site,
             PrepareList { head } => head,
             Save {
                 input: Input::Constant,

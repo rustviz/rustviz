@@ -46,9 +46,10 @@ impl Machine<'_, '_> {
             }
             return Ok(value);
         };
-        if copied.is_reference() || expr.start < whole.start || expr.end > whole.end {
+        if copied.is_mutable_reference() || expr.start < whole.start || expr.end > whole.end {
             return Err(Error::Operand);
         }
+        let reference = copied.is_reference();
         let id = self.record(
             whole.end,
             path.last,
@@ -62,7 +63,11 @@ impl Machine<'_, '_> {
         );
         Ok(Value {
             constant: None,
-            input: Input::Computed(id),
+            input: if reference {
+                Input::From(id)
+            } else {
+                Input::Computed(id)
+            },
             row: Some(path.last),
         })
     }

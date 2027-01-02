@@ -959,6 +959,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         }
     }
     let unused = unused_signs(group, source);
+    returns.element_copies(group, source, &types);
     for mark in group.children().filter(|n| {
         matches!(
             n.attribute("data-rv-event"),
@@ -969,6 +970,12 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to-label").unwrap();
         let call = mark.attribute("data-rv-label").unwrap();
         let slot = mark.attribute("data-rv-to").unwrap();
+        if returns
+            .elements
+            .contains_key(mark.attribute("data-rv-var").unwrap())
+        {
+            continue;
+        }
         let direct = if call.ends_with(']') && pointers.contains(slot) {
             let base = loans::indexed(source, call, &d.pieces[0]);
             assert_eq!(d.pieces.len(), 3);
@@ -985,21 +992,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             let input = inputs.next().expect("receiver of index");
             assert!(inputs.next().is_none());
             let from = input.attribute("data-rv-var").unwrap();
-            if types[from]
-                .strip_prefix("&mut ")
-                .or_else(|| types[from].strip_prefix('&'))
-                .unwrap_or(&types[from])
-                == format!("Vec<{}>", types[slot])
-            {
-                // The subscript returns a place containing this very type.
-                // The separate element reader checks the precise links too.
-                assert_eq!(mark.attribute("data-rv-event"), Some("copy"));
-                assert_eq!(
-                    d.items[0].text,
-                    format!("{call} copies a reference out of {base} into {to}.")
-                );
-                continue;
-            }
             let expected = if pointers.contains(from) {
                 format!("{to} is assigned a reference to {call}.")
             } else {

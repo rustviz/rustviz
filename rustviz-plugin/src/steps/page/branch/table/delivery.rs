@@ -272,6 +272,15 @@ impl Deliveries {
                     _ => {}
                 }
             }
+            // A read of a stored reference has no column. The brackets
+            // carry the delivery to the read's own consumer. Resolve
+            // this after the enclosing argument or field has its use.
+            for (i, e) in h.events.iter().enumerate().skip(a.first) {
+                if let Some(call) = e.action.reference_element() {
+                    ensure!(matches!(to[call], Use::Calculation), "missing element read");
+                    to[call] = std::mem::replace(&mut to[i], Use::Calculation);
+                }
+            }
             d.consumers.push(to);
         }
 

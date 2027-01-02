@@ -141,7 +141,6 @@ impl<'a> Results<'a> {
     // of any later explanation of a conflict. A forwarded address
     // has a return arrow with a function at each end.
     pub fn inputs(&mut self, group: Node<'a, '_>, source: &Source<'_>, pointers: &BTreeSet<&str>) {
-        self.element_copies(group, source, pointers);
         let mut given = BTreeMap::<(Token, u32), Vec<_>>::new();
         let mut results = Vec::new();
         for mark in group.children() {
@@ -171,8 +170,9 @@ impl<'a> Results<'a> {
                     .unwrap()
                     .contains(&format!(" is passed to {to}.")));
             }
-            let returned = nested || self.origins.contains_key(from);
-            if !borrow && !returned && !pointers.contains(from) {
+            let projected = self.elements.contains_key(from);
+            let returned = !projected && (nested || self.origins.contains_key(from));
+            if !borrow && !returned && !projected && !pointers.contains(from) {
                 continue;
             }
             let d = caption(mark, source);
@@ -182,7 +182,7 @@ impl<'a> Results<'a> {
                     .attribute("data-rv-to")
                     .is_some_and(|to| to.starts_with('f'))
             {
-                let input = if nested {
+                let input = if nested || projected {
                     Argument::Nested
                 } else if borrow {
                     Argument::Loan(site, supply_track(mark))
@@ -1247,6 +1247,10 @@ impl<'a> Loans<'a> {
             .strip_prefix(&format!(
                 "{name} holds an immutable reference copied out of "
             ))
+            .or_else(|| {
+                sentence.strip_prefix(&format!("{name} holds an immutable reference from "))
+            })
+            .or_else(|| sentence.strip_prefix(&format!("{name} holds a string slice from ")))
             .and_then(|s| s.strip_suffix('.'))
         {
             assert!(reference && !pointer && other.is_none() && !premises.is_empty());

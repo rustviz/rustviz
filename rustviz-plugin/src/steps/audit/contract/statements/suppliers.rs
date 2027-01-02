@@ -40,6 +40,15 @@ impl Delivery {
                     break Base::Element(id)
                 }
                 Action::Call { .. } => break Base::Result(id),
+                Action::Compute { .. } => {
+                    let (call, _) =
+                        elements::copy(f, h.events, id)?.context("missing projected source")?;
+                    ensure!(
+                        h.readings.get(&id) == Some(&Some(receipt)),
+                        "different element destination"
+                    );
+                    break Base::Element(call);
+                }
                 Action::Read { receipt: k, .. } if k < id => k,
                 Action::Borrow {
                     source,
@@ -133,18 +142,27 @@ impl Wording<'_> {
             Base::Element(call) => {
                 let (_, p) =
                     elements::copy(f, &h.events, call + 1)?.context("no projected assignment")?;
-                let root = p.context("no receiver for a reference")?;
+                let root = h
+                    .element_binding(call, p)
+                    .context("no receiver for a reference")?;
                 let (crate::steps::words::Receipt::Element(copy), _) =
-                    elements::receipt(self.file, f, &h.events, call, p)?
+                    h.element_receipt(self.file, f, call, p)?
                 else {
                     bail!("no indexed source")
                 };
-                !adjusted
-                    && !reborrow
-                    && copy.reference
+                use crate::steps::words::ElementRead;
+                let how = if adjusted {
+                    ElementRead::Slice
+                } else if p.is_some() {
+                    ElementRead::Copy
+                } else {
+                    ElementRead::Reference
+                };
+                !reborrow
+                    && !matches!(copy.use_as, crate::steps::words::ElementUse::Scalar(_))
                     && object == Some(root.slot)
                     && r.origin == Origin::Element(call)
-                    && target == &Referent::Element(copy.owner)
+                    && target == &Referent::Element(copy.owner, how)
             }
             Base::Result(call) => {
                 let Action::Call { ref result, .. } = h.events[call].action else {

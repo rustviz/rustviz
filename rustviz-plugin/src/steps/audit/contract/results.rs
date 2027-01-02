@@ -337,6 +337,20 @@ fn supply<'h>(
             Action::Load { source, result, .. } => (result, source.token),
             Action::Call { path, result, .. } => (result, *path),
             Action::Build { shape, result, .. } => (result, shape.head),
+            Action::Compute {
+                site, result: kind, ..
+            } if h.readings.contains_key(&k) => {
+                let supplied = if h.shared.slices.contains(&k) {
+                    ensure!(
+                        *kind == Kind::Shared(Ground::String) && *result == Kind::STR,
+                        "wrong slice input"
+                    );
+                    result
+                } else {
+                    kind
+                };
+                (supplied, *site)
+            }
             _ => bail!("wrong supplier"),
         };
         ensure!(
@@ -460,6 +474,7 @@ pub(super) fn argument(
                 Action::Read { .. } | Action::Build { .. }
             )
         {
+            let k = h.visible_source(k)?;
             ensure!(c.transfers.contains_key(&k), "missing argument transfer");
             c.explained.insert(k);
             return Ok(());

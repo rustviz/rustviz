@@ -85,7 +85,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             _ => return Err(bad),
         };
         let text = view == View::Text;
-        if text && self.string_slice(e) && matches!(e.kind, E::Path(..)) {
+        if text && self.string_slice(e) && matches!(e.kind, E::Path(..) | E::Index(..)) {
             return self.expr_in(e, Some(Use::Argument)).map(Some);
         }
         let converted = |value: Expr| {

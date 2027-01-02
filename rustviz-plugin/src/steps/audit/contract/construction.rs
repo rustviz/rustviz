@@ -340,6 +340,7 @@ impl Contract {
                         ensure!(seen.insert(*k), "reused field input");
                         *k
                     };
+                    let supplier = h.visible_source(supplier)?;
                     let k = &supplier;
                     let e = &h.events[supplier];
                     let (origin, supply, port, moves) = match &e.action {
@@ -411,14 +412,25 @@ impl Contract {
                                         call,
                                         owners,
                                         form,
-                                        to: crate::steps::words::Receipt::Part,
+                                        to,
                                         ..
                                     } = &word.claim
                                     else {
                                         bail!("not a returned contribution")
                                     };
+                                    let element = match to {
+                                        crate::steps::words::Receipt::Part => None,
+                                        crate::steps::words::Receipt::Element(copy)
+                                            if copy.use_as
+                                                == crate::steps::words::ElementUse::Part =>
+                                        {
+                                            Some(copy.clone())
+                                        }
+                                        _ => bail!("incorrect contribution"),
+                                    };
                                     Supply::Reference {
                                         call: call.clone(),
+                                        element,
                                         owners: owners.clone(),
                                         mutable: matches!(result, Kind::Mutable(_)),
                                         slice: matches!(

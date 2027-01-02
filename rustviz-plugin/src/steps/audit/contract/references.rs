@@ -16,7 +16,7 @@ impl Contract {
         for (i, e) in h.events.iter().enumerate() {
             if let Some((call, target)) = elements::copy(f, h.events, i)? {
                 ensure!(
-                    uses.insert(call, elements::receipt(file, f, h.events, call, target)?)
+                    uses.insert(call, h.element_receipt(file, f, call, target)?)
                         .is_none(),
                     "address used twice"
                 );
@@ -220,6 +220,9 @@ impl Contract {
                             "shared argument site"
                         );
                         (Origin::Issue(k), source.token)
+                    }
+                    Action::Compute { site, .. } if h.readings.get(&k) == Some(&Some(i)) => {
+                        (Origin::Element(h.visible_source(k)?), site)
                     }
                     _ => bail!("no reference supplier"),
                 };
@@ -638,5 +641,88 @@ impl Contract {
             _ => None,
         };
         Ok((token, finish))
+    }
+}
+
+impl Facts<'_> {
+    // The private address is consumed at the read. Its sign also
+    // bears the single outgoing transfer of the stored reference.
+    pub(super) fn visible_source(&self, id: Id) -> Result<Id> {
+        if self.readings.contains_key(&id) {
+            elements::operand(&self.events[id].action).context("unidentified element")
+        } else {
+            Ok(id)
+        }
+    }
+
+    // A direct installation is its own read. For a stored reference
+    // passed on through an expression, get the unique user found by
+    // descending the source, including through a selected argument.
+    pub(super) fn element_binding(
+        &self,
+        call: Id,
+        direct: Option<written::Place>,
+    ) -> Option<written::Place> {
+        direct.or_else(|| {
+            let user = (*self.readings.get(&(call + 1))?)?;
+            match self.events[user].action {
+                Action::Write { target, .. } => Some(target),
+                _ => None,
+            }
+        })
+    }
+
+    pub(super) fn element_receipt(
+        &self,
+        file: &File,
+        f: &Function,
+        call: Id,
+        target: Option<written::Place>,
+    ) -> Result<(Receipt, Option<Site>)> {
+        use crate::steps::words::{CopiedElement, ElementUse};
+        let (owner, expression) = elements::expression(file, f, self.events, call)?;
+        let (use_as, link) = if let Some(p) = self.element_binding(call, target) {
+            let b = &f.bindings[p.slot];
+            let kind = if !reference(&b.ty) {
+                ElementUse::Scalar(Some(b.label.clone()))
+            } else if target.is_some() {
+                ElementUse::Copy(b.label.clone())
+            } else {
+                ElementUse::Binding(b.label.clone())
+            };
+            (kind, Some(p.token))
+        } else if let Some(user) = self.readings.get(&(call + 1)) {
+            match user.map(|i| (i, &self.events[i].action)) {
+                Some((i, Action::Call { path, .. })) => {
+                    (ElementUse::Argument(callee(file, f, self, i)?), Some(*path))
+                }
+                Some((_, Action::Return { .. })) => (ElementUse::Caller, None),
+                Some((_, Action::Build { shape, .. })) => (ElementUse::Part, Some(shape.head)),
+                None => (ElementUse::Unused, None),
+                _ => bail!("wrong use of an element reference"),
+            }
+        } else {
+            ensure!(
+                matches!(
+                    self.events[call + 1].action,
+                    Action::Compute {
+                        result: Kind::Value(_),
+                        ..
+                    }
+                ),
+                "reference with no recipient"
+            );
+            (ElementUse::Scalar(None), None)
+        };
+        Ok((
+            Receipt::Element(CopiedElement {
+                owner,
+                expression,
+                use_as,
+                as_slice: self.readings.contains_key(&(call + 1))
+                    && self.shared.slices.contains(&(call + 1)),
+            }),
+            link,
+        ))
     }
 }

@@ -391,7 +391,11 @@ impl Frame<'_> {
         );
         Ok(Pending {
             arm_value: None,
-            input: Input::Computed(id),
+            input: if e.ty.is_reference() {
+                Input::From(id)
+            } else {
+                Input::Computed(id)
+            },
             row: Some(row),
         })
     }

@@ -464,3 +464,40 @@ fn which_assignment_ends_the_restriction_on_the_name() {
         "wrong last demand",
     );
 }
+
+#[test]
+fn a_list_loan_cannot_stand_for_the_reference_passed_on() {
+    for (file, truth, wrong) in [
+        (
+            "84/last_lookup",
+            "books[0] passes an immutable reference from books to show.",
+            "An immutable reference to books[0] is passed to show.",
+        ),
+        (
+            "84/last_lookup",
+            "The reference has been read, so this immutable borrow of books ends here.",
+            "show has returned, so this immutable borrow of books ends here.",
+        ),
+        (
+            "84/reading_a_slice",
+            "title receives a string slice from books[0].",
+            "title receives an immutable reference from books[0].",
+        ),
+        (
+            "84/passing_a_title",
+            "title receives an immutable reference from morning[0].",
+            "title receives an immutable reference from evening[0].",
+        ),
+    ] {
+        with_compiler(file, |tcx, mut source| {
+            let mut records = read(tcx, &mut source);
+            evidence(tcx, &source, &mut records, Trace::Page);
+            let mut page = page::render(&source, &records);
+            let panel = &mut page.timeline_panel;
+            assert!(panel.matches(truth).count() >= 2, "{truth}");
+            *panel = panel.replace(truth, wrong);
+            Document::parse(panel).unwrap();
+            assert!(publish(tcx, &source, &records, page).is_err(), "{wrong}");
+        });
+    }
+}

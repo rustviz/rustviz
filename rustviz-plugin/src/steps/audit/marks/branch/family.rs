@@ -364,8 +364,10 @@ pub(in crate::steps::audit) fn forks(
                     | history::Loss::Update(i) => inside(&i),
                 });
                 let paid = |i: Id| {
-                    if c.deliveries.contains_key(&i) {
-                        let leaf = h.events[i].arm_value.unwrap();
+                    if let Some(leaf) = h.events[i]
+                        .arm_value
+                        .filter(|_| c.deliveries.contains_key(&i))
+                    {
                         return t.fork.arms[t.arm]
                             .body
                             .is_some_and(|a| a.start <= leaf.start && leaf.end <= a.end);

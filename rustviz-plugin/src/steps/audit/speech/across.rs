@@ -457,7 +457,7 @@ impl Reader<'_> {
                 .targets
                 .iter()
                 .filter_map(|target| {
-                    if let Referent::Element(owner) = target {
+                    if let Referent::Element(owner, _) = target {
                         Some(owner.clone())
                     } else {
                         None
@@ -466,8 +466,25 @@ impl Reader<'_> {
                 .collect();
             if lists.len() == a.targets.len() {
                 ensure!(allowed.through().is_none(), "mutable copy of a reference");
-                self.take(" holds an immutable reference copied out of ")?;
-                self.alternatives(&lists)?;
+                let all = |source: ElementRead| {
+                    a.targets
+                        .iter()
+                        .all(|r| matches!(r,Referent::Element(_,how) if *how==source))
+                };
+                self.take(if all(ElementRead::Copy) {
+                    " holds an immutable reference copied out of "
+                } else if all(ElementRead::Slice) {
+                    " holds a string slice from "
+                } else {
+                    " holds an immutable reference from "
+                })?;
+                let mut seen = std::collections::BTreeSet::new();
+                self.alternatives(
+                    &lists
+                        .into_iter()
+                        .filter(|x| seen.insert(x.clone()))
+                        .collect::<Vec<_>>(),
+                )?;
             } else {
                 self.addresses(&a.targets, allowed.through().is_some())?;
             }

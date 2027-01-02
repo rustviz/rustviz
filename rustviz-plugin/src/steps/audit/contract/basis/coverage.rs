@@ -480,6 +480,13 @@ impl Basis<'_> {
                         Lend { site, .. } => site,
                         Call { path, .. } => path,
                         Build { ref shape, .. } => shape.head,
+                        ref a @ Compute { .. } => {
+                            let k = elements::operand(a).context("missing element argument")?;
+                            let Call { path, .. } = self.events[k].action else {
+                                bail!("missing brackets")
+                            };
+                            path
+                        }
                         _ => bail!("argument without a source"),
                     };
                     held.entry((call, d.issue))

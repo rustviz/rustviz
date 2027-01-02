@@ -590,7 +590,21 @@ fn arrows(
                     form: crate::steps::words::ResultForm::Converted,
                     ..
                 } | Claim::SliceRead(..)
-            ) {
+            ) || match &t.word.claim {
+                Claim::ReferenceResult {
+                    to: crate::steps::words::Receipt::Element(copy),
+                    ..
+                }
+                | Claim::Contribute {
+                    from:
+                        crate::steps::words::Supply::Reference {
+                            element: Some(copy),
+                            ..
+                        },
+                    ..
+                } => copy.as_slice,
+                _ => false,
+            } {
                 "slice"
             } else if t.moves {
                 "move"

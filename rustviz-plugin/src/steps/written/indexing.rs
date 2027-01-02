@@ -3,15 +3,10 @@ use super::*;
 
 impl<'tcx> Reader<'_, 'tcx> {
     /// The extra layer belongs to the library result only.
-    pub(super) fn element_address(
-        &self,
-        e: &hir::Expr<'tcx>,
-        element: &Kind,
-        usage: Use,
-    ) -> Check<Kind> {
+    pub(super) fn element_address(&self, e: &hir::Expr<'tcx>, element: &Kind) -> Check<Kind> {
         let ground = match element {
             Kind::Value(t) if !element.marked_result() && *element != Kind::UNIT => t.clone(),
-            Kind::Shared(_) if usage == Use::Element => {
+            Kind::Shared(_) => {
                 let env = ty::TypingEnv::non_body_analysis(self.cx, self.types.hir_owner.def_id);
                 let Kind::Value(t) = crate::steps::whole::classify(
                     self.cx,
@@ -40,14 +35,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         else {
             return Err((Projection, e.span));
         };
-        if self.positions.entry(e)? == Entry::Receiver {
+        if self.positions.entry(e)? == Entry::Receiver && self.types.expr_ty(e).is_str() {
             // For s[..n].len() the place is str. Its sole adjustment
             // supplies the same shared address as the & in &s[..n].
             let (place, access) = self.autoref(e)?;
             if !place.is_str() || access != BorrowKind::Shared {
                 return Err((Adjustment, e.span));
             }
-        } else {
+        } else if !self.string_slice(e) {
             self.plain(e)?;
         }
         let tcx = self.cx;

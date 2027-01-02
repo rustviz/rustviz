@@ -126,6 +126,14 @@ pub(super) fn predict(
                 }
                 (source.slot, *receipt)
             }
+            Compute { result, .. } if result.is_reference() => {
+                let call = e.action.reference_element().ok_or(Error::Carrier)?;
+                operands.insert(id, Origin::Element(call));
+                // All debts come through the inner position. An
+                // element supplies no loan on the list to its user.
+                shared.contributing.insert(id, BTreeSet::new());
+                continue;
+            }
             Complete { call } => {
                 let Call { args, format, .. } = &events[*call].action else {
                     return Err(Error::Carrier);

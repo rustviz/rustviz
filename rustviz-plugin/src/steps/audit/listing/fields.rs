@@ -250,6 +250,24 @@ fn returned(
     let read = events.get(*k).context("missing returned operand")?;
     // Resolve the chosen call by its own name or brackets. Calls
     // inside the receiver and arguments can have the same signature.
+    if let E::Index(_, _, brackets) = e.kind {
+        let (call, None) = elements::copy(result.function, events, *k)?
+            .context("missing returned reference read")?
+        else {
+            bail!("direct installation at return")
+        };
+        ensure!(
+            matches!(
+                read.action,
+                Action::Compute {
+                    result: Kind::Shared(_),
+                    ..
+                }
+            ) && matches!(events[call].action,Action::Call {path,..} if Some(path)==locate(brackets)),
+            "wrong element at return"
+        );
+        return Ok(());
+    }
     let span = match e.kind {
         E::Call(f, _) => Some(f.span),
         E::MethodCall(s, ..) => Some(s.ident.span),
@@ -359,6 +377,12 @@ fn indexed_borrow<'tcx>(
         E::MethodCall(segment, receiver, [], _) if receiver.hir_id == e.hir_id => segment,
         _ => return Ok(false),
     };
+    // The method may use the stored reference. In this case
+    // any shared reborrow is through both pointers and the index
+    // address itself is read, as checked at the assignment.
+    if matches!(types.expr_ty(e).kind(), ty::Ref(_, _, hir::Mutability::Not)) {
+        return Ok(false);
+    }
     let method = types
         .type_dependent_def_id(parent.hir_id)
         .context("method on slice")?;

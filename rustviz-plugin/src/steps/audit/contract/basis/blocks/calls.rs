@@ -15,6 +15,13 @@ impl Scan<'_> {
                     self.result.recipients.insert(k, user).is_none(),
                     "second use of one call"
                 );
+            } else if matches!(&self.basis.events[k].action,Action::Compute{result,..} if reference(result))
+            {
+                ensure!(
+                    elements::copy(self.basis.f, self.basis.events, k)?.is_some()
+                        && self.result.readings.insert(k, user).is_none(),
+                    "invalid or reused element read"
+                );
             }
         }
         Ok(())
@@ -126,7 +133,7 @@ impl Scan<'_> {
                     e.ty == Kind::STR && receiver.ty == Kind::Shared(Ground::String),
                     "wrong slice conversion"
                 );
-                let slot = match &receiver.form {
+                source = match &receiver.form {
                     Form::Borrow {
                         source,
                         access,
@@ -139,16 +146,20 @@ impl Scan<'_> {
                                 Kind::STRING
                             } =>
                     {
-                        source.slot
+                        Some(source.slot)
                     }
                     Form::Read(p) | Form::Share(p)
                         if self.basis.f.bindings[p.slot].ty == receiver.ty =>
                     {
-                        p.slot
+                        Some(p.slot)
                     }
+                    Form::Calculate {
+                        op: history::Operator::CopyElement,
+                        ..
+                    } => None,
                     _ => bail!("no binding behind slice"),
                 };
-                source = Some(slot);
+
                 &[0]
             }
             Callee::Trim | Callee::Index(_) => &[0],

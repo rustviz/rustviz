@@ -369,6 +369,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                 Build {
                     site, ref shape, ..
                 } if site == leaf => shape.head,
+                Compute { site, .. }
+                    if site == leaf && self.events[i].action.reference_element().is_some() =>
+                {
+                    site
+                }
                 Call { path, .. } => path,
                 Read { source, .. } => source.token,
                 Borrow { source, .. } => source.token,
@@ -1657,15 +1662,15 @@ impl<'tcx> Machine<'_, 'tcx> {
                     };
                     let result = read_type(self.tcx, self.file, ty, t.source_info.span)
                         .map_err(|_| Error::Operand)?;
-                    let slice_of = if !id.is_local()
+                    let string_view = !id.is_local()
                         && self
                             .tcx
-                            .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id)
-                    {
+                            .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id);
+                    let slice_of = if string_view {
                         let [Input::From(k)] = inputs[..] else {
                             return Err(Error::Operand);
                         };
-                        Some(match self.events[k].action {
+                        match self.events[k].action {
                             Borrow { source, access, .. }
                                 if access.kind == BorrowKind::Shared
                                     && self.outline.vars[source.slot].kind
@@ -1675,7 +1680,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                                             Kind::STRING
                                         } =>
                             {
-                                source.slot
+                                Some(source.slot)
                             }
                             Read {
                                 source,
@@ -1684,17 +1689,21 @@ impl<'tcx> Machine<'_, 'tcx> {
                             } if self.outline.vars[source.slot].kind
                                 == Kind::Shared(super::words::Ground::String) =>
                             {
-                                source.slot
+                                Some(source.slot)
                             }
+                            ref a @ Compute {
+                                result: Kind::Shared(Ground::String),
+                                ..
+                            } if a.reference_element().is_some() => None,
                             _ => return Err(Error::Operand),
-                        })
+                        }
                     } else {
                         None
                     };
                     let mut requires = vec![];
                     if result.is_reference() {
                         let selected = if index
-                            || slice_of.is_some()
+                            || string_view
                             || (!id.is_local()
                                 && self
                                     .tcx

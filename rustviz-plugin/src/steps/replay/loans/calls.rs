@@ -667,6 +667,9 @@ impl<'tcx> Walk<'_, 'tcx> {
             match h.events[operand].action {
                 Borrow { .. } if c.origin == Some(Origin::Issue(operand)) => {}
                 Call { .. } if c.origin == Some(Origin::Result(operand)) => {}
+                ref a
+                    if a.reference_element()
+                        .is_some_and(|k| c.origin == Some(Origin::Element(k))) => {}
                 Lend { .. }
                     if c.origin.is_none()
                         && c.root.is_none()

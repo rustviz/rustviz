@@ -374,18 +374,33 @@ impl Application<'_> {
             }
             (
                 history::End::Use(history::LastUse {
-                    by: Holder::Element { .. },
-                    ..
+                    by: Holder::Element { call },
+                    after,
                 }),
                 Claim::Release {
-                    why: EndCause::AfterCopy,
+                    why,
                     owner,
                     access,
                     still,
                     ..
                 },
             ) => {
-                ensure!(*access == kind, "wrong loan at element copy");
+                let reading = matches!(
+                    h.events[*after].action,
+                    Action::Compute {
+                        result: Kind::Shared(_),
+                        ..
+                    }
+                );
+                ensure!(
+                    *access == kind
+                        && *after == *call + 1
+                        && matches!(
+                            (reading, why),
+                            (true, EndCause::AfterReading) | (false, EndCause::AfterCopy)
+                        ),
+                    "wrong loan at element copy"
+                );
                 (owner, still)
             }
             (

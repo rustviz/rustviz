@@ -1344,9 +1344,12 @@ impl Outline {
                     // A range yields a place for a borrow. Only a
                     // single element supplies a copy to an expression.
                     _ if super::lowered::indexing::range(tcx, types.expr_ty(key)).is_some() => {}
-                    // A direct installation already consumes the pointer.
+                    // A direct installation consumes the address.
+                    // A conversion needs its own input first.
                     Some((_, hir::Node::LetStmt(l)))
-                        if l.init.is_some_and(|x| x.hir_id == e.hir_id) => {}
+                        if l.init.is_some_and(|x| x.hir_id == e.hir_id)
+                            && tcx.erase_and_anonymize_regions(types.expr_ty_adjusted(e))
+                                == tcx.erase_and_anonymize_regions(types.expr_ty(e)) => {}
                     Some((_, hir::Node::Expr(parent))) if matches!(parent.kind, E::AddrOf(..)) => {}
                     _ => {
                         if elements.insert(path.start, site(file, e.span)?).is_some() {

@@ -163,6 +163,7 @@ fn available(h: &History, k: Id) -> Id {
         } => i,
         _ => k,
     };
+    let k = elements::operand(&h.events[k].action).unwrap_or(k);
     if k > 0 && matches!(h.events[k-1].action,Complete{call} if call==k) {
         k - 1
     } else {
@@ -335,7 +336,30 @@ fn names(
                             .is_some_and(|&(end, slot, _)| end == at && slot == ptr.slot),
                     "wrong element assignment"
                 );
-                (Some(Origin::Element(k)), Some(k))
+                // Direct installation consumes the address. A distinct
+                // read produces the reference passed on to its consumer.
+                let read = k + 1;
+                let source = if h
+                    .events
+                    .get(read)
+                    .and_then(|e| elements::operand(&e.action))
+                    == Some(k)
+                {
+                    ensure!(
+                        matches!(
+                            h.events[read].action,
+                            Compute {
+                                result: Kind::Shared(_),
+                                ..
+                            }
+                        ),
+                        "non-reference at element pointer"
+                    );
+                    read
+                } else {
+                    k
+                };
+                (Some(Origin::Element(k)), Some(source))
             }
             Source::Call => {
                 let k = event(
@@ -1121,6 +1145,17 @@ pub(super) fn verify(
     let h = &proof.observed;
     let raw = &proof.loans;
     let dates = &raw.instructions;
+    // A local owning the container can be dropped after the
+    // returned reference was read. No other operation can follow.
+    let final_value = h.events.iter().rev().map(|e| &e.action).find(|a| {
+        !matches!(
+            a,
+            Action::Drop {
+                cause: history::Cause::Exit(_),
+                ..
+            }
+        )
+    });
     if !dates.path.is_empty() {
         check_cuts(file, h, dates)?;
         ensure!(
@@ -1231,7 +1266,7 @@ pub(super) fn verify(
                 && source.slot < f.parameters
                 && f.bindings[source.slot].ty == f.result
                 && matches!(h.events[receipt].action, Enter{slot} if slot==source.slot)
-                && matches!(h.events.last().map(|e| &e.action),Some(Return{input:Input::From(id)}) if *id==k)
+                && matches!(final_value,Some(Return{input:Input::From(id)}) if *id==k)
                 && h.gaps.iter().all(|g| g.cut <= k)
                 && raw.returned_parameter(source.slot, k),
             "wrong mutable return"
@@ -1265,7 +1300,7 @@ pub(super) fn verify(
                 && output.operand == Some(call)
                 && output.name.is_none()
                 && !output.slice
-                && matches!(h.events.last().map(|e| &e.action), Some(Return { input: Input::From(i) }) if *i == call)
+                && matches!(final_value, Some(Return { input: Input::From(i) }) if *i == call)
                 && h.gaps.iter().all(|g| g.cut <= k)
                 && issues(h, &origin)? == [k]
                 && raw.returned_view(source.slot, k, call),
@@ -1287,10 +1322,10 @@ pub(super) fn verify(
         let output = locals.get(&0).context("missing return place")?;
         let input = output.operand.map_or(Input::Constant, Input::From);
         ensure!(
-            matches!(h.events.last().map(|e| &e.action), Some(Return { input: v }) if *v == input),
+            matches!(final_value, Some(Return { input: v }) if *v == input),
             "wrong supplier of returned reference"
         );
-        if let Some(Origin::Result(_) | Origin::Literal) = output.origin {
+        if let Some(Origin::Result(_) | Origin::Literal | Origin::Element(_)) = output.origin {
             let (origin, _, _) = raw.returned_regions().context("wrong region at return")?;
             ensure!(
                 Some(origin) == output.origin && issues(h, &origin)?.is_empty(),
@@ -1315,7 +1350,7 @@ pub(super) fn verify(
                 )
             {
                 ensure!(
-                    matches!(h.events.last().map(|e| &e.action),Some(Return{input:Input::From(id)}) if *id==k),
+                    matches!(final_value,Some(Return{input:Input::From(id)}) if *id==k),
                     "wrong final reference copy"
                 );
                 let (from, to) = raw

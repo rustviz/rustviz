@@ -188,6 +188,14 @@ impl Book<'_> {
                         if result.is_reference() {
                             Supply::Reference {
                                 call: self.body.calls[k].0.clone(),
+                                element: self.reads_reference(*k).then(|| {
+                                    let (crate::steps::words::Receipt::Element(copy), _) =
+                                        self.element_receipt(*k)
+                                    else {
+                                        unreachable!()
+                                    };
+                                    copy
+                                }),
                                 mutable: result.is_mutable_reference(),
                                 slice: self.h.shared.slices.contains(k),
                                 owners: result_owners(self.f, self.h, *k),

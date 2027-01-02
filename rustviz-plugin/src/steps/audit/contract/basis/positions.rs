@@ -138,6 +138,7 @@ impl Basis<'_> {
             .map(|e| match &e.action {
                 Call { result, .. }
                 | Load { result, .. }
+                | Compute { result, .. }
                 | Build { result, .. }
                 | Save { result, .. } => Shape::read(result),
                 Read { source, .. } => Shape::read(&self.f.bindings[source.slot].ty),
@@ -170,6 +171,22 @@ impl Basis<'_> {
                         let cell = Selected(choice.start, n);
                         graph.connect(Operand(i, n), cell, true);
                         graph.connect(cell, Operand(*k, n), both);
+                    }
+                }
+                Compute { result, .. } if reference(result) => {
+                    let (call, _) =
+                        elements::copy(self.f, self.events, i)?.context("reference calculation")?;
+                    ensure!(
+                        shapes[call].width() == shapes[i].width() + 1,
+                        "wrong element lifetime count"
+                    );
+                    for (n, &fixed) in shapes[i].invariant.iter().enumerate() {
+                        let from = Operand(call, n + 1);
+                        let to = Operand(i, n);
+                        if n == 0 {
+                            graph.opened.insert((to, from));
+                        }
+                        graph.connect(to, from, fixed);
                     }
                 }
                 InspectResult { call } => {

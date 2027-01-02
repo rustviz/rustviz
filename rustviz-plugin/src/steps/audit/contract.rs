@@ -277,7 +277,12 @@ pub(super) fn supply<'a>(
 ) -> Result<&'a Kind> {
     Ok(match &events.get(id).context("unknown producer")?.action {
         Action::Read { source, .. } => &f.bindings[source.slot].ty,
-        Action::Call { result, .. }
+        Action::Compute {
+            operator: history::Operator::CopyElement,
+            result: result @ Kind::Shared(_),
+            ..
+        }
+        | Action::Call { result, .. }
         | Action::Build { result, .. }
         | Action::Save { result, .. }
         | Action::Load { result, .. } => result,
@@ -665,6 +670,21 @@ impl Contract {
     ) -> Result<()> {
         use Subject::*;
         ensure!(seen.insert(id), "reused operand {id}");
+        let visible = h.visible_source(id)?;
+        if let Destination::Binding(write, ..) = to {
+            if visible != id {
+                // The private read and the installation share the
+                // brackets' visible stop. A release at the read must
+                // still follow both at that stop, including in an arm.
+                if let Some(stamp) = self.deliveries.insert(write, (visible, usize::MAX)) {
+                    ensure!(
+                        stamp == (id, usize::MAX),
+                        "different selected reference read"
+                    );
+                }
+            }
+        }
+        let id = visible;
         if matches!(h.events[id].action, Action::Build { .. }) {
             return self.deliver(h, id, to);
         }
@@ -1456,7 +1476,9 @@ impl Contract {
                         elements::copy(f, h.events, i)?.context("missing copied element")?;
                     ensure!(
                         seen.insert(k)
-                            && scalar(result)
+                            && (scalar(result)
+                                || h.readings.contains_key(&i)
+                                    && matches!(result, Kind::Shared(_)))
                             && *result != Kind::UNIT
                             && supply(f, h.events, k)? == kind,
                         "wrong element operand"

@@ -408,6 +408,29 @@ pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
     completion(source, source.bytes(at).start)
 }
 
+/// Was the whole initializer this subscript? For a later
+/// assignment or an arm, still check the destination occurrence.
+pub(super) fn index_initializer(
+    source: &Source<'_>,
+    target: [usize; 3],
+    owner: [usize; 3],
+    close: [usize; 3],
+) -> bool {
+    let (prefix, ends) = index(source);
+    let place = source.bytes(target).start - prefix;
+    let start = source.bytes(owner).start - prefix;
+    let end = source.bytes(close).end - prefix;
+    let init = ends.initializers.get(&place);
+    let rhs = init
+        .or_else(|| ends.assignments.get(&place).map(|a| &a.right))
+        .expect("subscript without a receiving position");
+    assert!(
+        rhs.start <= start && end <= rhs.end,
+        "subscript outside its assignment"
+    );
+    init.is_some() && rhs.start == start && rhs.end == end
+}
+
 pub(super) fn assignment_end(source: &Source<'_>, target: [usize; 3]) -> usize {
     let (prefix, ends) = index(source);
     ends.assignments[&(source.bytes(target).start - prefix)].end

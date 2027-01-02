@@ -290,20 +290,32 @@ impl Across {
     // A call identifies a reference. A local identifies the object
     // it points to. Keep alternatives in each group in source order.
     fn addresses(&self, mutable: bool) -> String {
-        if let Some(lists) = self
+        if self
             .targets
             .iter()
-            .map(|r| match r {
-                Referent::Element(list) => Some(list.clone()),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
+            .all(|r| matches!(r, Referent::Element(..)))
         {
-            return format!(
-                "{} holds an immutable reference copied out of {}",
-                self.name,
-                disjunction(&lists)
-            );
+            let mut lists = Vec::new();
+            let mut copies = true;
+            let mut slices = true;
+            for r in &self.targets {
+                let Referent::Element(list, how) = r else {
+                    unreachable!()
+                };
+                copies &= *how == ElementRead::Copy;
+                slices &= *how == ElementRead::Slice;
+                if !lists.contains(list) {
+                    lists.push(list.clone());
+                }
+            }
+            let what = if copies {
+                "an immutable reference copied out of"
+            } else if slices {
+                "a string slice from"
+            } else {
+                "an immutable reference from"
+            };
+            return format!("{} holds {what} {}", self.name, disjunction(&lists));
         }
         let (kind, article) = if mutable {
             ("mutable", "a mutable")

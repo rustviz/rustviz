@@ -30,6 +30,19 @@ pub(super) struct History {
 }
 
 impl Action {
+    /// Read the reference through its private address. Its outer
+    /// lifetime can end here, before evaluation of the next input.
+    pub fn reference_element(&self) -> Option<Id> {
+        match self {
+            Self::Compute {
+                operator: Operator::CopyElement,
+                result: Kind::Shared(_),
+                ..
+            } => self.installation_or_copy(),
+            _ => None,
+        }
+    }
+
     /// The two ways an assignment can consume a returned address.
     pub fn installation_or_copy(&self) -> Option<Id> {
         match self {

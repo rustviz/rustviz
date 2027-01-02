@@ -68,7 +68,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         arg: &hir::Expr<'tcx>,
         expected: Ty<'tcx>,
     ) -> Check<Ingredient> {
-        if self.types.expr_ty(arg) != expected {
+        if self.types.expr_ty(arg) != expected
+            && !(self.types.expr_ty_adjusted(arg) == expected && self.string_slice(arg))
+        {
             return Err((Type, arg.span));
         }
         let (name, label) = if let Some(w) = written {
@@ -81,8 +83,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         // Only a producer with no transfer charge of its own
         // needs another unit here. A bare literal has no mark.
         let value = self.expr_in(arg, Some(Use::Field))?;
+        let charged = match &value.form {
+            Form::Slice(inner) => &inner.form,
+            other => other,
+        };
         if matches!(
-            value.form,
+            charged,
             Form::Choose { .. }
                 | Form::Block(_)
                 | Form::Calculate { .. }

@@ -46,7 +46,9 @@ fn forced(turns: &[Turn], label: Label, reversed: bool, mut e: &Expr) -> Result<
 
 fn source(events: &[Event], id: Option<Id>) -> Input {
     match id {
-        Some(k) if matches!(events[k].action, Action::Compute { .. }) => Input::Computed(k),
+        Some(k) if matches!(&events[k].action, Action::Compute { result, .. } if !reference(result)) => {
+            Input::Computed(k)
+        }
         Some(k) => Input::From(k),
         None => Input::Constant,
     }
@@ -245,13 +247,7 @@ impl Scan<'_> {
     // Follow the syntax to its own supplying event. A literal has
     // no producer and a calculated value has its own operation.
     pub(super) fn input(&self, source: Option<Id>) -> Input {
-        match source {
-            Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
-                Input::Computed(i)
-            }
-            Some(i) => Input::From(i),
-            None => Input::Constant,
-        }
+        self::source(self.basis.events, source)
     }
 
     // A constant has no event of its own. Follow the selected

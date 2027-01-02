@@ -1,7 +1,7 @@
 //! No time elapses on the page between a returning Index and the
 //! copy. The function sign identifies the actual brackets.
 use super::*;
-use crate::steps::words::{CopiedElement, Receipt};
+use crate::steps::words::{CopiedElement, ElementUse, Receipt};
 
 impl Book<'_> {
     /// Use the demands at this break. A loan from an element
@@ -58,8 +58,17 @@ impl Book<'_> {
             .collect()
     }
 
+    pub(super) fn reads_reference(&self, index: Id) -> bool {
+        self.h
+            .events
+            .get(index + 1)
+            .and_then(|e| e.action.reference_element())
+            == Some(index)
+    }
+
     pub(super) fn copies_element(&self, index: Id) -> bool {
-        matches!(self.to[index], Destination::Calculation)
+        self.reads_reference(index)
+            || matches!(self.to[index], Destination::Calculation)
             || matches!(self.to[index], Destination::Store(receipt, _)
                 if self.h.shared.references.get(&receipt).is_none_or(|r| r.origin == Origin::Element(index)))
     }
@@ -74,18 +83,39 @@ impl Book<'_> {
         let (Read { source, .. } | Borrow { source, .. }) = self.h.events[head].action else {
             unreachable!()
         };
-        let target = match self.to[index] {
-            Destination::Store(_, p) => Some(p),
-            Destination::Calculation => None,
-            _ => unreachable!("wrong destination for an element"),
+        let (use_as, target) = if self.reads_reference(index) {
+            let (to, site) = self.destination_receipt(index);
+            let direction = match to {
+                Receipt::Binding(name) => ElementUse::Binding(name),
+                Receipt::Argument(name) => ElementUse::Argument(name),
+                Receipt::Caller => ElementUse::Caller,
+                Receipt::Part => ElementUse::Part,
+                Receipt::Unused => ElementUse::Unused,
+                Receipt::Element(_) => unreachable!(),
+            };
+            (direction, site)
+        } else {
+            match self.to[index] {
+                Destination::Store(_, p) => {
+                    let b = &self.f.bindings[p.slot];
+                    let use_as = if b.ty.is_reference() {
+                        ElementUse::Copy(b.label.clone())
+                    } else {
+                        ElementUse::Scalar(Some(b.label.clone()))
+                    };
+                    (use_as, Some(p.token))
+                }
+                Destination::Calculation => (ElementUse::Scalar(None), None),
+                _ => unreachable!("wrong destination for an element"),
+            }
         };
         let copy = CopiedElement {
-            reference: target.is_some_and(|p| self.f.bindings[p.slot].ty.is_reference()),
+            use_as,
+            as_slice: self.reads_reference(index) && self.h.shared.slices.contains(&(index + 1)),
             expression: expression(self.file, source.token, path),
             owner: self.body.columns[source.slot].label.clone(),
-            name: target.map(|p| self.body.columns[p.slot].label.clone()),
         };
-        (Receipt::Element(copy), target.map(|p| p.token))
+        (Receipt::Element(copy), target)
     }
 }
 

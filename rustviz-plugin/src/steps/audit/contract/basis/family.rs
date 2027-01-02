@@ -186,6 +186,13 @@ pub(super) fn ancestors(
                     Action::Read { source, .. } => source,
                     Action::Borrow { source, access, .. } if access.through => source,
                     Action::Borrow { .. } => continue,
+                    // A copied field's origins are the inner positions
+                    // of the element, not the reference to the list.
+                    Action::Compute { .. }
+                        if elements::copy(peer.f, peer.events, id)?.is_some() =>
+                    {
+                        continue
+                    }
                     _ => bail!("no reference operand"),
                 };
                 ensure!(

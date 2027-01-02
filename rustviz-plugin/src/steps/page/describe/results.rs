@@ -30,6 +30,10 @@ impl Book<'_> {
         if self.copies_element(call) {
             return self.element_receipt(call);
         }
+        self.destination_receipt(call)
+    }
+
+    pub(super) fn destination_receipt(&self, call: Id) -> (Receipt, Option<Site>) {
         match self.to[call] {
             Destination::Store(_, p) => (
                 Receipt::Binding(self.body.columns[p.slot].label.clone()),

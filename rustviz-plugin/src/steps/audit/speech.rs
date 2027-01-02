@@ -5,9 +5,9 @@ use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, CallInputs, Change,
-    Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Need,
-    NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining, Repetition, Restriction,
-    ResultForm, Supply, Survival, To, WriteFrom,
+    Continuation, Coverage, Delivery, ElementRead, ElementUse, EndCause, Exit, Ground, Hidden,
+    Join, KeptBy, Line, Need, NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining,
+    Repetition, Restriction, ResultForm, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -350,6 +350,7 @@ impl Reader<'_> {
         match why {
             EndCause::Assembly(n) => self.take(format!("◇{n} is complete, so "))?,
             EndCause::AfterCopy => self.take("The element has been copied, so ")?,
+            EndCause::AfterReading => self.take("The reference has been read, so ")?,
             EndCause::Unused(call) => {
                 ensure!(access.direct_shared(), "wrong discarded result");
                 self.take("The result of ")?;
@@ -770,10 +771,19 @@ impl Reader<'_> {
                 self.take(parameter)?;
                 self.take(" pointed to on entry")?;
             }
-            Referent::Element(name) => {
-                self.take("what the reference copied from ")?;
-                self.take(name)?;
-                self.take(" points to")?;
+            Referent::Element(name, how) => {
+                if *how == ElementRead::Slice {
+                    self.take("a string slice from ")?;
+                    self.take(name)?;
+                } else {
+                    self.take("what the reference ")?;
+                    if *how == ElementRead::Copy {
+                        self.take("copied ")?;
+                    }
+                    self.take("from ")?;
+                    self.take(name)?;
+                    self.take(" points to")?;
+                }
             }
             Referent::Literal => self.take("a string literal")?,
             Referent::Received(name) => {
@@ -893,6 +903,22 @@ impl Reader<'_> {
                 self.take(format!("The result of {f} {}", verb(t)))?
             }
             Supply::Reference {
+                element: Some(copy),
+                ..
+            } => {
+                ensure!(
+                    copy.use_as == ElementUse::Part,
+                    "wrong element contribution"
+                );
+                self.take(if copy.as_slice {
+                    "A string slice from "
+                } else {
+                    "An immutable reference from "
+                })?;
+                self.take(copy.expression.as_ref().unwrap_or(&copy.owner))?;
+                self.take(" goes")?;
+            }
+            Supply::Reference {
                 call,
                 mutable,
                 slice,
@@ -929,7 +955,12 @@ impl Reader<'_> {
             self.take(format!(" of {v}"))?;
         }
         self.take(")")?;
-        if let Supply::Reference { owners, .. } = from {
+        if let Supply::Reference {
+            owners,
+            element: None,
+            ..
+        } = from
+        {
             if !owners.is_empty() {
                 self.take(". Using it keeps ")?;
                 self.list(owners)?;
@@ -1140,16 +1171,61 @@ impl Reader<'_> {
                 brackets && matches!(form, ResultForm::Original),
                 "unexpected element reference"
             );
-            self.take(copy.expression.as_deref().unwrap_or("Rust"))?;
-            self.take(if copy.reference {
-                " copies a reference out of "
-            } else {
-                " copies an element out of "
-            })?;
-            self.take(&copy.owner)?;
-            if let Some(name) = &copy.name {
-                self.take(" into ")?;
-                self.take(name)?;
+            let from = copy.expression.as_ref().unwrap_or(&copy.owner);
+            match &copy.use_as {
+                ElementUse::Argument(to) if copy.as_slice => {
+                    self.take("A string slice from ")?;
+                    self.take(from)?;
+                    self.take(" is passed to ")?;
+                    self.take(to)?;
+                }
+                ElementUse::Scalar(_) | ElementUse::Copy(_) | ElementUse::Argument(_) => {
+                    self.take(copy.expression.as_deref().unwrap_or("Rust"))?;
+                    self.take(match copy.use_as {
+                        ElementUse::Scalar(_) => " copies an element out of ",
+                        ElementUse::Argument(_) => " passes an immutable reference from ",
+                        _ => " copies a reference out of ",
+                    })?;
+                    self.take(&copy.owner)?;
+                    match &copy.use_as {
+                        ElementUse::Scalar(Some(name)) | ElementUse::Copy(name) => {
+                            self.take(" into ")?;
+                            self.take(name)?;
+                        }
+                        ElementUse::Argument(name) => {
+                            self.take(" to ")?;
+                            self.take(name)?;
+                        }
+                        _ => (),
+                    }
+                }
+                ElementUse::Binding(_) | ElementUse::Caller => {
+                    if let ElementUse::Binding(to) = &copy.use_as {
+                        self.take(to)?;
+                    } else {
+                        self.take("The caller")?;
+                    }
+                    self.take(if copy.as_slice {
+                        " receives a string slice from "
+                    } else {
+                        " receives an immutable reference from "
+                    })?;
+                    self.take(from)?;
+                }
+                ElementUse::Unused => {
+                    self.take("The immutable reference from ")?;
+                    self.take(from)?;
+                    self.take(" isn’t used")?;
+                }
+                ElementUse::Part => {
+                    self.take(copy.expression.as_deref().unwrap_or("Rust"))?;
+                    self.take(if copy.as_slice {
+                        " supplies a string slice from "
+                    } else {
+                        " supplies an immutable reference from "
+                    })?;
+                    self.take(&copy.owner)?;
+                }
             }
             return Ok(());
         }
@@ -1432,7 +1508,11 @@ impl Reader<'_> {
                 self.take(copy.expression.as_deref().unwrap_or("this access"))?;
                 return match c.until {
                     BorrowDate::End(_) => {
-                        self.take(". This borrow ends once the element is copied")
+                        if copy.use_as.reads_reference() {
+                            self.take(". This borrow ends once the reference is read")
+                        } else {
+                            self.take(". This borrow ends once the element is copied")
+                        }
                     }
                     BorrowDate::Reassigned { assignment } if access.through => {
                         self.take(format!(". From the assignment on L{assignment}, this borrow no longer restricts "))?;
@@ -1632,9 +1712,13 @@ impl Reader<'_> {
                 self.take(". You can read or write through ")?;
                 self.take(x)?;
             }
-            Reference(x, Referent::Element(list)) => {
+            Reference(x, Referent::Element(list, how)) => {
                 self.take(x)?;
-                self.take(" holds an immutable reference copied out of ")?;
+                self.take(match how {
+                    ElementRead::Copy => " holds an immutable reference copied out of ",
+                    ElementRead::Reference => " holds an immutable reference from ",
+                    ElementRead::Slice => " holds a string slice from ",
+                })?;
                 self.take(list)?;
             }
             Reference(x, Referent::Result(f)) => {

@@ -149,6 +149,7 @@ fn argument(h: &History, operand: Id) -> Site {
             input: Input::Constant,
             ..
         } => h.events[operand].arm_value.expect("selected literal"),
+        ref a @ Compute { .. } => argument(h, a.reference_element().expect("stored reference")),
         _ => unreachable!("saved reference operand"),
     }
 }
@@ -581,7 +582,22 @@ impl Book<'_> {
                                 unreachable!()
                             };
                             links.push(path);
-                            Referent::Element(copy.owner)
+                            use crate::steps::words::{ElementRead, ElementUse, Ground};
+                            let stored = match &h.events[k + 1].action {
+                                Compute { result, .. } => result,
+                                Write { target, .. } => &self.f.bindings[target.slot].ty,
+                                _ => unreachable!("missing element read"),
+                            };
+                            let converted =
+                                var.ty == Kind::STR && *stored == Kind::Shared(Ground::String);
+                            let how = if converted {
+                                ElementRead::Slice
+                            } else if matches!(copy.use_as, ElementUse::Copy(_)) {
+                                ElementRead::Copy
+                            } else {
+                                ElementRead::Reference
+                            };
+                            Referent::Element(copy.owner, how)
                         }
                         origin @ Origin::Result(k) => {
                             let call = self.via(origin, &mut links).unwrap();
@@ -1270,7 +1286,14 @@ impl Book<'_> {
         };
         let (from, claim) = match end.by {
             Holder::Storage { .. } => unreachable!("paid at the close"),
-            Holder::Element { call } => (Port::Function(call), release(EndCause::AfterCopy)),
+            Holder::Element { call } => (
+                Port::Function(call),
+                release(if self.reads_reference(call) {
+                    EndCause::AfterReading
+                } else {
+                    EndCause::AfterCopy
+                }),
+            ),
             Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
                 // Attribute the historical borrow to the name which
                 // received it directly. A self-reborrow can be cut by

@@ -53,7 +53,7 @@ impl Application<'_> {
                     elements::copy(self.f, self.h.events, user.context("missing copy")?)?
                         .context("wrong copy consumer")?;
                 let (expected, link) =
-                    elements::receipt(self.file, self.f, self.h.events, call, target)?;
+                    self.h.element_receipt(self.file, self.f, call, target)?;
                 ensure!(call == k && *to == expected, "wrong copied element");
                 Ok(link)
             }
@@ -71,6 +71,7 @@ impl Application<'_> {
 
     fn result(&self, k: Id, word: &Sentence) -> Result<()> {
         let contribution = matches!(word.claim, Claim::Contribute { .. });
+        let contribution_to;
         let (to, form, call, owners, brackets) = match &word.claim {
             Claim::ReferenceResult {
                 to,
@@ -94,6 +95,7 @@ impl Application<'_> {
                         mutable,
                         slice,
                         owners,
+                        element,
                     },
                 ..
             } => {
@@ -103,7 +105,17 @@ impl Application<'_> {
                     (false, true) => &ResultForm::Converted,
                     _ => bail!("mutable slice result"),
                 };
-                (&Receipt::Part, form, call, owners, None)
+                contribution_to = match element {
+                    Some(copy) => {
+                        ensure!(
+                            copy.use_as == crate::steps::words::ElementUse::Part,
+                            "element supplied to another destination"
+                        );
+                        Receipt::Element(copy.clone())
+                    }
+                    None => Receipt::Part,
+                };
+                (&contribution_to, form, call, owners, None)
             }
             _ => bail!("missing result claim"),
         };

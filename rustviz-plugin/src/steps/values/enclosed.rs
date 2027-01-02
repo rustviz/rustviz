@@ -191,6 +191,13 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 };
                 flow.transfer(&values[*k].cells, &value.cells)?;
             }
+            Compute { result, .. } if result.is_reference() => {
+                let call = e.action.reference_element().ok_or(Error::Carrier)?;
+                let from = values[call].cells.get(1..).ok_or(Error::Carrier)?;
+                value = flow.value(result);
+                flow.transfer(from, &value.cells)?;
+                flow.opens.insert((from[0].node, value.cells[0].node));
+            }
             Write { target, input, .. } => {
                 let slot = target.slot;
                 receipts.insert(id, slot);
@@ -490,6 +497,9 @@ pub(super) fn start(events: &[Event], id: Id) -> Id {
         } => value,
         _ => id,
     };
+    // The lookup and the read through its address are one
+    // uninterrupted delivery of the contents.
+    let id = events[id].action.reference_element().unwrap_or(id);
     if id > 0 && matches!(events[id-1].action,Complete{call} if call==id) {
         id - 1
     } else {

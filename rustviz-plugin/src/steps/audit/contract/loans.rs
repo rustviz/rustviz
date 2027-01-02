@@ -335,16 +335,37 @@ impl Loans<'_> {
                 let (_, dest) =
                     elements::copy(f, &h.events, k + 1)?.context("missing reference copy")?;
                 let (crate::steps::words::Receipt::Element(item), _) =
-                    elements::receipt(self.file, f, &h.events, k, dest)?
+                    h.element_receipt(self.file, f, k, dest)?
                 else {
                     bail!("missing element")
                 };
                 ensure!(
-                    item.reference && dest.is_some_and(|p| f.bindings[p.slot].ty == b.ty),
+                    !matches!(item.use_as, crate::steps::words::ElementUse::Scalar(_))
+                        && h.element_binding(k, dest).is_some_and(|p| {
+                            let t = &f.bindings[p.slot].ty;
+                            *t == b.ty || *t == Kind::Shared(Ground::String) && b.ty == Kind::STR
+                        }),
                     "wrong selected reference"
                 );
                 links.push(path);
-                Referent::Element(item.owner)
+                use crate::steps::words::ElementRead;
+                let input = match &h.events[k + 1].action {
+                    Action::Compute { result, .. } => result,
+                    Action::Write { target, .. } => &f.bindings[target.slot].ty,
+                    _ => bail!("missing element consumer"),
+                };
+                let how = if *input != b.ty {
+                    ensure!(
+                        b.ty == Kind::STR && *input == Kind::Shared(Ground::String),
+                        "wrong element conversion"
+                    );
+                    ElementRead::Slice
+                } else if dest.is_some() {
+                    ElementRead::Copy
+                } else {
+                    ElementRead::Reference
+                };
+                Referent::Element(item.owner, how)
             }
             Origin::Issue(_) => {
                 let slot = *h
@@ -1364,7 +1385,14 @@ impl Loans<'_> {
                                         .is_some_and(|(k, _)| k == call),
                                 "wrong end after element copy"
                             );
-                            (release(payment(EndCause::AfterCopy)), None)
+                            (
+                                release(payment(if h.readings.contains_key(&l.after) {
+                                    EndCause::AfterReading
+                                } else {
+                                    EndCause::AfterCopy
+                                })),
+                                None,
+                            )
                         }
                         Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
                             let reset = matches!(l.by, Holder::Replaced { .. });

@@ -715,3 +715,27 @@ fn each_shelf_can_have_its_own_book_until_the_join() {
         }
     }
 }
+
+#[test]
+fn a_book_is_still_needed_after_clearing_the_list() {
+    let rows = checked("84/last_lookup");
+    let source = include_str!("84/last_lookup.rs");
+    assert!(rows.iter().all(|r| r["decision"] == "Inside"));
+    let h = &rows[6]["values"]["Ok"];
+    assert_eq!(rows[6]["name"], "clear_then_show");
+    check_edit(source, h, 39, 2, "exclusive", "books.clear();", &[]);
+    check_edit(source, h, 40, 2, "take", "let old = books;", &[]);
+    for (slot, take) in [(0, "let old = red;"), (1, "let old = blue;")] {
+        check_edit(source, h, 40, slot, "take", take, &[("E0505", 40, 37)]);
+    }
+    // If books is never used again the call still holds both books.
+    let last = &rows[1]["values"]["Ok"];
+    let ends = last["shared"]["ends"].as_array().unwrap();
+    assert_eq!(ends.len(), 3);
+    let read = ends[0]["after"].as_u64().unwrap();
+    assert_eq!(ends[0]["by"]["Element"]["call"], read - 1);
+    for end in &ends[1..] {
+        assert_eq!(end["by"]["Argument"]["operand"], read);
+        assert!(end["after"].as_u64().unwrap() > read);
+    }
+}

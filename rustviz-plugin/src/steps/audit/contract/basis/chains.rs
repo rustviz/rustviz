@@ -85,6 +85,9 @@ impl Basis<'_> {
             } => value,
             _ => id,
         };
+        // The first instruction of an indexed reference operand
+        // is the production of the private address.
+        let producer = elements::operand(&self.events[producer].action).unwrap_or(producer);
         self.completion(producer).unwrap_or(producer)
     }
 
@@ -342,6 +345,11 @@ impl Basis<'_> {
                                         );
                                         Origin::Result(v)
                                     }
+                                    Compute { .. } => {
+                                        let (call, _) = elements::copy(self.f, self.events, v)?
+                                            .context("missing projected input")?;
+                                        Origin::Element(call)
+                                    }
                                     _ => bail!("wrong reference argument"),
                                 },
                                 _ => bail!("no reference producer"),
@@ -391,6 +399,14 @@ impl Basis<'_> {
                             && returned.replace(k).is_none(),
                         "wrong returned reborrow"
                     );
+                    continue;
+                }
+                Compute { ref result, .. } if reference(result) => {
+                    ensure!(
+                        elements::copy(self.f, self.events, id)?.is_some(),
+                        "not a stored reference"
+                    );
+                    contributing.insert(id, BTreeSet::new());
                     continue;
                 }
                 Compute {
@@ -456,6 +472,11 @@ impl Basis<'_> {
                                 .get(&receipt)
                                 .context("missing reference source")?
                                 .origin
+                        }
+                        Compute { .. } => {
+                            let (call, _) = elements::copy(self.f, self.events, k)?
+                                .context("missing element supplier")?;
+                            Origin::Element(call)
                         }
                         _ => bail!("not a pointer supplier"),
                     },

@@ -393,6 +393,12 @@ impl<'tcx> Reader<'_, 'tcx> {
             return self.lend_temporary(e, ty, mode, None);
         }
         source(self.cx, e.hir_id, e.span)?;
+        if mode == BorrowKind::Shared
+            && matches!(e.kind, E::Index(..))
+            && self.types.expr_ty(e).is_ref()
+        {
+            return self.expr_in(e, Some(Use::Argument));
+        }
         if base.is_str() && mode == BorrowKind::Shared && matches!(e.kind, E::Lit(_)) {
             // A literal also has no named lender.
             return self.expr_in(e, Some(Use::Argument));
@@ -511,7 +517,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Type, receiver.span));
         }
         let slot = match arg.form {
-            Form::Read(p) if self.bindings[p.slot].ty == arg.ty => p.slot,
+            Form::Read(p) if self.bindings[p.slot].ty == arg.ty => Some(p.slot),
             Form::Borrow {
                 source,
                 access,
@@ -524,8 +530,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                         Kind::STRING
                     } =>
             {
-                source.slot
+                Some(source.slot)
             }
+            // The method still relates its receiver to the result.
+            // An indexed receiver has no name for a direct slice.
+            Form::Calculate {
+                op: Operator::CopyElement,
+                ..
+            } => None,
             _ => return Err((Expression, receiver.span)),
         };
         Ok(Form::Call {
@@ -536,7 +548,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             args: vec![arg],
             selected: vec![0],
             range: None,
-            slice_of: Some(slot),
+            slice_of: slot,
             text: None,
         })
     }

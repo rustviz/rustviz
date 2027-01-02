@@ -615,6 +615,22 @@ impl Artist<'_> {
                 arrow.word.claim,
                 Claim::SliceRead(..)
                     | Claim::ReferenceResult {
+                        to: crate::steps::words::Receipt::Element(
+                            crate::steps::words::CopiedElement { as_slice: true, .. }
+                        ),
+                        ..
+                    }
+                    | Claim::Contribute {
+                        from: crate::steps::words::Supply::Reference {
+                            element: Some(crate::steps::words::CopiedElement {
+                                as_slice: true,
+                                ..
+                            }),
+                            ..
+                        },
+                        ..
+                    }
+                    | Claim::ReferenceResult {
                         form: crate::steps::words::ResultForm::Converted,
                         ..
                     }

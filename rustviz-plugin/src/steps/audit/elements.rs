@@ -80,14 +80,12 @@ pub(super) fn copy(f: &Function, events: &[Event], id: Id) -> Result<Option<(Id,
     Ok(Some((call, target)))
 }
 
-pub(super) fn receipt(
+pub(super) fn expression(
     file: &File,
     f: &Function,
     events: &[Event],
     call: Id,
-    target: Option<Place>,
-) -> Result<(crate::steps::words::Receipt, Option<Site>)> {
-    use crate::steps::words::{CopiedElement, Receipt};
+) -> Result<(String, Option<String>)> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind::*};
     let Action::Call { ref args, path, .. } = events[call].action else {
         bail!("missing element producer")
@@ -130,11 +128,8 @@ pub(super) fn receipt(
             _ => simple = false,
         }
     }
-    let copy = CopiedElement {
-        reference: target.is_some_and(|p| f.bindings[p.slot].ty.is_reference()),
-        owner: f.bindings[source.slot].label.clone(),
-        name: target.map(|b| f.bindings[b.slot].label.clone()),
-        expression: simple.then_some(parts),
-    };
-    Ok((Receipt::Element(copy), target.map(|t| t.token)))
+    Ok((
+        f.bindings[source.slot].label.clone(),
+        simple.then_some(parts),
+    ))
 }

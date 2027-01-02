@@ -26,6 +26,8 @@ pub(super) struct Syntax {
     pub discards: Vec<(Site, Kind)>,
     pub slices: BTreeSet<Id>,
     pub recipients: BTreeMap<Id, Option<Id>>,
+    /// Consumer of a reference read through an element address.
+    pub readings: BTreeMap<Id, Option<Id>>,
     pub breaks: Vec<Break>,
     pub forwarded: BTreeMap<Id, Vec<Forward>>,
 }
