@@ -26,9 +26,9 @@ pub(super) enum Argument {
     Nested,
 }
 impl Argument {
-    fn issue(self) -> Option<Token> {
-        if let Self::Loan(site, _) = self {
-            Some(site)
+    fn issue(self) -> Option<(Token, usize)> {
+        if let Self::Loan(site, track) = self {
+            Some((site, track))
         } else {
             None
         }
@@ -338,6 +338,11 @@ impl Conflict {
     }
 }
 
+// For each issuing token keep its actual visits. Only when the
+// receipt comes from a call do we also record the issuing arrow's
+// track, to distinguish concurrent inputs to that result.
+type Actual = BTreeMap<usize, BTreeMap<u32, Option<usize>>>;
+
 pub(super) struct Question<'a> {
     spelling: &'a str,
     pub read: bool,
@@ -356,7 +361,7 @@ pub(super) struct Question<'a> {
     // An additional diagnostic can concern a loan required by
     // the lifetime but absent from the receipt in this slot.
     demanded: Vec<Bytes>,
-    actual: BTreeMap<usize, u64>,
+    actual: Actual,
     extension: bool,
     self_conflict: Option<Bytes>,
     annotation: Option<(Bytes, &'a str)>,
@@ -365,15 +370,18 @@ pub(super) struct Question<'a> {
 #[derive(Default)]
 struct Origins<'a> {
     path: Vec<Bytes>,
-    actual: BTreeMap<usize, u64>,
+    actual: Actual,
     heads: BTreeSet<Token>,
     owners: BTreeSet<&'a str>,
     calls: BTreeSet<Token>,
 }
 
 impl Origins<'_> {
-    fn record(&mut self, visit: u32, site: Bytes) {
-        *self.actual.entry(site.start).or_default() |= 1u64 << visit;
+    fn record(&mut self, visit: u32, site: Bytes, track: Option<usize>) {
+        let visits = self.actual.entry(site.start).or_default();
+        if let Some(old) = visits.insert(visit, track) {
+            assert_eq!(old, track);
+        }
         if !self.path.contains(&site) {
             self.path.push(site);
         }
@@ -430,16 +438,14 @@ impl<'a> Loans<'a> {
                         result.calls.insert(call);
                         // Mark only the required inputs seen along this
                         // result's own supplying edges on this visit.
-                        let mut inputs = Vec::new();
-                        self.predecessors(source, from, Some((visit, until)), &mut inputs);
-                        for site in inputs {
-                            result.record(visit, site);
-                        }
+                        self.predecessors(source, from, Some((visit, until)), |site, y| {
+                            result.record(visit, site, Some(y));
+                        });
                     }
                 }
                 if let Some(at) = origin {
                     head.get_or_insert(at);
-                    result.record(visit, source.bytes(at));
+                    result.record(visit, source.bytes(at), None);
                 }
                 holder = from;
             }
@@ -453,6 +459,14 @@ impl<'a> Loans<'a> {
         result
     }
 
+    fn possible(&self, source: &Source<'_>, slot: &'a str, path: &mut Vec<Bytes>) {
+        self.predecessors(source, slot, None, |site, _| {
+            if !path.contains(&site) {
+                path.push(site);
+            }
+        });
+    }
+
     // For a concrete result follow the values actually supplied at
     // the input tracks, including the earlier value in p = f(p).
     // A hypothetical later use can also be constrained by *other*
@@ -462,7 +476,7 @@ impl<'a> Loans<'a> {
         source: &Source<'_>,
         slot: &'a str,
         actual: Option<(u32, usize)>,
-        path: &mut Vec<Bytes>,
+        mut record: impl FnMut(Bytes, usize),
     ) {
         let mut seen = BTreeSet::new();
         let mut stack = vec![(slot, actual)];
@@ -471,11 +485,8 @@ impl<'a> Loans<'a> {
                 continue;
             }
             let mut follow = |from, issue, prior| {
-                if let Some(site) = issue {
-                    let bytes = source.bytes(site);
-                    if !path.contains(&bytes) {
-                        path.push(bytes);
-                    }
+                if let Some((site, track)) = issue {
+                    record(source.bytes(site), track);
                 }
                 stack.push((from, prior));
             };
@@ -489,11 +500,11 @@ impl<'a> Loans<'a> {
                     }
                     if let Some((_, s)) = supplies.range(..=until).next_back() {
                         let y = if to == s.from { s.at - 1 } else { s.at };
-                        follow(s.from, s.issue, Some((visit, y)));
+                        follow(s.from, s.issue.map(|t| (t, s.at)), Some((visit, y)));
                     }
                 } else {
                     for s in supplies.values() {
-                        follow(s.from, s.issue, None);
+                        follow(s.from, s.issue.map(|t| (t, s.at)), None);
                     }
                 }
             }
@@ -693,7 +704,7 @@ impl<'a> Loans<'a> {
                     || sentence.contains(&format!("what {place} points to on L{}", site[0]))
                     || sentence.contains(&format!("what {place} points to from L{}", site[0]))
             );
-            self.predecessors(source, slot, None, &mut path);
+            self.possible(source, slot, &mut path);
             let issued = source.bytes(*site);
             assert!(path.contains(&issued), "unrelated issue: {sentence}");
             if sentence.contains(" alive during that very use") {
@@ -956,7 +967,7 @@ impl<'a> Loans<'a> {
         // into a name that supplied this one before the installation.
         let mut demanded = Vec::new();
         if !invalid.is_empty() || moved_pointer {
-            self.predecessors(source, slot, None, &mut demanded);
+            self.possible(source, slot, &mut demanded);
             assert!(
                 path.iter().all(|site| demanded.contains(site)),
                 "{sentence}"

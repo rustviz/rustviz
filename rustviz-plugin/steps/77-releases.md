@@ -70,8 +70,17 @@ isolate each competing input at an obstruction. They follow the
 result's inputs on their own visits. For the assignment on line
 14 in `one_or_two`, the competing sites include **both** arguments
 of the first call even though the first conflict on that visit
-cites just one. Each separate test retains the original list of
-primary diagnostics and requires the retained issuing site.
+cites just one. In [print_title](75/common_input.rs), the borrow
+of `b` on line 9 reaches the result on both visits. The borrow on
+line 8 reaches it only on the second visit, and is first there.
+The disjoint sets in 68 are the visits on which each issue is
+**first**. Two inputs of the same result can occur together.
+For these direct loans of one place the earlier issuing arrow
+precedes the later one on the path, just as their issuing
+events do in the [history](../src/steps/values/carriers.rs).
+Each printed cause must come first on some visit. Each separate
+test retains the original list of primary diagnostics and
+requires the retained issuing site.
 
 The [page tests](page/releases.rs) check the precise columns and
 the [alterations](../src/steps/audit/tests/paths.rs) exchange links

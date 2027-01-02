@@ -1,4 +1,4 @@
-//! A single access can conflict with mutually exclusive issues.
+//! One access can conflict with several issues, even on the same visit.
 //! rustc's check_access_for_conflict stops at the first one.
 //! Check the original error and every individual pair, including
 //! the one which rustc chose on the original program.
@@ -23,6 +23,57 @@ fn primary(errors: &[Value], shift: impl Fn(usize) -> usize) -> Vec<(String, usi
     }
     result.sort_unstable();
     result
+}
+
+// Check every visit that supplies a printed cause at this obstacle.
+// Different origins of an ordinary receipt must be disjoint. Two
+// issues can coincide through required arguments of the same result.
+// In that case the first issuing arrow on this visit takes priority.
+// A later operand still needs its own separate compiler check.
+fn alternatives<'a>(
+    actual: &Actual,
+    inputs: &'a [Bytes],
+    printed: &[&Bytes],
+    before: usize,
+) -> Vec<&'a Bytes> {
+    let mut arrivals = BTreeMap::<u32, Vec<_>>::new();
+    for site in printed {
+        let visits = &actual[&site.start];
+        assert!(!visits.is_empty());
+        for &v in visits.keys() {
+            arrivals.entry(v).or_default();
+        }
+    }
+    let mut issues = Vec::new();
+    for site in inputs.iter().filter(|s| s.end <= before) {
+        let mut needed = false;
+        for (&v, &track) in &actual[&site.start] {
+            if let Some(visit) = arrivals.get_mut(&v) {
+                visit.push((track, site.start));
+                needed = true;
+            }
+        }
+        if needed {
+            issues.push(site);
+        }
+    }
+    let mut first = BTreeSet::new();
+    for mut visit in arrivals.into_values() {
+        if visit.len() > 1 {
+            visit.sort_unstable();
+            assert!(visit[0].0.is_some(), "simultaneous issues outside a result");
+            assert!(visit.windows(2).all(|w| w[0].0 != w[1].0), "tied issues");
+        }
+        first.insert(visit[0].1);
+    }
+    for site in printed {
+        assert!(
+            issues.contains(site) && first.contains(&site.start),
+            "no visit with this first obstacle"
+        );
+    }
+    issues.sort_unstable_by_key(|s| s.start);
+    issues
 }
 
 pub(super) struct Original<'a> {
@@ -108,28 +159,8 @@ impl Original<'_> {
                 }
                 assert!(end <= self.offset && !q.extension);
                 let obstacle = start..end;
-                let mut issues: Vec<_> = indices.iter().map(|&i| &c.pairs[i].0).collect();
-                let mut seen = 0;
-                for s in &issues {
-                    let w = q.actual[&s.start];
-                    assert_ne!(w, 0);
-                    assert_eq!(seen & w, 0, "simultaneous first obstacles");
-                    seen |= w;
-                }
-                // The printed causes need only the first issue on
-                // each visit. A second input on the very same visit
-                // can still win rustc's choice of diagnostic. Isolate
-                // it too. No additional input may stand in for a
-                // printed cause on the original edit.
-                for site in &c.inputs {
-                    if site.end <= start
-                        && q.actual[&site.start] & seen != 0
-                        && !issues.contains(&site)
-                    {
-                        issues.push(site);
-                    }
-                }
-                issues.sort_unstable_by_key(|s| s.start);
+                let printed: Vec<_> = indices.iter().map(|&i| &c.pairs[i].0).collect();
+                let issues = alternatives(&q.actual, &c.inputs, &printed, start);
                 // Demand an original diagnostic for this obstruction
                 // and one of this group's actual issuing occurrences.
                 assert_eq!(
@@ -155,4 +186,32 @@ impl Original<'_> {
             }
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "no visit with this first obstacle")]
+fn a_second_argument_cannot_replace_the_first() {
+    // Both arguments of one call borrow a. Another call borrows a
+    // just once. Trading the first two links preserves the visits
+    // and would pass a test of the individual conflicts alone.
+    let actual = BTreeMap::from([
+        (10, BTreeMap::from([(0, Some(20))])),
+        (12, BTreeMap::from([(0, Some(30))])),
+        (31, BTreeMap::from([(1, Some(50))])),
+    ]);
+    let sites = [10..11, 12..13, 31..32];
+    let [x, y, z] = sites.each_ref();
+    assert_eq!(alternatives(&actual, &sites, &[x, z], 60), [x, y, z]);
+    alternatives(&actual, &sites, &[y, z], 60);
+}
+
+#[test]
+#[should_panic(expected = "simultaneous issues outside a result")]
+fn ordinary_alternatives_still_require_separate_visits() {
+    let actual = BTreeMap::from([
+        (10, BTreeMap::from([(0, None)])),
+        (12, BTreeMap::from([(0, None), (1, None)])),
+    ]);
+    let sites = [10..11, 12..13];
+    alternatives(&actual, &sites, &sites.each_ref(), 60);
 }
