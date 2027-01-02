@@ -526,13 +526,38 @@ impl Question<'_> {
             errors: &errors,
         };
         for ((start, end), reported) in additional {
-            original.additional(&[&(shift(start)..shift(end))], &reported);
+            // A later access can itself be a supplier. Only an
+            // alternative loan on the same place, recoverable from
+            // this edit's predecessors, can take over its effect.
+            let mut competitors = Vec::new();
+            if reported.len() > 1 {
+                for places in self.loans.issues.values() {
+                    if places.iter().all(|t| source.issue_span(*t) != (start..end)) {
+                        continue;
+                    }
+                    for t in places {
+                        let s = source.issue_span(*t);
+                        if self.loans.exclusive.contains(t)
+                            && s.start >= end
+                            && s.end <= offset
+                            && (self.demanded.contains(&s) || (otherwise && self.path.contains(&s)))
+                            && self.loans.arms.intersect(s.start, self.ways) != 0
+                        {
+                            let shifted = shift(s.start)..shift(s.end);
+                            if !competitors.contains(&shifted) {
+                                competitors.push(shifted);
+                            }
+                        }
+                    }
+                }
+            }
+            original.additional(&[&(shift(start)..shift(end))], &reported, &competitors);
         }
         if !cycle.is_empty() {
             // Suppress all the competing issuing sites. Removing
             // just the first may make another take its place.
             let masked: Vec<_> = self.cycles.iter().filter(|s| s.end <= offset).collect();
-            original.additional(&masked, &cycle);
+            original.additional(&masked, &cycle, &[]);
         }
         let control;
         let original = if connected.is_empty() {

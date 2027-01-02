@@ -132,37 +132,109 @@ impl Original<'_> {
         (diagnostics(&control).unwrap(), shift, control)
     }
 
-    // Giving independent storage to the designated issues must
-    // delete exactly the attributed errors and keep every other label.
-    pub(super) fn additional(&self, issuers: &[&Bytes], reported: &BTreeSet<usize>) {
+    // Removing the first issue can change which loan rustc
+    // reports first. Determine all successors before changing the
+    // program. Each must itself be the obstacle of an existing
+    // diagnostic on this same issue. No extra error is allowed.
+    pub(super) fn additional(
+        &self,
+        issuers: &[&Bytes],
+        reported: &BTreeSet<usize>,
+        candidates: &[Bytes],
+    ) {
         assert!(!issuers.is_empty() && !reported.is_empty());
-        let (errors, shift, _) = self.excluding(issuers);
-        let labels = |e: &Value, position: &dyn Fn(usize) -> usize| {
+        let mut next = Vec::new();
+        for &i in reported {
+            let e = &self.errors[i];
+            if e["code"]["code"] != "E0499" {
+                continue;
+            }
+            for span in e["spans"].as_array().unwrap() {
+                if span["is_primary"] != true {
+                    continue;
+                }
+                let mut choices = candidates.iter().filter(|s| covers(span, s));
+                if let Some(operand) = choices.next() {
+                    assert!(choices.next().is_none());
+                    let at = |k: &str| span[k].as_u64().unwrap() as usize;
+                    let full = at("byte_start")..at("byte_end");
+                    next.push((operand, full));
+                }
+            }
+        }
+        next.sort_by_key(|(s, _)| s.start);
+        // Mask the prefix, first the reported issue by itself
+        // and finally every competing issue. The last comparison
+        // must have lost exactly the specified diagnostics.
+        let mut remove = issuers.to_vec();
+        for (operand, full) in next {
+            assert_eq!(issuers.len(), 1);
+            assert!(remove.last().unwrap().end <= full.start && full.end <= self.offset);
+            self.after_exclusion(&remove, reported, Some(full));
+            remove.push(operand);
+        }
+        self.after_exclusion(&remove, reported, None);
+    }
+
+    fn after_exclusion(&self, remove: &[&Bytes], reported: &BTreeSet<usize>, next: Option<Bytes>) {
+        let (errors, shift, _) = self.excluding(remove);
+        let labels = |e: &Value, position: &dyn Fn(usize) -> usize, charge: Option<&Bytes>| {
+            let mut changed = 0;
             let mut list = e["spans"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|s| {
-                    let at = |k: &str| position(s[k].as_u64().unwrap() as usize);
+                    let at = |k: &str| s[k].as_u64().unwrap() as usize;
+                    let mut site = at("byte_start")..at("byte_end");
+                    if let Some(replace) = charge {
+                        if s["is_primary"] == false && covers(s, remove[0]) {
+                            site = replace.clone();
+                            changed += 1;
+                        }
+                    }
                     (
                         s["is_primary"] == true,
-                        at("byte_start"),
-                        at("byte_end"),
+                        position(site.start),
+                        position(site.end),
                         s["label"].to_string(),
                     )
                 })
                 .collect::<Vec<_>>();
+            assert_eq!(changed, usize::from(charge.is_some()));
             list.sort_unstable();
             (e["code"]["code"].to_string(), list)
         };
-        let mut expected = self
-            .errors
+        let mut expected = Vec::new();
+        for (i, e) in self.errors.iter().enumerate() {
+            let charge = if reported.contains(&i) {
+                let Some(ref other) = next else {
+                    continue;
+                };
+                // This site's own conflict and every earlier
+                // one disappear. Later conflicts must cite this
+                // loan, with every other label unchanged.
+                let mut primary = e["spans"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|s| s["is_primary"] == true);
+                let site = primary.next().unwrap();
+                assert!(primary.next().is_none());
+                if site["byte_end"].as_u64().unwrap() as usize <= other.end {
+                    continue;
+                }
+                assert!(other.end <= site["byte_start"].as_u64().unwrap() as usize);
+                Some(other)
+            } else {
+                None
+            };
+            expected.push(labels(e, &shift, charge));
+        }
+        let mut actual = errors
             .iter()
-            .enumerate()
-            .filter(|(i, _)| !reported.contains(i))
-            .map(|(_, e)| labels(e, &shift))
+            .map(|e| labels(e, &|i| i, None))
             .collect::<Vec<_>>();
-        let mut actual = errors.iter().map(|e| labels(e, &|i| i)).collect::<Vec<_>>();
         expected.sort_unstable();
         actual.sort_unstable();
         assert_eq!(actual, expected);
