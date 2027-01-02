@@ -36,6 +36,11 @@ impl<'a> View<'a> {
         self.table.history(self.row)
     }
 
+    pub fn conflict_visits(self, receipt: Id) -> Ways {
+        self.table
+            .crossing(self.table.payments.obstacles[&(self.row, receipt)])
+    }
+
     pub fn names(self) -> &'a Labels {
         &self.table.labels
     }

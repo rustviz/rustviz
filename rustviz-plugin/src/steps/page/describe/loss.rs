@@ -2,10 +2,11 @@
 //! can occur on another column. The later access supplies the place,
 //! the change of shape and its date, even for questions after a join.
 use super::*;
+use crate::steps::words::{Act, Relative};
 use history::Loss;
 
 #[derive(Clone)]
-pub(super) struct Obstruction {
+pub(in crate::steps::page) struct Obstruction {
     pub dot: Fact,
     pub source: Place,
     pub through: bool,
@@ -15,7 +16,32 @@ pub(super) struct Obstruction {
 }
 
 impl Obstruction {
-    fn new(file: &File, f: &Function, h: &History, issue: Id, loss: Loss) -> Self {
+    pub(in crate::steps::page) fn act(
+        &self,
+        f: &Function,
+        visits: branch::Ways,
+        order: Relative,
+    ) -> Act {
+        let owner = &f.bindings[self.source.slot];
+        Act {
+            owner: owner.label.clone(),
+            declaration: owner.token.start,
+            through: self.through,
+            change: self.cause.clone(),
+            site: self.site.start,
+            line: self.line,
+            visits,
+            order,
+        }
+    }
+
+    pub(in crate::steps::page) fn new(
+        file: &File,
+        f: &Function,
+        h: &History,
+        issue: Id,
+        loss: Loss,
+    ) -> Self {
         let Borrow { source, .. } = h.events[issue].action else {
             unreachable!()
         };
@@ -128,29 +154,4 @@ pub(super) fn losses(file: &File, f: &Function, h: &History) -> BTreeMap<Id, Obs
             Some((receipt, Obstruction::new(file, f, h, issue, loss)))
         })
         .collect()
-}
-
-pub(in crate::steps::page) fn extension(
-    file: &File,
-    f: &Function,
-    h: &History,
-    witness: &history::Interference,
-    links: &mut Vec<Site>,
-) -> crate::steps::words::Extension {
-    let Borrow { source, access, .. } = h.events[witness.issue].action else {
-        unreachable!()
-    };
-    let owner = &f.bindings[source.slot];
-    links.extend([owner.token, source.token]);
-    let conflict = witness.conflict.map(|(lost, _)| {
-        let why = Obstruction::new(file, f, h, witness.issue, lost);
-        links.push(why.site);
-        (why.cause, why.line)
-    });
-    crate::steps::words::Extension {
-        owner: owner.label.clone(),
-        access,
-        from: witness.from,
-        conflict,
-    }
 }

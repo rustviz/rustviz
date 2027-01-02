@@ -109,6 +109,7 @@ impl Checks {
         visit: usize,
         slot: Slot,
         added: &Added,
+        selected: Option<Example>,
     ) -> Check<Option<Interference>> {
         for &issue in self.supply.get(&slot).into_iter().flatten() {
             let Borrow {
@@ -119,6 +120,9 @@ impl Checks {
             else {
                 return Err(Error::Carrier);
             };
+            if selected.is_some_and(|e| e.issue != source.token.start) {
+                continue;
+            }
             let conflict = self
                 .against
                 .get(&issue)
@@ -140,6 +144,7 @@ impl Checks {
             }
             return Ok(Some(Interference {
                 visit,
+                witnesses: 1 << visit,
                 issue,
                 owner: source.slot,
                 through: access.through,
@@ -182,7 +187,7 @@ fn continuations(paths: &Paths<History>) -> BTreeMap<Vec<usize>, BTreeSet<(Key, 
 
 pub(super) fn check(paths: &mut Paths<History>, checks: &[Checks]) -> Check<()> {
     let edges = continuations(paths);
-    let mut refused = BTreeMap::new();
+    let mut refused = BTreeMap::<Key, (Example, Interference)>::new();
     for (visit, (path, facts)) in paths.iter().zip(checks).enumerate() {
         let h = &path.value;
         if facts.supply.is_empty() {
@@ -222,18 +227,21 @@ pub(super) fn check(paths: &mut Paths<History>, checks: &[Checks]) -> Check<()> 
                 }
                 previous = Some(e);
             }
-            if refused.contains_key(&key) {
-                continue;
-            }
-            if let Some(hit) = facts.obstruction(h, visit, key.1, &added)? {
-                refused.insert(key, hit);
+            // Select the least witness, then finish its column.
+            let selected = refused.get(&key).map(|&(e, _)| e);
+            if let Some(hit) = facts.obstruction(h, visit, key.1, &added, selected)? {
+                let pair = h.example(&hit).ok_or(Error::Carrier)?;
+                let (example, proof) = refused.entry(key).or_insert((pair, hit));
+                if *example == pair {
+                    proof.witnesses |= hit.witnesses;
+                }
             }
         }
     }
     for h in paths.values_mut() {
         for g in &mut h.gaps {
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
-                if let Some(&hit) = refused.get(&((g.first, g.inline), slot)) {
+                if let Some(&(_, hit)) = refused.get(&((g.first, g.inline), slot)) {
                     a.interference = Some(Box::new(hit));
                     a.read = false;
                     a.exclusive = false;

@@ -4,6 +4,8 @@
 use super::*;
 
 mod edits;
+mod extension;
+pub(super) use extension::Arms;
 pub(super) mod paired;
 
 type Token = [usize; 3];
@@ -19,6 +21,7 @@ pub(super) struct Supply<'a> {
 }
 
 pub(super) struct Loans<'a> {
+    pub arms: Arms,
     pub issues: BTreeMap<&'a str, Vec<Token>>,
     pub exclusive: BTreeSet<Token>,
     pub suppliers: Suppliers<'a>,
@@ -179,24 +182,6 @@ impl Conflict {
                 rest = next;
             }
         }
-    }
-
-    fn future(&mut self, phrase: &str, mutable: bool) {
-        let (_, rest) = phrase.split_once(" conflict with the ").unwrap();
-        let (event, _) = rest.split_once(" on L").unwrap();
-        let action = match event {
-            "move" => Action::Move,
-            "assignment" => Action::Assign,
-            "end of the scope" => Action::End,
-            "read" => Action::Read,
-            "immutable borrow" | "call, which ends" => Action::Shared,
-            "reservation" if mutable => Action::Mutable,
-            "call" if !mutable => Action::Mutable,
-            "mutable borrow" => Action::Mutable,
-            "update" => Action::Update,
-            _ => panic!("unrecognized conflict: {phrase}"),
-        };
-        self.actions.insert(action);
     }
 }
 
@@ -370,6 +355,10 @@ impl<'a> Loans<'a> {
         // Only a present holder needs an issue on this column.
         let present = |claim: &str| {
             sentence.match_indices(claim).any(|(at, _)| {
+                if claim.ends_with(" by ") && sentence[at + claim.len()..].starts_with("the call ")
+                {
+                    return false;
+                }
                 [" is", " may be", " is still", " may still be"]
                     .iter()
                     .any(|verb| sentence[..at].ends_with(verb))
@@ -431,7 +420,7 @@ impl<'a> Loans<'a> {
             .collect();
         assert_eq!(links[0], token);
         let premises = &links[1 + usize::from(other.is_some())..];
-        let extension = sentence.contains(&format!("Using {name} would "));
+        let extension = sentence.contains(&format!("Using {name} "));
         let mut self_conflict = None;
         let mut invalid = BTreeMap::<Token, Conflict>::new();
         let issuer = |owner: Token, site: Token| {
@@ -450,31 +439,24 @@ impl<'a> Loans<'a> {
             };
             let place = issuer(*owner, *site).expect("extension without a loan");
             let mutable = self.exclusive.contains(site);
-            let kind = if mutable { "mutable" } else { "immutable" };
-            assert!(sentence.contains(&format!("the {kind} borrow of ")));
-            assert!(
-                sentence.contains(&format!("{place} on L{}", site[0]))
-                    || sentence.contains(&format!("what {place} points to on L{}", site[0]))
-            );
             path = self.predecessors(source, slot, headers);
             let issued = source.bytes(*site);
             assert!(path.contains(&issued), "unrelated issue: {sentence}");
-            if sentence.contains(&format!("Using {name} would conflict with the ")) {
-                assert!(mutable && *owner == token);
-                assert!(sentence.contains(&format!("Using {name} would conflict with the mutable borrow of what {name} points to on L{}",site[0])));
-                self_conflict = Some(issued);
-            } else {
+            if let Some((action, line)) = self
+                .arms
+                .read_example(source, mark, sentence, name, place, *site, mutable, rest)
+            {
                 let c = invalid.entry(*owner).or_default();
-                c.future(sentence, mutable);
-                if !branching {
-                    let (_, conflict) = sentence.split_once(" conflict with the ").unwrap();
-                    c.line = super::dates::number_in(conflict);
-                }
+                c.actions.insert(action);
+                c.line = Some(line);
                 c.pairs.push(Pair {
                     issue: issued,
                     exclusive: mutable,
                     site: source.bytes(rest[0]),
                 });
+            } else {
+                assert!(mutable && *owner == token);
+                self_conflict = Some(issued);
             }
         } else if reference && !read {
             for triple in premises.chunks_exact(3) {

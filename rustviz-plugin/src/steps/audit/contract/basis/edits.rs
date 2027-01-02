@@ -66,6 +66,7 @@ impl Extra {
         visit: usize,
         slot: Slot,
         more: &Further,
+        selected: Option<&Site>,
     ) -> Result<Option<Interference>> {
         for &issue in &self.all[slot] {
             let Action::Borrow {
@@ -76,6 +77,9 @@ impl Extra {
             else {
                 bail!("extra use without a borrow")
             };
+            if selected.is_some_and(|s| *s != source.token) {
+                continue;
+            }
             let owner = source.slot;
             let conflict = if let Some(&(at, cause)) = self
                 .barriers
@@ -110,6 +114,7 @@ impl Extra {
             };
             return Ok(Some(Interference {
                 visit,
+                witnesses: 1 << visit,
                 issue,
                 from: h.events[issue].row,
                 owner,
@@ -177,6 +182,68 @@ fn additional(
     Ok(all)
 }
 
+// Read back the two ends of an objection from the independently
+// recovered barriers. Compare the whole site and the operation.
+// Neither equal dates nor equal indices suffice across visits.
+fn issue<'a>(h: &'a Facts<'_>, x: &Interference) -> Result<&'a Site> {
+    let Action::Borrow { source, .. } = &h.events[x.issue].action else {
+        bail!("no loan at cited operation");
+    };
+    Ok(&source.token)
+}
+
+#[derive(PartialEq, Eq)]
+enum Barrier {
+    Closed(Slot),
+    Moved(Site),
+    Replaced(Site),
+    Updated(Site),
+    Shared(Site),
+    Exclusive(Site),
+    Activated(Site),
+    Reserved(Site),
+    Read(Site),
+}
+
+fn barrier(h: &Facts<'_>, x: &Interference) -> Result<Option<Barrier>> {
+    let Some((loss, _)) = x.conflict else {
+        return Ok(None);
+    };
+    let operand = |i: Id| match h.events[i].action {
+        Action::Borrow { source, .. }
+        | Action::Load { source, .. }
+        | Action::Read { source, .. } => Ok(source.token),
+        _ => bail!("no operand for a refusal"),
+    };
+    let target = |i: Id| {
+        h.events[i..]
+            .iter()
+            .find_map(|e| match e.action {
+                Action::DropThrough { target, .. }
+                | Action::Store { target, .. }
+                | Action::Write { target, .. } => Some(target.token),
+                _ => None,
+            })
+            .context("missing target of replacement")
+    };
+    Ok(Some(match loss {
+        Loss::Close(s) => Barrier::Closed(s),
+        Loss::Move(k) => Barrier::Moved(operand(k)?),
+        Loss::Replace(k) => Barrier::Replaced(target(k)?),
+        Loss::Update(k) => Barrier::Updated(target(k)?),
+        Loss::Read(k) => Barrier::Read(operand(k)?),
+        Loss::Borrow(k) => Barrier::Exclusive(operand(k)?),
+        Loss::SharedBorrow(k) => Barrier::Shared(operand(k)?),
+        Loss::Reservation(k) => Barrier::Reserved(operand(k)?),
+        Loss::Activation(k) => {
+            let Action::Call { path, .. } = h.events[k].action else {
+                bail!("no call")
+            };
+            Barrier::Activated(path)
+        }
+    }))
+}
+
 pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> Result<()> {
     ensure!(visits.len() == extra.len(), "missing requirements");
     let mut arrivals = BTreeMap::<_, Vec<_>>::new();
@@ -185,10 +252,10 @@ pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> 
             arrivals.entry(g.key()).or_default().push((i, h, g));
         }
     }
-    let mut refused = BTreeMap::new();
+    let mut refused = BTreeMap::<_, Interference>::new();
     for (line, peers) in arrivals {
         let (_, first, g) = peers[0];
-        let mut slots = g
+        let slots = g
             .active
             .iter()
             .zip(&g.slots)
@@ -202,9 +269,15 @@ pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> 
                 break;
             }
             for (slot, more) in additional(file, visit, h, &slots, &peers)? {
-                if let Some(proof) = x.refusal(h, visit, slot, &more)? {
-                    refused.insert((line, slot), proof);
-                    slots.remove(&slot);
+                let selected = refused
+                    .get(&(line, slot))
+                    .map(|x| issue(&visits[x.visit], x))
+                    .transpose()?;
+                if let Some(proof) = x.refusal(h, visit, slot, &more, selected)? {
+                    let first = refused.entry((line, slot)).or_insert(proof);
+                    if barrier(&visits[first.visit], first)? == barrier(h, &proof)? {
+                        first.witnesses |= 1 << visit;
+                    }
                 }
             }
         }

@@ -206,11 +206,10 @@ pub(in crate::steps::replay) fn check(
                 }
             }
             let live = back.additional(local, seeds);
-            let mut open = u64::MAX >> (64 - group.len());
+            let edits = u64::MAX >> (64 - group.len());
+            // Keep checking a refused edit on other walks. Earlier
+            // choices can change a use even when both acts recur.
             for &(visit, w, h) in &watches {
-                if open == 0 {
-                    break;
-                }
                 let issue = w.issue;
                 let Borrow {
                     source,
@@ -223,7 +222,7 @@ pub(in crate::steps::replay) fn check(
                 let connected = if w.until.is_some() {
                     w.missing
                         .iter()
-                        .fold(open, |b, &loc| b & live[table.start_index(loc).as_usize()])
+                        .fold(edits, |b, &loc| b & live[table.start_index(loc).as_usize()])
                 } else {
                     0
                 };
@@ -247,8 +246,6 @@ pub(in crate::steps::replay) fn check(
                         }
                     }
                 }
-                refused_here &= open;
-                open &= !refused_here;
                 while refused_here != 0 {
                     let k = refused_here.trailing_zeros() as usize;
                     refused_here &= refused_here - 1;
@@ -258,17 +255,21 @@ pub(in crate::steps::replay) fn check(
                     } else {
                         None
                     };
-                    refused.insert(
-                        (group[k].0, slot),
-                        Interference {
-                            visit,
-                            issue,
-                            owner: source.slot,
-                            through: access.through,
-                            from: h.events[issue].row,
-                            conflict,
-                        },
-                    );
+                    let hit = Interference {
+                        visit,
+                        witnesses: 1 << visit,
+                        issue,
+                        owner: source.slot,
+                        through: access.through,
+                        from: h.events[issue].row,
+                        conflict,
+                    };
+                    let example = h.example(&hit).ok_or(Error::Operand)?;
+                    let (selected, proof) =
+                        refused.entry((group[k].0, slot)).or_insert((example, hit));
+                    if *selected == example {
+                        proof.witnesses |= 1 << visit;
+                    }
                 }
             }
         }
@@ -276,7 +277,7 @@ pub(in crate::steps::replay) fn check(
     for p in proofs.values_mut() {
         for g in &mut p.observed.gaps {
             for (&s, a) in g.active.iter().zip(&mut g.slots) {
-                if let Some(&why) = refused.get(&((g.first, g.inline), s)) {
+                if let Some(&(_, why)) = refused.get(&((g.first, g.inline), s)) {
                     if !a.read || a.interference.is_some() {
                         return Err(Error::Order);
                     }

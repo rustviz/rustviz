@@ -703,6 +703,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         }
     }
     let mut loans = loans::Loans {
+        arms: loans::Arms::read(group, source),
         issues,
         exclusive: exclusive_issues,
         suppliers,

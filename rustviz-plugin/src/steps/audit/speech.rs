@@ -1003,11 +1003,14 @@ impl Reader<'_> {
                 self.target(x, *through)?;
                 self.take(format!(". That borrow ends when {call} returns"))
             }
-            Blocked(lines) => {
-                self.take(format!("The borrow behind {x} can’t extend past an action"))?;
-                self.dates(lines)
-            }
-            Conflict(cause, line) => {
+            Conflict(facts) => {
+                let causes: BTreeSet<_> = facts.acts.iter().map(|a| (&a.change, a.line)).collect();
+                if causes.len() != 1 {
+                    let dates: BTreeSet<_> = causes.iter().map(|&(_, line)| line).collect();
+                    self.take(format!("The borrow behind {x} can’t extend past an action"))?;
+                    return self.dates(&dates.into_iter().collect::<Vec<_>>());
+                }
+                let (cause, line) = *causes.first().unwrap();
                 if let Change::Activation(Some(call)) = cause {
                     self.take(format!("Once {call}’s arguments are ready on L{line}, "))?;
                     return self.take(format!("the borrow behind {x} can’t continue"));
@@ -1061,15 +1064,10 @@ impl Reader<'_> {
                         self.take(format!("{call} may have reserved a mutable borrow of "))?;
                         self.target(name, *through)?;
                     }
-                    Stretch::Blocked(lines) => {
-                        self.take(format!(
-                            "The borrow behind {name} may be blocked by an action"
-                        ))?;
-                        self.dates(lines)?;
+                    Stretch::Conflict(facts) => {
+                        self.conflicts(facts)?;
+                        self.take(format!(", so {name} may no longer be usable"))?;
                     }
-                    Stretch::Conflict(_, line) => self.take(format!(
-                        "The borrow behind {name} may be blocked by the action on L{line}"
-                    ))?,
                     Stretch::Receiving(ty) => {
                         self.take(format!("On some paths this assignment gives {name} "))?;
                         self.noun(ty, false, true)?;

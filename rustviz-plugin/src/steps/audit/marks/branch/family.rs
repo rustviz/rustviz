@@ -534,7 +534,7 @@ impl<'a> Family<'a> {
             .iter()
             .map(|v| (&v.history, &v.c))
             .collect::<Vec<_>>();
-        family.gaps = Gap::collect(file, f, &visits, &family.forks)?;
+        family.gaps = Gap::collect(file, f, &visits, &family.forks, &m.occurrences)?;
         Ok(family)
     }
 }

@@ -603,8 +603,7 @@ pub enum Stretch {
         through: bool,
         call: String,
     },
-    Conflict(Change, usize),
-    Blocked(Vec<usize>),
+    Conflict(Conflicts),
     Temporary(usize),
     Returning,
 }
@@ -638,13 +637,9 @@ impl Stretch {
                 };
                 format!("{call} may have reserved a mutable borrow of {what}.")
             }
-            Self::Conflict(_, line) => {
-                format!("The borrow behind {x} may be blocked by the action on L{line}.")
+            Self::Conflict(facts) => {
+                format!("{}, so {x} may no longer be usable.", facts.explain())
             }
-            Self::Blocked(lines) => format!(
-                "The borrow behind {x} may be blocked by an action {}.",
-                dates(lines)
-            ),
             Self::Receiving(ty) => {
                 format!("On some paths this assignment gives {x} {}.", ty.at_gap())
             }
@@ -691,11 +686,23 @@ impl Stretch {
                 };
                 format!("{call} reserves a mutable borrow of {what}. That borrow ends when {call} returns.")
             }
-            Self::Blocked(lines) => format!(
-                "The borrow behind {x} can’t extend past an action {}.",
-                dates(lines)
-            ),
-            Self::Conflict(cause, line) => {
+            Self::Conflict(facts) => {
+                let first = &facts.acts[0];
+                let cause = &first.change;
+                let line = first.line;
+                if facts
+                    .acts
+                    .iter()
+                    .any(|a| a.change != *cause || a.line != line)
+                {
+                    let mut lines: Vec<_> = facts.acts.iter().map(|a| a.line).collect();
+                    lines.sort_unstable();
+                    lines.dedup();
+                    return format!(
+                        "The borrow behind {x} can’t extend past an action {}.",
+                        dates(&lines)
+                    );
+                }
                 let what = match cause {
                     Change::Move => "move",
                     Change::Assignment => "assignment",
@@ -719,24 +726,63 @@ impl Stretch {
     }
 }
 
-/// First conflicts on one and the same place. A reborrow can
-/// become unusable either at its own base or at an earlier one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Obstruction {
-    pub owner: String,
-    pub through: bool,
-    pub causes: Vec<(Change, Vec<usize>)>,
-    pub possible: bool,
+/// Order with respect to the proposed use. Events on disjoint
+/// arms have no relative order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Relative {
+    Before,
+    After,
+    Apart,
 }
 
-/// A use would extend a loan. It could even conflict with the
-/// extension itself. Neither assertion describes a loss already paid.
+/// One written occurrence. Its support is independent of how
+/// many times it serves as the first obstacle, even on one row.
+/// Keep the subject, verb and date with that support.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Act {
+    pub owner: String,
+    pub declaration: usize,
+    pub through: bool,
+    pub change: Change,
+    pub site: usize,
+    pub line: usize,
+    pub visits: u64,
+    pub order: Relative,
+}
+
+/// One entry for each arrival on which the reference has lost
+/// its use. The statement can be about a larger set of arrivals.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Conflicts {
+    pub arrivals: u64,
+    pub acts: Vec<Act>,
+}
+
+impl Conflicts {
+    pub fn is_empty(&self) -> bool {
+        self.acts.is_empty()
+    }
+}
+
+/// The arm containing the obstacle at the unique choice
+/// separating it from the proposed use. Its entrance can
+/// precede further choices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Other {
+    pub kind: Alternative,
+    pub entrances: u64,
+}
+
+/// One counterexample suffices for the refusal. Each act in its
+/// explanation must supply its own evidence. Only the witnesses
+/// connect this particular issue to this particular obstacle.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Extension {
-    pub owner: String,
-    pub access: Borrowing,
-    pub from: usize,
-    pub conflict: Option<(Change, usize)>,
+    pub arrivals: u64,
+    pub witnesses: u64,
+    pub issue: Act,
+    pub conflict: Option<Act>,
+    pub other: Option<Other>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Default)]
@@ -748,7 +794,7 @@ pub struct Across {
     pub several: bool,
     pub moves: Vec<usize>,
     pub empty: bool,
-    pub obstacles: Vec<Obstruction>,
+    pub obstacles: Conflicts,
     pub extension: Option<Extension>,
     // A move on one arm and a restriction on the other account
     // for every arrival, with no third possibility.

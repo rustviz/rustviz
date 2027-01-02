@@ -531,6 +531,9 @@ on L15?
 In [owner](rustviz-plugin/steps/68/objections.rs), why
 can’t you [read or replace](rustviz-plugin/steps/68-reasons.md)
 `book` just before L11? Which answer changes after the call?
+In [first_kept](rustviz-plugin/steps/69/first_kept.rs),
+why does [a borrow on just one branch](rustviz-plugin/steps/69-witnesses.md)
+rule out `show(first);` after L11?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

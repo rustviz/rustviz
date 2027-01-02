@@ -793,7 +793,13 @@ fn body(
     let owner = member.owner;
     let h = &member.visits[0];
     let contract = &member.contracts[0];
-    let extended = branch::Gap::collect(file, member.f, &[(h, contract)], &member.forks)?;
+    let extended = branch::Gap::collect(
+        file,
+        member.f,
+        &[(h, contract)],
+        &member.forks,
+        &member.occurrences,
+    )?;
     let mut contents = group.children();
     let mut geo = Geometry::new(width, h, contract)?;
     let mut serial = 0;

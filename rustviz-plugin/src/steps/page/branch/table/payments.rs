@@ -112,6 +112,51 @@ impl Table<'_> {
         })
     }
 
+    // The action giving a loss is also the one to cite in a
+    // hypothetical extension. In particular, use the date shared
+    // by a replacing drop and its installation, even on visits
+    // with no drop. A prefix can precede this part of a table.
+    pub(super) fn conflict_date(&self, row: Row, loss: Loss, receipt: Id) -> Result<Option<Date>> {
+        let a = self.arrivals[row.0];
+        let id = match loss {
+            Loss::Close(slot) => {
+                let close = self
+                    .structure
+                    .closing
+                    .get(&slot)
+                    .copied()
+                    .filter(|d| self.columns[*d].visits.get(row).is_some());
+                ensure!(
+                    close.is_some() || receipt < a.first,
+                    "loss at a missing close"
+                );
+                return Ok(close);
+            }
+            Loss::Activation(call) => {
+                if call < a.first {
+                    return Ok(None);
+                }
+                let id = call.checked_sub(1).context("missing activation")?;
+                ensure!(
+                    matches!(a.history.events[id].action, Action::Complete {call:k} if k==call),
+                    "wrong activation"
+                );
+                id
+            }
+            Loss::Read(k)
+            | Loss::Borrow(k)
+            | Loss::Move(k)
+            | Loss::Replace(k)
+            | Loss::SharedBorrow(k)
+            | Loss::Update(k)
+            | Loss::Reservation(k) => k,
+        };
+        if id < a.first {
+            return Ok(None);
+        }
+        self.date(row, Local::Event(id)).map(Some)
+    }
+
     pub(super) fn collect_payments(&mut self) -> Result<()> {
         let sheets = order::sheets_for(
             self.arrivals.iter().map(|a| (a.history, a.first)),
@@ -145,13 +190,8 @@ impl Table<'_> {
             );
             self.payments.placement.push(BTreeMap::new());
             let mut next = BTreeMap::new();
-            let mut activation = BTreeMap::new();
             for (id, event) in h.events.iter().enumerate().skip(a.first).rev() {
                 let (place, slot) = match event.action {
-                    Action::Complete { call } => {
-                        activation.insert(call, id);
-                        continue;
-                    }
                     Action::Write { target, .. } => {
                         next.insert(target.slot, Local::Event(id));
                         continue;
@@ -178,31 +218,9 @@ impl Table<'_> {
             let mut losses = BTreeMap::<_, Vec<Id>>::new();
             for (&receipt, reference) in &h.shared.references {
                 let Some(loss) = reference.lost else { continue };
-                let site = match loss {
-                    Loss::Close(slot) => match closing(slot) {
-                        Some(close) => close,
-                        None if a.first != 0 && receipt < a.first => continue,
-                        None => bail!("loss at a missing close"),
-                    },
-                    Loss::Activation(call) => match activation.get(&call) {
-                        Some(&id) => Local::Event(id),
-                        None if call < a.first => continue,
-                        None => bail!("missing reservation activation"),
-                    },
-                    Loss::Read(k)
-                    | Loss::Borrow(k)
-                    | Loss::Move(k)
-                    | Loss::Replace(k)
-                    | Loss::SharedBorrow(k)
-                    | Loss::Update(k)
-                    | Loss::Reservation(k) => {
-                        if k < a.first {
-                            continue;
-                        }
-                        Local::Event(k)
-                    }
+                let Some(at) = self.conflict_date(row, loss, receipt)? else {
+                    continue;
                 };
-                let at = self.date(row, site)?;
                 self.payments.obstacles.insert((row, receipt), at);
                 losses
                     .entry((at, reference.slot))

@@ -784,6 +784,23 @@ fn an_objection_to_the_new_use_can_belong_to_a_different_arm() {
         },
         "wrong permissions at break on L14",
     );
+    // Both actions run on both visits through the other arm.
+    // Only one prefix connects the two. Even changing both
+    // accounts together must fail before drawing.
+    refused(
+        "69/another_arm",
+        "changed",
+        |v, h| {
+            if v == 1 || v == 4 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 15).unwrap();
+                let x = g.slots[6].interference.as_mut().unwrap();
+                assert_eq!((x.visit, x.witnesses), (5, 1 << 5));
+                x.witnesses |= 1 << 2;
+            }
+            None
+        },
+        "wrong permissions at break on L15",
+    );
     // Keep the refusal and alter only the identity of the witness.
     // The earlier issue exists even on the proposed, wrong visit.
     refused(
@@ -1363,6 +1380,84 @@ fn a_shared_borrow_cannot_explain_a_refused_read() {
             (
                 "a and b were borrowed immutably on L65 and c and d on L66",
                 "a and c were borrowed immutably on L65 and b and d on L66",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_example_is_no_proof_of_an_unconditional_action() {
+    refuse_phrases(
+        "69/first_kept",
+        &[
+            (
+                "b may have been borrowed immutably on L8. Using first would make that borrow",
+                "Using first would make the immutable borrow of b on L8",
+            ),
+            (
+                "b may have been borrowed immutably on L8",
+                "b was borrowed immutably on L8",
+            ),
+            (
+                "conflict with the call on L11",
+                "conflict with the call on L10",
+            ),
+            (
+                "b may have been borrowed mutably by the call on L23",
+                "b was borrowed mutably by the call on L23",
+            ),
+            (
+                "so you can’t use first here",
+                "so you may not be able to use first here",
+            ),
+        ],
+    );
+    refuse_phrases("68/several_ends",&[
+        ("What q points to may have been borrowed mutably on L11. Using q would conflict with that borrow",
+         "Using q would conflict with the mutable borrow of what q points to on L11"),
+    ]);
+    refuse_phrases(
+        "67/the_other_arm",
+        &[(
+            "in the other branch, where a is reassigned on L16",
+            "in the other branch, where a may be reassigned on L16",
+        )],
+    );
+    refuse_phrases(
+        "69/another_arm",
+        &[
+            (
+                "Using p here could also keep a borrowed",
+                "Using p here would also keep a borrowed",
+            ),
+            (
+                "in another arm, where a may move on L41",
+                "in another arm, where a moves on L41",
+            ),
+            (
+                "in another arm, where a may move on L41",
+                "in the other branch, where a may move on L41",
+            ),
+            (
+                "Using r here would also keep a borrowed",
+                "Using r here could also keep a borrowed",
+            ),
+            (
+                "where a may be reassigned on L63",
+                "where a is reassigned on L63",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "69/which_borrow",
+        &[
+            (
+                "a may have been borrowed immutably on L4, so r may no longer be usable",
+                "a was borrowed immutably on L4, so r may no longer be usable",
+            ),
+            (
+                "a was borrowed immutably on L11, so r may no longer be usable",
+                "a was borrowed immutably on L11, so r is no longer usable",
             ),
         ],
     );

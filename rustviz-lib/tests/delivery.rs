@@ -3137,6 +3137,16 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "first_kept",
+            include_str!("../../rustviz-plugin/steps/69/first_kept.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "which_borrow",
+            include_str!("../../rustviz-plugin/steps/69/which_borrow.rs"),
+            (3, 0, 0),
+        ),
+        (
             "two_acts",
             include_str!("../../rustviz-plugin/steps/69/two_acts.rs"),
             (3, 0, 0),
@@ -3301,6 +3311,57 @@ fn the_receipt_must_belong_to_this_program() {
                 "{signature}"
             );
         }
+    }
+}
+
+#[test]
+fn two_matching_texts_still_need_the_right_visits() {
+    let source = include_str!("../../rustviz-plugin/steps/69/first_kept.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 4);
+    let timeline = page.timeline_panel_string();
+    for (from, to) in [
+        ("b may have been borrowed immutably on L8. Using first would make that borrow",
+        "Using first would make the immutable borrow of b on L8"),
+        ("b may have been borrowed mutably by the call on L23. Using first would make that borrow conflict with that call",
+        "Using first would make that borrow conflict with the call on L23"),
+    ] {
+        assert!(timeline.matches(from).count() >= 2);
+        let altered = timeline.replace(from,to);
+        assert!(std::panic::catch_unwind(|| page::verify_timeline(source, &page, &altered, false)).is_err());
+    }
+}
+
+#[test]
+fn the_other_arm_has_its_own_audience() {
+    let source = include_str!("../../rustviz-plugin/steps/69/another_arm.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 4);
+    let timeline = page.timeline_panel_string();
+    for (from, to) in [
+        (
+            "in another arm, where a may move on L41",
+            "in the other branch, where a may move on L41",
+        ),
+        (
+            "in another arm, where a may move on L41",
+            "in another arm, where a moves on L41",
+        ),
+        (
+            "Using r here could also keep that borrow alive",
+            "Using r here would also keep that borrow alive",
+        ),
+        (
+            "in the other branch, where a is reassigned on L18",
+            "in the other branch, where a may be reassigned on L18",
+        ),
+    ] {
+        assert!(timeline.matches(from).count() >= 2);
+        let altered = timeline.replace(from, to);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &altered, false))
+                .is_err()
+        );
     }
 }
 

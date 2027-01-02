@@ -20,6 +20,7 @@ struct Loans<'a> {
     grid: &'a Grid,
     reads_through: &'a [Vec<usize>],
     peers: &'a [Facts<'a>],
+    occurrences: &'a Occurrences,
 }
 
 impl Contract {
@@ -37,6 +38,7 @@ impl Contract {
             grid,
             reads_through: &member.reads_through,
             peers: &member.visits,
+            occurrences: &member.occurrences,
         };
         loans.releases(self)?;
         loans.gaps(self)?;
@@ -407,11 +409,22 @@ impl Loans<'_> {
         for (&receipt, loss) in &conflicts {
             let slot = loss.slot;
             let name = &f.bindings[slot];
+            let act = self.occurrences.cite(
+                &f.bindings[loss.owner],
+                loss.through,
+                loss.cause.clone(),
+                loss.links[2],
+                loss.line,
+                None,
+            )?;
             let word = Sentence::at(
                 Fact::Between(slot, receipt),
                 Claim::Between(
                     name.label.clone(),
-                    crate::steps::words::Stretch::Conflict(loss.cause.clone(), loss.line),
+                    crate::steps::words::Stretch::Conflict(crate::steps::words::Conflicts {
+                        arrivals: act.visits,
+                        acts: vec![act],
+                    }),
                 ),
                 name.token,
             )

@@ -48,7 +48,7 @@ impl Walk {
 // One current occupant per column and visit. A move is a
 // single answer, even when different calls took the value.
 fn combine(previous: &mut Claim, next: &Claim) -> bool {
-    if previous == next {
+    if previous == next && !matches!(previous, Claim::Between(_, Stretch::Conflict(_))) {
         return true;
     }
     let (Claim::Between(_, prior), Claim::Between(_, next)) = (previous, next) else {
@@ -76,17 +76,10 @@ fn combine(previous: &mut Claim, next: &Claim) -> bool {
                 until: end,
             },
         ) if access == mode => (until, end[0]),
-        (prior @ Stretch::Conflict(..), Stretch::Conflict(_, line)) => {
-            let Stretch::Conflict(_, first) = prior else {
-                unreachable!()
-            };
-            let mut dates = vec![*first, *line];
-            dates.sort_unstable();
-            dates.dedup();
-            *prior = Stretch::Blocked(dates);
+        (Stretch::Conflict(here), Stretch::Conflict(more)) => {
+            here.acts.extend_from_slice(&more.acts);
             return true;
         }
-        (Stretch::Blocked(lines), Stretch::Conflict(_, date)) => (lines, *date),
         _ => return false,
     };
     if let Err(i) = lines.binary_search(&date) {
@@ -116,6 +109,9 @@ impl Branches {
                 return vec![];
             };
             let mut w = column.word(&v.dates, rows, start, end);
+            if let Claim::Between(_, Stretch::Conflict(facts)) = &mut w.claim {
+                facts.arrivals = ways;
+            }
             if let Some(prior) = words
                 .iter_mut()
                 .find_map(|u| combine(&mut u.claim, &w.claim).then_some(u))

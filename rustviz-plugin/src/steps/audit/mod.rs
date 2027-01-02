@@ -26,6 +26,8 @@ mod contract;
 mod listing;
 pub(super) use listing::DropHint;
 mod marks;
+mod occurrences;
+use occurrences::Occurrences;
 mod speech;
 #[cfg(test)]
 mod tests;
@@ -112,6 +114,7 @@ struct Member<'a> {
     // one independently reconstructed first conflict.
     required_reads: BTreeMap<(usize, usize), Slot>,
     contracts: Vec<Contract>,
+    occurrences: Occurrences,
     forks: BTreeMap<usize, marks::Fork>,
 }
 
@@ -168,6 +171,7 @@ impl<'a> Member<'a> {
             owner: r.owner,
             top: r.heading.first,
             f,
+            occurrences: Occurrences::collect(file, &visits)?,
             visits,
             reads_through,
             required_reads,

@@ -7,6 +7,7 @@ use crate::steps::words::Stretch;
 pub(super) struct Readings<'a> {
     f: &'a Function,
     visits: &'a [Visit<'a>],
+    forks: &'a BTreeMap<usize, Fork>,
     columns: BTreeMap<(usize, Slot), Inside<'a>>,
 }
 
@@ -15,6 +16,7 @@ impl<'a> Readings<'a> {
         Self {
             f,
             visits: &family.visits,
+            forks: &family.forks,
             columns: BTreeMap::new(),
         }
     }
@@ -53,6 +55,7 @@ impl<'a> Readings<'a> {
             let mut support = 0;
             let mut fact = w.clone();
             let mut dates = std::collections::BTreeSet::new();
+            let mut acts = Vec::new();
             let Claim::Between(_, mut summary) = w.claim.clone() else {
                 bail!("missing line fact")
             };
@@ -76,8 +79,13 @@ impl<'a> Readings<'a> {
                     ) if access == kind => {
                         dates.extend(until.iter().copied());
                     }
-                    (Stretch::Conflict(..), Stretch::Conflict(_, line)) => {
-                        dates.insert(*line);
+                    (Stretch::Conflict(_), Stretch::Conflict(reason)) => {
+                        let [act] = reason.acts.as_slice() else {
+                            bail!("not one first conflict")
+                        };
+                        occurrences::verify(act, ways, self.visits.len(), self.forks)?;
+                        ensure!(act.visits & bit != 0, "first conflict absent on its visit");
+                        acts.push(act.clone());
                     }
                     (left, right) if left == right => {}
                     _ => continue,
@@ -89,12 +97,9 @@ impl<'a> Readings<'a> {
                 Stretch::Moved { lines, .. } | Stretch::Borrow { until: lines, .. } => {
                     *lines = dates.into_iter().collect()
                 }
-                Stretch::Conflict(..)
-                    if expected
-                        .iter()
-                        .any(|(bit, other)| bit & support != 0 && other.claim != w.claim) =>
-                {
-                    summary = Stretch::Blocked(dates.into_iter().collect());
+                Stretch::Conflict(reason) => {
+                    reason.arrivals = ways;
+                    reason.acts = acts;
                 }
                 _ => {}
             }

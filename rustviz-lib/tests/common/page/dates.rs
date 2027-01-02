@@ -8,6 +8,7 @@ pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
     entries: BTreeMap<usize, usize>,
     assignments: BTreeMap<usize, usize>,
+    choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
     macros: Vec<(Bytes, usize)>,
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
@@ -191,6 +192,15 @@ impl<'a> Visit<'a> for Ends {
             Expr::Path(_) => self.add(e, e),
             Expr::If(choice) => {
                 self.add(e, e);
+                let mut arms = vec![choice.then_branch.span().byte_range()];
+                arms.push(
+                    choice
+                        .else_branch
+                        .as_ref()
+                        .map_or(0..0, |(_, b)| b.span().byte_range()),
+                );
+                self.choices
+                    .push((choice.cond.span().byte_range(), arms, false));
                 // A release on entry links to the arm label. On a
                 // bypass the label is the if and only the test ran.
                 if let Expr::Let(test) = choice.cond.as_ref() {
@@ -211,6 +221,15 @@ impl<'a> Visit<'a> for Ends {
             }
             Expr::Match(choice) => {
                 self.add(e, e);
+                self.choices.push((
+                    choice.expr.span().byte_range(),
+                    choice
+                        .arms
+                        .iter()
+                        .map(|arm| arm.body.span().byte_range())
+                        .collect(),
+                    true,
+                ));
                 for arm in &choice.arms {
                     self.entries.insert(
                         arm.pat.span().byte_range().start,
@@ -252,6 +271,20 @@ fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
         ends.visit_file(&file);
         (file.shebang.as_deref().map_or(0, str::len), ends)
     })
+}
+
+// The fork key names a byte in the test, even when the test
+// has grouping parentheses. Recover the body from the source.
+pub(super) fn arm(source: &Source<'_>, test: usize, leg: usize) -> (Bytes, bool) {
+    let (prefix, ends) = index(source);
+    let (_, arms, matched) = ends
+        .choices
+        .iter()
+        .filter(|(expr, ..)| expr.contains(&(test - prefix)))
+        .min_by_key(|(expr, ..)| expr.len())
+        .expect("leg without a choice");
+    let range = &arms[leg];
+    (prefix + range.start..prefix + range.end, *matched)
 }
 
 pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
