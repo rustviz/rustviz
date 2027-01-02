@@ -107,11 +107,11 @@ fn displayed(s: &str) -> String {
 struct Comments {
     directives: BTreeMap<usize, usize>,
     whole: BTreeSet<usize>,
+    beside: BTreeSet<usize>,
 }
 
 // Put a fresh identifier just before every possible directive or
-// ordinary line comment at the start of a row in
-// a test copy. It becomes an identifier token precisely outside
+// ordinary line comment in a test copy. It becomes an identifier token precisely outside
 // strings, block comments and earlier line comments. Preserve
 // line numbers so the probe below can still edit the full file.
 fn comments(text: &str) -> Comments {
@@ -137,14 +137,12 @@ fn comments(text: &str) -> Comments {
             let directive = tail
                 .split_once(':')
                 .is_some_and(|(a, _)| a.trim() == "rustviz");
-            let whole = line[..i]
-                .chars()
-                .all(|c| c.is_whitespace() || matches!(c, '\u{200e}' | '\u{200f}'))
-                && !tail.starts_with('!')
-                && (!tail.starts_with('/') || tail.starts_with("//"));
-            if !directive && !whole {
+            if tail.starts_with('!') || tail.starts_with('/') && !tail.starts_with("//") {
                 continue;
             }
+            let whole = line[..i]
+                .chars()
+                .all(|c| c.is_whitespace() || matches!(c, '\u{200e}' | '\u{200f}'));
             let name = format!("{prefix}{}", tags.len());
             tags.insert(name.clone(), (n + 1, i, directive, whole));
             tagged.push_str(&line[cursor..i]);
@@ -167,6 +165,8 @@ fn comments(text: &str) -> Comments {
                             }
                             if whole {
                                 assert!(result.whole.insert(n));
+                            } else if !directive {
+                                assert!(result.beside.insert(n));
                             }
                         }
                     }
@@ -180,7 +180,11 @@ fn comments(text: &str) -> Comments {
 
 // Use the original syntax, independently of the plugin's line map.
 // Account for each requested root function and its ordinary comments.
-fn hidden_rows(text: &str, comments: &Comments, inventory: &[Function]) -> BTreeSet<usize> {
+fn hidden_rows<'a>(
+    text: &'a str,
+    comments: &Comments,
+    inventory: &[Function],
+) -> BTreeMap<usize, Option<&'a str>> {
     use syn::spanned::Spanned;
     let mut expected = BTreeMap::new();
     for f in inventory {
@@ -188,7 +192,7 @@ fn hidden_rows(text: &str, comments: &Comments, inventory: &[Function]) -> BTree
             assert!(expected.insert(line, &f.heading).is_none());
         }
     }
-    let mut hidden = BTreeSet::new();
+    let mut hidden = BTreeMap::new();
     if expected.is_empty() {
         return hidden;
     }
@@ -215,8 +219,11 @@ fn hidden_rows(text: &str, comments: &Comments, inventory: &[Function]) -> BTree
         while comments.whole.contains(&(first - 1)) {
             first -= 1;
         }
+        assert!(first == line || !comments.beside.contains(&(first - 1)));
+        let id = f.sig.ident.span().byte_range();
+        let name = &text[start + id.start..start + id.end];
         for row in first..=last {
-            assert!(hidden.insert(row));
+            assert!(hidden.insert(row, (row == line).then_some(name)).is_none());
         }
     }
     assert!(expected.is_empty(), "missing helper {expected:?}");
@@ -260,26 +267,38 @@ impl<'a> Source<'a> {
             top..=top + spread
         };
         let mut first = 0;
+        let mut names = Vec::new();
         for (index, raw) in text.split('\n').enumerate() {
             let i = index + 1;
-            if hidden.contains(&i) {
+            if let Some(name) = hidden.get(&i) {
                 visible.push(String::new());
-                if !hidden.contains(&(i - 1)) {
+                if !hidden.contains_key(&(i - 1)) {
                     first = i;
+                    names.clear();
                 }
-                if !hidden.contains(&(i + 1)) {
+                if let Some(name) = name {
+                    names.push(format!("`{name}`"));
+                }
+                if !hidden.contains_key(&(i + 1)) {
                     let marker = printed.next().expect("missing omission");
                     assert_eq!(marker.attribute("data-rv-kind"), Some("omission"));
                     assert!(
                         !marker.has_attribute("data-rv-line")
                             && !marker.has_attribute("data-rv-id")
                     );
-                    let message = if first == i {
-                        format!("Line {first} not shown.")
+                    assert_eq!(marker.attribute("style"), Some("fill:var(--rv-comment)"));
+                    let range = if first == i {
+                        format!("Line {first}")
                     } else {
-                        format!("Lines {first} to {i} not shown.")
+                        format!("Lines {first} to {i}")
                     };
-                    assert_eq!(marker.text().unwrap(), message);
+                    let message = format!("{range} not shown: {}.", names.join(", "));
+                    let actual: String = marker
+                        .descendants()
+                        .filter(Node::is_text)
+                        .filter_map(|n| n.text())
+                        .collect();
+                    assert_eq!(actual, message);
                     assert_eq!(place(marker).count(), 1);
                 }
                 continue;

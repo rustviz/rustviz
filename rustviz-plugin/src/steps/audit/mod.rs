@@ -96,7 +96,7 @@ struct Verified<'a> {
     notes: Vec<String>,
     inventory: Vec<Entry<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    author_warnings: Vec<(usize, &'static str)>,
+    author_warnings: Vec<(usize, String)>,
 }
 
 struct Member<'a> {

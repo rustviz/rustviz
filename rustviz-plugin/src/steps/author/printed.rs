@@ -11,9 +11,17 @@ use std::collections::HashMap;
 
 type Position = (usize, usize);
 
+#[derive(Clone, Copy, Default)]
+enum Input {
+    #[default]
+    Rust,
+    Standard,
+    Unknown,
+}
+
 #[derive(Default)]
 struct Group {
-    outer_macro: bool,
+    outer: Input,
     inner_attribute: bool,
     parentheses: bool,
 }
@@ -30,15 +38,53 @@ pub(super) struct Names {
     names: HashMap<Symbol, Vec<Occurrence>>,
 }
 
-// Only a path in expression position can justify leaving this
-// spelling in the excerpt. Never accept a path in an import.
-fn values(tcx: TyCtxt<'_>, file: &File) -> BTreeMap<Position, LocalDefId> {
-    let mut values = BTreeMap::new();
+#[derive(Default)]
+struct References {
+    paths: BTreeMap<Position, LocalDefId>,
+    // A direct invocation from its original path through the closing delimiter.
+    standard: BTreeMap<usize, usize>,
+}
+
+// These library macros consume expressions or formatting arguments.
+// Recognize the resolved definition even if it was imported under an alias.
+fn standard_call(tcx: TyCtxt<'_>, file: &File, span: rustc_span::Span) -> Option<Site> {
+    let data = span.ctxt().outer_expn_data();
+    let def = data.macro_def_id?;
+    if def.is_local() || data.parent != ExpnId::root() {
+        return None;
+    }
+    let item = tcx.get_diagnostic_name(def)?;
+    match (tcx.crate_name(def.krate).as_str(), item.as_str()) {
+        ("std", "print_macro" | "eprint_macro" | "println_macro" | "eprintln_macro")
+        | ("alloc", "format_macro" | "vec_macro")
+        | (
+            "core",
+            "assert_macro"
+            | "assert_eq_macro"
+            | "assert_ne_macro"
+            | "debug_assert_macro"
+            | "debug_assert_eq_macro"
+            | "debug_assert_ne_macro"
+            | "format_args_macro",
+        ) => file.written(data.call_site).ok(),
+        _ => None,
+    }
+}
+
+fn references(tcx: TyCtxt<'_>, file: &File) -> References {
+    let mut refs = References::default();
     for owner in tcx.hir_crate_items(()).owners() {
         for node in &tcx.hir_owner_nodes(owner).nodes {
             let Node::Expr(expr) = node.node else {
                 continue;
             };
+            if expr.span.from_expansion() {
+                if let Some(s) = standard_call(tcx, file, expr.span) {
+                    refs.standard.insert(s.start, s.end);
+                }
+            }
+            // Only a path in expression position can justify leaving
+            // this spelling in the excerpt. Never accept an import.
             let ExprKind::Path(QPath::Resolved(None, path)) = expr.kind else {
                 continue;
             };
@@ -48,28 +94,40 @@ fn values(tcx: TyCtxt<'_>, file: &File) -> BTreeMap<Position, LocalDefId> {
             let Some(local) = id.as_local() else { continue };
             if let Some(segment) = path.segments.last() {
                 if let Ok(s) = file.written(segment.ident.span) {
-                    values.insert((s.start, s.end), local);
+                    refs.paths.insert((s.start, s.end), local);
                 }
             }
         }
     }
-    values
+    refs
 }
 
 impl Names {
-    pub fn unique(&self, file: &File, id: LocalDefId, name: Ident) -> bool {
+    pub fn check(&self, file: &File, id: LocalDefId, name: Ident) -> Hide {
+        let missing = Hide::Keep("hide could not locate the name of this function");
         let Ok(s) = file.written(name.span) else {
-            return false;
+            return missing;
         };
         let Some(all) = self.names.get(&name.name) else {
-            return false;
+            return missing;
         };
-        let mut rest = all.iter().filter(|site| site.value != Some(id));
-        rest.next().is_some_and(|site| site.at == (s.start, s.end)) && rest.next().is_none()
+        let mut declared = false;
+        for site in all {
+            if site.at == (s.start, s.end) {
+                declared = true;
+            } else if site.value != Some(id) {
+                return Hide::Elsewhere(file.lines.partition_point(|&start| start <= site.at.0));
+            }
+        }
+        if declared {
+            Hide::CheckRows(id, s)
+        } else {
+            missing
+        }
     }
 
     pub fn read(tcx: TyCtxt<'_>, file: &File) -> Self {
-        let values = values(tcx, file);
+        let refs = references(tcx, file);
         let mut names = Self::default();
         let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
         let mut tokens = tokenize(&file.text[at..], FrontmatterAllowed::Yes)
@@ -90,7 +148,7 @@ impl Names {
         let mut clear = true;
         let mut import = false;
         let mut groups = vec![];
-        let mut opaque = false;
+        let mut input = Input::Rust;
         while let Some((kind, start, end)) = tokens.next() {
             if clear && kind == K::Ident {
                 names.starts.insert(start);
@@ -100,17 +158,34 @@ impl Names {
             clear = match kind {
                 K::OpenParen | K::OpenBracket | K::OpenBrace => {
                     groups.push(Group {
-                        outer_macro: opaque,
+                        outer: input,
                         inner_attribute: kind == K::OpenBracket && previous == [K::Pound, K::Bang],
                         parentheses: kind == K::OpenParen,
                     });
-                    opaque |= matches!(previous[1], K::Bang | K::Pound)
-                        || matches!(previous, [K::Bang, K::Ident | K::RawIdent]);
+                    // A wrapper can forward every token to a real
+                    // println! and also use a token as a declaration.
+                    // Only trust the first delimiter of a direct call.
+                    if matches!(previous[1], K::Bang | K::Pound)
+                        || matches!(previous, [K::Bang, K::Ident | K::RawIdent])
+                    {
+                        input = if matches!(input, Input::Rust)
+                            && previous[1] == K::Bang
+                            && refs
+                                .standard
+                                .range(..start)
+                                .next_back()
+                                .is_some_and(|(_, &to)| start < to)
+                        {
+                            Input::Standard
+                        } else {
+                            Input::Unknown
+                        };
+                    }
                     false
                 }
                 K::CloseParen | K::CloseBracket | K::CloseBrace => {
                     let group = groups.pop().unwrap_or_default();
-                    opaque = group.outer_macro;
+                    input = group.outer;
                     group.inner_attribute || kind == K::CloseBrace
                 }
                 K::Semi
@@ -135,10 +210,10 @@ impl Names {
                         && matches!(previous[1], K::OpenParen | K::Comma)
                         && tokens.peek().is_some_and(|t| t.0 == K::OpenParen);
                     let at = (start, end);
-                    let value = if !opaque || call {
-                        values.get(&at).copied()
-                    } else {
-                        None
+                    let value = match input {
+                        Input::Rust => refs.paths.get(&at).copied(),
+                        Input::Standard if call => refs.paths.get(&at).copied(),
+                        _ => None,
                     };
                     names
                         .names

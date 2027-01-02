@@ -348,7 +348,9 @@ fn accounting(
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
             assert_eq!(rv.notes().len(), 2);
             assert!(rv.notes()[0].ends_with("an `if`: `flow`."));
-            assert!(!rv.code_panel_string().contains("hidden"));
+            assert!(rv
+                .code_panel_string()
+                .contains("Lines 3 to 5 not shown: `hidden`."));
         }
         "order" => {
             let src = include_str!("../../rustviz-plugin/steps/4/order.rs");
@@ -924,6 +926,9 @@ fn inline_edits_after_hidden_helpers_use_the_original_bytes() {
     let rv = common::plugin::render(source).unwrap();
     let r = page::verify(source, &rv, common::enabled("RV3_ORACLE"));
     assert_eq!((r.author, r.drawn), (2, 1));
+    assert!(rv
+        .code_panel_string()
+        .contains("Lines 2 to 3 not shown: `r#type`, `<tspan>cafe\u{301}</tspan>`."));
     assert!(rv.author_warnings().is_empty());
     let cuts: Vec<_> = r
         .gaps

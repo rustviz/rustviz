@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Cut {
     Comment(usize),
-    Hidden,
+    // A declaration contributes its name once, on its first row.
+    Hidden(Option<Site>),
 }
 
 #[derive(Default)]
@@ -28,26 +29,28 @@ pub(super) struct Plan {
 
 impl Plan {
     pub fn hidden(&self, row: usize) -> bool {
-        self.cuts.get(&row) == Some(&Cut::Hidden)
+        matches!(self.cuts.get(&row), Some(Cut::Hidden(_)))
     }
 
     pub fn limit(&self, row: usize, start: usize) -> Option<usize> {
         self.cuts.get(&row).map(|cut| match *cut {
             Cut::Comment(at) => at,
-            Cut::Hidden => start,
+            Cut::Hidden(_) => start,
         })
     }
 
-    pub fn warnings(
-        &self,
-        requests: impl Iterator<Item = (usize, bool)>,
-    ) -> Vec<(usize, &'static str)> {
-        let mut warnings = self.problems.clone();
+    pub fn warnings(&self, requests: impl Iterator<Item = (usize, bool)>) -> Vec<(usize, String)> {
+        let mut warnings: BTreeMap<_, _> = self
+            .problems
+            .iter()
+            .map(|(&line, &why)| (line, why.to_owned()))
+            .collect();
         for (row, removed) in requests {
             if removed {
                 warnings.remove(&row);
             } else if let Some(reason) = warnings.get_mut(&row) {
-                *reason = "skip would also remove a mark or explanation needed elsewhere";
+                *reason =
+                    "skip would also remove a mark or explanation needed elsewhere".to_owned();
             }
         }
         // A refused hide can never be satisfied by omitting a column.
@@ -69,6 +72,7 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
     }
     let mut hides = BTreeSet::new();
     let mut comments = BTreeSet::new();
+    let mut beside_code = BTreeSet::new();
     let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
     for token in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
         let start = at;
@@ -86,6 +90,9 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
                 .strip_prefix("rustviz")
                 .and_then(|s| s.trim_start().strip_prefix(':'))
             else {
+                if !comments.contains(&line) {
+                    beside_code.insert(line);
+                }
                 continue;
             };
             plan.cuts.insert(line, Cut::Comment(start));
@@ -121,7 +128,10 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
             if plan.skip.contains(&s.first) {
                 requests.push(s);
                 plan.problems.remove(&s.first);
-            } else if plan.refused_hides.get(&s.first) == Some(&Hide::CheckRows(id)) {
+            } else if let Some(&Hide::CheckRows(helper, name)) = plan.refused_hides.get(&s.first) {
+                if helper != id {
+                    continue;
+                }
                 let start = file.lines[s.first - 1];
                 let end = if s.first == s.last {
                     plan.limit(s.first, start).unwrap()
@@ -141,8 +151,15 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
                     while comments.contains(&(first - 1)) {
                         first -= 1;
                     }
+                    // Do not take the continuation of a comment
+                    // that began beside the preceding code.
+                    if first < s.first && beside_code.contains(&(first - 1)) {
+                        plan.refused_hides.insert(s.first, Hide::SplitComment);
+                        continue;
+                    }
                     for row in first..=s.last {
-                        plan.cuts.insert(row, Cut::Hidden);
+                        plan.cuts
+                            .insert(row, Cut::Hidden((row == s.first).then_some(name)));
                     }
                     plan.owners.insert(
                         id.local_def_index.as_u32(),

@@ -15,6 +15,7 @@ pub(super) fn inspect(
     let mut skips = BTreeSet::new();
     let mut hides = BTreeSet::new();
     let mut preceding = BTreeMap::new();
+    let mut tails = BTreeSet::new();
     if file.text.contains("rustviz") {
         let mut pos = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
         let mut line = 1 + file.text[..pos].matches('\n').count();
@@ -31,9 +32,12 @@ pub(super) fn inspect(
                 {
                     let first = preceding.get(&line).copied().unwrap_or(line);
                     preceding.insert(line + 1, first);
+                } else {
+                    tails.insert(line);
                 }
                 if let Some((left, command)) = token[2..].split_once(':') {
                     if left.trim() == "rustviz" {
+                        tails.remove(&line);
                         cuts.insert(line, Cut::Comment(start));
                         match command.split_whitespace().next() {
                             Some("skip") => {
@@ -74,7 +78,7 @@ pub(super) fn inspect(
             let Some(s) = locate(span).filter(|_| !span.from_expansion()) else {
                 continue;
             };
-            if warnings.get(&s.first) == Some(&Hide::CheckRows(r.def)) {
+            if matches!(warnings.get(&s.first), Some(Hide::CheckRows(id, _)) if *id == r.def) {
                 // Compare the entire proposed run of rows with this
                 // one compiler item. Allow a trailing directive only
                 // when the first row is also the last.
@@ -92,8 +96,16 @@ pub(super) fn inspect(
                 };
                 if file.text[first..last].trim() == file.snippet(s) {
                     let first = preceding.get(&s.first).copied().unwrap_or(s.first);
+                    if first != s.first && tails.contains(&(first - 1)) {
+                        warnings.insert(s.first, Hide::SplitComment);
+                        continue;
+                    }
+                    let name = tcx
+                        .def_ident_span(r.def)
+                        .and_then(&locate)
+                        .context("missing helper name")?;
                     for row in first..=s.last {
-                        cuts.insert(row, Cut::Hidden);
+                        cuts.insert(row, Cut::Hidden((row == s.first).then_some(name)));
                     }
                     choices.insert(
                         r.owner,

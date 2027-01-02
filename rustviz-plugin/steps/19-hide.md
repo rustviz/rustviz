@@ -171,8 +171,11 @@ omissions share a row. A single intervening blank separates two
 runs. Each approved interval supplies the identifier from its
 definition once, as written. In order, these give “Line 8 not
 shown: `give`.” or “Lines 8 to 10 not shown: `wait`, `ticket`.”
-Use the colour of comments. Include the row even at either edge
-of the page, even when it is the whole page.
+Use the colour of comments. Apply the listing’s direction rule
+to each name. Without isolates two adjacent right-to-left names
+can trade places on screen while the text still passes a string
+comparison. Include the row even at either edge of the page,
+even when it is the whole page.
 
 The row has the space of one ordinary blank, subject to the
 usual clearance from tall neighbours. It has no source number,

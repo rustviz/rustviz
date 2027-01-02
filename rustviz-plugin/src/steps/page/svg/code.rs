@@ -6,6 +6,16 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::steps::style::keyword;
 
+// Plain ASCII can stay in the left-to-right row. Give each
+// other token its own isolate, even in a list of missing names.
+fn plain(row: &mut String, escaped: &str) {
+    if escaped.is_ascii() {
+        row.push_str(escaped);
+    } else {
+        write!(row, "<tspan>{escaped}</tspan>").unwrap();
+    }
+}
+
 fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
     let raw = xml(text);
     let class = match kind {
@@ -33,13 +43,7 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
         }
         K::Ident if keyword(text) => "kw",
         _ => {
-            // Keep unlinked names and directional whitespace in their own
-            // isolates too. Plain ASCII can stay in the left-to-right row.
-            if text.is_ascii() {
-                row.push_str(&raw);
-            } else {
-                write!(row, "<tspan>{raw}</tspan>").unwrap();
-            }
+            plain(row, &raw);
             return;
         }
     };
@@ -99,14 +103,28 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
             ListingRow::Source => {}
             ListingRow::Continuation => continue,
             ListingRow::Omission(last) => {
-                let message = if last == n {
-                    format!("Line {n} not shown.")
+                let range = if last == n {
+                    format!("Line {n}")
                 } else {
-                    format!("Lines {n} to {last} not shown.")
+                    format!("Lines {n} to {last}")
                 };
+                let mut message = format!("{range} not shown");
+                let mut cells = message.width();
+                let mut separator = ": ";
+                for (_, cut) in file.author.cuts.range(n..=last) {
+                    if let crate::steps::author::Cut::Hidden(Some(name)) = *cut {
+                        let raw = file.snippet(name);
+                        cells += separator.len() + raw.width() + 2;
+                        message.push_str(separator);
+                        message.push('`');
+                        plain(&mut message, &xml(raw));
+                        message.push('`');
+                        separator = ", ";
+                    }
+                }
                 let x = 12 + 9 * (digits + 3);
-                width = width.max(x + 9 * message.len() + 20);
-                write!(code, r#"<text data-rv-kind="omission" x="{x}" y="{y}" style="fill:var(--rv-line-number)">{message}</text>"#).unwrap();
+                width = width.max(x + 9 * (cells + 1) + 20);
+                write!(code, r#"<text class="code" data-rv-kind="omission" x="{x}" y="{y}" style="fill:var(--rv-comment)">{message}.</text>"#).unwrap();
                 continue;
             }
         }

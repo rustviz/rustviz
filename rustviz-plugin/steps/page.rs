@@ -193,7 +193,7 @@ fn a_hidden_helper_keeps_all_original_dates() {
         ])
     );
     let code = page["code_panel"].as_str().unwrap();
-    assert!(!code.contains("hidden"));
+    assert!(code.contains("Lines 3 to 5 not shown: `hidden`."));
     assert!(!code.contains("&lt;&amp;&gt;"));
     assert!(code.contains("quiet"));
     assert_eq!(page["inventory"][0]["hidden"], true);

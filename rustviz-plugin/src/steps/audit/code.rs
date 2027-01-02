@@ -169,6 +169,26 @@ pub(super) fn visible_text(raw: &str) -> impl Iterator<Item = char> + '_ {
 
 type Spans<'a> = BTreeMap<(usize, usize), Element<'a>>;
 
+fn read_text<'a>(
+    parts: impl Iterator<Item = Element<'a>>,
+    n: usize,
+    spans: &mut Spans<'a>,
+) -> Result<String> {
+    let mut s = String::new();
+    let mut column = 0;
+    for part in parts {
+        let body = if part.is_text() {
+            part.text().context("source text")?
+        } else {
+            ensure!(spans.insert((n, column), part).is_none(), "repeated span");
+            text(part)?
+        };
+        s.push_str(body);
+        column += body.encode_utf16().count();
+    }
+    Ok(s)
+}
+
 fn read_line<'a>(
     node: Element<'a>,
     n: usize,
@@ -199,18 +219,7 @@ fn read_line<'a>(
     num.expect("class", "line-number")?;
     num.finish()?;
     ensure!(text(gutter)? == format!("{n:>digits$}  "), "line number");
-    let mut s = String::new();
-    let mut column = 0;
-    for part in parts {
-        let body = if part.is_text() {
-            part.text().context("source text")?
-        } else {
-            ensure!(spans.insert((n, column), part).is_none(), "repeated span");
-            text(part)?
-        };
-        s.push_str(body);
-        column += body.encode_utf16().count();
-    }
+    let s = read_text(parts, n, spans)?;
     ensure!(
         s.chars().eq(visible_text(raw)),
         "source changed on line {n}"
@@ -401,11 +410,18 @@ fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_
     Ok(())
 }
 
-fn read_omission(node: Element<'_>, first: usize, last: usize, digits: usize) -> Result<Px> {
+fn read_omission(
+    file: &Listing,
+    node: Element<'_>,
+    first: usize,
+    last: usize,
+    digits: usize,
+) -> Result<(Px, String)> {
     let mut tag = Tag::open(node, "text")?;
+    tag.expect("class", "code")?;
     tag.expect("data-rv-kind", "omission")?;
     tag.expect("x", (12 + 9 * (digits + 3)).to_string())?;
-    tag.expect("style", "fill:var(--rv-line-number)")?;
+    tag.expect("style", "fill:var(--rv-comment)")?;
     let y = tag.coord("y")?;
     tag.finish()?;
     let range = if first == last {
@@ -413,11 +429,36 @@ fn read_omission(node: Element<'_>, first: usize, last: usize, digits: usize) ->
     } else {
         format!("Lines {first} to {last}")
     };
+    let mut spans = Spans::new();
+    let actual = read_text(node.children(), first, &mut spans)?;
+    let mut expected = format!("{range} not shown: ");
+    let mut units = expected.len();
+    let mut names = 0;
+    for row in first..=last {
+        if let crate::steps::author::Cut::Hidden(Some(site)) = file.author.cuts[&row] {
+            if names > 0 {
+                expected.push_str(", ");
+                units += 2;
+            }
+            let name = file.snippet(site);
+            if !name.is_ascii() {
+                let span = spans
+                    .remove(&(first, units + 1))
+                    .context("missing name isolate")?;
+                Tag::open(span, "tspan")?.finish()?;
+                ensure!(text(span)? == name, "split helper name");
+            }
+            expected.push_str(&format!("`{name}`"));
+            units += name.encode_utf16().count() + 2;
+            names += 1;
+        }
+    }
+    expected.push('.');
     ensure!(
-        text(node)? == format!("{range} not shown."),
+        names > 0 && spans.is_empty() && actual == expected,
         "wrong omission"
     );
-    Ok(y - 5)
+    Ok((y - 5, actual))
 }
 
 pub(super) fn inspect(
@@ -456,17 +497,16 @@ pub(super) fn inspect(
         }
         let start = row.start;
         let line = elements.next().context("missing code line")?;
+        let message;
         let (center, spread, raw) = if hidden {
             omitted_through = (n..=file.lines.len())
                 .take_while(|&k| file.author.hidden(k))
                 .last()
                 .unwrap();
             // Leave count at zero. Even the marker has no track.
-            (
-                read_omission(line, n, omitted_through, digits)?,
-                0,
-                text(line)?,
-            )
+            let (center, caption) = read_omission(file, line, n, omitted_through, digits)?;
+            message = caption;
+            (center, 0, message.as_str())
         } else {
             let raw = &file.text[start..row.end];
             let (center, tracks, spread) = read_line(line, n, digits, &mut spans, raw)?;
@@ -505,7 +545,7 @@ pub(super) fn inspect(
         expected_width = expected_width.max(
             32 + 9 * (digits + 3 + raw.width() + 4 * raw.bytes().filter(|&b| b == b'\t').count()),
         );
-        if !raw.is_ascii() {
+        if !hidden && !raw.is_ascii() {
             let mut units = 0;
             for (byte, c) in raw.char_indices() {
                 units += c.len_utf16();

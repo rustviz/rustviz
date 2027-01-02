@@ -46,16 +46,20 @@ fn prelude(tcx: TyCtxt<'_>, path: &rustc_hir::UsePath<'_>) -> Option<HashSet<Sym
 // still has to pass the separate test for whole rows.
 #[derive(PartialEq, Eq)]
 pub(in crate::steps) enum Hide {
-    CheckRows(LocalDefId),
+    CheckRows(LocalDefId, Site),
+    SplitComment,
+    Elsewhere(usize),
     Keep(&'static str),
 }
 
 impl Hide {
     // A successful whole-row check consumes the request.
-    pub fn warning(&self) -> &'static str {
+    pub fn warning(&self) -> String {
         match self {
-            Self::Keep(reason) => reason,
-            Self::CheckRows(_) => "hide found other text on the same lines as this function",
+            Self::Keep(reason) => (*reason).to_owned(),
+            Self::CheckRows(..) => "hide found other text on the same lines as this function".to_owned(),
+            Self::SplitComment => "hide could cut off part of a comment that starts beside code".to_owned(),
+            Self::Elsewhere(line) => format!("hide found this name elsewhere on line {line} without a clear reference to this function"),
         }
     }
 }
@@ -158,10 +162,8 @@ pub(in crate::steps) fn helpers(
             Keep("hide could not check the names in the prelude")
         } else if names.as_ref().is_some_and(|set| set.contains(&ident.name)) {
             Keep("hide found this name in the prelude")
-        } else if !printed.unique(file, id, ident) {
-            Keep("hide found this name elsewhere without a clear reference to this function")
         } else {
-            CheckRows(id)
+            printed.check(file, id, ident)
         };
         requests.insert(s.first, issue);
     }

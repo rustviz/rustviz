@@ -64,7 +64,10 @@ fn borrow() {
     for (i, raw) in source.split('\n').enumerate() {
         if i == 2 {
             let marker = rows.next().unwrap();
-            assert_eq!(marker.text(), Some("Lines 3 to 7 not shown."));
+            assert_eq!(
+                marker.text(),
+                Some("Lines 3 to 7 not shown: `lend`, `title`.")
+            );
             assert!(!marker.has_attribute("data-rv-line"));
         }
         if (3..=7).contains(&(i + 1)) {
@@ -247,6 +250,7 @@ fn omissions(code: &str) -> Vec<String> {
             assert!(n.attribute("data-rv-line").is_none());
             assert!(n.attribute("data-rv-id").is_none());
             assert!(n.attribute("data-rv-tracks").is_none());
+            assert_eq!(n.attribute("style"), Some("fill:var(--rv-comment)"));
             n.text().unwrap().to_owned()
         })
         .collect()
@@ -257,7 +261,7 @@ fn a_comment_leaves_with_the_function_it_describes() {
     let src = include_str!("../92/a_comment_on_its_helper.rs");
     let p = page(src, &[]);
     let code = p["code_panel"].as_str().unwrap();
-    assert_eq!(omissions(code), ["Lines 7 to 8 not shown."]);
+    assert_eq!(omissions(code), ["Lines 7 to 8 not shown: `give`."]);
     assert!(!code.contains("takes ownership"));
     assert!(code.contains("look"));
     assert!(compiler_errors(src).is_empty());
@@ -265,7 +269,7 @@ fn a_comment_leaves_with_the_function_it_describes() {
 
     let p = page(include_str!("../92/comments_and_strings.rs"), &[]);
     let code = p["code_panel"].as_str().unwrap();
-    assert_eq!(omissions(code), ["Lines 7 to 9 not shown."]);
+    assert_eq!(omissions(code), ["Lines 7 to 9 not shown: `lend`."]);
     assert!(code.contains("fn lend()") && code.contains("use shelf::lend"));
     assert!(code.contains("the note ends here"));
     assert!(!code.contains("About the helper") && !code.contains("This too"));
@@ -275,14 +279,17 @@ fn a_comment_leaves_with_the_function_it_describes() {
     let code = p["code_panel"].as_str().unwrap();
     assert_eq!(
         omissions(code),
-        ["Lines 3 to 7 not shown.", "Line 11 not shown."]
+        [
+            "Lines 3 to 7 not shown: `next`, `wait`.",
+            "Line 11 not shown: `ticket`."
+        ]
     );
     assert!(code.contains("A blank line separates"));
     assert!(!code.contains("supplied with"));
     let p = page("\u{200e}// The helper.\nfn hide() {} // rustviz: hide", &[]);
     assert_eq!(
         omissions(p["code_panel"].as_str().unwrap()),
-        ["Lines 1 to 2 not shown."]
+        ["Lines 1 to 2 not shown: `hide`."]
     );
 }
 
@@ -294,7 +301,7 @@ fn the_printed_signature_must_explain_the_copy() {
     assert!(kept["author_warnings"][0][1]
         .as_str()
         .unwrap()
-        .contains("name elsewhere"));
+        .contains("name elsewhere on line 2"));
     assert!(kept["timeline_panel"]
         .as_str()
         .unwrap()
@@ -343,6 +350,78 @@ fn read() {
         &[],
     );
     assert_eq!(p["inventory"][0]["hidden"], true);
+}
+
+#[test]
+fn keep_both_parts_of_a_comment_that_starts_beside_code() {
+    let source = include_str!("../92/a_second_look.rs");
+    let p = retained(source, &[]);
+    assert_eq!(p["author_warnings"][0][0], 5);
+    assert!(p["author_warnings"][0][1]
+        .as_str()
+        .unwrap()
+        .contains("comment"));
+    assert!(p["code_panel"]
+        .as_str()
+        .unwrap()
+        .contains("if give comes before it."));
+    assert!(compiler_errors(source).is_empty());
+    let blank = source.replace("\n// if", "\n\n// if");
+    let p = page(&blank, &[]);
+    assert_eq!(
+        omissions(p["code_panel"].as_str().unwrap()),
+        ["Lines 5 to 6 not shown: `give`."]
+    );
+}
+
+#[test]
+fn a_macro_argument_can_supply_both_a_call_and_a_declaration() {
+    let source = include_str!("../92/a_function_in_a_macro.rs");
+    let p = retained(source, &[]);
+    assert_eq!(p["author_warnings"][0][0], 9);
+    assert!(p["author_warnings"][0][1]
+        .as_str()
+        .unwrap()
+        .contains("line 8"));
+    assert!(p["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("x is copied into y."));
+    let other = source
+        .replace("cfg(any())", "cfg(all())")
+        .replace("fn title() -> i32 { 42 }", "");
+    super::super::check_compiler(&other, &[("E0382", 14, 13)]);
+}
+
+#[test]
+fn recognise_the_macro_definition_at_the_written_call() {
+    let helper = "fn ready() -> bool { true } // rustviz: hide\n";
+    let ordinary = r#"use std::println as show;
+fn read() {
+    debug_assert!(ready());
+    show!("{}", ready());
+}"#;
+    let p = page(&format!("{helper}{ordinary}"), &[]);
+    assert_eq!(
+        p["inventory"][0]["hidden"], true,
+        "{:?}",
+        p["author_warnings"]
+    );
+
+    for example in [
+        r#"macro_rules! println { ($e:expr) => { std::println!("{}", $e) }; }
+fn read() { println!(ready()); }"#,
+        r#"macro_rules! read { ($e:expr) => { $e }; }
+fn show() { println!("{}", read!(ready())); }"#,
+        r#"macro_rules! read { ($e:expr) => { $e }; }
+fn show() { read!(println!("{}", ready())); }"#,
+    ] {
+        let p = retained(&format!("{helper}{example}"), &[]);
+        assert!(p["author_warnings"][0][1]
+            .as_str()
+            .unwrap()
+            .contains("line 3"));
+    }
 }
 
 #[test]
