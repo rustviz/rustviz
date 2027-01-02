@@ -541,7 +541,10 @@ impl Drawing<'_> {
             0
         };
         let shoulder = KNEE + PITCH * extra;
-        if top.is_some() {
+        if let Some(t) = top {
+            self.rows[row]
+                .slopes
+                .extend(t.track + 1..=t.track + 1 + extra);
             for _ in 0..extra {
                 self.allocate(row, Track::default());
             }
@@ -577,6 +580,9 @@ impl Drawing<'_> {
             self.allocate(fork.join, Track::default());
         }
         let bottom = self.allocate(fork.join, Track::default());
+        self.rows[fork.join]
+            .slopes
+            .extend(bottom.track - extra..=bottom.track);
         for (original, mut j, _, ends) in columns {
             j.shoulder = shoulder;
             let s = j.slot;

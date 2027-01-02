@@ -41,7 +41,10 @@ pub(super) struct Grid {
     controls: BTreeMap<usize, Site>,
     // Token starts indexing the full, checked source panel.
     words: BTreeMap<usize, usize>,
-    pub fixed_pitch: BTreeSet<usize>,
+    pub paired_returns: BTreeSet<usize>,
+    // Heights where the next or previous gap contains a slope.
+    pub slope_below: BTreeSet<Px>,
+    pub slope_above: BTreeSet<Px>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
@@ -96,7 +99,9 @@ impl Grid {
             pairs: BTreeSet::new(),
             controls,
             words: BTreeMap::new(),
-            fixed_pitch: BTreeSet::new(),
+            paired_returns: BTreeSet::new(),
+            slope_below: BTreeSet::new(),
+            slope_above: BTreeSet::new(),
             call_colors: BTreeMap::new(),
         }
     }
@@ -154,7 +159,10 @@ impl Grid {
                     let step: Px = y - at;
                     // The rectangles are disjoint, and moving the lower
                     // track two pixels up must violate a constraint.
-                    let floor = if self.fixed_pitch.contains(&(i + 1)) {
+                    let floor = if self.paired_returns.contains(&(i + 1))
+                        || self.slope_below.contains(&at)
+                        || self.slope_above.contains(&y)
+                    {
                         36
                     } else if self.stars.contains(&y) || self.pairs.contains(&(at, y)) {
                         12 + 16
@@ -545,7 +553,6 @@ pub(super) fn inspect(
         .flat_map(|h| &h.turns)
         .flat_map(|t| [t.fork.test.last, t.fork.join])
         .collect();
-    grid.fixed_pitch.extend(&ends);
     let mut spans = Spans::new();
     let digits = file.lines.len().to_string().len();
     let mut expected_width = 160;

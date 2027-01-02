@@ -345,7 +345,7 @@ impl<'a> Ink<'a> {
                     ("stroke-dasharray", "5 3"),
                 ],
             )?;
-            grid.fixed_pitch.insert(pair.row);
+            grid.paired_returns.insert(pair.row);
             grid.use_track(pair.row, y, 6, 6)?;
             self.reserve(y, Use::Transfer, ways)?;
             return Ok(());
@@ -531,6 +531,14 @@ impl<'a> Ink<'a> {
                 b - 36 * extra >= a.map_or(grid.first(top), |y| y + 36 * extra) + 36,
                 "compressed slopes"
             );
+            // The gap out of a split and the gap into a join
+            // also contain the first and last 16 pixels of slope.
+            for i in 0..=extra {
+                if let Some(y) = a {
+                    grid.slope_below.insert(y + 36 * i);
+                }
+                grid.slope_above.insert(b - 36 * i);
+            }
             for i in 1..=extra {
                 for (row, y) in a
                     .map(|y| (top, y + 36 * i))

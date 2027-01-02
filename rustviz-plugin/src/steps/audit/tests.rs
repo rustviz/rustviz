@@ -5081,11 +5081,21 @@ fn two_bare_forks_cannot_cross_or_exchange_places_on_one_row() {
                 .collect();
             rings.sort_unstable();
             assert_eq!(rings.len(), 4);
-            assert!(rings.windows(2).all(|p| p[1] == p[0] + 36));
+            assert_eq!(
+                rings.iter().map(|&y| y - rings[0]).collect::<Vec<_>>(),
+                [0, 36, 58, 94]
+            );
+            let mut targets = order.map(|i| rings[i]);
+            // The ordinary gap between forks is now 22. In the
+            // crossing case put the first join a full pitch below
+            // the second split so that their verticals still overlap.
+            if order[0] == 0 {
+                targets[1] = targets[2] + 36;
+            }
             let shift = |s: &str| {
                 let y = number(s).unwrap();
                 let i = rings.iter().position(|&h| (h - y).abs() <= 16).unwrap();
-                y - rings[i] + rings[order[i]]
+                y - rings[i] + targets[i]
             };
             let mut edits = vec![];
             for n in bare().flat_map(|g| g.descendants()) {
@@ -5230,9 +5240,8 @@ fn measured_tracks_have_to_realize_the_required_order_of_ends() {
     });
 }
 
-#[test]
-fn the_star_belongs_to_the_write_below_the_return() {
-    with_compiler("19/swap", |tcx, mut file| {
+fn with_grid(case: &str, inspect: impl FnOnce(Grid) + Send) {
+    with_compiler(case, |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let p = page::render(&file, &records);
@@ -5262,7 +5271,48 @@ fn the_star_belongs_to_the_write_below_the_return() {
             p.height as Px,
         )
         .unwrap();
+        grid.complete().unwrap();
+        inspect(grid);
+    });
+}
 
+#[test]
+fn the_calls_and_returns_on_the_line_of_a_split_have_their_own_spacing() {
+    with_grid("30/longest", |mut grid| {
+        // Two calls, the split, two returns and the join. Only the
+        // gap at either end of the diamond needs 36 pixels.
+        let first = grid.first(4);
+        let split = first + 28 + 22;
+        let join = split + 36 + 22 + 36;
+        assert_eq!(grid.last(4), join);
+        assert_eq!(grid.first(5) - join, (join - first) / 2 + 18);
+
+        // Withdraw each slope or place it in the ordinary gap
+        // between returns. The old heights must fail in each case.
+        assert!(grid.slope_below.remove(&split));
+        assert!(grid.complete().unwrap_err().to_string().ends_with("line 4"));
+        grid.slope_below.insert(split);
+        assert!(grid.slope_above.remove(&join));
+        assert!(grid.complete().unwrap_err().to_string().ends_with("line 4"));
+        grid.slope_above.insert(join);
+        grid.complete().unwrap();
+        grid.slope_above.insert(join - 36);
+        assert!(grid.complete().unwrap_err().to_string().ends_with("line 4"));
+    });
+}
+
+#[test]
+fn a_wide_join_keeps_each_gap_even_when_there_is_no_upper_ring() {
+    with_grid("34/eight_values", |grid| {
+        let join = grid.last(13);
+        assert!(grid.slope_below.is_empty());
+        assert_eq!(grid.slope_above, (0..=5).map(|i| join - 36 * i).collect());
+    });
+}
+
+#[test]
+fn the_star_belongs_to_the_write_below_the_return() {
+    with_grid("19/swap", |mut grid| {
         // Read through b, give back the borrow, write through a.
         // The first step owes its space to the two dots on b.
         // The second pays for both the star and the two dots on a.

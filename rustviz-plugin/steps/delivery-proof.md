@@ -43,6 +43,7 @@ way for a dot or straight shaft, 15 above a dot with a star, 14 above a bend
 to or from the caller and 16 each way for a loop (10 plus half the
 11-unit hit stroke, rounded up). Allow 13 each way for a function
 sign and 15 for a diamond, assuming the lettering fits as before.
+A [labelled field](57-getters.md) needs 20 above and 6 below.
 
 Take the least even step of at least 22 strictly greater than
 the sum of the upper track's downward reach and the lower track's
@@ -57,7 +58,8 @@ targets need 28. Require at least 28 also in two cases.
 The reader measures the tracks at the marks, including their
 checked shapes and targets, and at the two ends of each same-row edit. It requires separation and the applicable minimum,
 then checks that two units less would fail one of these conditions.
-An edit between two items on a row forces a new track. This does not change horizontal packing within a track. The largest possible step remains 34 (two loops).
+An edit between two items on a row forces a new track. This does not change horizontal packing within a track. Two loops require 34. With a labelled field below a loop the
+bound from the two extents is 38.
 This is a geometric clearance. It makes no claim about the accuracy
 of a finger.
 
@@ -89,17 +91,18 @@ distance 28 or more.
   only to 6 on the right. As elsewhere we assume the lettering
   fits its box.
 
-Below, 22 suffices since the star ends 5 above its centre and
-the next track reaches up at most 16. The same reasoning applies
+Below, the star ends 5 above its centre. The next track stops at
+least 7 below that centre, since the dot needs 6 below and the
+targets must be disjoint. The same reasoning applies
 across rows. Bodies sharing a row have disjoint horizontal ranges,
 each reserving at least 52 around its columns. A new body with a
 column has a full heading band above it.
 
-On a row that contains a split, a join or the common stem of
-a paired return, keep the 36 unit step on the entire row. A slope
-can occupy a whole sequence of steps. A paired return has its two
-tips exactly one step above and below the stem. These are the
-dimensions checked by the branch reader. Elsewhere take the union
+On a row with the common stem of a paired return keep the 36
+unit minimum. Its two tips are exactly one step above and below
+the stem. At a split or join [reserve at least 36](82-spacing.md)
+in each gap crossed by a slope, including the one at the knee.
+The branch reader checks the tips and the slopes. Take the union
 of the extents of all the legs, including tracks belonging to just
 one visit. Group dots by their actual horizontal position.
 An unchosen sibling can occupy a track between two of those dots.

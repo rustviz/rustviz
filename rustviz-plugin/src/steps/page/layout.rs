@@ -67,6 +67,8 @@ pub(super) struct Row {
     header: bool,
     fork: bool,
     paired: bool,
+    // Lower track of each gap crossed by a slope in any body.
+    slopes: std::collections::BTreeSet<usize>,
     bands: Vec<Band>,
 }
 
@@ -116,12 +118,12 @@ impl Row {
     fn place_bands(&mut self) -> usize {
         let mut height = 0;
         let mut below = None;
-        for b in &mut self.bands {
+        for (index, b) in self.bands.iter_mut().enumerate() {
             if let Some(last) = below {
-                // A fork can reserve whole tracks inside a long slope.
-                // The diagonal tips of a paired return also need the
-                // full pitch above and below their common stem.
-                let floor = if self.fork || self.paired {
+                // A slope may cross several gaps. Other marks on the
+                // same line can use their ordinary spacing. Paired
+                // returns keep the full pitch for their diagonal tips.
+                let floor = if self.paired || self.slopes.contains(&index) {
                     PITCH
                 } else if b.wide_before {
                     28

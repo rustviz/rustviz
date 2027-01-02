@@ -235,16 +235,18 @@ fn the_end_of_a_declaration_can_cross_a_join() {
             })
             .collect::<Vec<_>>()
     };
+    // The slope ends at the join. The next gap needs only
+    // enough room for the two ordinary endpoints.
     for row in [8, 18, 25] {
         assert_eq!(
             cuts(&row.to_string()),
-            [((last[row] - 36, last[row]), "partial_privilege")]
+            [((last[row] - 22, last[row]), "partial_privilege")]
         );
     }
     let waiting = marks(&doc, "connector")
         .find(|m| {
             m.attribute("data-rv-label") == Some("price")
-                && ends(*m) == (last[18] - 72, last[18] - 36)
+                && ends(*m) == (last[18] - 44, last[18] - 22)
         })
         .unwrap();
     assert_eq!(waiting.attribute("data-rv-state"), Some("result"));
