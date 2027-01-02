@@ -1395,6 +1395,16 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                     assert!(tail.contains('(') || tail.contains('{'));
                     Some(Notice::PatternFields)
                 }
+                Some(Notice::ReassignedReference) => {
+                    let at = f.notice_site.as_ref().expect("missing assignment site");
+                    let text = &normalized[at.start..at.end];
+                    let mut expr: syn::Expr = syn::parse_str(text).expect("assignment");
+                    while let syn::Expr::Paren(p) = expr {
+                        expr = *p.expr;
+                    }
+                    assert!(matches!(expr, syn::Expr::Assign(_)), "{text}");
+                    Some(Notice::ReassignedReference)
+                }
                 Some(Notice::BlockAssignment) => {
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
@@ -1490,6 +1500,9 @@ pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Re
                 "this version doesn’t show patterns with fields, such as `Some(_)`"
             }
             Notice::BlockAssignment => "an assignment has a block on the right",
+            Notice::ReassignedReference => {
+                "an argument reassigns a reference used earlier in the same call"
+            }
             Notice::MutableBlock => "a block gives a mutable reference",
             Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
             Notice::Impl => "each is inside an `impl`",

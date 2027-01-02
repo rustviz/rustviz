@@ -1699,6 +1699,9 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         }
         Notice::MutableBlock => "a block gives a mutable reference",
         Notice::BlockAssignment => "an assignment has a block on the right",
+        Notice::ReassignedReference => {
+            "an argument reassigns a reference used earlier in the same call"
+        }
         Notice::Repeated => "this file is used more than once",
         Notice::Substitution => "some characters in this file can’t be shown exactly",
         Notice::DropHint => {

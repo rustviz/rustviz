@@ -545,6 +545,7 @@ pub enum Notice {
     PatternBinding,
     PatternFields,
     BlockAssignment,
+    ReassignedReference,
     MutableBlock,
     Impl,
     DropCall,

@@ -1931,6 +1931,7 @@ pub enum Notice {
     PatternBinding,
     PatternFields,
     BlockAssignment,
+    ReassignedReference,
     MutableBlock,
     Impl,
     DropCall,
@@ -2002,6 +2003,9 @@ impl Notice {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"
             }
             Self::BlockAssignment => "an assignment has a block on the right",
+            Self::ReassignedReference => {
+                "an argument reassigns a reference used earlier in the same call"
+            }
             Self::MutableBlock => "a block gives a mutable reference",
             Self::Impl if one => "it’s inside an `impl`",
             Self::Impl => "each is inside an `impl`",
@@ -2652,6 +2656,11 @@ mod tests {
                 Notice::PatternFields,
                 "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `a`.",
                 "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `a`, `m::b`.",
+            ),
+            (
+                Notice::ReassignedReference,
+                "Not drawn, because an argument reassigns a reference used earlier in the same call: `a`.",
+                "Not drawn, because an argument reassigns a reference used earlier in the same call: `a`, `m::b`.",
             ),
             (
                 Notice::BlockAssignment,

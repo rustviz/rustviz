@@ -613,6 +613,9 @@ struct Reader<'a, 'tcx> {
     transfers: BTreeMap<usize, usize>,
     inline: usize,
     changes: Vec<usize>,
+    // Most recent direct assignment to each mutable reference.
+    // Indexed by binding even inside a scope that shadows a name.
+    reassigned: HashMap<Slot, (Site, Span)>,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
@@ -1295,6 +1298,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 let value = Box::new(self.expr(right, Use::Finish)?);
                 let target = self.destination(left)?;
+                let slot = target.place.slot;
+                if !target.through && self.bindings[slot].ty.is_mutable_reference() {
+                    self.reassigned.insert(slot, (site, e.span));
+                }
                 let rhs = self
                     .file
                     .right_operand(ungrouped, value.site)
@@ -1332,6 +1339,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         // though rustc records no installation in the caller's slot.
         if let Form::Call { args, .. } = &form {
             for arg in args {
+                if let Some(write) = self.replacement(arg, arg.site.end..site.end) {
+                    return Err((ReassignedReference, write));
+                }
                 if let Form::Borrow { source, access, .. } = arg.form {
                     if !access.through && access.kind != BorrowKind::Shared {
                         self.changes[source.slot] += 1;
@@ -1373,6 +1383,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         transfers: BTreeMap::new(),
         inline: 0,
         changes: vec![],
+        reassigned: HashMap::new(),
         exposed: BTreeSet::new(),
         pending: vec![],
     };

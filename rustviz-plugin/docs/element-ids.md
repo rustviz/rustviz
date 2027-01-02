@@ -57,7 +57,10 @@ One object with inventory, optional notes, optional `author_warnings`, integer h
 
 The `Outside` decision may give `Outside`, `If`, `Match`,
 `IfArgument`, `MatchArgument`, `IfWithReference`, `MatchWithReference`,
-`PatternBinding`, `PatternFields`, `BlockAssignment` or `Impl` as its notice. A notice names all
+`PatternBinding`, `PatternFields`, `BlockAssignment`, `ReassignedReference` or
+`Impl` among its notices. [ReassignedReference](../steps/71-reassigned.md)
+marks an assignment in a later input to the mutable reference through
+which an earlier argument or receiver borrows. A notice names all
 the functions in the group. The two argument notices locate the
 choice inside an argument. The two `WithReference` notices say that
 the choice supplies an argument directly and that this receiving

@@ -3142,6 +3142,16 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 4),
         ),
         (
+            "reassigned_ref",
+            include_str!("../../rustviz-plugin/steps/71/reassigned_ref.rs"),
+            (2, 0, 1),
+        ),
+        (
+            "reassigned_scope",
+            include_str!("../../rustviz-plugin/steps/71/reassigned_scope.rs"),
+            (5, 0, 5),
+        ),
+        (
             "first_kept",
             include_str!("../../rustviz-plugin/steps/69/first_kept.rs"),
             (4, 0, 0),

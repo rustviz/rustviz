@@ -4168,3 +4168,49 @@ fn a_whole_call_and_a_call_in_a_field_do_not_give_the_same_evidence() {
         assert!(format!("{err:#}").contains("no source witness for IfArgument"));
     });
 }
+
+#[test]
+fn which_assignment_interrupts_the_argument() {
+    use crate::steps::Reason;
+    with_compiler("71/reassigned_scope", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        for (i, item) in page.inventory.iter().enumerate() {
+            if (2..7).contains(&i) {
+                assert_eq!(item.notice, Some(Notice::ReassignedReference), "{i}");
+                assert_eq!(
+                    records[i].written.as_ref().err().unwrap().reason,
+                    Reason::ReassignedReference
+                );
+            } else {
+                assert!(item.drawn, "{i}");
+            }
+        }
+        publish(tcx, &file, &records, page).unwrap();
+
+        // Same bytes in the same body. The first writes a different
+        // binding. The last lies outside the call altogether.
+        let text = "p = &mut b";
+        let mut places = file
+            .text
+            .match_indices(text)
+            .map(|(at, _)| file.range(at, at + text.len()).unwrap());
+        let [shadow, during, after] = std::array::from_fn(|_| places.next().unwrap());
+        assert_eq!(
+            records[2].written.as_ref().err().unwrap().site,
+            Some(during)
+        );
+        for other in [shadow, after] {
+            let mut wrong = page::render(&file, &records);
+            wrong.inventory[2].notice_site = Some(other);
+            let err = publish(tcx, &file, &records, wrong).unwrap_err();
+            assert!(format!("{err:#}").contains("wrong disposition"));
+            records[2].written.as_mut().err().unwrap().site = Some(other);
+            let draft = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, draft).unwrap_err();
+            assert!(format!("{err:#}").contains("no source witness for ReassignedReference"));
+            records[2].written.as_mut().err().unwrap().site = Some(during);
+        }
+    });
+}

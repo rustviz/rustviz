@@ -6,6 +6,29 @@ use rustc_middle::ty::adjustment::{
 };
 
 impl<'tcx> Reader<'_, 'tcx> {
+    // A mutable reference used to prepare this argument must keep
+    // its value until the call. Arguments are read left to right.
+    // At call completion a later assignment exists iff the last
+    // assignment to that slot falls after this *whole* argument.
+    // Only results flow out of blocks and arms. A read of a pointer
+    // by value or an earlier, completed call makes no such loan.
+    pub(super) fn replacement(&self, arg: &Expr, later: std::ops::Range<usize>) -> Option<Span> {
+        if !arg.ty.is_reference() || self.reassigned.is_empty() {
+            return None;
+        }
+        match &arg.form {
+            Form::Borrow { source, access, .. } if access.through => {
+                let (site, span) = self.reassigned.get(&source.slot)?;
+                (later.start <= site.start && site.end <= later.end).then_some(*span)
+            }
+            Form::Block(b) => self.replacement(b.tail.as_ref()?, later),
+            Form::Choose { arms, .. } => arms
+                .iter()
+                .find_map(|arm| self.replacement(arm.body.as_ref()?, later.clone())),
+            _ => None,
+        }
+    }
+
     // All accepted implicit borrows have one of two shapes:
     // borrow this named value, or dereference once and then borrow.
     fn autoref(&self, e: &hir::Expr<'tcx>) -> Check<(Ty<'tcx>, BorrowKind)> {

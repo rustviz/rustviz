@@ -88,6 +88,7 @@ pub(super) enum Reason {
     PatternBinding,
     PatternFields,
     BlockAssignment,
+    ReassignedReference,
     MutableBlock,
     Branch,
     Cycle,
@@ -159,24 +160,29 @@ struct Record {
 impl Record {
     // Prefer an independently locatable obstruction. Otherwise
     // retain only specific source refusals.
-    fn outside_notice(&self) -> words::Notice {
+    fn outside_notice(&self) -> (words::Notice, Option<Site>) {
         use words::Notice;
         if let Some(o) = self.obstacle {
-            return o.kind;
+            return (o.kind, Some(o.site));
         }
-        match self.written.as_ref().err().map(|e| e.reason) {
+        let refusal = self.written.as_ref().err();
+        let kind = match refusal.map(|e| e.reason) {
             Some(Reason::Repeated) => Notice::Repeated,
             Some(Reason::Substitution) => Notice::Substitution,
             Some(Reason::DropHint) => Notice::DropHint,
             Some(Reason::PatternBinding) => Notice::PatternBinding,
             Some(Reason::PatternFields) => Notice::PatternFields,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
+            Some(Reason::ReassignedReference) => {
+                return (Notice::ReassignedReference, refusal.and_then(|e| e.site));
+            }
             Some(Reason::MutableBlock) => Notice::MutableBlock,
             Some(Reason::ImplItem) => Notice::Impl,
             Some(Reason::DropCall) => Notice::DropCall,
             Some(Reason::VectorElements) => Notice::VectorElements,
             _ => Notice::Outside,
-        }
+        };
+        (kind, None)
     }
 }
 

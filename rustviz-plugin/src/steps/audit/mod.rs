@@ -253,12 +253,16 @@ fn members<'a>(
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
         };
+        let site = match (decision, why) {
+            (Decision::Outside, Some(Notice::ReassignedReference)) => {
+                let refusal = r.written.as_ref().err().context("no assignment refusal")?;
+                Some(refusal.site.context("missing assignment site")?)
+            }
+            (Decision::Outside, _) => r.obstacle.map(|o| o.site),
+            _ => None,
+        };
         ensure!(
-            (entry.drawn, entry.notice) == (drawn, why)
-                && entry.notice_site
-                    == r.obstacle
-                        .filter(|_| decision == Decision::Outside)
-                        .map(|o| o.site),
+            (entry.drawn, entry.notice, entry.notice_site) == (drawn, why, site),
             "wrong disposition for {}",
             r.name
         );
