@@ -268,3 +268,16 @@ For an end of the test use its end link. Check the column as one
 interval only on straight paths. The fork reader checks each way
 through a branching column. Two bent arrows can end at one sign.
 Their tips must meet its two attachment points.
+
+## A missing definition beside a fork
+
+In [one_helper](90/one_helper.rs), `due` has two visits and one
+source interval. The [later hide rule](19-hide.md) replaces that
+interval with one unnumbered caption. Line 12 is still the blank
+line the author wrote. The caption has a baseline for spacing
+and no track. The grid reader accounts for it just once, when
+it reaches the first row in the interval. Every subsequent row
+in the interval has no baseline. Neither a fork nor the body
+of a neighbouring definition can extend into a hidden definition.
+The call to `due` and its two possible results still come from
+the original file.

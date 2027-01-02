@@ -1,7 +1,8 @@
 //! Project a complete reading onto the drawings an author requested.
 //! All code and dates stay in the compiler's source coordinates.
 mod hide;
-pub(super) use hide::helpers;
+mod printed;
+pub(super) use hide::{helpers, Hide};
 
 use super::{Decision, File, LocalDefId, Site, TyCtxt};
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
@@ -13,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Cut {
     Comment(usize),
-    Hidden,
+    // A declaration contributes its name once, on its first row.
+    Hidden(Option<Site>),
 }
 
 #[derive(Default)]
@@ -21,42 +23,46 @@ pub(super) struct Plan {
     pub cuts: BTreeMap<usize, Cut>,
     pub owners: BTreeMap<u32, Decision>,
     pub skip: BTreeSet<usize>,
-    pub refused_hides: BTreeSet<usize>,
+    pub refused_hides: BTreeMap<usize, Hide>,
     problems: BTreeMap<usize, &'static str>,
 }
 
 impl Plan {
     pub fn hidden(&self, row: usize) -> bool {
-        self.cuts.get(&row) == Some(&Cut::Hidden)
+        matches!(self.cuts.get(&row), Some(Cut::Hidden(_)))
     }
 
     pub fn limit(&self, row: usize, start: usize) -> Option<usize> {
         self.cuts.get(&row).map(|cut| match *cut {
             Cut::Comment(at) => at,
-            Cut::Hidden => start,
+            Cut::Hidden(_) => start,
         })
     }
 
-    pub fn warnings(
-        &self,
-        requests: impl Iterator<Item = (usize, bool)>,
-    ) -> Vec<(usize, &'static str)> {
-        let mut warnings = self.problems.clone();
+    pub fn warnings(&self, requests: impl Iterator<Item = (usize, bool)>) -> Vec<(usize, String)> {
+        let mut warnings: BTreeMap<_, _> = self
+            .problems
+            .iter()
+            .map(|(&line, &why)| (line, why.to_owned()))
+            .collect();
         for (row, removed) in requests {
             if removed {
                 warnings.remove(&row);
             } else if let Some(reason) = warnings.get_mut(&row) {
-                *reason = "skip would also remove a mark or explanation needed elsewhere";
+                *reason =
+                    "skip would also remove a mark or explanation needed elsewhere".to_owned();
             }
         }
         // A refused hide can never be satisfied by omitting a column.
-        warnings.extend(self.refused_hides.iter().map(|&line| (line, HIDE)));
+        warnings.extend(
+            self.refused_hides
+                .iter()
+                .map(|(&line, request)| (line, request.warning())),
+        );
         warnings.into_iter().collect()
     }
 }
 
-const HIDE: &str =
-    "hide cannot safely remove this code. Use skip to omit only a function’s drawing";
 const SKIP: &str = "skip needs a function or a separate group of drawn let bindings on this line";
 
 pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) -> Plan {
@@ -64,23 +70,35 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
     if !file.text.contains("rustviz") {
         return plan;
     }
+    let mut hides = BTreeSet::new();
+    let mut comments = BTreeSet::new();
+    let mut beside_code = BTreeSet::new();
     let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
     for token in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
         let start = at;
         at += token.len as usize;
         if let TokenKind::LineComment { doc_style: None } = token.kind {
+            let line = file.range(start, at).unwrap().first;
+            if file.text[file.lines[line - 1]..start]
+                .chars()
+                .all(rustc_lexer::is_whitespace)
+            {
+                comments.insert(line);
+            }
             let Some(note) = file.text[start + 2..at]
                 .trim_start()
                 .strip_prefix("rustviz")
                 .and_then(|s| s.trim_start().strip_prefix(':'))
             else {
+                if !comments.contains(&line) {
+                    beside_code.insert(line);
+                }
                 continue;
             };
-            let line = file.range(start, at).unwrap().first;
             plan.cuts.insert(line, Cut::Comment(start));
             let issue = match note.split_whitespace().next() {
                 Some("hide") => {
-                    plan.refused_hides.insert(line);
+                    hides.insert(line);
                     continue;
                 }
                 Some("skip") => {
@@ -92,10 +110,10 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
             plan.problems.insert(line, issue);
         }
     }
-    if plan.skip.is_empty() && plan.refused_hides.is_empty() {
+    if plan.skip.is_empty() && hides.is_empty() {
         return plan;
     }
-    let helpers = helpers(tcx, file, &plan.refused_hides);
+    plan.refused_hides = helpers(tcx, file, &hides);
 
     // A skip on a function also covers the drawings inside it.
     // Use the outermost such interval for each entry. Disjoint starts
@@ -110,7 +128,10 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
             if plan.skip.contains(&s.first) {
                 requests.push(s);
                 plan.problems.remove(&s.first);
-            } else if helpers.contains(&id) && plan.refused_hides.contains(&s.first) {
+            } else if let Some(&Hide::CheckRows(helper, name)) = plan.refused_hides.get(&s.first) {
+                if helper != id {
+                    continue;
+                }
                 let start = file.lines[s.first - 1];
                 let end = if s.first == s.last {
                     plan.limit(s.first, start).unwrap()
@@ -124,8 +145,21 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
                         .get(s.end..end)
                         .is_some_and(|t| t.trim().is_empty())
                 {
-                    for row in s.first..=s.last {
-                        plan.cuts.insert(row, Cut::Hidden);
+                    // Ordinary comments immediately above the item
+                    // must not become a caption for its neighbour.
+                    let mut first = s.first;
+                    while comments.contains(&(first - 1)) {
+                        first -= 1;
+                    }
+                    // Do not take the continuation of a comment
+                    // that began beside the preceding code.
+                    if first < s.first && beside_code.contains(&(first - 1)) {
+                        plan.refused_hides.insert(s.first, Hide::SplitComment);
+                        continue;
+                    }
+                    for row in first..=s.last {
+                        plan.cuts
+                            .insert(row, Cut::Hidden((row == s.first).then_some(name)));
                     }
                     plan.owners.insert(
                         id.local_def_index.as_u32(),

@@ -3841,8 +3841,9 @@ fn the_artist_cannot_grant_itself_a_hide_or_restore_a_hidden_row() {
         let helper = records.iter().find(|r| r.name == "helper").unwrap();
         let line = helper.heading.first;
         let plan = &mut file.listing.author;
-        assert!(plan.refused_hides.remove(&line));
-        plan.cuts.insert(line, crate::steps::author::Cut::Hidden);
+        assert!(plan.refused_hides.remove(&line).is_some());
+        plan.cuts
+            .insert(line, crate::steps::author::Cut::Hidden(None));
         plan.owners
             .insert(helper.owner, Decision::Author { line, hidden: true });
         let page = page::render(&file, &records);
@@ -4040,5 +4041,72 @@ fn a_conditional_loss_does_not_make_the_calculation_read_conditional() {
             Document::parse(&p.timeline_panel).unwrap();
             assert!(publish(tcx, &file, &records, p).is_err(), "{how}");
         }
+    });
+}
+
+#[test]
+fn right_to_left_names_in_a_gap_keep_their_order() {
+    with_compiler("92/book_and_ticket", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        let names = "`<tspan>ספר</tspan>`, `<tspan>כרטיס</tspan>`";
+        assert!(page.code_panel.contains(names));
+        publish(tcx, &file, &records, page).unwrap();
+
+        // Identical text can put the second name first on screen.
+        let mut bad = page::render(&file, &records);
+        bad.code_panel = bad.code_panel.replace(names, "`ספר`, `כרטיס`");
+        assert!(publish(tcx, &file, &records, bad).is_err());
+    });
+}
+
+#[test]
+fn an_omission_accounts_for_the_entire_interval() {
+    with_compiler("92/a_comment_on_its_helper", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for change in [
+            "missing",
+            "range",
+            "name",
+            "colour",
+            "height",
+            "address",
+            "duplicate",
+        ] {
+            let mut bad = page::render(&file, &records);
+            let code = &mut bad.code_panel;
+            let doc = Document::parse(code).unwrap();
+            let node = doc
+                .descendants()
+                .find(|n| n.attribute("data-rv-kind") == Some("omission"))
+                .unwrap();
+            let range = node.range();
+            let marker = &code[range.clone()];
+            let replacement = match change {
+                "missing" => String::new(),
+                "range" => marker.replace("7 to 8", "6 to 8"),
+                "name" => marker.replace("`give`", "`look`"),
+                "colour" => marker.replace("--rv-comment", "--rv-line-number"),
+                "height" => marker.replace(
+                    &format!("y=\"{}\"", node.attribute("y").unwrap()),
+                    "y=\"50\"",
+                ),
+                "address" => marker.replace("<text ", "<text data-rv-line=\"7\" "),
+                "duplicate" => marker.repeat(2),
+                _ => unreachable!(),
+            };
+            assert_ne!(marker, replacement);
+            code.replace_range(range, &replacement);
+            Document::parse(code).unwrap();
+            assert!(publish(tcx, &file, &records, bad).is_err(), "{change}");
+        }
+        // Even a consistent drawing of the wrong interval must fail.
+        file.listing.author.cuts.remove(&7).unwrap();
+        let bad = page::render(&file, &records);
+        assert!(bad.code_panel.contains("takes ownership"));
+        assert!(publish(tcx, &file, &records, bad).is_err());
     });
 }

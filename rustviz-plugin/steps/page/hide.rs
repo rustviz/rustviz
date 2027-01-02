@@ -44,7 +44,7 @@ fn borrow() {
         assert!(hidden[key] == skip[key], "{key}");
     }
     assert_eq!(
-        hidden["height"].as_u64().unwrap() + 5 * 36,
+        hidden["height"].as_u64().unwrap() + 4 * 36,
         skip["height"].as_u64().unwrap()
     );
     assert!(hidden["author_warnings"].is_null());
@@ -62,6 +62,14 @@ fn borrow() {
     let code = Document::parse(hidden["code_panel"].as_str().unwrap()).unwrap();
     let mut rows = code.descendants().filter(|n| n.has_tag_name("text"));
     for (i, raw) in source.split('\n').enumerate() {
+        if i == 2 {
+            let marker = rows.next().unwrap();
+            assert_eq!(
+                marker.text(),
+                Some("Lines 3 to 7 not shown: `lend`, `title`.")
+            );
+            assert!(!marker.has_attribute("data-rv-line"));
+        }
         if (3..=7).contains(&(i + 1)) {
             continue;
         }
@@ -97,9 +105,9 @@ fn omit_only_the_requested_rows_even_at_the_ends() {
     let source = "fn lend() {} // rustviz: hide\n\n// rustviz: skip\nfn read() {}\n\nfn keep() { // rustviz: hide\n\n}";
     let (rows, height) = lines(source);
     assert_eq!(rows, [2, 3, 4, 5]);
-    assert_eq!(height, lines("\n\nfn read() {}\n").1);
-    assert_eq!(lines("fn lend() {} // rustviz: hide"), (vec![], 50));
-    assert_eq!(lines("fn lend() {} // rustviz: hide\n"), (vec![2], 58));
+    assert_eq!(height, lines("\n\n\nfn read() {}\n\n").1);
+    assert_eq!(lines("fn lend() {} // rustviz: hide"), (vec![], 58));
+    assert_eq!(lines("fn lend() {} // rustviz: hide\n"), (vec![2], 94));
 }
 
 // A refusal changes only the advice to the author. An unknown
@@ -232,4 +240,215 @@ mod shelf {
         &[],
     );
     retained("#[test]\nfn reads() {} // rustviz: hide\n", &["--test"]);
+}
+
+fn omissions(code: &str) -> Vec<String> {
+    let doc = Document::parse(code).unwrap();
+    doc.descendants()
+        .filter(|n| n.attribute("data-rv-kind") == Some("omission"))
+        .map(|n| {
+            assert!(n.attribute("data-rv-line").is_none());
+            assert!(n.attribute("data-rv-id").is_none());
+            assert!(n.attribute("data-rv-tracks").is_none());
+            assert_eq!(n.attribute("style"), Some("fill:var(--rv-comment)"));
+            n.text().unwrap().to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn a_comment_leaves_with_the_function_it_describes() {
+    let src = include_str!("../92/a_comment_on_its_helper.rs");
+    let p = page(src, &[]);
+    let code = p["code_panel"].as_str().unwrap();
+    assert_eq!(omissions(code), ["Lines 7 to 8 not shown: `give`."]);
+    assert!(!code.contains("takes ownership"));
+    assert!(code.contains("look"));
+    assert!(compiler_errors(src).is_empty());
+    assert_eq!(p["inventory"][1]["line"], 8);
+
+    let p = page(include_str!("../92/comments_and_strings.rs"), &[]);
+    let code = p["code_panel"].as_str().unwrap();
+    assert_eq!(omissions(code), ["Lines 7 to 9 not shown: `lend`."]);
+    assert!(code.contains("fn lend()") && code.contains("use shelf::lend"));
+    assert!(code.contains("the note ends here"));
+    assert!(!code.contains("About the helper") && !code.contains("This too"));
+    assert!(p["author_warnings"].is_null());
+
+    let p = page(include_str!("../92/borrow_a_ticket.rs"), &[]);
+    let code = p["code_panel"].as_str().unwrap();
+    assert_eq!(
+        omissions(code),
+        [
+            "Lines 3 to 7 not shown: `next`, `wait`.",
+            "Line 11 not shown: `ticket`."
+        ]
+    );
+    assert!(code.contains("A blank line separates"));
+    assert!(!code.contains("supplied with"));
+    let p = page("\u{200e}// The helper.\nfn hide() {} // rustviz: hide", &[]);
+    assert_eq!(
+        omissions(p["code_panel"].as_str().unwrap()),
+        ["Lines 1 to 2 not shown: `hide`."]
+    );
+}
+
+#[test]
+fn the_printed_signature_must_explain_the_copy() {
+    let source = include_str!("../92/two_titles.rs");
+    let kept = retained(source, &[]);
+    assert_eq!(kept["author_warnings"][0][0], 3);
+    assert!(kept["author_warnings"][0][1]
+        .as_str()
+        .unwrap()
+        .contains("name elsewhere on line 2"));
+    assert!(kept["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("x is copied into y."));
+    let other = source
+        .replace("cfg(any())", "cfg(all())")
+        .replace("fn title() -> i32 { 42 }", "");
+    super::super::check_compiler(&other, &[("E0382", 8, 7)]);
+}
+
+#[test]
+fn another_definition_or_import_can_be_anywhere_in_the_listing() {
+    for extra in [
+        "mod shelf { fn title() {} }",
+        "struct Book; impl Book { fn title() {} }",
+        "fn look() { let title = 1; }",
+        "use std::fmt::Write as title;",
+        "#[cfg(any())] use shelf::{read as r#title};",
+        "#[cfg(any())] fn r#title() {}",
+        "macro_rules! word { (fn $name:ident()) => { $name() }; }
+         fn read() { word!(fn title()); }",
+        "macro_rules! read { (enum Book { Plain, $name:ident() }) => { $name() }; }
+         fn call() { read!(enum Book { Plain, title() }); }",
+    ] {
+        let src = format!("fn title() {{}} // rustviz: hide\n{extra}\n");
+        let p = retained(&src, &[]);
+        assert!(
+            p["author_warnings"][0][1]
+                .as_str()
+                .unwrap()
+                .contains("name elsewhere"),
+            "{extra}"
+        );
+    }
+
+    let source = "fn café() {} // rustviz: hide\n#[cfg(any())] use shelf::cafe\u{301};";
+    retained(source, &[]);
+    // A call or an actual use as a function value is evidence.
+    let p = page(
+        r#"fn ready() -> bool { true } // rustviz: hide
+fn read() {
+    let check = ready;
+    assert!(ready());
+    println!("{}", ready());
+}"#,
+        &[],
+    );
+    assert_eq!(p["inventory"][0]["hidden"], true);
+}
+
+#[test]
+fn keep_both_parts_of_a_comment_that_starts_beside_code() {
+    let source = include_str!("../92/a_second_look.rs");
+    let p = retained(source, &[]);
+    assert_eq!(p["author_warnings"][0][0], 5);
+    assert!(p["author_warnings"][0][1]
+        .as_str()
+        .unwrap()
+        .contains("comment"));
+    assert!(p["code_panel"]
+        .as_str()
+        .unwrap()
+        .contains("if give comes before it."));
+    assert!(compiler_errors(source).is_empty());
+    let blank = source.replace("\n// if", "\n\n// if");
+    let p = page(&blank, &[]);
+    assert_eq!(
+        omissions(p["code_panel"].as_str().unwrap()),
+        ["Lines 5 to 6 not shown: `give`."]
+    );
+}
+
+#[test]
+fn a_macro_argument_can_supply_both_a_call_and_a_declaration() {
+    let source = include_str!("../92/a_function_in_a_macro.rs");
+    let p = retained(source, &[]);
+    assert_eq!(p["author_warnings"][0][0], 9);
+    assert!(p["author_warnings"][0][1]
+        .as_str()
+        .unwrap()
+        .contains("line 8"));
+    assert!(p["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("x is copied into y."));
+    let other = source
+        .replace("cfg(any())", "cfg(all())")
+        .replace("fn title() -> i32 { 42 }", "");
+    super::super::check_compiler(&other, &[("E0382", 14, 13)]);
+}
+
+#[test]
+fn recognise_the_macro_definition_at_the_written_call() {
+    let helper = "fn ready() -> bool { true } // rustviz: hide\n";
+    let ordinary = r#"use std::println as show;
+fn read() {
+    debug_assert!(ready());
+    show!("{}", ready());
+}"#;
+    let p = page(&format!("{helper}{ordinary}"), &[]);
+    assert_eq!(
+        p["inventory"][0]["hidden"], true,
+        "{:?}",
+        p["author_warnings"]
+    );
+
+    for example in [
+        r#"macro_rules! println { ($e:expr) => { std::println!("{}", $e) }; }
+fn read() { println!(ready()); }"#,
+        r#"macro_rules! read { ($e:expr) => { $e }; }
+fn show() { println!("{}", read!(ready())); }"#,
+        r#"macro_rules! read { ($e:expr) => { $e }; }
+fn show() { read!(println!("{}", ready())); }"#,
+    ] {
+        let p = retained(&format!("{helper}{example}"), &[]);
+        assert!(p["author_warnings"][0][1]
+            .as_str()
+            .unwrap()
+            .contains("line 3"));
+    }
+}
+
+#[test]
+fn an_ineffective_hide_explains_the_obstacle() {
+    for (source, why) in [
+        (
+            "#[cfg(any())] use shelf::*;\nfn read() {} // rustviz: hide",
+            "glob",
+        ),
+        ("/// Read this.\nfn read() {} // rustviz: hide", "attribute"),
+        (
+            "mod shelf {\nfn read() {} // rustviz: hide\n}",
+            "crate root",
+        ),
+        ("const fn read() {} // rustviz: hide", "const"),
+        (
+            "fn read() { fn look() {} } // rustviz: hide",
+            "another definition",
+        ),
+        (
+            "fn read() {\nlet x = 1; // rustviz: hide\n}",
+            "active free function",
+        ),
+        ("fn read() {} fn look() {} // rustviz: hide", "same lines"),
+    ] {
+        let p = retained(source, &[]);
+        let message = p["author_warnings"][0][1].as_str().unwrap();
+        assert!(message.contains(why), "{source} gave {message}");
+    }
 }

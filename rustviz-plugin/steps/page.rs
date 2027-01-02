@@ -196,7 +196,7 @@ fn a_hidden_helper_keeps_all_original_dates() {
         json!(["Not drawn, because too much happens on one line: `busy`."])
     );
     let code = page["code_panel"].as_str().unwrap();
-    assert!(!code.contains("hidden"));
+    assert!(code.contains("Lines 3 to 5 not shown: `hidden`."));
     assert!(!code.contains("&lt;&amp;&gt;"));
     assert!(code.contains("quiet"));
     assert_eq!(page["inventory"][0]["hidden"], true);
@@ -2820,7 +2820,7 @@ fn a_reference_can_be_lost_at_an_installation_with_no_drop() {
     assert!(old
         .attribute("data-tooltip-text")
         .unwrap()
-        .contains("c was reassigned on L8"));
+        .contains("c was reassigned on L12"));
     assert_eq!(details(old)["pieces"][3], json!([[8, 4, 5]]));
     for example in [
         "count_again",
@@ -2847,7 +2847,7 @@ fn the_cause_names_the_left_side_even_when_the_dot_is_on_a_later_row() {
     ] {
         let lost = marks(&d, "line").find(|&n| at(n, after, "r")).unwrap();
         assert_eq!(details(lost)["pieces"][3][0], anchor);
-        let expected = format!("reassigned on L{}", anchor[0]);
+        let expected = format!("reassigned on L{operation}");
         assert!(lost
             .attribute("data-tooltip-text")
             .unwrap()

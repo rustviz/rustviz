@@ -1376,7 +1376,9 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(rv.notes()[0].ends_with("one line: `busy`."));
             assert!(rv.code_panel_string().contains("flow"));
-            assert!(!rv.code_panel_string().contains("hidden"));
+            assert!(rv
+                .code_panel_string()
+                .contains("Lines 3 to 5 not shown: `hidden`."));
         }
         "order" => {
             let src = include_str!("../../rustviz-plugin/steps/4/order.rs");
@@ -2601,6 +2603,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 2),
         ),
         (
+            "a_comment_on_its_helper",
+            include_str!("../../rustviz-plugin/steps/92/a_comment_on_its_helper.rs"),
+            (2, 1, 0),
+        ),
+        (
+            "two_titles",
+            include_str!("../../rustviz-plugin/steps/92/two_titles.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "borrow_a_ticket",
+            include_str!("../../rustviz-plugin/steps/92/borrow_a_ticket.rs"),
+            (2, 3, 0),
+        ),
+        (
+            "comments_and_strings",
+            include_str!("../../rustviz-plugin/steps/92/comments_and_strings.rs"),
+            (1, 1, 0),
+        ),
+        (
             "groups",
             include_str!("../../rustviz-plugin/steps/15/groups.rs"),
             (18, 0, 0),
@@ -3147,6 +3169,9 @@ fn inline_edits_after_hidden_helpers_use_the_original_bytes() {
     let rv = common::plugin::render(source).unwrap();
     let r = page::verify(source, &rv, common::enabled("RV3_ORACLE"));
     assert_eq!((r.author, r.drawn), (2, 1));
+    assert!(rv
+        .code_panel_string()
+        .contains("Lines 2 to 3 not shown: `r#type`, `<tspan>cafe\u{301}</tspan>`."));
     assert!(rv.author_warnings().is_empty());
     let cuts: Vec<_> = r
         .gaps

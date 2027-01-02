@@ -1,7 +1,7 @@
 //! Re-read each directive, the retained prefix and the declarations
 //! whose drawings it covers. Only whole hidden items can lose rows.
 use super::*;
-use crate::steps::author::Cut;
+use crate::steps::author::{Cut, Hide};
 use rustc_hir::Node;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
 
@@ -14,6 +14,8 @@ pub(super) fn inspect(
     let mut cuts = BTreeMap::new();
     let mut skips = BTreeSet::new();
     let mut hides = BTreeSet::new();
+    let mut preceding = BTreeMap::new();
+    let mut tails = BTreeSet::new();
     if file.text.contains("rustviz") {
         let mut pos = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
         let mut line = 1 + file.text[..pos].matches('\n').count();
@@ -22,8 +24,20 @@ pub(super) fn inspect(
             pos += t.len as usize;
             let token = &file.text[start..pos];
             if let TokenKind::LineComment { doc_style: None } = t.kind {
+                // Read each uninterrupted run of ordinary // lines
+                // forward. Index its start by the following row.
+                if file.text[file.lines[line - 1]..start]
+                    .trim_start_matches(rustc_lexer::is_whitespace)
+                    .is_empty()
+                {
+                    let first = preceding.get(&line).copied().unwrap_or(line);
+                    preceding.insert(line + 1, first);
+                } else {
+                    tails.insert(line);
+                }
                 if let Some((left, command)) = token[2..].split_once(':') {
                     if left.trim() == "rustviz" {
+                        tails.remove(&line);
                         cuts.insert(line, Cut::Comment(start));
                         match command.split_whitespace().next() {
                             Some("skip") => {
@@ -41,13 +55,13 @@ pub(super) fn inspect(
         }
     }
     let plan = &file.author;
-    let helpers = crate::steps::author::helpers(tcx, file, &hides);
+    let mut warnings = crate::steps::author::helpers(tcx, file, &hides);
     let mut choices = BTreeMap::new();
 
     // Recover eligible functions in heading order. Keep each maximal
     // interval and locate each definition by binary search in that list.
     let mut bodies = Vec::<Site>::new();
-    if !skips.is_empty() || !helpers.is_empty() {
+    if !skips.is_empty() || !warnings.is_empty() {
         for r in records {
             if !matches!(
                 tcx.expn_that_defined(r.def.to_def_id()).expn_data().kind,
@@ -64,7 +78,7 @@ pub(super) fn inspect(
             let Some(s) = locate(span).filter(|_| !span.from_expansion()) else {
                 continue;
             };
-            if helpers.contains(&r.def) {
+            if matches!(warnings.get(&s.first), Some(Hide::CheckRows(id, _)) if *id == r.def) {
                 // Compare the entire proposed run of rows with this
                 // one compiler item. Allow a trailing directive only
                 // when the first row is also the last.
@@ -81,8 +95,17 @@ pub(super) fn inspect(
                             .unwrap_or(file.text.len() - s.end)
                 };
                 if file.text[first..last].trim() == file.snippet(s) {
-                    for row in s.first..=s.last {
-                        cuts.insert(row, Cut::Hidden);
+                    let first = preceding.get(&s.first).copied().unwrap_or(s.first);
+                    if first != s.first && tails.contains(&(first - 1)) {
+                        warnings.insert(s.first, Hide::SplitComment);
+                        continue;
+                    }
+                    let name = tcx
+                        .def_ident_span(r.def)
+                        .and_then(&locate)
+                        .context("missing helper name")?;
+                    for row in first..=s.last {
+                        cuts.insert(row, Cut::Hidden((row == s.first).then_some(name)));
                     }
                     choices.insert(
                         r.owner,
@@ -91,7 +114,7 @@ pub(super) fn inspect(
                             hidden: true,
                         },
                     );
-                    hides.remove(&s.first);
+                    warnings.remove(&s.first);
                 }
             } else if skips.contains(&s.first)
                 && bodies.last().is_none_or(|outer| outer.end < s.end)
@@ -104,7 +127,7 @@ pub(super) fn inspect(
         cuts == plan.cuts && skips == plan.skip,
         "wrong directive or source prefix"
     );
-    ensure!(hides == plan.refused_hides, "wrong hide warnings");
+    ensure!(warnings == plan.refused_hides, "wrong hide warnings");
     for r in records {
         let first = bodies.partition_point(|s| s.end <= r.heading.start);
         if let Some(s) = bodies.get(first) {

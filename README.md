@@ -522,9 +522,9 @@ file can still be drawn. A `// rustviz: skip` on a function leaves out its
 drawing. On a `let` it requests omission of that variable. All
 variables needed for a surviving explanation stay. On the first line
 of a simple helper at the crate root, `// rustviz: hide` can also
-remove its code. Later lines keep their numbers. If removing the helper
-could change what the remaining code means, RustViz keeps it and
-tells the author. See the [author rules](rustviz-plugin/steps/15-excerpts.md).
+omit its code and the ordinary `//` lines immediately above it. One
+quiet row identifies each gap. Later lines keep their numbers. When
+RustViz keeps a requested helper, it tells the author why. See the [author rules](rustviz-plugin/steps/15-excerpts.md).
 
 See the [full list of known
 limitations](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Alimitation)

@@ -163,6 +163,12 @@ fn the_author_selects_a_definition_once() {
     assert_eq!(entries[1]["name"], "due");
     assert_eq!(entries[1]["hidden"], true);
     assert_eq!(entries[2]["drawn"], true);
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let mut rows = code.descendants().filter(|n| n.has_tag_name("text"));
+    let gap = rows.nth(8).unwrap();
+    assert_eq!(gap.text(), Some("Lines 9 to 11 not shown: `due`."));
+    assert!(!gap.has_attribute("data-rv-line"));
+    assert_eq!(rows.next().unwrap().attribute("data-rv-line"), Some("12"));
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert!(!doc
         .descendants()
