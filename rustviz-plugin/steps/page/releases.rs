@@ -30,6 +30,65 @@ fn links(n: Node<'_, '_>) -> Vec<u64> {
 }
 
 #[test]
+fn a_separate_end_returns_to_the_owner_on_exactly_the_visits_of_the_loan() {
+    let page = draw("107/back_to_owner");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(arrows(&d, "6").len(), 2);
+    assert_eq!(arrows(&d, "11").len(), 1);
+    for (row, call, owner, ways, pieces) in [
+        (
+            "6",
+            "say",
+            "a",
+            Some("1"),
+            json!([[[6, 4, 7]], [[6, 16, 17]]]),
+        ),
+        (
+            "6",
+            "say",
+            "b",
+            Some("2"),
+            json!([[[6, 4, 7]], [[6, 28, 29]]]),
+        ),
+        (
+            "11",
+            "v[i]",
+            "v",
+            None,
+            json!([[[11, 8, 9]], [[11, 12, 13]]]),
+        ),
+    ] {
+        let open = marks(&d, "arrow")
+            .find(|&m| at(m, row, owner) && m.attribute("data-rv-event") == Some("borrow"))
+            .unwrap();
+        let end = arrows(&d, row)
+            .into_iter()
+            .find(|m| m.attribute("data-rv-to-label") == Some(owner))
+            .unwrap();
+        assert!(at(end, row, call));
+        assert_eq!(end.attribute("data-rv-var"), open.attribute("data-rv-to"));
+        assert_eq!(end.attribute("data-rv-to"), open.attribute("data-rv-var"));
+        assert_eq!(end.attribute("data-rv-ways"), ways);
+        assert_eq!(open.attribute("data-rv-ways"), ways);
+        assert!(end
+            .children()
+            .any(|n| n.attribute("stroke-dasharray") == Some("5 3")));
+        assert_eq!(details(end)["pieces"], pieces);
+        let mut dots =
+            marks(&d, "dot").filter(|&m| at(m, row, owner) && details(m) == details(end));
+        assert_eq!(dots.next().unwrap().attribute("data-rv-ways"), ways);
+        assert!(dots.next().is_none());
+    }
+    // A direct call with no intervening action still takes one arrow.
+    let direct = marks(&d, "arrow")
+        .filter(|n| n.attribute("data-rv-line") == Some("16"))
+        .collect::<Vec<_>>();
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].attribute("data-rv-event"), Some("borrow"));
+    assert_eq!(direct[0].attribute("data-rv-to-label"), Some("say"));
+}
+
+#[test]
 fn two_arms_choose_red_and_only_one_borrow_ends() {
     let page = draw("68/teams");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

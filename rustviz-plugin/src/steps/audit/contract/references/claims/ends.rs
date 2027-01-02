@@ -397,6 +397,28 @@ impl Application<'_> {
             _ => bail!("wrong reason for end"),
         };
         ensure!(owner == label, "wrong owner at end");
+        // A call that actually received this address must account
+        // for the reverse transfer on a separate end. The combined
+        // case has just one outward arrow. A lifetime alone provides
+        // no address to send back.
+        if let Some(history::LastUse {
+            by: Holder::Argument { call, .. } | Holder::Element { call },
+            ..
+        }) = end.last()
+        {
+            let arrow = self.transfers.get(&(h.events.len() + i));
+            if matches!(word.fact, Fact::Direct(..)) {
+                ensure!(arrow.is_none(), "duplicate end on a direct borrow");
+            } else {
+                ensure!(
+                    arrow.is_some_and(|a| a.from == Subject::Call(call)
+                        && a.to == Subject::Slot(source.slot)
+                        && !a.moves
+                        && a.word.fact == Fact::Release(i)),
+                    "missing return from call"
+                );
+            }
+        }
         ensure!(
             *still
                 == self.remaining(end, source.slot)?.map(|place| Remaining {

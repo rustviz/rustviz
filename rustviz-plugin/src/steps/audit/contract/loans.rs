@@ -1242,7 +1242,7 @@ impl Loans<'_> {
                                 "wrong end after element copy"
                             );
                             let claim = payment(EndCause::AfterCopy);
-                            (release(claim), None)
+                            (release(claim), Some(Subject::Call(call)))
                         }
                         Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
                             let reset = matches!(l.by, Holder::Replaced { .. });
@@ -1447,11 +1447,7 @@ impl Loans<'_> {
                                     continue;
                                 }
                             }
-                            if k == operand && access.kind == BorrowKind::Shared {
-                                (word, None)
-                            } else {
-                                (word, Some(Subject::Call(call)))
-                            }
+                            (word, Some(Subject::Call(call)))
                         }
                     };
                     (row, word, from)

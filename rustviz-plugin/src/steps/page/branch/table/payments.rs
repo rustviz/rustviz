@@ -106,16 +106,11 @@ impl Table<'_> {
             }
             End::Use(u) => match u.by {
                 Holder::Named { slot, .. } => Some(Port::Binding(slot)),
-                Holder::Element { call } => Some(Port::Function(self.date(r, Local::Event(call))?)),
-                Holder::Argument { operand, call } => {
-                    let Action::Borrow { access, .. } = h.events[e.issue].action else {
-                        bail!("end without issue")
-                    };
-                    if operand == e.issue && access.kind == history::BorrowKind::Shared {
-                        None
-                    } else {
-                        Some(Port::Function(self.date(r, Local::Event(call))?))
-                    }
+                // Every separate end paid by a call or a copy
+                // through Index has an issuing sign. Packing may
+                // still fold a direct end into the outward arrow.
+                Holder::Element { call } | Holder::Argument { call, .. } => {
+                    Some(Port::Function(self.date(r, Local::Event(call))?))
                 }
                 Holder::Lifetime { .. }
                 | Holder::Storage { .. }

@@ -3,6 +3,51 @@
 use super::*;
 
 #[test]
+fn a_separate_return_needs_its_arrow_and_sign_even_when_the_dot_survives() {
+    with_compiler("107/back_to_owner", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        let doc = Document::parse(&good.timeline_panel).unwrap();
+        for owner in ["a", "b", "v"] {
+            let back = doc
+                .descendants()
+                .find(|m| {
+                    m.attribute("data-rv-event") == Some("end_borrow")
+                        && m.attribute("data-rv-to-label") == Some(owner)
+                })
+                .unwrap();
+            let (_, y) = back
+                .first_element_child()
+                .unwrap()
+                .attribute("points")
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .split_once(',')
+                .unwrap();
+            let top = (y.parse::<i32>().unwrap() - 13).to_string();
+            let sign = doc
+                .descendants()
+                .find(|m| {
+                    m.attribute("data-rv-kind") == Some("fn")
+                        && m.attribute("data-rv-var") == back.attribute("data-rv-var")
+                        && m.first_element_child().unwrap().attribute("y") == Some(top.as_str())
+                })
+                .unwrap();
+            for mark in [back, sign] {
+                let mut page = page::render(&file, &records);
+                page.timeline_panel.replace_range(mark.range(), "");
+                Document::parse(&page.timeline_panel).unwrap();
+                assert!(publish(tcx, &file, &records, page).is_err(), "{owner}");
+            }
+        }
+        publish(tcx, &file, &records, good).unwrap();
+    });
+}
+
+#[test]
 fn even_a_pale_sibling_needs_its_own_name_and_rights() {
     with_compiler("104/other_arm", |tcx, mut file| {
         let mut records = read(tcx, &mut file);

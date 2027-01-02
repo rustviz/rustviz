@@ -1824,7 +1824,7 @@ fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
 }
 
 #[test]
-fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
+fn a_waiting_call_returns_a_borrow_for_both_an_address_and_a_copy() {
     let page = draw("11/arguments");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let end = "see has returned, so this immutable borrow of x ends here.";
@@ -1841,9 +1841,13 @@ fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
         Some("see borrows x immutably until it returns.")
     );
     assert_eq!(start.attribute("data-rv-event"), Some("borrow"));
-    assert!(!marks(&doc, "arrow").any(|n| at(n, "26", "see")));
-    assert!(marks(&doc, "dot")
-        .any(|n| at(n, "26", "x") && n.attribute("data-tooltip-text") == Some(end)));
+    let ret = marks(&doc, "arrow").find(|&n| at(n, "26", "see")).unwrap();
+    assert_eq!(ret.attribute("data-rv-var"), start.attribute("data-rv-to"));
+    assert_eq!(ret.attribute("data-rv-to"), start.attribute("data-rv-var"));
+    assert_eq!(ret.attribute("data-rv-event"), Some("end_borrow"));
+    assert_eq!(ret.attribute("data-tooltip-text"), Some(end));
+    assert_eq!(details(ret)["pieces"], json!([[[24, 4, 7]], [[24, 9, 10]]]));
+    assert!(marks(&doc, "dot").any(|n| at(n, "26", "x") && details(n) == details(ret)));
     let page = draw("11/holders");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let shared = marks(&doc, "line").find(|&n| at(n, "8", "x")).unwrap();

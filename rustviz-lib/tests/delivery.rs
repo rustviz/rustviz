@@ -4420,6 +4420,11 @@ fn moves_and_omissions_reach_the_library() {
             (7, 0, 0),
         ),
         (
+            "back_to_owner",
+            include_str!("../../rustviz-plugin/steps/107/back_to_owner.rs"),
+            (4, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),
@@ -4748,6 +4753,28 @@ fn an_argument_number_is_a_source_coordinate() {
     ] {
         let changed = timeline.replace(from, to);
         assert_ne!(changed, timeline);
+        assert!(
+            std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_separate_call_end_keeps_the_return_to_its_owner() {
+    let source = include_str!("../../rustviz-plugin/steps/107/back_to_owner.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 4);
+    let timeline = page.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&timeline).unwrap();
+    for owner in ["a", "b", "v"] {
+        let arrow = doc.descendants().find(|m| {
+            m.attribute("data-rv-event") == Some("end_borrow")
+                && m.attribute("data-rv-to-label") == Some(owner)
+        }).unwrap();
+        let mut changed = timeline.to_string();
+        changed.replace_range(arrow.range(), "");
+        roxmltree::Document::parse(&changed).unwrap();
         assert!(
             std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
                 .is_err()

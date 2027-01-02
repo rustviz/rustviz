@@ -1264,31 +1264,19 @@ impl Book<'_> {
         }
         let mut dots = vec![self.named(owner, word.clone(), after)];
         let row = self.h.events[end.after].row;
-        match end.by {
-            Holder::Named { slot: s, .. } => {
-                let brush = if matches!(
-                    self.h.events[end.after].action,
-                    Read {
-                        mode: Mode::Move,
-                        ..
-                    } | Mention { receipt: None, .. }
-                ) {
-                    Brush::Missing
-                } else {
-                    self.access(s, (end.after, Some(rank)))
-                };
-                dots.push(self.named(s, word.clone(), brush))
-            }
-            // Some direct loans need only the owner dot.
-            Holder::Argument { .. } if !self.view.sending(id) => {
-                self.body.moments.push(Moment::dots(row, dots));
-                return;
-            }
-            Holder::Element { .. } => {
-                self.body.moments.push(Moment::dots(row, dots));
-                return;
-            }
-            _ => {}
+        if let Holder::Named { slot: s, .. } = end.by {
+            let brush = if matches!(
+                self.h.events[end.after].action,
+                Read {
+                    mode: Mode::Move,
+                    ..
+                } | Mention { receipt: None, .. }
+            ) {
+                Brush::Missing
+            } else {
+                self.access(s, (end.after, Some(rank)))
+            };
+            dots.push(self.named(s, word.clone(), brush));
         }
         self.transfer(row, from, Port::Column(owner), false, word, dots);
     }
