@@ -280,3 +280,14 @@ the extra outlives constraint on the private return, is in
   the examples. rustviz-lib/tests/common/page/loans and its
   new elements module follow a reference back to the visible
   copy arrow, incoming list, brackets and destination.
+
+The two-shelf example also changes when the calculations in
+values/choices and audit/contract/basis have all their inputs.
+values/enclosed shares each binding's positions. The check in
+audit/contract/basis/positions collects the paths between
+bindings before it answers any question about a loan.
+words/across and audit/speech/across give and check a shorter
+sentence when *all* the alternatives are copied references.
+rustviz-lib/tests/common/page also follows the incoming
+references stored through a mutable list. Its loans module
+requires every set of brackets named in the joined line.

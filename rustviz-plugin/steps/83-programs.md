@@ -116,3 +116,21 @@ The next run accepted and executed all forty again. The list
 programs reached **20 of 20**, including total_score and last_seat.
 The decisions stayed at **15 of 20**. The first five rows in the
 preceding table still apply. There is one program per obstacle.
+
+## After copying a reference from a list
+
+[reading_list](83/reading_list.rs) now draws in full. The
+subscript supplies a title. Reusing the list does not require
+the private address used to look up that title. In this case
+the earlier references come from string literals.
+
+All forty compiled and ran again. **16 of 20 decisions** and
+**20 of 20 lists** draw in full. Each remaining obstacle occurs
+once.
+
+| Program | First obstacle |
+| --- | --- |
+| [page_number](83/page_number.rs) | L2 introduces a pattern binding in a let chain. |
+| [garden](83/garden.rs) | L15 reads two individual fields of mint. |
+| [shopping](83/shopping.rs) | L6 consumes the basket in a for loop. |
+| [word_game](83/word_game.rs) | L3 returns early. |

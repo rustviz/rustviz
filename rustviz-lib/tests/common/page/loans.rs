@@ -825,11 +825,33 @@ impl<'a> Loans<'a> {
             .and_then(|s| s.strip_suffix('.'))
         {
             assert!(reference && !pointer && other.is_none() && !premises.is_empty());
-            assert_eq!(
-                origins.elements,
-                premises.iter().map(|&k| (k, list)).collect(),
-                "{sentence}"
-            );
+            let mut owners = Vec::new();
+            let mut keys = origins.elements;
+            for &k in premises {
+                if let Some(&(_, owner)) = keys.iter().find(|(site, _)| *site == k) {
+                    keys.remove(&(k, owner));
+                    if !owners.contains(&owner) {
+                        owners.push(owner);
+                    }
+                } else {
+                    // Multiple transfers may also link the names
+                    // through which the selected elements arrived.
+                    assert!(
+                        headers
+                            .values()
+                            .any(|(_, _, binding, reference, ..)| *binding == k && *reference),
+                        "{sentence}"
+                    );
+                }
+            }
+            assert!(keys.is_empty(), "missing brackets for {sentence}");
+            let names = match owners.as_slice() {
+                [] => panic!("no list supplying {name}"),
+                [one] => one.to_string(),
+                [a, b] => format!("{a} or {b}"),
+                [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+            };
+            assert_eq!(list, names, "{sentence}");
             assert!(origins.calls.is_empty() && origins.heads.is_empty());
         } else if reborrow || received {
             assert!(reference && other.is_none() && !premises.is_empty());

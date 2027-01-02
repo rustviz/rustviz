@@ -124,13 +124,30 @@ impl Reader<'_> {
             ensure!(a.targets.len() >= 2, "missing alternative");
             next(self)?;
             self.take(x)?;
-            self.take(if allowed.through().is_some() {
-                " is a mutable"
+            let lists: Vec<_> = a
+                .targets
+                .iter()
+                .filter_map(|target| {
+                    if let Referent::Element(owner) = target {
+                        Some(owner.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if lists.len() == a.targets.len() {
+                ensure!(allowed.through().is_none(), "mutable copy of a reference");
+                self.take(" holds an immutable reference copied out of ")?;
+                self.alternatives(&lists)?;
             } else {
-                " is an immutable"
-            })?;
-            self.take(" reference to ")?;
-            self.objects(&a.targets)?;
+                self.take(if allowed.through().is_some() {
+                    " is a mutable"
+                } else {
+                    " is an immutable"
+                })?;
+                self.take(" reference to ")?;
+                self.objects(&a.targets)?;
+            }
         }
         if a.empty {
             next(self)?;

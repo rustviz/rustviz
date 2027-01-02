@@ -302,3 +302,38 @@ fn the_borrow_of_books_and_the_two_borrows_of_titles_have_different_ends() {
         assert!(Member::derive(tcx, &file, &Grid::new(&file), r).is_err());
     });
 }
+
+#[test]
+fn the_other_shelf_supplies_the_same_destination() {
+    reject_word_change(
+        "84/two_shelves",
+        "title holds an immutable reference copied out of day or night.",
+        "title holds an immutable reference copied out of day.",
+    );
+    with_compiler("84/two_shelves", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for (r, name) in records.iter_mut().take(2).zip([7, 5]) {
+            let h = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .values_mut()
+                .next()
+                .unwrap()
+                .observed;
+            let title = h
+                .shared
+                .enclosed
+                .values_mut()
+                .find(|e| matches!(e.by, history::Holder::Named {slot,..} if slot == name))
+                .unwrap();
+            assert_eq!(title.issues.len(), 2);
+            title.issues.pop();
+            assert!(Member::derive(tcx, &file, &Grid::new(&file), r).is_err());
+        }
+    });
+}

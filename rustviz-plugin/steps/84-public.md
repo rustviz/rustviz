@@ -134,3 +134,14 @@ The installed run passed 33 files, 245 functions, 239 drawings,
 the route through push when looking for blue in later_book. The
 [arrows for the receiver](84-reference-elements.md) account for
 the second diagnostic on a new use of books.
+
+[two_shelves](84/two_shelves.rs) brings the public run to
+34 files, 250 functions, 244 drawings, 9,792 marks and 5,706
+edits. The 18 separate changes of red and blue in this lesson
+gave the [predicted answers](84-reference-elements.md), including
+the contrast between a copy from one shelf and a choice between
+shelves. The page reader failed the first version of the shorter
+joined sentence. It still demanded the longer wording for a
+mixture of sources. It now requires all the linked lists in
+the shorter form, and only accepts that form when every source
+is a copied element.

@@ -350,7 +350,6 @@ pub(super) fn predict(
             return Err(Error::Carrier);
         }
     }
-    super::enclosed::requirements(f, events, &mut shared)?;
     let mut ends = vec![events.len(); latest.len()];
     for c in closes {
         for &s in &c.slots {

@@ -1,7 +1,7 @@
 //! Extra lifetime requirements of whole values. The flow of issues
 //! through type positions is independent of the flow of receipts.
 //! In particular an earlier pop can depend on a later push.
-use super::{Check, Error, Function, Kind};
+use super::{Check, Error, Function, Kind, Paths, Slot};
 use crate::steps::history::{Action::*, *};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,7 +21,6 @@ struct Value {
 #[derive(Default)]
 struct Flow {
     edges: Vec<Vec<usize>>,
-    seeds: Vec<(usize, Id)>,
     // The pointed-to value becomes the value of a reference name.
     // Requirements crossing this edge count even at its first lifetime.
     opens: BTreeSet<(usize, usize)>,
@@ -109,15 +108,14 @@ impl Flow {
         Ok(())
     }
 
-    fn finish(self) -> Vec<[BTreeSet<Id>; 2]> {
-        let mut reached = vec![[BTreeSet::new(), BTreeSet::new()]; self.edges.len()];
-        let mut queue: Vec<_> = self
-            .seeds
+    fn finish(&self, seeds: Vec<(usize, Id)>) -> BTreeMap<usize, [BTreeSet<Id>; 2]> {
+        let mut reached = BTreeMap::<usize, [BTreeSet<Id>; 2]>::new();
+        let mut queue: Vec<_> = seeds
             .into_iter()
             .map(|(p, issue)| (p, issue, false))
             .collect();
         while let Some((p, issue, opened)) = queue.pop() {
-            if reached[p][usize::from(opened)].insert(issue) {
+            if reached.entry(p).or_default()[usize::from(opened)].insert(issue) {
                 queue.extend(
                     self.edges[p]
                         .iter()
@@ -129,16 +127,43 @@ impl Flow {
     }
 }
 
-pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) -> Check<()> {
-    if !events.iter().any(|e| match &e.action {
-        Build { result, .. } | Call { result, .. } => !result.inner_lifetimes().is_empty(),
-        _ => false,
-    }) && f.bindings.iter().all(|b| b.ty.inner_lifetimes().is_empty())
+// The lifetime positions of a binding belong to the body. Private
+// operands and the dates of uses and loans belong to one visit.
+pub(super) fn requirements(f: &Function, paths: &mut Paths<History>) -> Check<()> {
+    if f.bindings.iter().all(|b| b.ty.inner_lifetimes().is_empty())
+        && paths.iter().all(|p| {
+            !p.value.events.iter().any(|e| match &e.action {
+                Build { result, .. } | Call { result, .. } => !result.inner_lifetimes().is_empty(),
+                _ => false,
+            })
+        })
     {
         return Ok(());
     }
     let mut flow = Flow::default();
     let names: Vec<_> = f.bindings.iter().map(|b| flow.value(&b.ty)).collect();
+    let mut visits = Vec::with_capacity(paths.len());
+    for path in paths.iter() {
+        visits.push(constraints(f, &path.value, &mut flow, &names)?);
+    }
+    for (visit, h) in visits.into_iter().zip(paths.values_mut()) {
+        visit.record(&names, &flow, &mut h.shared);
+    }
+    Ok(())
+}
+
+struct Visit {
+    seeds: Vec<(usize, Id)>,
+    values: Vec<Value>,
+    consumers: BTreeMap<Id, (Holder, Id)>,
+    receipts: BTreeMap<Id, Slot>,
+    last: BTreeMap<Id, Id>,
+}
+
+fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> Check<Visit> {
+    let events = &h.events;
+    let shared = &h.shared;
+    let mut seeds = Vec::new();
     let mut values: Vec<Value> = Vec::with_capacity(events.len());
     let mut consumers = BTreeMap::new();
     let mut receipts = BTreeMap::new();
@@ -181,8 +206,7 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                 last.insert(*receipt, id);
                 let head = flow.fresh(false);
                 value.cells.push(head);
-                flow.seeds
-                    .extend(shared.lineage(id).map(|issue| (head.node, issue)));
+                seeds.extend(shared.lineage(id).map(|issue| (head.node, issue)));
                 let name = &names[source.slot];
                 let ty = &f.bindings[source.slot].ty;
                 // The formatter can also borrow a reference itself.
@@ -325,7 +349,7 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                             flow.edge(*parent, head, false);
                         }
                     }
-                    flow.seeds.extend(
+                    seeds.extend(
                         shared
                             .required(&Origin::Result(id))
                             .map(|issue| (head.node, issue)),
@@ -350,47 +374,67 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
         }
         values.push(value);
     }
-    let reached = flow.finish();
-    let mut save = |id, by, last, value: &Value, skip| {
-        let mut issues = BTreeSet::new();
-        for (position, p) in value.cells.iter().enumerate() {
-            let [direct, opened] = &reached[p.node];
-            issues.extend(opened.iter().copied());
-            if position >= skip {
-                issues.extend(direct.iter().copied());
+    Ok(Visit {
+        seeds,
+        values,
+        consumers,
+        receipts,
+        last,
+    })
+}
+
+impl Visit {
+    fn record(self, names: &[Value], flow: &Flow, shared: &mut Shared) {
+        let Visit {
+            seeds,
+            values,
+            consumers,
+            receipts,
+            last,
+        } = self;
+        let reached = flow.finish(seeds);
+        let mut save = |id, by, last, value: &Value, skip| {
+            let mut issues = BTreeSet::new();
+            for (position, p) in value.cells.iter().enumerate() {
+                let Some([direct, opened]) = reached.get(&p.node) else {
+                    continue;
+                };
+                issues.extend(opened.iter().copied());
+                if position >= skip {
+                    issues.extend(direct.iter().copied());
+                }
             }
-        }
-        if !issues.is_empty() {
-            shared.enclosed.insert(
-                id,
-                Held {
-                    by,
-                    last,
-                    issues: issues.into_iter().collect(),
-                },
+            if !issues.is_empty() {
+                shared.enclosed.insert(
+                    id,
+                    Held {
+                        by,
+                        last,
+                        issues: issues.into_iter().collect(),
+                    },
+                );
+            }
+        };
+        for (receipt, slot) in receipts {
+            let name = &names[slot];
+            save(
+                receipt,
+                Holder::Named { slot, receipt },
+                last.get(&receipt).copied().unwrap_or(receipt),
+                name,
+                name.skip,
             );
         }
-    };
-    for (receipt, slot) in receipts {
-        let name = &names[slot];
-        save(
-            receipt,
-            Holder::Named { slot, receipt },
-            last.get(&receipt).copied().unwrap_or(receipt),
-            name,
-            name.skip,
-        );
+        for (producer, (by, last)) in consumers {
+            let value = &values[producer];
+            let skip = if matches!(by, Holder::Contribution { .. }) {
+                0
+            } else {
+                value.skip
+            };
+            save(producer, by, last, value, skip);
+        }
     }
-    for (producer, (by, last)) in consumers {
-        let value = &values[producer];
-        let skip = if matches!(by, Holder::Contribution { .. }) {
-            0
-        } else {
-            value.skip
-        };
-        save(producer, by, last, value, skip);
-    }
-    Ok(())
 }
 
 // An output of a call is delivered on the very edge where the

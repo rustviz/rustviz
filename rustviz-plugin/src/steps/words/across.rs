@@ -97,15 +97,30 @@ impl Across {
         let name = &self.name;
         let mut facts = vec![];
         if !self.targets.is_empty() {
-            let how = if allowed.through().is_some() {
-                "a mutable"
+            let lists = self
+                .targets
+                .iter()
+                .map(|target| match target {
+                    Referent::Element(list) => Some(list.clone()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(lists) = lists {
+                facts.push(format!(
+                    "{name} holds an immutable reference copied out of {}",
+                    disjunction(&lists)
+                ));
             } else {
-                "an immutable"
-            };
-            facts.push(format!(
-                "{name} is {how} reference to {}",
-                Referent::alternatives(&self.targets)
-            ));
+                let how = if allowed.through().is_some() {
+                    "a mutable"
+                } else {
+                    "an immutable"
+                };
+                facts.push(format!(
+                    "{name} is {how} reference to {}",
+                    Referent::alternatives(&self.targets)
+                ));
+            }
         }
         if self.empty {
             facts.push(format!("{name} may have no value yet"));

@@ -110,9 +110,19 @@ impl<'a> Facts<'a> {
                 literal: path.value.literal,
             });
         }
+        let mut bindings = positions::Bindings::default();
+        let mut plans = Vec::with_capacity(walks.len());
+        for w in &walks {
+            let syntax = w.syntax(file, &program)?;
+            let requirements = w.requirements(&syntax.forwarded, &mut bindings)?;
+            plans.push((syntax, requirements));
+        }
         let (mut visits, extra): (Vec<_>, Vec<_>) = walks
             .iter()
-            .map(|w| w.derive(file, &walks, &program))
+            .zip(plans)
+            .map(|(w, (syntax, requirements))| {
+                w.derive(file, &walks, syntax, requirements, &bindings)
+            })
             .collect::<Result<Vec<_>>>()?
             .into_iter()
             .unzip();
@@ -297,7 +307,9 @@ impl<'a> Basis<'a> {
         &self,
         file: &File,
         peers: &[Basis<'_>],
-        program: &declarations::Program,
+        syntax: blocks::Syntax,
+        requirements: positions::Requirements,
+        bindings: &positions::Bindings,
     ) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
             turns,
@@ -307,7 +319,7 @@ impl<'a> Basis<'a> {
             discards,
             recipients,
             slices,
-        } = self.syntax(file, program)?;
+        } = syntax;
         let mut sources = self.sources()?;
         ensure!(
             recipients.keys().eq(sources.results.keys()),
@@ -321,7 +333,7 @@ impl<'a> Basis<'a> {
             weakened,
         } = self.objects(&sources, &forwarded)?;
         let barriers = self.conflicts(&mut sources, &closes)?;
-        let positions = self.positions(&sources, &forwarded)?;
+        let positions = requirements.positions(&sources, bindings)?;
         let later = self.later(&turns, peers, &sources, &positions)?;
         let (all, caller_bound) = family::ancestors(self.f, peers, &sources)?;
         let chains::Coverage {

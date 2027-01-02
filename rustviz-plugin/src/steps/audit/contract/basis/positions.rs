@@ -29,7 +29,20 @@ impl Inverse {
         }
     }
 
-    fn collect(&self, s: &Sources, cells: impl Iterator<Item = (Position, bool)>) -> Vec<Id> {
+    fn inputs(&self, p: Position, interior: bool) -> impl Iterator<Item = (Position, bool)> + '_ {
+        self.requires
+            .get(&p)
+            .into_iter()
+            .flatten()
+            .map(move |&q| (q, interior || self.opened.contains(&(p, q))))
+    }
+
+    fn collect(
+        &self,
+        s: &Sources,
+        body: &Bindings,
+        cells: impl Iterator<Item = (Position, bool)>,
+    ) -> Vec<Id> {
         let mut walk: Vec<_> = cells.collect();
         let mut seen = BTreeSet::new();
         let mut loans = BTreeSet::new();
@@ -40,12 +53,9 @@ impl Inverse {
                         loans.extend(s.paths[issue].iter().copied());
                     }
                 }
-                if let Some(sources) = self.requires.get(&p) {
-                    walk.extend(
-                        sources
-                            .iter()
-                            .map(|&q| (q, interior || self.opened.contains(&(p, q)))),
-                    );
+                walk.extend(self.inputs(p, interior));
+                if let Some(inputs) = body.0.get(&p) {
+                    walk.extend(inputs.iter().map(|&(q, opened)| (q, interior || opened)));
                 }
             }
         }
@@ -80,12 +90,45 @@ impl Shape {
     }
 }
 
+// Only bindings can join the prerequisites of different visits.
+// Stop at the next binding, retaining whether an element was opened.
+// No loan number or private operand can leave the visit that owns it.
+#[derive(Default)]
+pub(super) struct Bindings(BTreeMap<Position, BTreeSet<(Position, bool)>>);
+
+impl Bindings {
+    fn include(&mut self, graph: &Inverse) {
+        for &p in graph.requires.keys() {
+            if !matches!(p, Binding(..)) {
+                continue;
+            }
+            let mut seen = BTreeSet::new();
+            let mut stack: Vec<_> = graph.inputs(p, false).collect();
+            while let Some((q, opened)) = stack.pop() {
+                if matches!(q, Binding(..)) {
+                    self.0.entry(p).or_default().insert((q, opened));
+                } else if seen.insert((q, opened)) {
+                    stack.extend(graph.inputs(q, opened));
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Requirements {
+    graph: Inverse,
+    types: Vec<Shape>,
+    shapes: Vec<Shape>,
+    consumers: BTreeMap<Id, (Holder, Id)>,
+}
+
 impl Basis<'_> {
-    pub(super) fn positions(
+    pub(super) fn requirements(
         &self,
-        s: &Sources,
         forwarded: &BTreeMap<Id, Vec<Forward>>,
-    ) -> Result<BTreeMap<Id, history::Held>> {
+        body: &mut Bindings,
+    ) -> Result<Requirements> {
         let types: Vec<_> = self.f.bindings.iter().map(|b| Shape::read(&b.ty)).collect();
         let mut shapes: Vec<_> = self
             .events
@@ -99,7 +142,7 @@ impl Basis<'_> {
             })
             .collect();
         if types.iter().chain(&shapes).all(|t| t.width() == t.outer) {
-            return Ok(BTreeMap::new());
+            return Ok(Requirements::default());
         }
         let shared = |id| {
             forwarded
@@ -318,10 +361,39 @@ impl Basis<'_> {
                 _ => {}
             }
         }
+        body.include(&graph);
+        Ok(Requirements {
+            graph,
+            types,
+            shapes,
+            consumers,
+        })
+    }
+}
+
+impl Requirements {
+    pub(super) fn positions(
+        self,
+        s: &Sources,
+        body: &Bindings,
+    ) -> Result<BTreeMap<Id, history::Held>> {
+        let Self {
+            graph,
+            types,
+            shapes,
+            consumers,
+        } = self;
         let mut held = BTreeMap::new();
+        if types.is_empty() && shapes.is_empty() {
+            return Ok(held);
+        }
         for (slot, changes) in s.changes.iter().enumerate() {
             let t = &types[slot];
-            let issues = graph.collect(s, (0..t.width()).map(|p| (Binding(slot, p), p >= t.outer)));
+            let issues = graph.collect(
+                s,
+                body,
+                (0..t.width()).map(|p| (Binding(slot, p), p >= t.outer)),
+            );
             if issues.is_empty() {
                 continue;
             }
@@ -349,6 +421,7 @@ impl Basis<'_> {
             };
             let issues = graph.collect(
                 s,
+                body,
                 (0..shapes[k].width()).map(|p| (Operand(k, p), p >= first)),
             );
             if !issues.is_empty() {

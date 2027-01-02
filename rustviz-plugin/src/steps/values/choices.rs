@@ -529,6 +529,7 @@ pub(super) fn resolve(
     paths: &mut Paths<History>,
     hits: Vec<carriers::ConflictsAt>,
 ) -> Check<()> {
+    enclosed::requirements(f, paths)?;
     let transfers = Transfers::collect(paths)?;
     let caller_bound = transfers.caller_bound(f);
     let mut tests = Tests::new();

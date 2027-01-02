@@ -691,3 +691,27 @@ fn a_later_element_does_not_borrow_its_book_early() {
         check_edit(src, h, line + 2, 1, "exclusive", change, &[]);
     }
 }
+
+#[test]
+fn each_shelf_can_have_its_own_book_until_the_join() {
+    let src = include_str!("84/two_shelves.rs");
+    let rows = checked("84/two_shelves");
+    for (i, title, left, right, join) in
+        [(0, 7, 10, 13, 15), (1, 5, 23, 26, 28), (2, 4, 35, 38, 40)]
+    {
+        for p in paths(&rows[i]) {
+            let holders = p["value"]["shared"]["enclosed"].as_object().unwrap();
+            let installed = holders
+                .values()
+                .find(|h| h["by"]["Named"]["slot"] == title)
+                .unwrap();
+            assert_eq!(installed["issues"].as_array().unwrap().len(), 2);
+        }
+        for (slot, statement) in [(1, "red.push('!');"), (2, "blue.push('!');")] {
+            for (line, book) in [(left, 1), (right, 2), (join, 0)] {
+                let refusal = (i == 2 || book == 0 || slot == book).then_some("E0502");
+                probe(src, &rows[i], line, slot, "exclusive", statement, refusal);
+            }
+        }
+    }
+}
