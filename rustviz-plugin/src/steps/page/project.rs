@@ -268,7 +268,7 @@ impl Request {
                     for &s in r.start.keys() {
                         self.join(s, self.fixed);
                     }
-                    for trail in [&r.test, &r.body, &r.leave] {
+                    for trail in r.parts() {
                         self.controls(trail);
                     }
                 }
@@ -336,7 +336,7 @@ fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> boo
             true
         }
         branch::Stage::Repeat(r) => {
-            for t in [&mut r.test, &mut r.body, &mut r.leave] {
+            for t in r.parts_mut() {
                 restrict_points(t, keep);
             }
             true

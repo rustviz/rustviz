@@ -2,7 +2,7 @@
 use super::*;
 use crate::steps::history::{Holder, Requirement};
 
-fn check_marks(fixture: &'static str, changes: &[(&str, &str, &str, &str, &str)]) {
+pub(super) fn check_marks(fixture: &'static str, changes: &[(&str, &str, &str, &str, &str)]) {
     with_compiler(fixture, |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);

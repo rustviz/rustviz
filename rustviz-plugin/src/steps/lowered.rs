@@ -208,6 +208,7 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
 pub(super) fn size(
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>,
     rows: usize,
+    live_never: Option<mir::Local>,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
     let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
@@ -241,8 +242,7 @@ pub(super) fn size(
     // Include the mutable part of all chains, as in 19.
     let mut bases = 0usize;
     let mut carriers = 0usize;
-    // A final return leaves a destination of type ! in the table.
-    // No instruction, even a storage marker, may mention it.
+    // Only the verified loop marker can mention a never destination.
     for (l, d) in b.local_decls.iter_enumerated() {
         if let ty::Ref(_, _, m) = d.ty.kind() {
             carriers += 1;
@@ -250,7 +250,7 @@ pub(super) fn size(
                 bases += 1;
             }
         }
-        if d.ty.is_never() && counts[l.index()] != 0 {
+        if d.ty.is_never() && counts[l.index()] != usize::from(Some(l) == live_never) {
             return Err((Type, d.source_info.span));
         }
     }
@@ -357,6 +357,10 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
 }
 
 pub(super) fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
+    function(tcx, file, id, at, false)
+}
+
+fn function(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span, root: bool) -> Check<()> {
     if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
         return Err((FunctionItem, at));
     }
@@ -387,6 +391,11 @@ pub(super) fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Ch
                 return Err((Call, at));
             }
         }
+    }
+    // A never result at the root still owes the control and storage
+    // checks below. A call never acquires a result of this type.
+    if root && sig.output().is_never() {
+        return Ok(());
     }
     if matches!(
         classify(tcx, file, sig.output(), at)?,
@@ -679,7 +688,7 @@ fn instructions<'tcx>(
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Program> {
-    signature(tcx, file, id.to_def_id(), tcx.def_span(id))?;
+    function(tcx, file, id.to_def_id(), tcx.def_span(id), true)?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {
@@ -732,6 +741,17 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let (normal, cleanup) = flow::ordered(b, iteration.as_deref())?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
+    // Resolve the return declaration's own token before inspecting
+    // any possible macro invocation or logical negation in the body.
+    if b.return_ty().is_never() && iteration.as_ref().is_some_and(|p| p.syntax.test.is_none()) {
+        let at = b.local_decls[mir::RETURN_PLACE].source_info.span;
+        if at.from_expansion()
+            || at.hi() != at.lo() + rustc_span::BytePos(1)
+            || !bangs.remove(&at.lo())
+        {
+            return Err((Type, at));
+        }
+    }
     let prefixes = flow::conditions::prefixes(b.span, &snippet, &mut bangs)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
@@ -822,7 +842,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             }
         }
     }
-    let (mut size, counts) = size(facts, snippet.lines().count())?;
+    let (mut size, counts) = size(
+        facts,
+        snippet.lines().count(),
+        iteration.as_ref().and_then(|c| c.storage.map(|(_, l)| l)),
+    )?;
     let routes = flow::walks(
         tcx,
         file,
@@ -850,14 +874,20 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         vectors,
         arithmetic,
         normal: routes.paths,
-        iteration,
         definitions,
         switches: routes.switches,
         controls: routes.controls,
         cleanup,
         roots,
         parameters: b.arg_count,
-        result: classify(tcx, file, b.local_decls[mir::RETURN_PLACE].ty, b.span)?,
+        result: if b.return_ty().is_never()
+            && iteration.as_ref().is_some_and(|c| c.syntax.test.is_none())
+        {
+            Kind::NEVER
+        } else {
+            classify(tcx, file, b.return_ty(), b.span)?
+        },
+        iteration,
         size,
     })
 }

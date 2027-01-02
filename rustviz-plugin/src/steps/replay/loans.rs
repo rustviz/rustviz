@@ -358,7 +358,9 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         .iter()
         .filter_map(|loc| map.get_full(loc).map(|(i, _, _)| i))
         .collect();
-    if m.program.switches.is_empty() && reserved.len() != map.len() {
+    // A loop without a test still has distinct entry and body walks.
+    // Only a single whole walk has to contain every issue by itself.
+    if m.program.normal.single().is_some() && reserved.len() != map.len() {
         return Err(bad(0, "issue outside the walk"));
     }
     let mut walk = Walk {

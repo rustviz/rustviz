@@ -670,6 +670,7 @@ impl Frame<'_> {
     /// place with no current receipt is a valid subject.
     fn arm(&mut self, e: &Expr, dest: Delivery) -> Check<Option<Pending>> {
         match &e.form {
+            Form::Block(_) if e.ty == Kind::NEVER => self.branch(e, e.site, dest),
             Form::Block(b) => self.scope(b, &e.ty, dest, false),
             Form::Choose { .. } => self.branch(e, e.site, dest),
             Form::Mention {
@@ -884,7 +885,9 @@ impl Frame<'_> {
                 }
                 self.active.push(slot);
             }
-            Statement::Evaluate(e) if matches!(e.form, Form::Choose { .. }) => {
+            Statement::Evaluate(e)
+                if e.ty == Kind::NEVER || matches!(e.form, Form::Choose { .. }) =>
+            {
                 self.branch(e, completed, Delivery::direct(Destination::Operand))?
                     .ok_or(Error::MissingResult)?;
             }

@@ -253,6 +253,9 @@ pub(super) fn walks<'tcx>(
     }
     let mut controls = markers.statements;
     if let Some(cycle) = cycle {
+        if let Some((loc, _)) = cycle.storage {
+            controls.insert(loc);
+        }
         for (block, row) in b.basic_blocks.iter_enumerated() {
             // For a pattern test a jump to the header can inherit
             // the desugaring span. Both the header and each incoming
@@ -321,7 +324,7 @@ pub(super) fn walks<'tcx>(
         let Some(switch) = switches.get_mut(&bb) else {
             continue;
         };
-        if let Some(p) = cycle.filter(|p| switch.test == p.syntax.test) {
+        if let Some(p) = cycle.filter(|p| Some(switch.test) == p.syntax.test) {
             // A loop closes on one of two edges, never at a shared
             // successor of its arms.
             switch.join = p.header();

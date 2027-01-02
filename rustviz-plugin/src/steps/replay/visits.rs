@@ -107,7 +107,7 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
             .enumerate()
         {
             if i > 0 {
-                m.outline = Outline::read(*tcx, file, *def, m.body, program, &word.via)?;
+                m.outline = Outline::read(*tcx, file, *def, m.body, program, &word.via, true)?;
                 m = m.bindings(f)?;
                 m.visits.clear();
                 m.turns.clear();

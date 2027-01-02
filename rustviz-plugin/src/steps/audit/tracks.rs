@@ -183,9 +183,11 @@ impl Geometry {
                 .closes
                 .iter()
                 .flat_map(|c| {
-                    c.slots.iter().rev().enumerate().map(|(rank, &s)| {
-                        (s, (c.block.end, if h.turns.is_empty() { 0 } else { rank }))
-                    })
+                    c.slots
+                        .iter()
+                        .rev()
+                        .enumerate()
+                        .map(|(rank, &s)| (s, (c.block.end, if h.joined() { rank } else { 0 })))
                 })
                 .collect(),
             events: BTreeMap::new(),

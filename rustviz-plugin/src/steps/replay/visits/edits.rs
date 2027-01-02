@@ -47,6 +47,7 @@ impl Node {
 }
 
 struct Graph<'a> {
+    test: Option<crate::steps::Site>,
     words: Vec<&'a History>,
     next: Vec<Option<usize>>,
     trees: Vec<std::ops::Range<usize>>,
@@ -114,7 +115,7 @@ impl Graph<'_> {
                 let leg = h
                     .turns
                     .first()
-                    .filter(|t| p.from.is_some() && t.start == n.index + 1)
+                    .filter(|t| self.test == Some(t.fork.test) && t.start == n.index + 1)
                     .map(|t| if t.arm == 0 { Leg::Enter } else { Leg::Leave });
                 push(create(n.leaf, n.index + 1, empty), leg);
             } else if let Some(to) = self.next[n.leaf] {
@@ -142,7 +143,11 @@ impl Graph<'_> {
                         // A constant test has no paid operation between
                         // the incoming edge and the selected arm.
                         let row = self.words[to.leaf];
-                        if let Some(t) = row.turns.first().filter(|t| t.start == row.first()) {
+                        if let Some(t) = row
+                            .turns
+                            .first()
+                            .filter(|t| self.test == Some(t.fork.test) && t.start == row.first())
+                        {
                             route.push(if t.arm == 0 { Leg::Enter } else { Leg::Leave });
                         }
                     }
@@ -229,6 +234,7 @@ pub(super) fn check(
     proofs: &mut Paths<Proof>,
 ) -> Check<()> {
     let mut graph = Graph {
+        test: program.iteration.as_ref().and_then(|p| p.syntax.test),
         words: Vec::new(),
         next: Vec::new(),
         trees: Vec::new(),

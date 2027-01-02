@@ -274,7 +274,7 @@ impl Book<'_> {
                 Delivery::Through(self.pointed(write, p.slot))
             }
             Destination::Store(write, p) => match self.replaced(write) {
-                Some(_) if self.h.turns.is_empty() => Delivery::Replace(named(p.slot)),
+                Some(_) if !self.plan.joined => Delivery::Replace(named(p.slot)),
                 _ => Delivery::Named(named(p.slot)),
             },
             Destination::Saving(r) => {

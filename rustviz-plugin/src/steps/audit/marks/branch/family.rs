@@ -349,7 +349,10 @@ pub(in crate::steps::audit) fn forks(
     for (v, (h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
         let bit = 1 << v;
         for t in &h.turns {
-            if f.iteration.as_ref().is_some_and(|s| s.test == t.fork.test) {
+            if f.iteration
+                .as_ref()
+                .is_some_and(|s| s.test == Some(t.fork.test))
+            {
                 continue;
             }
             let fork = forks.entry(t.fork.test.start).or_insert_with(|| Fork {
@@ -531,7 +534,7 @@ impl<'a> Family<'a> {
             }
         }
         family.paired = fresh::derive(f, &mut family)?;
-        family.collect_ends()?;
+        family.collect_ends(f.iteration.as_ref().and_then(|s| s.test))?;
         family.calls()?;
         for (v, visit) in family.visits.iter().enumerate() {
             let bit = 1 << v;

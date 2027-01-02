@@ -27,7 +27,16 @@ impl Ink<'_> {
             ..s.body
         };
         let (start_site, end_site, sign, claim) = if back {
-            (brace, s.keyword, -1, Claim::BackToTest)
+            (
+                brace,
+                s.keyword,
+                -1,
+                if s.test.is_some() {
+                    Claim::BackToTest
+                } else {
+                    Claim::BackToBody
+                },
+            )
         } else {
             (s.keyword, brace, 1, Claim::LeaveWhile)
         };
@@ -44,7 +53,16 @@ impl Ink<'_> {
         let from = number(start.attribute("cy").context("missing start ring")?)?;
         let to = number(finish.attribute("cy").context("missing end ring")?)?;
         ensure!((to - from) * sign > 0, "edge points the wrong way");
-        grid.use_track(if back { s.body.last } else { s.test.last }, from, 6, 6)?;
+        grid.use_track(
+            if back {
+                s.body.last
+            } else {
+                s.test.context("exit without a test")?.last
+            },
+            from,
+            6,
+            6,
+        )?;
         grid.use_track(if back { s.keyword.first } else { s.body.last }, to, 6, 6)?;
 
         let outer = x + sign * 76;
@@ -113,12 +131,15 @@ impl Ink<'_> {
             if h.entry == 0 {
                 continue;
             }
-            let t = h.turns.first().context("no test")?;
-            ensure!(
-                t.fork.test == s.test && t.arm < 2 && (t.arm == 0) == h.to.is_some(),
-                "different while arms"
-            );
-            legs[t.arm] |= 1 << i;
+            let arm = if let Some(test) = s.test {
+                let t = h.turns.first().context("no test")?;
+                ensure!(t.fork.test == test && t.arm < 2, "different while arms");
+                t.arm
+            } else {
+                0
+            };
+            ensure!((arm == 0) == h.to.is_some(), "wrong continuation");
+            legs[arm] |= 1 << i;
             next.extend(h.to);
         }
         let targets = family
@@ -128,27 +149,37 @@ impl Ink<'_> {
             .filter(|(_, v)| next.contains(&v.history.entry))
             .fold(0, |mask, (i, _)| mask | (1 << i));
         let [yes, no] = legs;
-        ensure!(yes != 0 && no != 0 && targets != 0, "missing continuation");
+        ensure!(
+            yes != 0 && (no != 0) == s.test.is_some() && targets != 0,
+            "missing continuation"
+        );
         let mut measured = None;
         for &slot in through {
             let x = axes[slot];
             let why = continuation(file, f, s, family, slot, yes)?;
             let (back, head) = self.side(grid, s, slot, x, true, (yes, targets), why)?;
-            let (branch, exit) = self.side(grid, s, slot, x, false, (no, no), None)?;
-            let levels = [head, branch, back, exit];
+            let dispatch = s
+                .test
+                .map(|_| self.side(grid, s, slot, x, false, (no, no), None))
+                .transpose()?;
+            let levels = (head, back, dispatch);
             ensure!(
                 measured.replace(levels).is_none_or(|old| old == levels),
                 "disconnected control"
             );
         }
         ensure!(self.sides.is_empty(), "extra loop routes");
-        let [head, branch, back, exit] = measured.context("no loop ports")?;
-        ensure!(
-            head < branch && branch < back && back < exit,
-            "wrong control order"
-        );
-        for (i, y) in [head, branch, back, exit].into_iter().enumerate() {
-            self.reserve(y, Use::Loop(i), [yes | no, yes | no, yes, no][i])?;
+        let (head, back, dispatch) = measured.context("no loop ports")?;
+        ensure!(head < back, "reversed return");
+        self.reserve(head, Use::Loop(0), yes | no)?;
+        self.reserve(back, Use::Loop(2), yes)?;
+        if let Some((branch, exit)) = dispatch {
+            ensure!(
+                head < branch && branch < back && back < exit,
+                "wrong control order"
+            );
+            self.reserve(branch, Use::Loop(1), yes | no)?;
+            self.reserve(exit, Use::Loop(3), no)?;
         }
         for (i, v) in family.visits.iter_mut().enumerate() {
             let h = &v.history;
@@ -162,23 +193,25 @@ impl Ink<'_> {
                 }
                 continue;
             }
-            let t = &h.turns[0];
             let take = yes & bit != 0;
-            if take {
-                v.geo.boundaries(0, t, Some(branch), back)?;
-            } else {
-                v.geo.leaving(t, branch, exit)?;
-            }
-            match t.input {
-                history::Input::From(id) | history::Input::Computed(id) => ensure!(
-                    (h.first..t.start).contains(&id),
-                    "missing input to the test"
-                ),
-                history::Input::Constant => {
-                    ensure!(t.start == h.first, "operation on a literal test")
+            if let Some((branch, exit)) = dispatch {
+                let t = &h.turns[0];
+                if take {
+                    v.geo.boundaries(0, t, Some(branch), back)?;
+                } else {
+                    v.geo.leaving(t, branch, exit)?;
                 }
+                match t.input {
+                    history::Input::From(id) | history::Input::Computed(id) => ensure!(
+                        (h.first..t.start).contains(&id),
+                        "missing input to the test"
+                    ),
+                    history::Input::Constant => {
+                        ensure!(t.start == h.first, "operation on a literal test")
+                    }
+                }
+                v.geo.test(t, head, branch)?;
             }
-            v.geo.test(t, head, branch)?;
             for &slot in through {
                 if slot == v.c.columns.len() {
                     continue;
@@ -236,9 +269,12 @@ impl Ink<'_> {
                 }
                 stops.push(Stop::Start(head, access));
                 if take {
-                    stops.push(Stop::Pass(branch));
+                    if let Some((branch, _)) = dispatch {
+                        stops.push(Stop::Pass(branch));
+                    }
                     stops.push(Stop::Suspend(back));
                 } else {
+                    let (branch, exit) = dispatch.context("leave outside while")?;
                     stops.push(Stop::Leave(branch, exit));
                 }
             }
@@ -279,7 +315,7 @@ pub(super) fn question(
             .ok()
             .context("absent binding")?];
         if let State::Moved(id) = a.state {
-            let inside = h.turns.first().is_some_and(|t| t.arm == 0);
+            let inside = h.entry != 0 && h.to.is_some();
             let from_body = matches!(h.events[id].action,Action::Read{source,..}
                 if source.token.start>=s.body.start && source.token.end<=s.body.end);
             age = Some(age.unwrap_or(true) && id < h.first && inside && from_body);
@@ -521,7 +557,10 @@ fn continuation(
                     }
                     let holder = b.label.clone();
                     let line = site.first;
-                    let u = if s.test.start <= site.start && site.end <= s.test.end {
+                    let u = if s
+                        .test
+                        .is_some_and(|t| t.start <= site.start && site.end <= t.end)
+                    {
                         FutureUse::Test { holder, line }
                     } else {
                         let body = s.body.start < site.start && site.end < s.body.end;

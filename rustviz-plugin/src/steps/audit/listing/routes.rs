@@ -58,6 +58,17 @@ impl<'tcx> Visitor<'tcx> for Extent {
         }
         let mut split = Self::default();
         match e.kind {
+            E::Loop(block, _, hir::LoopSource::Loop, _) => {
+                let mut round = Self::ONE;
+                round.visit_block(block);
+                self.stopped = self
+                    .stopped
+                    .saturating_add(self.ways)
+                    .saturating_add(round.ways);
+                self.ways = 0;
+                self.lanes = self.lanes.max(round.lanes);
+                return;
+            }
             E::Loop(block, _, hir::LoopSource::While, _) => {
                 if let Some(hir::Expr {
                     kind: E::If(test, yes, _),

@@ -1502,7 +1502,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
     ) -> Check<Self> {
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &facts.body;
-        let outline = Outline::read(tcx, file, def, body, program, via)?;
+        let outline = Outline::read(tcx, file, def, body, program, via, false)?;
         let retained = elaboration.drops(body, program, via, 0)?;
         Ok(Self {
             tcx,

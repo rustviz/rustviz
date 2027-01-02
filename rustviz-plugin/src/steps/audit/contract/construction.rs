@@ -475,7 +475,7 @@ impl Contract {
             Destination::Binding(_, p, old) => {
                 let name = self.columns[p.slot].label.clone();
                 let d = match old {
-                    Some(_) if h.turns.is_empty() => Delivery::Replace(name),
+                    Some(_) if !h.joined() => Delivery::Replace(name),
                     _ => Delivery::Named(name),
                 };
                 (Subject::Slot(p.slot), Some(p.token), d)
@@ -504,7 +504,7 @@ impl Contract {
                 self.columns[r.slot].add(i, row, word.clone(), Access::Waiting)
             }
             Destination::Binding(write, p, drop)
-                if !h.turns.is_empty() && !h.indirect.contains_key(&write) =>
+                if h.joined() && !h.indirect.contains_key(&write) =>
             {
                 self.columns[p.slot].install(write, row, word.clone(), drop.map(|k| (k, p.token)));
             }

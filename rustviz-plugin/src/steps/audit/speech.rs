@@ -33,6 +33,7 @@ fn possession(ty: &Kind) -> &'static str {
 fn ground(ty: &Ground) -> &str {
     match ty {
         Ground::Unit => "()",
+        Ground::Never => "!",
         Ground::Str => "str",
         Ground::String => "String",
         Ground::Char => "char",
@@ -139,6 +140,7 @@ impl Reader<'_> {
     fn object(&mut self, t: &Ground, cap: bool, short: bool) -> Result<()> {
         let (an, word) = match t {
             Ground::Unit => (false, "unit value".to_owned()),
+            Ground::Never => bail!("no operand of type never"),
             Ground::Str => (false, "string slice".to_owned()),
             Ground::Whole(w) => {
                 let name = if short {
@@ -878,6 +880,7 @@ impl Reader<'_> {
         use Claim::*;
         match claim {
             BackToTest => self.take("The end of the body leads back to the test")?,
+            BackToBody => self.take("The end of the body leads back to the start of the loop")?,
             AcrossTest {
                 owner,
                 through,

@@ -8,6 +8,7 @@ use rustc_middle::mir::{
 };
 use rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts;
 
+mod forever;
 mod outline;
 pub(in crate::steps) use outline::candidate;
 #[cfg(test)]
@@ -22,6 +23,8 @@ pub(in crate::steps) struct Program {
     back: BTreeSet<BasicBlock>,
     #[serde(skip)]
     context: rustc_span::SyntaxContext,
+    #[serde(skip)]
+    pub(in crate::steps) storage: Option<(mir::Location, mir::Local)>,
 }
 
 impl Program {
@@ -76,7 +79,7 @@ fn graph(
         "header"
     );
     let mut back = BTreeSet::new();
-    let mut forward = 0;
+    let mut forward = vec![];
     let mut reached = false;
     for &id in b.basic_blocks.reverse_postorder() {
         reached |= id == head;
@@ -91,16 +94,22 @@ fn graph(
             if reached {
                 back.insert(id);
             } else {
-                forward += 1;
+                forward.push(id);
             }
         }
     }
     ensure!(
-        forward == 1 && !back.is_empty(),
+        forward.len() == 1 && !back.is_empty(),
         "missing entry or return edge"
     );
+    let storage = if syntax.test.is_none() {
+        forever::storage(file, b, &syntax, forward[0])?
+    } else {
+        None
+    };
     let p = Program {
         syntax,
+        storage,
         context,
         head,
         back,
@@ -133,7 +142,7 @@ fn graph(
             }
         }
     }
-    ensure!(exits == 1, "unit exit");
+    ensure!(exits == usize::from(p.syntax.test.is_some()), "unit exit");
     Ok(p)
 }
 

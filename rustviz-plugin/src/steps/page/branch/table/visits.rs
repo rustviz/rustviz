@@ -53,10 +53,14 @@ impl<'h> Table<'h> {
                 if p.to.is_none() {
                     leaving |= r.bit();
                 }
+                let Some(test) = s.test else {
+                    ensure!(p.to.is_some(), "plain loop without a return");
+                    continue;
+                };
                 let turn = h
                     .turns
                     .iter()
-                    .position(|t| t.fork.test == s.test)
+                    .position(|t| t.fork.test == test)
                     .context("missing test")?;
                 let d = self.date(r, Local::Split(turn))?;
                 ensure!(
@@ -65,8 +69,9 @@ impl<'h> Table<'h> {
                 );
             }
         }
-        // A main-list position is in the prelude, test, or
-        // continuation. Structure checked each proper arm.
+        // A main-list position belongs to the prelude, the
+        // head (all of a plain loop), or the continuation.
+        // Structure checked each proper arm.
         for &d in &self.structure.main {
             let domain = self.crossing(d);
             ensure!(
@@ -104,7 +109,7 @@ impl<'h> Table<'h> {
                 let mark = if f
                     .iteration
                     .as_ref()
-                    .is_some_and(|s| s.test == turn.fork.test)
+                    .is_some_and(|s| s.test == Some(turn.fork.test))
                 {
                     let arm = if p.to.is_some() {
                         StrokeStart::Enter

@@ -69,6 +69,13 @@ pub(in crate::steps::audit) struct Facts<'a> {
 }
 
 impl<'a> Facts<'a> {
+    /// A whole straight path starts at entry, exits the
+    /// function and contains no decisions. An empty body can
+    /// have the same empty list of decisions, but returns to a head.
+    pub fn joined(&self) -> bool {
+        self.entry != 0 || self.to.is_some() || !self.turns.is_empty()
+    }
+
     /// Operations owing marks on this visit. Keep the original indices
     /// for looking up the actual suppliers, also before this interval.
     pub fn operations(

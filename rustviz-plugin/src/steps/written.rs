@@ -507,8 +507,15 @@ fn signature(
         return Err((FunctionItem, span));
     };
     source(tcx, item.hir_id(), span)?;
+    let mut never_result = false;
     if let Some(bangs) = root {
         syntax(tcx, item.span, bangs)?;
+        if let hir::FnRetTy::Return(t) = sig.decl.output {
+            if matches!(t.kind, hir::TyKind::Never) {
+                source(tcx, t.hir_id, t.span)?;
+                never_result = bangs.remove(&t.span.lo());
+            }
+        }
     }
     if sig.decl.opt_delegation_sig_id().is_some()
         || !sig.header.is_safe()
@@ -562,7 +569,11 @@ fn signature(
     if regions.len() != generics.params.len() {
         return Err((Generic, sig.span));
     }
-    let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
+    let result = if never_result && signature.output().is_never() {
+        Kind::NEVER
+    } else {
+        kind(tcx, file, d, signature.output(), sig.decl.output.span())?
+    };
     if result.is_reference() {
         return Err((Type, sig.decl.output.span()));
     }
@@ -1235,6 +1246,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Invocation::Vector(inv) => self.vector(e, inv),
             };
         }
+        if let E::Loop(inner, _, hir::LoopSource::Loop, _) = e.kind {
+            return self.plain_loop(e, inner);
+        }
         let base = self.pending.len();
         let ty = kind(
             self.cx,
@@ -1427,23 +1441,54 @@ pub(super) fn at_positions(
         return Err((Expansion, block.span));
     }
     use ty::adjustment::{Adjust, Adjustment as Coercion};
-    // The function body ending in a return diverges. This adjustment
-    // applies only to the block, never to the value being returned.
+    let diverges = iteration.as_ref().is_some_and(|s| s.test.is_none());
+    // The pin erases NeverToAny from ! to ! in THIR. It can still
+    // occur on the outer block, even when the tail itself has type !.
     match r.types.expr_adjustments(e) {
         [] => {}
         [Coercion {
             kind: Adjust::NeverToAny,
             target,
-        }] if scope.return_end().is_some()
+        }] if diverges
+            && result == Kind::NEVER
+            && r.types.expr_ty(e).is_never()
+            && target.is_never() => {}
+        [Coercion {
+            kind: Adjust::NeverToAny,
+            target,
+        }] if (scope.return_end().is_some()
+            || iteration
+                .as_ref()
+                .is_some_and(|s| s.test.is_none() && scope.tail.is_none()))
             && r.types.expr_ty(e).is_never()
             && kind(tcx, file, def, *target, e.span)? == result => {}
         _ => return Err((Adjustment, e.span)),
     }
-    if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
+    if result == Kind::NEVER && !diverges {
+        return Err((Type, block.span));
+    }
+    if diverges {
+        let last = block.expr.unwrap_or(e);
+        let valid = match r.types.expr_adjustments(last) {
+            [] => result == Kind::NEVER,
+            [Coercion {
+                kind: Adjust::NeverToAny,
+                target,
+            }] if target.is_never() => result == Kind::NEVER,
+            [Coercion {
+                kind: Adjust::NeverToAny,
+                target,
+            }] => kind(tcx, file, def, *target, last.span)? == result,
+            _ => false,
+        };
+        if !valid {
+            return Err((Adjustment, last.span));
+        }
+    } else if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
     let ways = if r.branching {
-        branches::check(&scope, block, iteration.as_ref().map(|s| s.expression))?
+        branches::check(&scope, block, iteration.as_ref())?
     } else {
         1
     };

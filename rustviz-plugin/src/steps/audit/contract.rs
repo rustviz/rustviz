@@ -312,7 +312,7 @@ fn scalar(ty: &Kind) -> bool {
             I8 | I16 | I32 | I64 | I128 | Isize | U8 | U16 | U32 | U64 | U128 | Usize | F32 | F64
             | Char | Bool | Unit,
         ) => true,
-        Kind::Value(String | Str | Whole(_)) | Kind::Shared(_) | Kind::Mutable(_) => false,
+        Kind::Value(String | Str | Whole(_) | Never) | Kind::Shared(_) | Kind::Mutable(_) => false,
     }
 }
 

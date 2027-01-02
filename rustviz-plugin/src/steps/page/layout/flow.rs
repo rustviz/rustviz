@@ -445,9 +445,8 @@ impl Drawing<'_> {
             row.fork = true;
         }
         let head = self.allocate(first, Track::default());
-        let tests = r.test.ways;
         let yes = r.body.ways;
-        let no = r.leave.ways;
+        let tests = r.dispatch.as_ref().map_or(yes, |d| d.test.ways);
         for (&s, &brush) in &r.start {
             let incoming = self.pen[s].take().expect("incoming binding");
             self.edge(s, incoming, head, 0);
@@ -459,32 +458,39 @@ impl Drawing<'_> {
                 brush,
             });
         }
-        self.trail(r.test);
-        let switch = self.allocate(r.row, Track::default());
-        let mut exits = vec![];
-        for &s in r.start.keys() {
-            let stem = self.pen[s].take().unwrap();
-            self.edge(s, stem, switch, 0);
-            exits.push((s, stem.brush));
-            self.pen[s] = Some(Pen {
-                at: StrokeStart::Enter,
-                when: switch,
-                shoulder: 0,
-                ways: yes,
-                brush: stem.brush,
-            });
-        }
+        // A missing test has no switch, no state carried past a
+        // switch and no departure. The body starts at the head.
+        let mut exits = r.start;
+        let dispatch = r.dispatch.map(|d| {
+            self.trail(d.test);
+            let switch = self.allocate(d.row, Track::default());
+            for (&s, brush) in &mut exits {
+                let stem = self.pen[s].take().unwrap();
+                self.edge(s, stem, switch, 0);
+                *brush = stem.brush;
+                self.pen[s] = Some(Pen {
+                    at: StrokeStart::Enter,
+                    when: switch,
+                    shoulder: 0,
+                    ways: yes,
+                    brush: *brush,
+                });
+            }
+            (switch, d.leave)
+        });
         self.trail(r.body);
         let back = self.allocate(last, Track::default());
-        let after = self.allocate(last, Track::default());
+        let departure = dispatch
+            .as_ref()
+            .map(|(from, trail)| (*from, self.allocate(last, Track::default()), trail.ways));
         if exits.is_empty() {
-            exits.push((self.no_variable, Brush::Control));
+            exits.insert(self.no_variable, Brush::Control);
         }
         for (s, brush) in exits {
             if s != self.no_variable {
                 let pen = self.pen[s].take().unwrap();
                 self.edge(s, pen, back, 0);
-                self.pen[s] = Some(Pen {
+                self.pen[s] = departure.map(|(_, after, no)| Pen {
                     at: StrokeStart::Leave,
                     when: after,
                     shoulder: 0,
@@ -492,18 +498,16 @@ impl Drawing<'_> {
                     brush,
                 });
             }
-            let sides = [
-                (
-                    back,
-                    head,
-                    yes,
-                    r.returning,
-                    Claim::BackToTest,
-                    r.brace,
-                    r.keyword,
-                ),
-                (switch, after, no, no, Claim::LeaveWhile, r.keyword, r.brace),
-            ];
+            let back_claim = if dispatch.is_some() {
+                Claim::BackToTest
+            } else {
+                Claim::BackToBody
+            };
+            let sides =
+                std::iter::once((back, head, yes, r.returning, back_claim, r.brace, r.keyword))
+                    .chain(departure.map(|(switch, after, no)| {
+                        (switch, after, no, no, Claim::LeaveWhile, r.keyword, r.brace)
+                    }));
             for (from, to, ways, next, claim, token, other) in sides {
                 let link = if from == back {
                     r.reasons.get(&s).cloned()
@@ -525,7 +529,9 @@ impl Drawing<'_> {
                 ));
             }
         }
-        self.trail(r.leave);
+        if let Some((_, leave)) = dispatch {
+            self.trail(leave);
+        }
     }
 
     fn split(&mut self, fork: history::Fork, slots: Vec<Slot>, arms: Vec<Trail>, ways: Ways) {
@@ -669,7 +675,7 @@ fn space(trail: &Trail, pad: &mut [Room]) {
     for stage in &trail.stages {
         match stage {
             Stage::Repeat(r) => {
-                for child in [&r.test, &r.body, &r.leave] {
+                for child in r.parts() {
                     space(child, pad);
                 }
                 if r.start.is_empty() {

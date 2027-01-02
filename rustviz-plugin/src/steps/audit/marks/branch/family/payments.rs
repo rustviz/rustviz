@@ -46,7 +46,7 @@ impl Family<'_> {
             .context("no such end on this visit")
     }
 
-    pub(super) fn collect_ends(&mut self) -> Result<()> {
+    pub(super) fn collect_ends(&mut self, test: Option<Site>) -> Result<()> {
         let mut index = BTreeMap::<Fact, Vec<Ends>>::new();
         let mut original = BTreeMap::new();
         let mut expected_words = BTreeMap::new();
@@ -96,8 +96,14 @@ impl Family<'_> {
                     }) {
                         fork
                     } else if self.visits.iter().any(|v| v.history.entry != 0) {
-                        // Outside an ordinary arm the first decision
-                        // separates the test, body and continuation.
+                        // Only a loop decision divides the arrivals
+                        // into the body and continuation. For a plain
+                        // loop every arrival crosses this position.
+                        let divided = h
+                            .turns
+                            .iter()
+                            .find(|t| Some(t.fork.test) == test)
+                            .is_some_and(|t| end.at(&h.turns) >= (t.start, t.fork.test.end));
                         let mask = |other: &Facts<'_>| {
                             if h.entry == 0 {
                                 return other.entry == 0;
@@ -105,10 +111,7 @@ impl Family<'_> {
                             if other.entry == 0 {
                                 return false;
                             }
-                            if end.at(&h.turns) < (h.turns[0].start, h.turns[0].fork.test.end) {
-                                return true;
-                            }
-                            h.to.is_some() == other.to.is_some()
+                            !divided || h.to.is_some() == other.to.is_some()
                         };
                         self.visits
                             .iter()

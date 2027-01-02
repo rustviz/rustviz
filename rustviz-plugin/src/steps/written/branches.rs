@@ -353,6 +353,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // The adjustments, modes and supplier of a pointer are
         // checked on the straight piece that creates it. A block
         // passes its position to its tail.
+        Form::Block(block) if e.ty == Kind::NEVER => scope(block, Position::Unit, None),
         Form::Block(block) => scope(block, position, None),
         Form::Read(_) | Form::Literal(_) | Form::Borrow { .. } | Form::Load(_) | Form::Share(_) => {
             Ok(Cost::ONE)
@@ -421,18 +422,18 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
 fn scope(
     b: &Scope,
     position: Position,
-    header: Option<Site>,
+    header: Option<&crate::steps::loops::Syntax>,
 ) -> Result<Cost, (crate::steps::Reason, Site)> {
     // Count leaves up to a suspension separately from the product
     // of alternatives which continue to the following statement.
     let mut stopped = 0usize;
     let mut cost = Cost::ONE;
     let mut append = |n: Cost, at: Option<Site>| {
-        if header.is_some() && header == at {
-            // The empty skip is the only arm which continues here.
-            stopped = cost.ways.saturating_add(n.ways - 1);
-            cost.ways = 1;
-            cost.lanes = cost.lanes.max(n.lanes - 1);
+        if let Some(s) = header.filter(|s| Some(s.expression) == at) {
+            let skip = usize::from(s.test.is_some());
+            stopped = cost.ways.saturating_add(n.ways - skip);
+            cost.ways = skip;
+            cost.lanes = cost.lanes.max(n.lanes - skip);
         } else {
             cost.then(n);
         }
@@ -463,7 +464,11 @@ fn scope(
     Ok(cost)
 }
 
-pub(super) fn check(body: &Scope, outer: &hir::Block<'_>, header: Option<Site>) -> Check<usize> {
+pub(super) fn check(
+    body: &Scope,
+    outer: &hir::Block<'_>,
+    header: Option<&crate::steps::loops::Syntax>,
+) -> Check<usize> {
     let at = outer.span;
     let position =
         if body.return_end().is_some() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {

@@ -169,7 +169,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     .program
                     .iteration
                     .as_ref()
-                    .is_some_and(|p| p.syntax.test == edge.test)
+                    .is_some_and(|p| p.syntax.test == Some(edge.test))
             {
                 next
             } else {
@@ -247,7 +247,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 .program
                 .iteration
                 .as_ref()
-                .is_some_and(|p| p.syntax.test == turn.fork.test)
+                .is_some_and(|p| p.syntax.test == Some(turn.fork.test))
             {
                 // The control skeleton already certified the two
                 // edges and their generated unit assignments.

@@ -59,3 +59,42 @@ fn the_body_and_the_surrounding_code_have_separate_continuations() {
         assert!(absent.is_empty(), "{absent:?}");
     });
 }
+
+#[test]
+fn never_storage_requires_a_marker_at_the_right_origin() {
+    with_compiler("87/plain_loop", |tcx, mut file| {
+        let rows = records(tcx, &mut file);
+        for name in [
+            "empty_loop",
+            "with_a_semicolon",
+            "no_result",
+            "never_returns",
+        ] {
+            let r = rows.iter().find(|r| r.name == name).unwrap();
+            let p = r.lowered.as_ref().ok().unwrap().iteration.as_ref().unwrap();
+            let body = &get_body_with_borrowck_facts(tcx, r.def).body;
+            let check = |b| graph(&file, b, p.syntax.clone(), p.context);
+            assert!(check(body).unwrap() == **p);
+            if name == "never_returns" {
+                assert!(p.storage.is_none() && body.return_ty().is_never());
+                continue;
+            }
+            let (at, l) = p.storage.unwrap();
+            let mut changed = body.clone();
+            changed.basic_blocks.as_mut()[at.block].statements[at.statement_index].kind = S::Nop;
+            assert!(check(&changed).is_err());
+            let mut changed = body.clone();
+            changed.local_decls[l].source_info.span = body.span;
+            assert!(check(&changed).is_err());
+            let mut changed = body.clone();
+            changed.local_decls[l].mutability = changed.local_decls[l].mutability.invert();
+            assert!(check(&changed).is_err());
+            let mut changed = body.clone();
+            let duplicate = changed.basic_blocks[at.block].statements[at.statement_index].clone();
+            changed.basic_blocks.as_mut()[at.block]
+                .statements
+                .push(duplicate);
+            assert!(check(&changed).is_err());
+        }
+    });
+}

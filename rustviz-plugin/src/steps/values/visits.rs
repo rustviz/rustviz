@@ -43,10 +43,19 @@ impl Frame<'_> {
                 self.cuts.clear();
                 stop.prior = std::mem::take(&mut self.closes);
             }
-            let test = self.turns.len();
-            let result = self.choose(e, completed, dest)?;
-            if self.turns[test].arm != 0 {
-                return Ok(result);
+            if let Form::Block(block) = &e.form {
+                self.scope(
+                    block,
+                    &Kind::UNIT,
+                    Delivery::direct(Destination::Operand),
+                    false,
+                )?;
+            } else {
+                let test = self.turns.len();
+                let result = self.choose(e, completed, dest)?;
+                if self.turns[test].arm != 0 {
+                    return Ok(result);
+                }
             }
             back = true;
         }

@@ -29,6 +29,11 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
             self.0.push(e);
             return;
         }
+        if let E::Loop(body, _, hir::LoopSource::Loop, _) = e.kind {
+            self.0.push(e);
+            self.visit_block(body);
+            return;
+        }
         if let E::Loop(control, _, hir::LoopSource::While, _) = e.kind {
             self.0.push(e);
             if let Some(hir::Expr {
@@ -326,10 +331,12 @@ fn visit<'tcx>(
         if e.span.from_expansion() {
             continue;
         }
-        if matches!(e.kind, E::If(..) | E::Match(..) | E::Loop(..))
-            && !outside
-                .iter()
-                .any(|s| s.start <= at.start && at.end <= s.end)
+        if matches!(
+            e.kind,
+            E::If(..) | E::Match(..) | E::Loop(_, _, hir::LoopSource::While, _)
+        ) && !outside
+            .iter()
+            .any(|s| s.start <= at.start && at.end <= s.end)
         {
             if let E::Match(input, [a], hir::MatchSource::Normal) = e.kind {
                 let (place, pattern) = mentions.next().context("missing wildcard mention")?;

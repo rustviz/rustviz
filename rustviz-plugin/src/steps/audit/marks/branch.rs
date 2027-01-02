@@ -616,10 +616,11 @@ impl<'a> Ink<'a> {
         bit: Ways,
         v: &mut Visit<'_>,
         forks: &BTreeMap<usize, family::Fork>,
+        test: Option<crate::steps::file::Site>,
     ) -> Result<()> {
         for (i, t) in v.history.turns.iter().enumerate() {
             let k = t.fork.test.start;
-            if v.history.entry != 0 && i == 0 {
+            if test == Some(t.fork.test) {
                 continue;
             }
             let fork = forks.get(&k).context("missing fork")?;
@@ -770,7 +771,12 @@ pub(super) fn read(
     let mut lines = Lines::new(grid, &family.visits[0].c.columns)?;
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;
-        ink.route(bit, v, &family.forks)?;
+        ink.route(
+            bit,
+            v,
+            &family.forks,
+            m.f.iteration.as_ref().and_then(|s| s.test),
+        )?;
         lines.follow(bit, v, &centers)?;
         // Floating glyphs must stand beyond even the final branch.
         // Check obstructions by real lanes below, including siblings.

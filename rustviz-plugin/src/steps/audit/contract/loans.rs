@@ -897,7 +897,7 @@ impl Loans<'_> {
                     let row = if let Some(s) = f
                         .iteration
                         .as_ref()
-                        .filter(|s| s.test == t.fork.test && t.arm == 1)
+                        .filter(|s| s.test == Some(t.fork.test) && t.arm == 1)
                     {
                         s.body.last
                     } else {

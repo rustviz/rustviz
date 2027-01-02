@@ -8,6 +8,56 @@ use crate::steps::{
 };
 
 impl<'tcx> Reader<'_, 'tcx> {
+    pub(super) fn plain_loop(
+        &mut self,
+        e: &hir::Expr<'tcx>,
+        inner: &'tcx hir::Block<'tcx>,
+    ) -> Check<Expr> {
+        use ty::adjustment::{Adjust, Adjustment};
+        let bad = (Branch, e.span);
+        source(self.cx, e.hir_id, e.span)?;
+        if !self.types.expr_ty(e).is_never() || self.iteration.is_some() {
+            return Err(bad);
+        }
+        match (self.positions.entry(e)?, self.types.expr_adjustments(e)) {
+            (
+                Entry::Value(Input::Tail),
+                [Adjustment {
+                    kind: Adjust::NeverToAny,
+                    ..
+                }]
+                | [],
+            )
+            | (Entry::Value(Input::Finish), []) => (),
+            _ => return Err((crate::steps::Reason::Adjustment, e.span)),
+        }
+        let site = self.file.written(e.span)?;
+        let ungrouped = self.file.ungrouped(e)?;
+        let b = self.block(inner, false, Use::Finish)?;
+        if self.iteration.is_some() {
+            return Err(bad);
+        }
+        let keyword = self
+            .file
+            .keyword(ungrouped.start, b.block.start, "loop")
+            .ok_or(bad)?;
+        self.iteration = Some(Syntax {
+            outer: site,
+            statement: site,
+            expression: site,
+            keyword,
+            test: None,
+            body: b.block,
+        });
+        self.branching = true;
+        Ok(Expr {
+            site,
+            ungrouped,
+            ty: Kind::NEVER,
+            form: Form::Block(Box::new(b)),
+        })
+    }
+
     pub(super) fn iteration(
         &mut self,
         e: &hir::Expr<'tcx>,
@@ -60,7 +110,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             statement: site,
             expression: site,
             keyword,
-            test,
+            test: Some(test),
             body,
         });
         Ok(form)
@@ -68,6 +118,17 @@ impl<'tcx> Reader<'_, 'tcx> {
 }
 
 pub(super) fn locate(scope: &Scope, s: &mut Syntax, at: Span) -> Check<()> {
+    if s.test.is_none() {
+        let last = scope.tail.as_ref().map(|e| e.site).or_else(|| {
+            scope.statements.last().and_then(|stmt| match &stmt.action {
+                Action::Evaluate(e) => Some(e.site),
+                _ => None,
+            })
+        });
+        if last != Some(s.expression) || scope.return_end().is_some() {
+            return Err((Branch, at));
+        }
+    }
     s.outer = scope.block;
     s.statement = scope
         .statements

@@ -15,7 +15,9 @@ pub(super) struct Syntax {
     pub statement: Site,
     pub expression: Site,
     pub keyword: Site,
-    pub test: Site,
+    /// The header of a plain loop has no conditional dispatch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test: Option<Site>,
     pub body: Site,
 }
 

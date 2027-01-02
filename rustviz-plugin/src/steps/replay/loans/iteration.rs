@@ -98,7 +98,7 @@ fn each_borrow_needs_the_end_of_its_own_storage() {
                     assert_eq!(m.walk(mir::START_BLOCK).unwrap(), Some(head));
                     let mut first = 0;
                     for _ in 0..visits {
-                        m.outline = Outline::read(tcx, &file, r.def, m.body, p, via).unwrap();
+                        m.outline = Outline::read(tcx, &file, r.def, m.body, p, via, true).unwrap();
                         m = m.bindings(f).unwrap();
                         m.visits.clear();
                         m.turns.clear();

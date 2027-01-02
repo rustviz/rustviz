@@ -80,6 +80,8 @@ pub(super) fn find(
                 index.expression(e);
                 match e.kind {
                     E::Loop(_, _, hir::LoopSource::While, _) => (),
+                    E::Loop(_, _, hir::LoopSource::Loop, _)
+                        if index.types.expr_ty(e).is_never() => {}
                     E::Loop(..) => index.add(Loop, e.span),
                     E::Ret(..) if !terminal(e, index.body.value) => index.add(EarlyReturn, e.span),
                     E::Binary(op, ..) => match op.node {

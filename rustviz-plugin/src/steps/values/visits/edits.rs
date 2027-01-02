@@ -12,7 +12,12 @@ struct Loss {
     route: Vec<Leg>,
 }
 
-fn failures(paths: &Paths<History>, before: usize, slot: Slot) -> Check<BTreeSet<Failure>> {
+fn failures(
+    paths: &Paths<History>,
+    test: Option<Site>,
+    before: usize,
+    slot: Slot,
+) -> Check<BTreeSet<Failure>> {
     let entries = paths.entries().collect::<Vec<_>>();
     let mut pending = VecDeque::from([(0, None::<Loss>)]);
     let mut seen = BTreeSet::new();
@@ -49,7 +54,11 @@ fn failures(paths: &Paths<History>, before: usize, slot: Slot) -> Check<BTreeSet
             let insert = p.cuts.iter().find(|g| g.before == before);
             for k in h.first()..=h.events.len() {
                 if let Some(v) = &mut loss {
-                    if let Some(t) = h.turns.first().filter(|t| p.from.is_some() && t.start == k) {
+                    if let Some(t) = h
+                        .turns
+                        .first()
+                        .filter(|t| Some(t.fork.test) == test && t.start == k)
+                    {
                         v.route
                             .push(if t.arm == 0 { Leg::Enter } else { Leg::Leave });
                     }
@@ -124,7 +133,12 @@ pub(super) fn resolve(f: &Function, paths: &mut Paths<History>) -> Check<()> {
                     if let std::collections::btree_map::Entry::Vacant(entry) =
                         queries.entry((b.before, slot))
                     {
-                        entry.insert(failures(paths, b.before, slot)?);
+                        entry.insert(failures(
+                            paths,
+                            f.iteration.as_ref().and_then(|s| s.test),
+                            b.before,
+                            slot,
+                        )?);
                     }
                 }
             }

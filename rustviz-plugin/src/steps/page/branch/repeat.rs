@@ -7,13 +7,37 @@ use crate::steps::{loops::Syntax, words::BorrowKind};
 pub(in crate::steps::page) struct Repeat {
     pub keyword: Site,
     pub brace: Site,
-    pub row: usize,
+    pub dispatch: Option<Dispatch>,
     pub returning: Ways,
     pub start: BTreeMap<Slot, Brush>,
     pub reasons: BTreeMap<Slot, Word>,
-    pub test: Trail,
     pub body: Trail,
+}
+
+pub(in crate::steps::page) struct Dispatch {
+    pub row: usize,
+    pub test: Trail,
     pub leave: Trail,
+}
+
+impl Repeat {
+    pub(in crate::steps::page) fn parts(&self) -> impl Iterator<Item = &Trail> {
+        let (before, after) = self
+            .dispatch
+            .as_ref()
+            .map(|d| (Some(&d.test), Some(&d.leave)))
+            .unwrap_or_default();
+        [before, Some(&self.body), after].into_iter().flatten()
+    }
+
+    pub(in crate::steps::page) fn parts_mut(&mut self) -> impl Iterator<Item = &mut Trail> {
+        let (before, after) = self
+            .dispatch
+            .as_mut()
+            .map(|d| (Some(&mut d.test), Some(&mut d.leave)))
+            .unwrap_or_default();
+        [before, Some(&mut self.body), after].into_iter().flatten()
+    }
 }
 
 impl Fold {
@@ -74,12 +98,15 @@ impl Fold {
                 let brush = start.entry(slot).or_insert(Brush::Full);
                 *brush = brush.meet(ink);
             }
+            let Some(test) = s.test else {
+                continue;
+            };
             // The two sentinels delimit the test, its selected arm
             // and the continuation. There is no common join.
             let boundary = v
                 .steps
                 .iter()
-                .position(|n| matches!(n,Next::Open(t,_) if t.test==s.test))
+                .position(|n| matches!(n,Next::Open(t,_) if t.test==test))
                 .unwrap();
             v.steps[boundary] = Next::Join;
             let mut depth = 0;
@@ -105,34 +132,45 @@ impl Fold {
             .filter(|v| v.h.piece.as_ref().unwrap().back)
             .fold(0, |bits, v| bits | v.bit);
         let reasons = reasons(file, f, s, &heads);
-        let test = self.trail(&mut heads, f, file);
-        let (mut enter, mut skip): (Vec<_>, Vec<_>) = heads
-            .into_iter()
-            .partition(|v| v.h.piece.as_ref().unwrap().to.is_some());
-        let body = self.trail(&mut enter, f, file);
-        let leave = self.trail(&mut skip, f, file);
+        let (body, dispatch) = if let Some(at) = s.test {
+            let test = self.trail(&mut heads, f, file);
+            let (mut enter, mut skip): (Vec<_>, Vec<_>) = heads
+                .into_iter()
+                .partition(|v| v.h.piece.as_ref().unwrap().to.is_some());
+            let body = self.trail(&mut enter, f, file);
+            let leave = self.trail(&mut skip, f, file);
+            (
+                body,
+                Some(Dispatch {
+                    row: at.last,
+                    test,
+                    leave,
+                }),
+            )
+        } else {
+            (self.trail(&mut heads, f, file), None)
+        };
         let brace = Site {
             first: s.body.last,
             start: s.body.end - 1,
             ..s.body
         };
-        for strip in [&test, &body, &leave] {
+        let repeat = Repeat {
+            keyword: s.keyword,
+            brace,
+            start,
+            reasons,
+            dispatch,
+            body,
+            returning,
+        };
+        for strip in repeat.parts() {
             for (&slot, &width) in &strip.widths {
                 let n = root.widths.entry(slot).or_default();
                 *n = (*n).max(width);
             }
         }
-        root.stages.push(Stage::Repeat(Box::new(Repeat {
-            keyword: s.keyword,
-            brace,
-            row: s.test.last,
-            start,
-            reasons,
-            test,
-            body,
-            leave,
-            returning,
-        })));
+        root.stages.push(Stage::Repeat(Box::new(repeat)));
         root
     }
 }
@@ -205,6 +243,7 @@ pub(super) fn qualify(
         match w.route.last() {
             Some(Leg::Enter) => UseTime::NextBody,
             Some(Leg::Leave) => UseTime::AfterLoop,
+            _ if s.test.is_none() => UseTime::NextBody,
             _ => UseTime::NextTest,
         }
     } else {

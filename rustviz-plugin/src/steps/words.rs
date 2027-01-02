@@ -42,6 +42,8 @@ pub enum Ground {
     Char,
     Bool,
     Unit,
+    /// Only as the result of control which cannot finish.
+    Never,
     String,
     Str,
     Whole(Rc<Whole>),
@@ -80,6 +82,7 @@ impl Ground {
             Self::Char => "char",
             Self::Bool => "bool",
             Self::Unit => "()",
+            Self::Never => "!",
             Self::String => "String",
             Self::Str => "str",
             Self::Whole(w) => &w.name,
@@ -105,6 +108,7 @@ impl Ground {
             Self::Char => "a char",
             Self::Bool => "a bool",
             Self::Unit => "a unit value",
+            Self::Never => "no result",
             Self::String => "a String",
             Self::Str => "a string slice",
             Self::Whole(w) => return whole_noun(&w.name),
@@ -127,6 +131,7 @@ impl Kind {
     // and page check use the variants directly.
     pub const STRING: Self = Self::Value(Ground::String);
     pub const UNIT: Self = Self::Value(Ground::Unit);
+    pub const NEVER: Self = Self::Value(Ground::Never);
     pub const STR: Self = Self::Shared(Ground::Str);
 
     fn transfer(&self) -> Transfer {
@@ -731,6 +736,7 @@ pub enum Claim {
         need: NextNeed,
     },
     BackToTest,
+    BackToBody,
     AcrossTest {
         owner: String,
         through: bool,
@@ -1225,6 +1231,7 @@ impl Claim {
         use Claim::*;
         match self {
             BackToTest => "The end of the body leads back to the test.".into(),
+            BackToBody => "The end of the body leads back to the start of the loop.".into(),
             AcrossTest{owner,through,possible,uses}=>{
                 let mut clauses=Vec::new();
                 for u in uses{

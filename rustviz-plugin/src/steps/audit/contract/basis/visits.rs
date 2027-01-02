@@ -97,28 +97,25 @@ pub(super) fn parts(f: &Function, proofs: &Paths<Proof>) -> Result<Vec<Part>> {
         let owner = *parents.get(entry).context("unreachable test")?;
         let parent = owner.map(|(_, p)| p);
         let first = parent.map_or(0, |p| p.observed.events.len());
-        let later = parent.is_some_and(|p| {
-            p.observed
-                .turns
-                .first()
-                .is_some_and(|t| t.fork.test == s.test)
-        });
+        let later = owner.is_some_and(|(i, _)| i >= proofs.entries().next().unwrap().0.len());
         for (word, &to) in words.iter().zip(edges) {
             let current = &word.value;
             let h = &current.observed;
             let p = h.piece.as_ref().context("missing loop boundary")?;
             let repeat = if entry == 0 {
                 ensure!(
-                    !word.via.iter().any(|c| c.test == s.test),
+                    !word.via.iter().any(|c| Some(c.test) == s.test),
                     "test in prologue"
                 );
                 true
-            } else {
+            } else if let Some(test) = s.test {
                 let [c, ..] = &word.via[..] else {
                     bail!("missing test")
                 };
-                ensure!(c.test == s.test && c.arity == 2, "wrong test");
+                ensure!(c.test == test && c.arity == 2, "wrong test");
                 c.arm == 0
+            } else {
+                true
             };
             ensure!(
                 p.from == parent.map(|_| s.keyword)
@@ -233,14 +230,19 @@ fn required(
                             .as_ref()
                             .context("no loop for a later use")?
                             .test;
-                        let t = h.turns.first().context("no decision at this arrival")?;
-                        ensure!(t.fork.test == test, "missing loop decision");
-                        if k < t.start {
-                            UseTime::NextTest
-                        } else if h.to.is_some() {
-                            UseTime::NextBody
+                        if let Some(test) = test {
+                            let t = h.turns.first().context("no decision at this arrival")?;
+                            ensure!(t.fork.test == test, "missing loop decision");
+                            if k < t.start {
+                                UseTime::NextTest
+                            } else if h.to.is_some() {
+                                UseTime::NextBody
+                            } else {
+                                UseTime::AfterLoop
+                            }
                         } else {
-                            UseTime::AfterLoop
+                            ensure!(h.to.is_some(), "unexpected way out");
+                            UseTime::NextBody
                         }
                     };
                     needed.push(Use::Read {

@@ -75,7 +75,7 @@ impl Trail {
                 if r.start.is_empty() {
                     width = width.max(1);
                 }
-                for child in [&mut r.test, &mut r.body, &mut r.leave] {
+                for child in r.parts_mut() {
                     width = width.max(child.control(plan, slot, incoming));
                 }
             }
@@ -327,6 +327,9 @@ pub(super) struct ResultColumn {
 /// Information that needs all visits before drawing any one of them.
 #[derive(Default)]
 pub(super) struct Plan {
+    // A leaf can have no ordinary forks and still be one of
+    // several arrivals. Only a single, complete path is unjoined.
+    pub joined: bool,
     pub last_read: BTreeMap<Slot, usize>,
     pub after: after::After,
     end_order: BTreeMap<usize, usize>,
@@ -365,6 +368,7 @@ impl Plan {
 
     pub(super) fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
         let mut result = Self {
+            joined: paths.single().is_none(),
             end_order: order::ranks(paths),
             after: after::After::new(paths),
             stem: releases::stem(paths),
@@ -405,7 +409,7 @@ impl Plan {
                     }
                 }
             }
-            if h.turns.is_empty() {
+            if !result.joined {
                 continue;
             }
             for t in &h.turns {

@@ -204,6 +204,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
         }
         match e.kind {
             E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
+            E::Loop(_, _, hir::LoopSource::Loop, _) => self.branches.push(e),
             E::Loop(generated, _, hir::LoopSource::While, _) => {
                 self.branches.push(e);
                 if let Some(hir::Expr {
@@ -320,6 +321,7 @@ impl<'tcx> Route<'tcx> {
         syntax: &mut Syntax<'tcx>,
         via: &[Choice],
         program: &lowered::Program,
+        at_head: bool,
     ) -> Check<Self> {
         let mut route = Self::default();
         // An entry pays only the part between two cuts. Keep the
@@ -333,7 +335,7 @@ impl<'tcx> Route<'tcx> {
                 .find(|e| matches!(e.kind, E::Loop(..)))
                 .ok_or(Error::Scope)?
                 .span;
-            match via.iter().find(|c| c.test == p.syntax.test).map(|c| c.arm) {
+            match selected(&p.syntax, at_head, via)? {
                 None => route.skipped.push(outer.with_lo(at.lo())),
                 Some(arm) => {
                     route.skipped.push(outer.with_hi(at.lo()));
@@ -345,7 +347,7 @@ impl<'tcx> Route<'tcx> {
         }
         let mut choices = via.iter();
         for e in &syntax.branches {
-            if !route.entered(e.span) {
+            if !route.entered(e.span) || matches!(e.kind, E::Loop(_, _, hir::LoopSource::Loop, _)) {
                 continue;
             }
             // One candidate with no test has no switch. Recover the
@@ -673,6 +675,25 @@ fn declaration(text: &str) -> bool {
     false
 }
 
+// The compiler walk reaches an entry even when the body contains
+// no choices. Only a while owes a key for its initial decision.
+fn selected(
+    s: &crate::steps::loops::Syntax,
+    at_head: bool,
+    via: &[Choice],
+) -> Check<Option<usize>> {
+    if !at_head {
+        return Ok(None);
+    }
+    let Some(test) = s.test else {
+        return Ok(Some(0));
+    };
+    via.iter()
+        .find(|c| c.test == test)
+        .map(|c| Some(c.arm))
+        .ok_or(Error::Choices)
+}
+
 impl Outline {
     pub fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
@@ -681,6 +702,7 @@ impl Outline {
         b: &Body<'tcx>,
         program: &lowered::Program,
         via: &[Choice],
+        at_head: bool,
     ) -> Check<Self> {
         let body = tcx.hir_body_owned_by(def);
         let E::Block(block, _) = body.value.kind else {
@@ -691,7 +713,7 @@ impl Outline {
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
         let formats = &program.formats;
-        let mut route = Route::read(file, types, &mut syntax, via, program)?;
+        let mut route = Route::read(file, types, &mut syntax, via, program, at_head)?;
         let last = block.expr.or_else(|| match block.stmts.last()?.kind {
             S::Semi(e) => Some(e),
             _ => None,
@@ -858,14 +880,13 @@ impl Outline {
             let s = &p.syntax;
             // The test can contain a block with declarations and
             // real statement breaks. Both arms execute it.
-            let in_test = |start, end| s.test.start <= start && end <= s.test.end;
+            let in_test = |start, end| {
+                s.test
+                    .is_some_and(|test| test.start <= start && end <= test.end)
+            };
             // The outer close belongs to the leaf reaching Return.
             // Its leading interval belongs to the incoming tree.
-            match via
-                .iter()
-                .find(|choice| choice.test == s.test)
-                .map(|c| c.arm)
-            {
+            match selected(s, at_head, via)? {
                 None => {
                     blocks.retain(|(b, _)| b.end <= s.expression.start);
                     intervals.retain(|g| g.next.start <= s.statement.start);
@@ -949,10 +970,10 @@ impl Outline {
                 scope,
                 entered: entered
                     || (scope == outer
-                        && program.iteration.as_ref().is_some_and(|p| {
-                            token.start < p.syntax.expression.start
-                                && via.iter().any(|c| c.test == p.syntax.test)
-                        })),
+                        && program
+                            .iteration
+                            .as_ref()
+                            .is_some_and(|p| token.start < p.syntax.expression.start && at_head)),
                 uninitialized,
                 local,
                 initializer_close: match init.map(|e| &e.kind) {
