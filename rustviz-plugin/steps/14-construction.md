@@ -170,7 +170,10 @@ boundaries, with all earlier cases unchanged.
 * Match the full MIR span, including grouping, before dating the
   construction. In [pack](15/parentheses.rs) the name moves on line
   28, Ticket is assembled on line 32 and Some on line 34. Grouping
-  on lines 29, 33 and 35 changes none of those dates.
+  on lines 29, 33 and 35 leaves those dates intact. The
+  [replacement](19-rows.md) and the arrow into `ticket` wait
+  for line 35. A tuple assembled by the installing instruction
+  itself finishes at that installation.
   The [first walk](2-values.md) uses matching pairs. Independently
   take the compiler's tokens, ignoring comments and whitespace.
   Omit the initial run of opens and final run of closes from

@@ -39,7 +39,6 @@ pub(super) struct Var {
     pub entered: bool,
     pub uninitialized: bool,
     pub local: Local,
-    pub initializer_close: Option<usize>,
 }
 
 pub(super) struct Between {
@@ -90,7 +89,7 @@ pub(super) struct Call {
 pub(super) struct Calculation {
     pub site: Site,
     pub target: Option<Target>,
-    pub last: Option<usize>,
+    pub finish: usize,
 }
 
 pub(super) struct Mention {
@@ -863,15 +862,6 @@ impl Outline {
                 entered,
                 uninitialized,
                 local,
-                initializer_close: match init.map(|e| &e.kind) {
-                    Some(E::If(..) | E::Match(..)) if kind.is_reference() => {
-                        Some(site(file, init.ok_or(Error::Source)?.span)?.last)
-                    }
-                    Some(E::Block(frame, _)) if !frame.span.from_expansion() => {
-                        Some(site(file, frame.span)?.last)
-                    }
-                    _ => None,
-                },
             });
             slot[local.index()] = Some(index);
         }
@@ -984,9 +974,28 @@ impl Outline {
                     });
                 }
             }
+            let mut operand = rhs.span.source_callsite();
+            if rhs.span.from_expansion() {
+                // Count only parentheses between the left place and
+                // the macro. Ignore grouping around the assignment.
+                use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+                let prefix = left.span.with_hi(operand.lo()).with_lo(left.span.hi());
+                let text = file
+                    .original_text(site(file, prefix)?)
+                    .ok_or(Error::Source)?;
+                let mut at = prefix.lo();
+                for t in tokenize(text, FrontmatterAllowed::No) {
+                    if t.kind == K::OpenParen {
+                        let assignment = super::construction::without_groups(file, e)?;
+                        operand = assignment.with_lo(at);
+                        break;
+                    }
+                    at = at + BytePos(t.len);
+                }
+            }
             stores.push(Store {
                 target,
-                rhs: site(file, rhs.span.source_callsite())?,
+                rhs: site(file, operand)?,
                 transfers: vec![],
                 receipt: Receipt {
                     point: site(file, e.span)?.end,
@@ -1015,20 +1024,16 @@ impl Outline {
         stores.sort_by_key(|s| (s.receipt.point, Reverse(s.target.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
-            // A block forces its consumer to wait. An immediate literal
-            // contributes its own row, even if no instruction reads it.
-            let last = match rhs.kind {
-                E::Block(b, _) => Some(site(file, b.span)?.last),
-                E::Lit(_) => Some(token(file, rhs.span, false)?.first),
-                E::Unary(_, arg) if matches!(arg.kind, E::Lit(_)) => {
-                    Some(token(file, rhs.span, false)?.first)
-                }
-                _ => None,
+            let target = updates.remove(&e.hir_id);
+            let end = if target.is_some() {
+                rhs.span.source_callsite()
+            } else {
+                super::construction::without_groups(file, e)?
             };
             calculations.push(Calculation {
                 site: site(file, e.span)?,
-                target: updates.remove(&e.hir_id),
-                last,
+                target,
+                finish: site(file, end)?.last,
             });
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
@@ -1094,7 +1099,7 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, args, finish) = match e.kind {
+            let (callee, finish, args) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
                     rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
@@ -1102,13 +1107,13 @@ impl Outline {
                     syntax.potential.push(e);
                     continue;
                 }
-                E::Call(f, args) => (f.span, args, free_call_end(file, e.span, f.span)?),
+                E::Call(f, args) => (f.span, free_call_end(file, e.span, f.span)?, args),
                 // Rustc retains a separate span from the name of the
                 // method through the closing ')' of its arguments.
-                E::MethodCall(s, _, args, inputs) => (s.ident.span, args, site(file, inputs)?.last),
+                E::MethodCall(s, _, args, inputs) => (s.ident.span, site(file, inputs)?.last, args),
                 _ => return Err(Error::Operand),
             };
-            let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
+            let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
             let path = token(file, callee, true)?;
             for (index, arg) in args.iter().enumerate() {
                 if route.selected.contains_key(&arg.hir_id) {
@@ -1124,19 +1129,8 @@ impl Outline {
                         supply: receipt(file, &route, arg, false, None)?,
                     });
                 }
-                if let E::Block(b, _) = arg.kind {
-                    if arg.span.from_expansion() {
-                        continue;
-                    }
-                    wait = wait.max(site(file, b.span)?.last);
-                }
             }
             let outer = site(file, e.span)?;
-            // The enum becomes available at the last argument
-            // delimiter. The switch has its own, later, date.
-            if types.expr_ty(e).is_adt() && route.tests.iter().any(|(_, f)| f.test == outer) {
-                wait = wait.max(finish);
-            }
             let point = outer.end;
             if calls
                 .insert(

@@ -188,6 +188,23 @@ impl File {
         pair.filter(|_| tuple).ok_or(missing)
     }
 
+    // Expansion gives the invocation, without parentheses around
+    // it. The last token of a right operand is also the last token
+    // of the ungrouped assignment. Recover its matching opening.
+    pub fn right_operand(&self, assignment: Site, input: Site) -> Option<Site> {
+        if assignment.start >= input.start || input.end > assignment.end {
+            return None;
+        }
+        if assignment.end == input.end {
+            return Some(input);
+        }
+        let (&start, _) = self
+            .parentheses
+            .range(assignment.start..input.start)
+            .find(|&(_, &(end, _))| end == assignment.end)?;
+        self.range(start, assignment.end)
+    }
+
     pub fn site(&self, span: Span) -> Option<Site> {
         if span.is_dummy() {
             return None;

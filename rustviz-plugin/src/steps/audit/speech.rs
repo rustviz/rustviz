@@ -1093,10 +1093,10 @@ impl Reader<'_> {
                     self.replacement(p.owner.as_deref(), false)?;
                 }
                 match from {
+                    WriteFrom::Binding(x) | WriteFrom::Value(x) if drop => {
+                        self.take(format!("the value from {x} moves"))?;
+                    }
                     WriteFrom::Binding(x) => {
-                        if drop {
-                            self.take("the value from ")?;
-                        }
                         self.take(x)?;
                         self.take(if takes(t) { " moves" } else { " is copied" })?;
                     }
@@ -1112,11 +1112,24 @@ impl Reader<'_> {
                     WriteFrom::Calculation => self.take("The result of this calculation goes")?,
                     WriteFrom::Literal => self.take("This value goes")?,
                     WriteFrom::Saved(r) => self.take(format!("The copy read through {r} goes"))?,
+                    WriteFrom::Value(x) => self.take(format!("The value from {x} goes"))?,
                 }
                 self.stored(p)?;
                 if event && drops(t) {
                     self.replacement(p.owner.as_deref(), true)?;
                 }
+            }
+            BorrowForAssignment(x, access) => {
+                self.take("This assignment ")?;
+                self.borrowing(x, *access)?;
+            }
+            ForAssignment(x, moved) => {
+                self.take(x)?;
+                self.take(if *moved { " moves out" } else { " is copied" })?;
+                self.take(" for this assignment")?;
+            }
+            Received(source, dest) => {
+                self.take(format!("The value from {source} goes into {dest}"))?
             }
             SavedCopy { pointer, owner } => {
                 self.take(format!("The copy read through {pointer} goes into {owner}"))?;

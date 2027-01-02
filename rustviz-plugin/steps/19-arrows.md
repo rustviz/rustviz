@@ -26,9 +26,9 @@ already supplied. The [writer](../src/steps/page/describe.rs)
 follows the destination of p. The [reader](../src/steps/audit/contract.rs)
 starts at q and charges the supplier of j once. Both link the two
 call sites in transfer order. Spelling, numerical equality and
-common source rows are immaterial. On lines 26–28 both results
-of `keep` wait for the operation on line 27. The two names are
-on different lines. At two equal spellings on the *same* line
+common source rows are immaterial. On lines 26–28 the inner `keep`
+feeds the outer one on line 27. The outer call returns on line 28.
+The two signs for it underline the same name on line 26. At two equal spellings on the *same* line
 the occurrences are still distinct.
 
 An unused result with no drop gets its own sign. An abandoned

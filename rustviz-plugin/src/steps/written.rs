@@ -241,6 +241,9 @@ pub(super) enum Form {
     },
     Assign {
         target: Target,
+        // Includes grouping that expansion can strip from value.site.
+        #[serde(skip)]
+        rhs: Site,
         value: Box<Expr>,
     },
     Format {
@@ -1292,7 +1295,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 let value = Box::new(self.expr(right, Use::Finish)?);
                 let target = self.destination(left)?;
-                Form::Assign { value, target }
+                let rhs = self
+                    .file
+                    .right_operand(ungrouped, value.site)
+                    .ok_or((MissingSource, right.span))?;
+                Form::Assign { value, target, rhs }
             }
             E::Call(f, args) => self.call(e, f, args, ty.clone(), ungrouped)?,
             E::MethodCall(..) => self.method(e, ty.clone())?,

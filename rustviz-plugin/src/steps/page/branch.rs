@@ -226,11 +226,14 @@ fn steps(
                     };
                     match source {
                         Action::Store { target, .. } => Fact::StoreAt(target.token.start),
-                        Action::Write { target, .. }
-                            if matches!(w.claim, Claim::SavedCopy { .. }) =>
-                        {
-                            Fact::StoreAt(target.token.start)
-                        }
+                        // An independent receipt can link back to the
+                        // earlier move, borrow or copy. A conflict at
+                        // the write must select only the receiving dot.
+                        Action::Write {
+                            target,
+                            input: Input::From(_),
+                            ..
+                        } if target.token.start != at => Fact::StoreAt(target.token.start),
                         // The same initial byte can also select the
                         // receiver, e.g. in r.len() + 1.
                         Action::Compute { site, .. } if *site == w.pieces[0] => {

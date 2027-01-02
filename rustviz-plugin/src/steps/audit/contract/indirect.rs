@@ -1,4 +1,4 @@
-//! Dots and words for reads and writes through pointers.
+//! Reads and writes through pointers, and transfers needing two dots.
 use super::*;
 use written::Place;
 
@@ -33,57 +33,104 @@ impl Contract {
         column.add(id, h.events[id].row, word, column.full);
         Ok(())
     }
-    // When a copy cannot share a height with its receipt, charge
-    // both dots here. Otherwise the consumer requires one arrow.
+
+    // A transfer between columns needs one height. Otherwise charge
+    // the source now and return a separate sentence for the write.
     pub(super) fn saved(
         &mut self,
         h: &Facts<'_>,
         read: Id,
         write: Id,
         target: Place,
-    ) -> Result<bool> {
-        let Action::Load {
-            source,
-            ref result,
-            implicit: false,
-            ..
-        } = h.events[read].action
-        else {
-            bail!("no explicit load")
-        };
-        let store = matches!(h.events[write].action, Action::Store { .. });
-        let separate = h.saved.contains(&read);
-        if store || separate {
-            ensure!(
-                read + 1 == write && h.events[read].row == h.events[write].row,
-                "separated load and assignment"
-            );
+    ) -> Result<Option<Sentence>> {
+        // On a leg the supply of an adjusted address has its own
+        // stamp. Its transfer is checked at that stamp.
+        if self.deliveries.contains_key(&write) {
+            return Ok(None);
         }
-        if !separate {
-            return Ok(false);
-        }
-        self.load(h, read, ReadFor::Assignment, Some(target.token))?;
-        let via = self.columns[source.slot].label.clone();
-        let column = &mut self.columns[target.slot];
-        let (claim, link) = if let Some((p, link)) = h.indirect.get(&write) {
-            (
-                Claim::IndirectWrite(p.clone(), result.clone(), WriteFrom::Saved(via)),
-                link.as_slice(),
-            )
-        } else {
-            ensure!(*result == column.kind, "different saved copy type");
-            (
-                Claim::SavedCopy {
-                    pointer: via,
-                    owner: column.label.clone(),
-                },
-                &[][..],
-            )
+        let event = &h.events[read];
+        let finish = h.events[write].row;
+        ensure!(event.row <= finish, "receipt before input");
+        let via = h.indirect.get(&write);
+        let dest = self.columns[target.slot].label.clone();
+        let (from, claim) = match event.action {
+            Action::Load {
+                source,
+                ref result,
+                direct: None,
+                implicit: false,
+                ..
+            } => {
+                let separate = event.row != finish || h.saved.contains(&read);
+                if via.is_some() || separate {
+                    ensure!(read + 1 == write, "separated load and assignment");
+                }
+                if !separate {
+                    return Ok(None);
+                }
+                self.load(h, read, ReadFor::Assignment, Some(target.token))?;
+                let pointer = self.columns[source.slot].label.clone();
+                ensure!(
+                    *result == self.receives(h, write, target.slot)?,
+                    "different saved copy type"
+                );
+                let receipt = match via {
+                    Some((p, _)) => {
+                        Claim::IndirectWrite(p.clone(), result.clone(), WriteFrom::Saved(pointer))
+                    }
+                    None => Claim::SavedCopy {
+                        pointer,
+                        owner: dest,
+                    },
+                };
+                (source, receipt)
+            }
+            Action::Read {
+                source, ref mode, ..
+            } if event.row != finish => {
+                let col = &mut self.columns[source.slot];
+                let name = col.label.clone();
+                let moves = *mode == Mode::Move;
+                let sent = Sentence::event(
+                    read,
+                    Claim::ForAssignment(name.clone(), moves),
+                    source.token,
+                )
+                .to(Some(target.token));
+                col.add(
+                    read,
+                    event.row,
+                    sent,
+                    if moves { Access::None } else { col.full },
+                );
+                let receipt = match via {
+                    Some((p, _)) => {
+                        Claim::IndirectWrite(p.clone(), col.kind.clone(), WriteFrom::Value(name))
+                    }
+                    None => Claim::Received(name, dest),
+                };
+                (source, receipt)
+            }
+            Action::Borrow { source, access, .. } if event.row != finish => {
+                let col = &mut self.columns[source.slot];
+                let sent = Sentence::event(
+                    read,
+                    Claim::BorrowForAssignment(col.label.clone(), access),
+                    source.token,
+                )
+                .to(Some(target.token));
+                col.add(read, event.row, sent, col.full);
+                (
+                    source,
+                    Claim::Assigned(dest, self.columns[target.slot].kind.clone()),
+                )
+            }
+            _ => return Ok(None),
         };
-        let word = Sentence::event(write, claim, source.token)
-            .to(Some(target.token))
-            .with_sites(link);
-        column.add(write, h.events[write].row, word, column.full);
-        Ok(true)
+        Ok(Some(
+            Sentence::event(write, claim, from.token)
+                .to(Some(target.token))
+                .with_sites(via.map_or(&[][..], |p| p.1.as_slice())),
+        ))
     }
 }

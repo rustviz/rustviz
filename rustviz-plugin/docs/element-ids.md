@@ -130,9 +130,10 @@ set or `may` for a proper subset. Neither attribute occurs on a dot
 with no destruction.
 
 [Pointers in arms](../steps/70-pointers.md) use `StoreAt(offset)`
-for the fact of an indirect store or of the receipt of a saved copy.
+for an indirect store or a separate receipt from a column.
 The offset selects the target token. This separates the store from
-the copy in `*p += 1` or `n = *r`. A single transfer can still carry
+the copy in `*p += 1` or `n = *r`, and a delayed receipt from the
+earlier move or borrow, even when both dots link to the source. A single transfer can still carry
 both ends under the supplier’s key. `StorageAt([slot,length])` on
 an intermediate pointer’s close accounts for a run of restrictions
 ending with that slot. `Storage.last` is the last requirement for

@@ -2,13 +2,19 @@
 //! arrow attached to it carries the pointee, never the pointer.
 use super::*;
 
-// A copy arrow places both dots at the same height. Keep the
-// two steps separate if we need that interval for a release or
-// would put two dots on one column. Loading straight into a new
-// binding always happens in one instruction.
+// A horizontal arrow commits both columns at one height. Also
+// split a copy through a pointer when the stars would coincide
+// or the borrow must end between the read and the write.
 impl Book<'_> {
     pub(super) fn separate(&self, read: Id, write: Id, target: Place) -> bool {
         let h = self.h;
+        if matches!(
+            h.events[read].action,
+            Read { .. } | Borrow { .. } | Load { .. }
+        ) && h.events[read].row != delivery_row(self.file, h, write)
+        {
+            return true;
+        }
         let Load {
             source,
             direct: None,
@@ -81,29 +87,44 @@ impl Book<'_> {
         Some(self.starred(id, source.slot, self.link_owner(id, word)))
     }
 
-    pub(super) fn receive_copy(&self, id: Id, target: Place, input: &Input) -> Dot {
+    pub(super) fn receive_saved(&self, id: Id, target: Place, input: &Input) -> Dot {
         let Input::From(k) = *input else {
             unreachable!()
         };
-        let Load {
-            source, ref result, ..
-        } = self.h.events[k].action
-        else {
-            unreachable!()
-        };
-        let pointer = self.f.bindings[source.slot].label.clone();
         let via = matches!(self.h.events[id].action, Store { .. });
-        let claim = if via {
-            Claim::IndirectWrite(
-                self.pointed(id, target.slot),
-                result.clone(),
-                WriteFrom::Saved(pointer),
-            )
-        } else {
-            Claim::SavedCopy {
-                pointer,
-                owner: self.f.bindings[target.slot].label.clone(),
+        let dest = &self.f.bindings[target.slot];
+        let (source, claim) = match &self.h.events[k].action {
+            Read { source, .. } => {
+                let var = &self.f.bindings[source.slot];
+                let claim = if via {
+                    Claim::IndirectWrite(
+                        self.pointed(id, target.slot),
+                        var.ty.clone(),
+                        WriteFrom::Value(var.label.clone()),
+                    )
+                } else {
+                    Claim::Received(var.label.clone(), dest.label.clone())
+                };
+                (source, claim)
             }
+            Borrow { source, .. } => (source, Claim::Assigned(dest.label.clone(), dest.ty.clone())),
+            Load { source, result, .. } => {
+                let pointer = self.f.bindings[source.slot].label.clone();
+                let claim = if via {
+                    Claim::IndirectWrite(
+                        self.pointed(id, target.slot),
+                        result.clone(),
+                        WriteFrom::Saved(pointer),
+                    )
+                } else {
+                    Claim::SavedCopy {
+                        pointer,
+                        owner: dest.label.clone(),
+                    }
+                };
+                (source, claim)
+            }
+            _ => unreachable!(),
         };
         let mut word = Word::new(Fact::Event(id), claim, source.token).also(target.token);
         if via {

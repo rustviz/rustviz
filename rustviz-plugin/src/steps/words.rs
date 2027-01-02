@@ -515,6 +515,7 @@ pub enum WriteFrom {
     Literal,
     Calculation,
     Saved(String),
+    Value(String),
 }
 
 /// The names holding shared references and the number of
@@ -840,6 +841,9 @@ pub enum Claim {
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
+    ForAssignment(String, bool),
+    BorrowForAssignment(String, Borrowing),
+    Received(String, String),
     SavedCopy {
         pointer: String,
         owner: String,
@@ -1381,7 +1385,9 @@ impl Claim {
             IndirectWrite(target, ty, from) => {
                 let drop = ty.needs_drop();
                 let how = match from {
-                    WriteFrom::Binding(y) if drop && !event => format!("the value from {y} moves"),
+                    WriteFrom::Binding(y) | WriteFrom::Value(y) if drop && !event => {
+                        format!("the value from {y} moves")
+                    }
                     WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
                     WriteFrom::Binding(y) => format!("{y} is copied"),
                     WriteFrom::Call(f) if drop && !event => format!("the result of {f} moves"),
@@ -1391,9 +1397,14 @@ impl Claim {
                     WriteFrom::Literal => "This value goes".into(),
                     WriteFrom::Calculation => "The result of this calculation goes".into(),
                     WriteFrom::Saved(q) => format!("The copy read through {q} goes"),
+                    WriteFrom::Value(q) => format!("The value from {q} goes"),
                 };
                 target.receive(&how, drop, event)
             }
+            BorrowForAssignment(x, access) => format!("This assignment {}.", access.action(x)),
+            ForAssignment(x, true) => format!("{x} moves out for this assignment."),
+            ForAssignment(x, false) => format!("{x} is copied for this assignment."),
+            Received(from, name) => format!("The value from {from} goes into {name}."),
             SavedCopy { pointer, owner } => {
                 format!("The copy read through {pointer} goes into {owner}.")
             }

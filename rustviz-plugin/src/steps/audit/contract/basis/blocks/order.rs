@@ -116,11 +116,17 @@ impl Scan<'_> {
     // A declaration puts a receipt into its own slot. An
     // assignment can also change the object behind a pointer.
     pub(super) fn store(&mut self, target: written::Target, rhs: Site) -> Result<()> {
-        self.need(if target.through {
+        let id = self.need(if target.through {
             At::Store(target.place, rhs)
         } else {
             At::Write(target.place, rhs)
         })?;
+        // A new binding may receive a tail directly. This is an
+        // assignment, so even a saved operand must wait for the end.
+        ensure!(
+            self.basis.events[id].row == rhs.last,
+            "wrong assignment date"
+        );
         Ok(())
     }
 }

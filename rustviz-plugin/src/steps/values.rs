@@ -183,7 +183,14 @@ impl Frame<'_> {
     // Evaluate the entire RHS first. It may have taken the named
     // value or changed what a still initialized pointer points at.
     fn install(&mut self, dest: Target, value: Pending, rhs: Site) -> Check<usize> {
-        let row = dest.place.token.first.max(value.row.unwrap_or(0));
+        // A let can receive directly from a tail, before the
+        // initializer's block closes. Assignment consumes a saved
+        // operand and must wait for the entire right side.
+        let row = if dest.place.token == self.f.bindings[dest.place.slot].token {
+            value.row.unwrap_or(rhs.last)
+        } else {
+            rhs.last
+        };
         self.before_store(dest, row)?;
         self.write(dest, row, value.input, rhs)?;
         Ok(row)
@@ -272,10 +279,14 @@ impl Frame<'_> {
                 element,
             });
         }
-        let row = e.ungrouped.last;
-        if let Some(dest) = replacing {
-            self.before_store(dest, row)?;
-        }
+        // A tuple assembled by the store consumes its fields
+        // after the old drop, on the row of the installation.
+        let row = if let Some(dest) = replacing {
+            self.before_store(dest, e.site.last)?;
+            e.site.last
+        } else {
+            e.ungrouped.last
+        };
         let id = self.emit(
             row,
             Build {
@@ -294,12 +305,12 @@ impl Frame<'_> {
 
     // A tuple is the installing rvalue. It consumes its saved inputs
     // after the old drop. An ADT is a whole operand by that time.
-    fn assign(&mut self, target: Target, e: &Expr) -> Check<usize> {
+    fn assign(&mut self, target: Target, e: &Expr, rhs: Site) -> Check<usize> {
         if let Form::Build { shape, fields } = &e.form {
             if shape.constructor == Constructor::Tuple {
                 let value = self.build(e, shape, fields, Some(target))?;
-                self.write(target, e.ungrouped.last, value.input, e.site)?;
-                return Ok(e.ungrouped.last);
+                self.write(target, e.site.last, value.input, e.site)?;
+                return Ok(e.site.last);
             }
         }
         if let Form::Choose { .. } = &e.form {
@@ -313,14 +324,14 @@ impl Frame<'_> {
                     .branch(e, e.site, Delivery::direct(Destination::Operand))?
                     .ok_or(Error::MissingResult)?;
                 let leaf = value.arm_value.ok_or(Error::MissingResult)?;
-                let row = self.install(target, value, e.site)?;
+                let row = self.install(target, value, rhs)?;
                 let id = self.receipt(target.place.slot)?;
                 self.events[id].arm_value = Some(leaf);
                 return Ok(row);
             }
         }
-        let rhs = self.operand(e)?;
-        self.install(target, rhs, e.site)
+        let value = self.operand(e)?;
+        self.install(target, value, rhs)
     }
 
     // An immediate choice fills the operand before closing the arm.
@@ -334,25 +345,11 @@ impl Frame<'_> {
         }
     }
 
-    // Each operand is consumed exactly once. Ordinary literals do
-    // not otherwise date a store, but a last literal dates its operation.
-    fn argument(&mut self, e: &Expr) -> Check<(Input, usize)> {
-        let pending = self.eval(e)?;
-        let row = match (&e.form, pending.row) {
-            (_, Some(row)) => row,
-            (Form::Literal(site), _) => site.first,
-            _ => return Err(Error::MissingResult),
-        };
-        Ok((pending.input, row))
-    }
-
     fn compute(&mut self, e: &Expr, operator: Operator, args: &[Expr]) -> Check<Pending> {
-        let mut row = e.site.first;
+        let row = e.ungrouped.last;
         let mut inputs = Vec::new();
         for arg in args {
-            let (value, last) = self.argument(arg)?;
-            inputs.push(value);
-            row = last;
+            inputs.push(self.eval(arg)?.input);
         }
         let id = self.emit(
             row,
@@ -380,7 +377,8 @@ impl Frame<'_> {
     ) -> Check<Pending> {
         // A builtin compound assignment evaluates its right operand
         // before reading the current value of the target.
-        let (right, row) = self.argument(value)?;
+        let right = self.eval(value)?.input;
+        let row = value.site.last;
         let left = if target.through {
             self.load(target.place, value.ty.clone(), row, true)?
         } else {
@@ -481,8 +479,8 @@ impl Frame<'_> {
             Form::Calculate { op, args } => self.compute(e, *op, args),
             Form::Update { target, op, value } => self.update(e, *target, *op, value),
             Form::Build { shape, fields } => self.build(e, shape, fields, None),
-            Form::Assign { target, value } => {
-                let row = self.assign(*target, value)?;
+            Form::Assign { target, value, rhs } => {
+                let row = self.assign(*target, value, *rhs)?;
                 Ok(Pending {
                     arm_value: None,
                     input: Input::Constant,
@@ -542,22 +540,19 @@ impl Frame<'_> {
                 args,
                 text,
             } => {
-                let mut row = due.unwrap_or(path.first);
+                // Inputs are supplied at their own uses. The
+                // result waits even for an unmarked final argument.
+                let row = due.unwrap_or(e.ungrouped.last);
                 let mut inputs = Vec::new();
                 if text.is_some() {
                     inputs.push(Input::Constant);
                 }
                 for arg in args {
-                    let value = self.operand(arg)?;
-                    if let Some(last) = value.row {
-                        row = row.max(last);
-                    }
-                    inputs.push(value.input);
+                    inputs.push(self.operand(arg)?.input);
                 }
                 if args.iter().any(|a| a.ty.is_reference()) {
                     let call = self.events.len() + 1;
                     self.emit(e.ungrouped.last, Complete { call });
-                    row = row.max(e.ungrouped.last);
                 }
                 let id = self.emit(
                     row,
@@ -855,12 +850,7 @@ impl Frame<'_> {
                         let State::Full(receipt) = self.slots[slot] else {
                             return Err(Error::Carrier);
                         };
-                        let row = match &init.form {
-                            Form::Block(b) => b.block.last,
-                            Form::Choose { .. } => init.site.last,
-                            _ => self.events[receipt].row,
-                        };
-                        self.emit(row, Inspect { slot, receipt });
+                        self.emit(init.site.last, Inspect { slot, receipt });
                     }
                 }
                 self.active.push(slot);

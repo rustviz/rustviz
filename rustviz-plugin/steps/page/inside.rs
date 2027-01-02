@@ -86,15 +86,20 @@ fn the_last_use_and_the_first_conflict_need_their_own_row() {
     expect(
         "17/last_loan",
         &[
-            (6, "r", SHARED, true),
-            (13, "r", SHARED, true),
+            (6, "r", NEITHER, false),
+            (6, "child", SHARED, true),
+            (7, "r", SHARED, false),
+            (13, "r", NEITHER, false),
+            (13, "child", NEITHER, false),
+            (14, "r", SHARED, false),
             (19, "r", SHARED, false),
             (27, "price", BOTH, true),
             (27, "old", SHARED, true),
             (29, "price", BOTH, false),
             (29, "old", NEITHER, false),
             (34, "price", BOTH, false),
-            (34, "old", NEITHER, true),
+            (34, "old", SHARED, false),
+            (35, "old", SHARED, false),
             (36, "old", NEITHER, false),
         ],
     );
@@ -138,22 +143,29 @@ fn a_write_through_a_pointer_waits_for_its_input() {
     expect(
         "18/last_write",
         &[
-            (10, "price", BOTH, true),
-            (10, "old", NEITHER, true),
+            (10, "price", NEITHER, false),
+            (10, "old", SHARED, false),
+            (11, "price", NEITHER, false),
+            (11, "old", SHARED, false),
             (10, "r", SHARED, false),
             (12, "price", BOTH, false),
             (12, "old", NEITHER, false),
-            (18, "book", BOTH, true),
-            (18, "old", NEITHER, true),
+            (18, "book", NEITHER, false),
+            (18, "old", SHARED, false),
+            (19, "book", NEITHER, false),
+            (19, "old", SHARED, false),
             (18, "r", SHARED, false),
             (20, "book", BOTH, false),
             (20, "old", NEITHER, false),
-            (26, "price", BOTH, true),
-            (26, "old", NEITHER, true),
+            (26, "price", NEITHER, false),
+            (26, "old", SHARED, false),
+            (27, "price", NEITHER, false),
+            (27, "old", SHARED, false),
             (26, "r", SHARED, false),
             (28, "price", BOTH, false),
             (28, "old", NEITHER, false),
-            (33, "r", SHARED, true),
+            (33, "r", NEITHER, false),
+            (34, "r", NEITHER, false),
             (33, "child", SHARED, false),
             (35, "r", SHARED, false),
             (40, "price", BOTH, false),
@@ -244,4 +256,48 @@ fn formatting_reads_the_pointer_and_a_method_reserves_the_value() {
     change(src, 23, "{ let _ = &mut book; '!' }", &[("E0499", 23, 22)]);
     change(src, 25, ", { let _ = &mut book; }).0;", &[]);
     change(src, 25, ", { let _ = &old; }).0;", &[("E0502", 22, 25)]);
+}
+
+#[test]
+fn the_new_title_arrives_after_the_last_argument() {
+    use super::{at, calls, center};
+    let src = include_str!("../93/replace_a_title.rs");
+    let page = draw("93/replace_a_title");
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let y = last_tracks(&code);
+    for (row, name, from, to, triangle) in [
+        (5, "other", "other", "choose", false),
+        (7, "title", "choose", "title", true),
+        (14, "title", "String::from", "title", true),
+        (23, "extra", "extra", "add", false),
+        (25, "pages", "r", "pages", false),
+    ] {
+        let line = row.to_string();
+        let dot = marks(&doc, "dot").find(|&d| at(d, &line, name)).unwrap();
+        let arrow = marks(&doc, "arrow").find(|&a| at(a, &line, from)).unwrap();
+        assert_eq!(arrow.attribute("data-rv-to-label"), Some(to));
+        assert_eq!(calls::height(arrow), center(dot));
+        assert_eq!(center(dot), y[row]);
+        assert_eq!(dot.has_attribute("data-rv-drop"), triangle);
+    }
+
+    expect(
+        "93/replace_a_title",
+        &[
+            (6, "other", NEITHER, false),
+            (6, "title", BOTH, false),
+            (13, "title", BOTH, false),
+            (24, "pages", NEITHER, false),
+            (24, "old", SHARED, false),
+            (26, "pages", BOTH, false),
+            (26, "old", NEITHER, false),
+        ],
+    );
+    change(src, 6, "title.len(),", &[]);
+    change(src, 6, "other.len(),", &[("E0382", 6, 5)]);
+    change(src, 13, "title.as_str(),", &[]);
+    change(src, 24, "*old,", &[]);
+    change(src, 24, "pages,", &[("E0503", 24, 20)]);
+    change(src, 26, "let total = *old;", &[("E0506", 22, 26)]);
 }

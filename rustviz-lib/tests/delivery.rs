@@ -2981,6 +2981,16 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "replace_a_book",
+            include_str!("../../rustviz-plugin/steps/94/replace_a_book.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "replace_a_title",
+            include_str!("../../rustviz-plugin/steps/93/replace_a_title.rs"),
+            (5, 0, 0),
+        ),
+        (
             "borrow_ends_after_the_write",
             include_str!("../../rustviz-plugin/steps/91/borrow_ends_after_the_write.rs"),
             (3, 0, 0),

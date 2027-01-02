@@ -4,7 +4,10 @@ use super::*;
 use syn::{spanned::Spanned, visit::Visit, Expr};
 
 #[derive(Default)]
-pub(super) struct Ends(BTreeMap<usize, usize>);
+pub(super) struct Ends {
+    operations: BTreeMap<usize, usize>,
+    assignments: BTreeMap<usize, usize>,
+}
 
 fn operand(mut e: &Expr) -> &Expr {
     loop {
@@ -18,8 +21,15 @@ fn operand(mut e: &Expr) -> &Expr {
 
 impl Ends {
     fn add(&mut self, token: impl Spanned, value: impl Spanned) {
-        self.0
+        self.operations
             .insert(token.span().byte_range().start, value.span().end().line);
+    }
+
+    fn write(&mut self, left: &Expr, right: &Expr) {
+        let place = operand(left);
+        self.add(place, right);
+        self.assignments
+            .insert(place.span().byte_range().start, right.span().end().line);
     }
 }
 
@@ -29,7 +39,7 @@ impl<'a> Visit<'a> for Ends {
         // after visiting the dereference on the left.
         syn::visit::visit_expr(self, e);
         match e {
-            Expr::Assign(a) => self.add(operand(&a.left), &a.right),
+            Expr::Assign(a) => self.write(&a.left, &a.right),
             Expr::Binary(b)
                 if matches!(
                     b.op,
@@ -40,7 +50,7 @@ impl<'a> Visit<'a> for Ends {
                         | syn::BinOp::RemAssign(_)
                 ) =>
             {
-                self.add(operand(&b.left), &b.right)
+                self.write(&b.left, &b.right)
             }
             Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.add(operand(e), &u.expr),
             Expr::Call(c) => self.add(operand(&c.func), e),
@@ -65,14 +75,49 @@ impl<'a> Visit<'a> for Ends {
     }
 }
 
-fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
-    let (prefix, ends) = source.ends.get_or_init(|| {
+fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
+    source.ends.get_or_init(|| {
         let file = syn::parse_file(source.text).unwrap();
         let mut ends = Ends::default();
         ends.visit_file(&file);
         (file.shebang.as_deref().map_or(0, str::len), ends)
-    });
-    ends.0
+    })
+}
+
+// The two column dots can share a link to the target even when a
+// loan ends between them. The last linked dot must be the receipt.
+// A triangle for a replaced value must itself stand at that date.
+pub(super) fn writes(group: Node<'_, '_>, source: &Source<'_>) {
+    let (prefix, ends) = index(source);
+    let mut receipts = BTreeMap::new();
+    for dot in group
+        .children()
+        .filter(|d| d.attribute("data-rv-kind") == Some("dot"))
+    {
+        let d = caption(dot, source);
+        let row = number(dot, "data-rv-line");
+        for i in d.items.iter().filter(|i| i.fact["Event"].is_number()) {
+            for &link in &i.pieces {
+                let at = d.pieces[link - 1][0];
+                let key = source.bytes(at).start - prefix;
+                if let Some(&last) = ends.assignments.get(&key) {
+                    if dot.has_attribute("data-rv-drop") {
+                        assert_eq!(row, last, "replacement at {at:?}");
+                    }
+                    let seen = receipts.entry(at).or_insert((row, last));
+                    seen.0 = seen.0.max(row);
+                }
+            }
+        }
+    }
+    for (at, (row, last)) in receipts {
+        assert_eq!(row, last, "write at {at:?}");
+    }
+}
+
+fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
+    let (prefix, ends) = index(source);
+    ends.operations
         .get(&(source.bytes(at).start - prefix))
         .copied()
         .unwrap_or(at[0])
@@ -157,6 +202,7 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
             // link occurs only once among the participating holders.
             links[1..].iter().map(|&at| end(source, at)).max().unwrap()
         } else if text.contains(" used after L") {
+            assert_eq!(number(mark, "data-rv-line"), line, "{text}");
             end(source, links[0])
         } else if i.fact.get("End").is_some() || text.starts_with(&format!("{name} moved ")) {
             if i.fact.get("Between").is_some() {

@@ -95,7 +95,11 @@ impl Sentence {
                     target,
                     input: history::Input::From(k),
                     ..
-                } if matches!(h.events[k].action, Action::Load { .. }) => {
+                } if matches!(
+                    h.events[k].action,
+                    Action::Load { .. } | Action::Read { .. } | Action::Borrow { .. }
+                ) =>
+                {
                     Fact::StoreAt(target.token.start)
                 }
                 _ => Fact::At(self.sites[0].start),

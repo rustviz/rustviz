@@ -154,8 +154,9 @@ a copy arrow. See [compare](18/compare.rs) on line 33.
 In [swap](19/swap.rs) compare line 5 with lines 24 and 29.
 The two stars need different heights on a single column or
 across an intervening end. The same rule about an intervening
-end applies to a copy into an ordinary variable. The
-[delivery rules](delivery-proof.md) also explain the omissions
+end applies to a copy into an ordinary variable. The key names
+both this case and the [two dots](19-rows.md) for a transfer
+across rows. The [delivery rules](delivery-proof.md) also explain the omissions
 between calls and calls with no displayed transfers or result.
 
 The [key tests](page/key.rs) require a row for each kind encountered

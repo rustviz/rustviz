@@ -172,8 +172,8 @@ In both cases verify the actual carriers against the history.
 There are two corrections inherited from step 6 that also affect
 straight walks. In [nested](15/stops.rs) the old line says L6.
 Reading `old` afterwards gives E0506 on L5, at `book =`.
-Keep the arrow on the row of the incoming value and cite the
-target in the explanation of the conflict. In [external](17/surviving.rs)
+Date the replacement at the end of its right operand and cite
+the target in the explanation of the conflict. In [external](17/surviving.rs)
 the loan goes through `r` after it acquired `p`. Even beyond the
 inner block the object addressed by `q` is the caller's. Follow
 the carriers to `p` for the reference link, as the independent
@@ -199,10 +199,11 @@ though one moves the book and the other replaces it.
 
 Use the [citation rule](19-lines.md) **before** combining
 visits. In [count_pages](91/last_write_in_each_arm.rs) the
-two writes finish on L11 and L18. Both dates belong above the
-fork, one on each leg. In the next function the choice itself
-is the initializer. Its extent ends on L28 on either visit. Following the receipt
-back to a particular arm must retain that extent. The reader
+two writes finish on L11 and L18. A common piece above the
+fork cites both dates. Each leg needs the write and the return at
+its own date. In the next function the choice itself is the
+initializer. Its extent ends on L28 on either visit. Following the
+receipt back to a particular arm must retain that extent. The reader
 compares a pair, the written place and the entire operand, in
 the sequence of occurrences on that visit. A cut at entry into
 an arm remains an entry, even for an empty arm.
@@ -212,3 +213,34 @@ is on L18, the call ends on L19, and the last operation
 requiring the pointer finishes on L20. An underline on the
 pointer is evidence for the operation. Its position alone
 cannot settle when the loan ends.
+
+## Where should the line change?
+
+Apply the [placement rule](19-rows.md) on each visit before
+combining the marks. In [choose](36/which_write.rs), the page
+formerly showed one move and the drop of the old `book` at `a`
+on L8. Rustc accepts a read of `old` after evaluating `a` in the
+same operand. It rejects that read after L9, pointing at `book`
+on L7. Draw the move on L8, and the receiving dot and triangle
+on L9. The line for `old` must change at the second of these.
+
+The first link of each dot can point at `a`. Sharing a link does
+not identify an operation. On a fork the dots for a completed
+transfer have a common key. Where the receipt has a dot of its
+own, give it the place being written, even when the first link
+is to the supplier. Then a loss caused by the installation can
+only be paid by the receiving dot. This also separates the keys
+of the two dots on a transfer out of a block.
+
+An address supplied by an arm can undergo a further adjustment
+at the join. Keep the arrow of the borrow at the supplying
+expression. Keep the installation in the history at the join.
+An end due to the subsequent inspection uses the whole initializer.
+This does not give the name a new place for use inside the arm.
+
+In [replace_a_book](94/replace_a_book.rs) rustc accepts a use of
+`old` just after taking `other` inside the operand. It refuses one
+after the assignment with E0506 at `*p` on L5. Date the move
+from `other` at L6. Describe the destruction and installation at
+L7 as the drop and then the transfer **of the value from** `other`.
+At this point the source binding has already given up that value.
