@@ -499,18 +499,31 @@ impl<'a> Ink<'a> {
     // release on the implicit skip is due on the test row, above
     // later rows of the first arm. Below the join one return can
     // have separate tips with the supports of these arms again.
-    fn arm_order(&self, grid: &Grid, family: &Family<'_>) -> Result<()> {
+    fn arm_order(
+        &self,
+        grid: &Grid,
+        family: &Family<'_>,
+        header: Option<crate::steps::file::Site>,
+    ) -> Result<()> {
         for fork in family.forks.values() {
             let (_, bottom) = self.dates(fork)?;
-            let arms = self
-                .marks
-                .range(..bottom.unwrap_or_else(|| grid.last(fork.syntax.join)))
-                .filter_map(|(&y, &(_, ways))| {
-                    fork.choices
-                        .iter()
-                        .position(|&arm| ways & arm == ways)
-                        .map(|arm| (grid.row(y), arm))
-                });
+            // The return from a loop is a continuation, after both
+            // private legs of the tested input. There is no lower
+            // ring to delimit them on that particular column.
+            let until = if header == Some(fork.syntax.test) {
+                self.marks
+                    .iter()
+                    .find_map(|(&y, &(role, _))| matches!(role, Use::Loop(2 | 3)).then_some(y))
+                    .context("missing loop ports")?
+            } else {
+                bottom.unwrap_or_else(|| grid.last(fork.syntax.join))
+            };
+            let arms = self.marks.range(..until).filter_map(|(&y, &(_, ways))| {
+                fork.choices
+                    .iter()
+                    .position(|&arm| ways & arm == ways)
+                    .map(|arm| (grid.row(y), arm))
+            });
             ensure!(arms.is_sorted(), "arms out of source order");
         }
         Ok(())
@@ -721,7 +734,7 @@ impl<'a> Ink<'a> {
     ) -> Result<()> {
         for (i, t) in v.history.turns.iter().enumerate() {
             let k = t.fork.test.start;
-            if test == Some(t.fork.test) {
+            if test == Some(t.fork.test) && !forks.contains_key(&k) {
                 continue;
             }
             let fork = forks.get(&k).context("missing fork")?;
@@ -731,7 +744,7 @@ impl<'a> Ink<'a> {
             if rejoins {
                 v.geo
                     .boundaries(i, t, a, b.context("missing joined arm")?)?;
-            } else {
+            } else if test != Some(t.fork.test) {
                 v.geo.interrupted(t, a)?;
             }
             for &s in &fork.columns {
@@ -917,7 +930,7 @@ pub(super) fn read(
         signs(grid, &mut v.geo, m.owner, &v.c, select(&ink.glyphs, bit))?;
         edits.check(grid, &v.geo, &v.history, &v.c.omitted)?;
     }
-    ink.arm_order(grid, &family)?;
+    ink.arm_order(grid, &family, m.f.iteration.as_ref().and_then(|s| s.test))?;
     for ((s, ways), (x, mark)) in ink.legs {
         let &(k, _) = family.arms.get(&ways).context("extra arm")?;
         let ring = ink.rings.get(&(s, k)).context("leg without ring")?;

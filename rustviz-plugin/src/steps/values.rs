@@ -898,15 +898,13 @@ impl Frame<'_> {
                 let Input::From(value) = self.turns[index].input else {
                     return Err(Error::MissingResult);
                 };
+                let turn = self.local_turn(index)?;
                 let end = |completed: Site| {
                     Some((
                         completed.last,
                         Drop {
                             value,
-                            cause: Cause::Test {
-                                turn: index,
-                                completed,
-                            },
+                            cause: Cause::Test { turn, completed },
                         },
                     ))
                 };

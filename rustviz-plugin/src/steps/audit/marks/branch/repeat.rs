@@ -498,7 +498,28 @@ impl Ink<'_> {
                     v.geo
                         .boundaries(0, t, Some(branch), back.context("missing back")?)?;
                 } else {
-                    v.geo.leaving(t, branch, exit)?;
+                    v.geo.leaving(h, branch, exit)?;
+                }
+                if h.departure.is_none() {
+                    // No lower ring on a spent header temporary. Verify
+                    // that its selected leg is empty at the actual port.
+                    let k = t.fork.test.start;
+                    if let Some(fork) = family.forks.get(&k) {
+                        let slot = fork.spent.context("header fork without input")?;
+                        let ring = self.rings.get(&(slot, k)).context("no input ring")?;
+                        let end = if take {
+                            back.context("no return")?
+                        } else {
+                            exit
+                        };
+                        v.stops[slot].push(Stop::Close(
+                            end,
+                            ring.x,
+                            ring.axes[t.arm],
+                            fork.choices[t.arm],
+                            None,
+                        ));
+                    }
                 }
                 match t.input {
                     history::Input::From(id) | history::Input::Computed(id) => ensure!(

@@ -61,6 +61,9 @@ pub(super) enum Stage {
         tips: Box<[(Ways, Moment); 2]>,
     },
     Split {
+        // The loop already supplies control at a dispatch. Only
+        // the true arm can feed the return at the body brace.
+        dispatch: bool,
         fork: Fork,
         slots: Vec<Slot>,
         arms: Vec<Trail>,
@@ -93,12 +96,18 @@ impl Trail {
                 }
                 continue;
             }
-            let Stage::Split { fork, slots, arms } = stage else {
+            let Stage::Split {
+                fork,
+                slots,
+                arms,
+                dispatch,
+            } = stage
+            else {
                 continue;
             };
             // A tested temporary can end on *both* outgoing legs.
             let spent = plan.tested.get(&fork.extent.bounds()).and_then(|t| t.slot);
-            let bare = slots.iter().all(|&s| Some(s) == spent);
+            let bare = !*dispatch && slots.iter().all(|&s| Some(s) == spent);
             let mut parallel = 0;
             let mut widest = 0;
             for arm in arms {
@@ -161,13 +170,19 @@ pub(super) struct ResultColumn {
 
 pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
     let a = &fork.arms[i];
+    let header = file.keyword(fork.extent.start, fork.test.start, "while");
+    let yes = if header.is_some() {
+        Claim::LoopBody
+    } else {
+        Claim::Then
+    };
     match a.label {
         Label::Case { pattern, .. } => (Claim::Arm(i + 1), pattern),
-        Label::Let { pattern, .. } => (Claim::Then, pattern),
+        Label::Let { pattern, .. } => (yes, pattern),
         Label::Then => {
             let s = a.body.unwrap();
             (
-                Claim::Then,
+                yes,
                 Site {
                     end: s.start + 1,
                     last: s.first,
@@ -185,8 +200,12 @@ pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
             .expect("else before alternative"),
         ),
         Label::Skip => (
-            Claim::Skip,
-            file.keyword(fork.extent.start, fork.test.start, "while")
+            if header.is_some() {
+                Claim::LoopExit
+            } else {
+                Claim::Skip
+            },
+            header
                 .or_else(|| file.keyword(fork.extent.start, fork.test.start, "if"))
                 .expect("keyword before test"),
         ),

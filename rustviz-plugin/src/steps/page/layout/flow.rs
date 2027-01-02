@@ -503,7 +503,16 @@ impl Drawing<'_> {
                 }
                 Stage::Point(m, support, cuts) => self.point(m, live, support, cuts),
                 Stage::Return { stem, tips } => self.either(stem, *tips, live),
-                Stage::Split { fork, slots, arms } => live = self.split(fork, slots, arms, live),
+                Stage::Split {
+                    fork,
+                    slots,
+                    arms,
+                    dispatch,
+                } => {
+                    let domain = arms.iter().fold(0, |a, arm| a | arm.ways);
+                    debug_assert!(live == domain || dispatch && live == arms[0].ways);
+                    live &= self.split(fork, slots, arms, domain);
+                }
                 Stage::Repeat(r) => self.repeated(*r),
                 Stage::Jump(token) => {
                     self.jump(token, live);
@@ -882,8 +891,10 @@ impl Drawing<'_> {
                 ends.extend(pen.map(|p| (self.x[s], p)));
             }
         }
-        let bottom = if live == 0 {
-            top.expect("split before departure")
+        // An input can be spent on every arm of a dispatch. Without
+        // a surviving stroke there is no lower ring to reserve.
+        let bottom = if live == 0 || columns.iter().all(|(_, _, _, ends)| ends.is_empty()) {
+            top.expect("split without a lower ring")
         } else {
             for _ in 0..extra {
                 self.allocate(fork.join, Track::default());

@@ -467,3 +467,35 @@ fn the_read_in_a_test_precedes_the_dispatch() {
         ],
     );
 }
+
+#[test]
+fn the_test_result_has_two_ends_at_the_loop() {
+    check_marks(
+        "123/test_results",
+        &[
+            ("dot", "36", "find result", "The while let", "The if let"),
+            (
+                "leg",
+                "36",
+                "find result",
+                "The loop body.",
+                "The if block.",
+            ),
+            (
+                "leg",
+                "36",
+                "find result",
+                "The way out of the loop.",
+                "The loop body.",
+            ),
+            (
+                "dot",
+                "37",
+                "find result",
+                "is dropped here.",
+                "is still waiting.",
+            ),
+            ("dot", "37", "find result", "[36,4,9]", "[36,14,18]"),
+        ],
+    );
+}

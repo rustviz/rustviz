@@ -116,6 +116,11 @@ pub fn arm_label(
             "wrong split or join date"
         );
     }
+    let success = if conditional == "while" {
+        Claim::LoopBody
+    } else {
+        Claim::Then
+    };
     let (claim, site) = match (a.label, a.body) {
         (Label::Case { pattern, selector }, Some(s)) => {
             let left = if i == 0 {
@@ -137,7 +142,7 @@ pub fn arm_label(
                 "bad if let pattern"
             );
             pattern_link(file, span.start, fork.test.start, pattern, selector, false)?;
-            (Claim::Then, pattern)
+            (success, pattern)
         }
         (Label::Then, Some(s)) => {
             ensure!(
@@ -145,7 +150,7 @@ pub fn arm_label(
                 "no then block"
             );
             (
-                Claim::Then,
+                success,
                 Site {
                     first: s.first,
                     last: s.first,
@@ -159,7 +164,11 @@ pub fn arm_label(
             (Claim::Else, grid.control(file, first.end, s.start, "else")?)
         }
         (Label::Skip, None) => (
-            Claim::Skip,
+            if conditional == "while" {
+                Claim::LoopExit
+            } else {
+                Claim::Skip
+            },
             grid.control(file, span.start, key, conditional)?,
         ),
         _ => bail!("wrong arm anchor"),

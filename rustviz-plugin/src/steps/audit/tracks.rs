@@ -373,12 +373,24 @@ impl Geometry {
 
     // A false test enters the continuation at the far port. An
     // entrance release is below this port, not above a common join.
-    pub fn leaving(&mut self, t: &history::Turn, split: Px, port: Px) -> Result<()> {
-        ensure!(t.start == t.end && split < port, "nonempty skip");
-        for (phase, y) in [(Phase::Split, split), (Phase::Leave, port)] {
+    pub fn leaving(&mut self, h: &Facts<'_>, split: Px, port: Px) -> Result<()> {
+        let t = &h.turns[0];
+        // A failed while-let can still owe the drop of its tested
+        // input. That end lies between the decision and the exit.
+        let skip = &h.events[t.start..t.end];
+        ensure!(
+            split < port
+                && (skip.is_empty()
+                    || (skip.len() == 1
+                        && matches!(skip[0].action, history::Action::Drop {
+                value, cause: history::Cause::Test { turn: 0, .. }
+            } if t.input == history::Input::From(value)))),
+            "operation outside failed test"
+        );
+        for (cut, phase, y) in [(t.start, Phase::Split, split), (t.end, Phase::Leave, port)] {
             ensure!(
                 self.order
-                    .insert((t.start, t.fork.test.end, phase), y)
+                    .insert((cut, t.fork.test.end, phase), y)
                     .is_none(),
                 "repeated while exit"
             );

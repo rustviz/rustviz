@@ -20,6 +20,13 @@ pub(super) struct Stops {
 }
 
 impl Frame<'_> {
+    // A retained event can remember a test in its own visit.
+    // The value it destroys is still named by a full event id.
+    pub(super) fn local_turn(&self, index: usize) -> Check<usize> {
+        let start = self.visits.as_ref().map_or(0, |v| v.turn);
+        index.checked_sub(start).ok_or(Error::Choices)
+    }
+
     pub(super) fn repeating(
         &mut self,
         keyword: Site,
@@ -35,12 +42,12 @@ impl Frame<'_> {
                 return Err(Error::Header);
             }
             stop.remaining -= 1;
+            stop.turn = self.turns.len();
             if stop.remaining == 0 {
                 stop.from = Some(keyword);
                 stop.departure = None;
                 stop.first = self.events.len();
                 stop.back = back;
-                stop.turn = self.turns.len();
                 stop.cuts.clear();
                 self.cuts.clear();
                 stop.prior = std::mem::take(&mut self.closes);

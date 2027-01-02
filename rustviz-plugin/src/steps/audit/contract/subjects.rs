@@ -12,6 +12,7 @@ pub(in crate::steps::audit) struct Tested {
     call: String,
     kind: Kind,
     control: Site,
+    keyword: &'static str,
     pattern: Option<Site>,
 }
 
@@ -36,15 +37,24 @@ pub(in crate::steps::audit) fn subjects(
             }
             let fork = &t.fork;
             let choice = fork.extent;
-            let (keyword, pattern) = match fork.arms[0].label {
+            let (word, keyword, pattern) = match fork.arms[0].label {
                 Label::Let {
                     pattern,
                     selector: Selector::Variant(_),
-                } => ("if", Some(pattern)),
+                } => {
+                    if grid
+                        .control(file, choice.start, fork.test.start, "while")
+                        .is_ok()
+                    {
+                        ("while", "while let", Some(pattern))
+                    } else {
+                        ("if", "if let", Some(pattern))
+                    }
+                }
                 Label::Case {
                     selector: Selector::Variant(_),
                     ..
-                } => ("match", None),
+                } => ("match", "match", None),
                 _ => bail!("variant test expected"),
             };
             ensure!(
@@ -62,7 +72,8 @@ pub(in crate::steps::audit) fn subjects(
                 path,
                 call: spelling(fragment(file, path).context("tested callee")?, m.f),
                 kind: result.clone(),
-                control: grid.control(file, choice.start, fork.test.start, keyword)?,
+                control: grid.control(file, choice.start, fork.test.start, word)?,
+                keyword,
                 pattern,
             };
             if let Some(prev) = expected.get(&choice.bounds()) {
@@ -83,14 +94,6 @@ pub(in crate::steps::audit) fn subjects(
 }
 
 impl Tested {
-    fn keyword(&self) -> &'static str {
-        if self.split {
-            "if let"
-        } else {
-            "match"
-        }
-    }
-
     pub(super) fn column(&self, i: usize) -> Column {
         let mut label = format!("{} result", self.call);
         if i != 0 {
@@ -100,7 +103,7 @@ impl Tested {
             Fact::TestColumn(self.choice.start),
             Claim::TestColumn {
                 call: self.call.clone(),
-                keyword: self.keyword(),
+                keyword: self.keyword,
             },
             self.path,
         )
@@ -136,7 +139,7 @@ impl Tested {
             Claim::Tested {
                 call: self.call.clone(),
                 ty: self.kind.clone(),
-                keyword: self.keyword(),
+                keyword: self.keyword,
             },
             self.path,
         )

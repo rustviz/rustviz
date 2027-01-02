@@ -1362,6 +1362,8 @@ pub enum Claim {
     Then,
     Else,
     Skip,
+    LoopBody,
+    LoopExit,
     Arm(usize),
     Assigned(String, Kind),
     Provides {
@@ -2449,6 +2451,8 @@ impl Claim {
                 text
             }
             Then => "The if block.".into(),
+            LoopBody => "The loop body.".into(),
+            LoopExit => "The way out of the loop.".into(),
             Else => "The else branch.".into(),
             Skip => "Skip the block.".into(),
             Arm(index) => format!("Arm {index}."),

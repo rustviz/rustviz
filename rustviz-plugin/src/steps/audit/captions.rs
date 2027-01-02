@@ -229,6 +229,8 @@ impl Caption {
 fn arm_names_can_be_checked_without_the_writer() {
     let labels = [
         (Claim::Then, "The if block."),
+        (Claim::LoopBody, "The loop body."),
+        (Claim::LoopExit, "The way out of the loop."),
         (Claim::Else, "The else branch."),
         (Claim::Skip, "Skip the block."),
         (Claim::Arm(1), "Arm 1."),

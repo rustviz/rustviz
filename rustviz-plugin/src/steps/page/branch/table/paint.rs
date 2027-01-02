@@ -248,6 +248,7 @@ impl Page<'_, '_> {
                         *width = (*width).max(sum);
                     }
                     out.stages.push(Stage::Split {
+                        dispatch: false,
                         fork,
                         slots: split.into_iter().collect(),
                         arms,

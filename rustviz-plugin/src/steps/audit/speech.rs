@@ -1987,6 +1987,8 @@ impl Reader<'_> {
                 }
             }
             Then => self.take("The if block")?,
+            LoopBody => self.take("The loop body")?,
+            LoopExit => self.take("The way out of the loop")?,
             Else => self.take("The else branch")?,
             Skip => self.take("Skip the block")?,
             Arm(index) => {
@@ -2011,14 +2013,17 @@ impl Reader<'_> {
                 }
             }
             TestColumn { call, keyword } => {
-                ensure!(matches!(*keyword, "match" | "if let"), "wrong inspection");
+                ensure!(
+                    matches!(*keyword, "match" | "if let" | "while let"),
+                    "wrong inspection"
+                );
                 self.take(format!(
                     "The result of {call} is a temporary. The {keyword} tests this value"
                 ))?;
             }
             Tested { call, ty, keyword } => {
                 ensure!(
-                    matches!(*keyword, "match" | "if let") && !reference(ty),
+                    matches!(*keyword, "match" | "if let" | "while let") && !reference(ty),
                     "wrong test"
                 );
                 self.take(format!("{call} returns "))?;

@@ -127,10 +127,54 @@ impl Page<'_, '_> {
             // False tests are the only arrivals owing an entrance
             // here. Breaks cross their contacts on the resumed line.
             let no = fork.entrances[1];
+            let [entrance_date, failed @ ..] = &t.structure.arms[&(span, 1)][..] else {
+                bail!("no entrance on the false test")
+            };
             ensure!(
-                t.structure.arms[&(span, 1)] == [no] && skip & !leaving == 0,
-                "unexpected operation on the false test"
+                *entrance_date == no && skip & !leaving == 0,
+                "broken false arm"
             );
+            let body = if !failed.is_empty() {
+                let choice = t.fork(fork.split)?.clone();
+                let slot = t
+                    .labels
+                    .tested
+                    .get(&choice.extent.bounds())
+                    .and_then(|p| p.slot)
+                    .context("no waiting test result")?;
+                ensure!(
+                    matches!(failed,[drop] if
+                    t.columns[*drop].position.role == Operation::Tested(span)),
+                    "unexpected operation on the false test"
+                );
+                let other = self.trail(failed, skip, file)?;
+                let arms = vec![body, other];
+                for (i, arm) in arms.iter().enumerate() {
+                    self.body_rows(file, &choice.arms[i], arm.ways);
+                    let (claim, token) = entrance(file, &choice, i);
+                    self.legs.insert(
+                        arm.ways,
+                        Arm {
+                            word: Word::new(Fact::Way(choice.test.start, i), claim, token),
+                            body: choice.arms[i].body,
+                        },
+                    );
+                }
+                let mut widths = arms[0].widths.clone();
+                *widths.get_mut(&slot).context("unpaid successful test")? += 1;
+                Trail {
+                    ways: heads & !skip,
+                    widths,
+                    stages: vec![Stage::Split {
+                        dispatch: true,
+                        fork: choice,
+                        slots: vec![slot],
+                        arms,
+                    }],
+                }
+            } else {
+                body
+            };
             self.levels(&mut resume, no, leaving)?;
             after = rest[joined + 1..].to_vec();
             (

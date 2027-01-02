@@ -233,7 +233,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                     .as_ref()
                     .is_some_and(|p| p.syntax.test == Some(edge.test))
             {
-                next
+                // A failed while let can select the Drop of its
+                // own temporary. Only the success edge of that
+                // instruction has paid for the failure of the test.
+                match &self.body[next].terminator().kind {
+                    T::Drop { place, target, .. }
+                        if place
+                            .as_local()
+                            .is_some_and(|l| self.tested.get(&l) == Some(&self.turns.len())) =>
+                    {
+                        *target
+                    }
+                    _ => next,
+                }
             } else {
                 switch.join
             },

@@ -203,15 +203,17 @@ impl Labels {
                 Label::Let { pattern, .. } => Some(pattern),
                 _ => None,
             };
+            let (control, keyword) = if pattern.is_none() {
+                ("match", "match")
+            } else if f.iteration.as_ref().is_some_and(|s| s.expression == choice) {
+                ("while", "while let")
+            } else {
+                ("if", "if let")
+            };
             let token = file
-                .keyword(
-                    start,
-                    fork.test.start,
-                    if pattern.is_some() { "if" } else { "match" },
-                )
-                .expect("test keyword");
+                .keyword(start, fork.test.start, control)
+                .context("test keyword")?;
             let slot = dropped.then_some(f.bindings.len() + result.columns.len());
-            let keyword = if pattern.is_some() { "if let" } else { "match" };
             result.tested.insert(
                 choice.bounds(),
                 TestSlot {

@@ -439,10 +439,17 @@ pub(in crate::steps::audit) fn forks(
     for (v, (h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
         let bit = 1 << v;
         for t in &h.turns {
-            if f.iteration
+            let dispatch = f
+                .iteration
                 .as_ref()
-                .is_some_and(|s| s.test == Some(t.fork.test))
-            {
+                .is_some_and(|s| s.test == Some(t.fork.test));
+            let spent = tests
+                .iter()
+                .find(|p| p.choice == t.fork.extent && p.split)
+                .and_then(|p| p.slot);
+            // Loop control has its own arrows. A tested temporary
+            // with two ends alone needs the outgoing legs here.
+            if dispatch && spent.is_none() {
                 continue;
             }
             let fork = forks.entry(t.fork.test.start).or_insert_with(|| Fork {
@@ -452,10 +459,7 @@ pub(in crate::steps::audit) fn forks(
                 reaches: 0,
                 columns: BTreeSet::new(),
                 fresh: None,
-                spent: tests
-                    .iter()
-                    .find(|p| p.choice == t.fork.extent && p.split)
-                    .and_then(|p| p.slot),
+                spent,
             });
             ensure!(
                 fork.syntax == t.fork && fork.ways & bit == 0,
@@ -464,11 +468,14 @@ pub(in crate::steps::audit) fn forks(
             let leaves = h.departure.is_some_and(|d| {
                 t.fork.extent.start < d.site.start && d.site.end <= t.fork.extent.end
             });
-            if !leaves {
+            if !leaves && !dispatch {
                 fork.reaches |= bit;
             }
             let mut fresh = None;
             for (s, col) in c.columns.iter().enumerate() {
+                if dispatch && spent != Some(s) {
+                    continue;
+                }
                 // A previously written name with a change in an
                 // arm either continues or receives its first value.
                 let inside = |i: &usize| (t.start..t.end).contains(i);
@@ -623,7 +630,12 @@ impl<'a> Family<'a> {
         let empty: Vec<_> = family
             .forks
             .values()
-            .filter(|b| b.columns.iter().all(|s| Some(*s) == b.spent))
+            .filter(|b| {
+                !f.iteration
+                    .as_ref()
+                    .is_some_and(|s| s.test == Some(b.syntax.test))
+                    && b.columns.iter().all(|s| Some(*s) == b.spent)
+            })
             .map(|b| b.syntax.extent)
             .collect();
         for (&key, fork) in &mut family.forks {
