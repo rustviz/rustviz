@@ -154,7 +154,13 @@ impl Evidence {
         if supplied.0 != result {
             return None;
         }
-        let mut source = (Origin::Issue(issue), promise, Some(slot));
+        let &[parameter, _] = self.single_path(slot.checked_add(1)?)? else {
+            return None;
+        };
+        if !sources(&self.assumptions, promise).contains(&parameter) {
+            return None;
+        }
+        let mut source = (Origin::Issue(issue), parameter, Some(slot));
         let mut input = issue;
         while source.0 != result {
             let &local = self.arguments.get(&input)?;
@@ -167,15 +173,17 @@ impl Evidence {
             let mut calls = self.instances.iter().filter(|a| a.call == next);
             let instance = calls.next()?;
             let at = *self.instructions.points.get(next)?;
+            let output = instance.result?;
             if calls.next().is_some()
                 || instance.at != formal.at
-                || instance.result != Some(formal.region)
+                || !sources(&instance.outlives, output).contains(&formal.region)
+                || sources(&instance.outlives, 0).contains(&formal.region)
                 || self.instructions.path.get(at.checked_sub(1)?) != Some(&formal.at)
                 || self.supplier(local, None, at)? != source
             {
                 return None;
             }
-            source = (Origin::Result(next), formal.region, None);
+            source = (Origin::Result(next), output, None);
             input = next;
         }
         (source == supplied).then_some(())

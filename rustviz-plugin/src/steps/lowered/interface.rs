@@ -121,18 +121,10 @@ pub(in crate::steps) fn signature<'tcx>(
     if matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Mut))
         || (mutable && sig.output().is_ref())
     {
-        // Each reference input has the same late-bound lifetime as
-        // the result. Keep the single receiver rule for a shared view.
-        let mut pointers = sig.inputs().iter().filter(|t| t.is_ref());
-        if !matches!(output, Some(Formal::Late(_)))
-            || !incoming.is_empty()
-            || !mutable
-            || (matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Not))
-                && pointers.clone().count() != 1)
-            || !pointers.all(|t| {
-                matches!(*t.kind(),
-                ty::Ref(r, _, mir::Mutability::Mut) if formal(r, at).ok() == output)
-            })
+        let permanent = suppliers(&incoming, Formal::Static);
+        if !mutable
+            || matches!(output, None | Some(Formal::Static))
+            || inputs.iter().flatten().any(|r| permanent.contains(r))
         {
             return Err((Type, at));
         }

@@ -71,25 +71,80 @@ impl<'a> Results<'a> {
         true
     }
 
+    pub(super) fn chosen(&self, via: Token, visits: &[u32]) -> Option<BTreeMap<Token, &'a str>> {
+        let ways = self.mutable.get(&via)?;
+        Some(
+            visits
+                .iter()
+                .filter_map(|v| ways.get(v))
+                .flatten()
+                .copied()
+                .collect(),
+        )
+    }
+
+    // Stop at the loan of the immediate argument. When that
+    // argument was a copy, look through the receipt in force at
+    // the copy. An incoming shared parameter has no local issuer.
+    fn borrowed_inputs(
+        &self,
+        function: &'a str,
+        visit: u32,
+        suppliers: &Suppliers<'a>,
+    ) -> BTreeSet<(usize, Token, &'a str)> {
+        let mut pending = vec![(function, usize::MAX)];
+        let mut seen = BTreeSet::new();
+        let mut loans = BTreeSet::new();
+        while let Some((value, until)) = pending.pop() {
+            if !seen.insert((value, until)) {
+                continue;
+            }
+            if self.origins.contains_key(value) {
+                for &(to, v, from, input) in &self.required {
+                    if to != value || v != visit {
+                        continue;
+                    }
+                    match input {
+                        Argument::Loan(issue, at) => {
+                            loans.insert((at, issue, from));
+                        }
+                        Argument::Nested => pending.push((from, until)),
+                        Argument::Name(at) => pending.push((from, at)),
+                    }
+                }
+            } else if let Some((_, s)) = suppliers
+                .get(&(value, visit))
+                .and_then(|all| all.range(..=until).next_back())
+            {
+                if let Some(site) = s.issue {
+                    loans.insert((s.at, site, s.from));
+                } else {
+                    pending.push((s.from, s.at - usize::from(s.from == value)));
+                }
+            }
+        }
+        loans
+    }
+
     pub(in super::super) fn mutable_inputs(
         &mut self,
         group: Node<'a, '_>,
         source: &Source<'_>,
         types: &BTreeMap<&str, String>,
         exclusive: &BTreeSet<Token>,
+        suppliers: &Suppliers<'a>,
     ) {
         if self.mutable.is_empty() {
             return;
         }
         let names = group
             .children()
-            .filter_map(|h| {
-                (h.attribute("data-rv-kind") == Some("header")).then(|| {
-                    (
-                        h.attribute("data-rv-var").unwrap(),
-                        h.attribute("data-rv-label").unwrap(),
-                    )
-                })
+            .filter(|h| h.attribute("data-rv-kind") == Some("header"))
+            .map(|h| {
+                (
+                    h.attribute("data-rv-var").unwrap(),
+                    h.attribute("data-rv-label").unwrap(),
+                )
             })
             .collect::<BTreeMap<_, _>>();
         for arrow in group
@@ -106,49 +161,93 @@ impl<'a> Results<'a> {
             let d = caption(arrow, source);
             let start = 1 + usize::from(arrow.attribute("data-rv-to") != Some("caller"));
             assert!(d.pieces.len() > start, "missing required arguments");
+            let mut ways = Vec::new();
             for visit in visits(arrow) {
-                assert_eq!(
-                    self.required
-                        .iter()
-                        .filter(|(to, v, _, _)| *to == function && *v == visit)
-                        .count(),
-                    d.pieces.len() - start,
-                    "not every mutable argument has a supplying arrow"
+                let actual = self.borrowed_inputs(function, visit, suppliers);
+                assert!(
+                    actual.iter().any(|(_, site, _)| exclusive.contains(site)),
+                    "missing mutable argument at {via:?}"
                 );
-                let mut actual = self
-                    .borrowed_inputs(via, visit)
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                actual.sort_by_key(|(_, _, at)| *at);
                 let mut owners = Vec::new();
-                let mut inputs = BTreeMap::new();
-                for (base, site, _) in actual {
+                let mut loans = BTreeSet::new();
+                for (_, site, base) in actual {
+                    loans.insert((site, base));
                     let label = names[base];
-                    assert!(
-                        exclusive.contains(&site),
-                        "expected exclusive loan at {site:?}"
-                    );
-                    assert!(inputs.insert(base, site).is_none());
-                    owners.push(if types[base].starts_with('&') {
+                    let owner = if types[base].starts_with('&') {
                         assert!(types[base].starts_with("&mut "));
                         format!("what {label} points to")
                     } else {
                         label.to_owned()
-                    });
+                    };
+                    if !owners.contains(&owner) {
+                        owners.push(owner);
+                    }
                 }
-                let expected = match owners.as_slice() {
-                    [] => panic!("missing mutable loan at {via:?}"),
-                    [x] => x.clone(),
-                    [x, y] => format!("{x} and {y}"),
-                    [xs @ .., z] => format!("{}, and {z}", xs.join(", ")),
-                };
-                assert_eq!(self.calls[&via].1.as_deref(), Some(expected.as_str()));
-                let old = self.mutable.insert(via, inputs).unwrap();
-                if !old.is_empty() {
-                    assert_eq!(&old, &self.mutable[&via]);
-                }
+                assert!(self
+                    .mutable
+                    .get_mut(&via)
+                    .unwrap()
+                    .insert(visit, loans)
+                    .is_none());
+                ways.push(owners);
             }
+            assert_eq!(
+                self.calls[&via].1.as_ref(),
+                Some(&requirements(&ways)),
+                "inputs at {via:?}"
+            );
         }
-        assert!(self.mutable.values().all(|m| !m.is_empty()));
+        assert!(self.mutable.values().all(|ways| !ways.is_empty()));
     }
+}
+
+// Common names keep their first issue order. The remaining sets
+// describe alternatives. Two visits may have the same names but
+// different input sites.
+fn requirements(ways: &[Vec<String>]) -> String {
+    fn list(names: &[String], word: &str) -> String {
+        match names {
+            [] => String::new(),
+            [a] => a.clone(),
+            [a, b] => format!("{a} {word} {b}"),
+            [xs @ .., z] => format!("{}, {word} {z}", xs.join(", ")),
+        }
+    }
+    let common = ways[0]
+        .iter()
+        .filter(|n| ways.iter().all(|w| w.contains(n)))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut text = list(&common, "and");
+    let mut alternatives = BTreeSet::new();
+    for w in ways {
+        alternatives.insert(
+            w.iter()
+                .filter(|n| !common.contains(n))
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+        );
+    }
+    let optional = alternatives.remove(&BTreeSet::new());
+    if !alternatives.is_empty() {
+        if !text.is_empty() {
+            text.push_str(if optional {
+                " borrowed and may also keep "
+            } else {
+                " borrowed and also keeps "
+            });
+        }
+        let either = alternatives.len() > 1 && alternatives.iter().any(|v| v.len() > 1);
+        let options = alternatives
+            .into_iter()
+            .map(|v| list(&v.into_iter().collect::<Vec<_>>(), "and"))
+            .collect::<Vec<_>>();
+        if either {
+            text.push_str("either ");
+            text.push_str(&options.join(", or "));
+        } else {
+            text.push_str(&list(&options, "or"));
+        }
+    }
+    text
 }

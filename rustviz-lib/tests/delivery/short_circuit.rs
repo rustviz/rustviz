@@ -454,3 +454,57 @@ fn reading_the_returned_title() {
         },
     );
 }
+
+#[test]
+fn the_second_argument() {
+    let files = [
+        (
+            "84/keeping_both_inputs".into(),
+            include_str!("../../../rustviz-plugin/steps/84/keeping_both_inputs.rs").to_owned(),
+            37usize,
+        ),
+        (
+            "84/giving_an_input".into(),
+            include_str!("../../../rustviz-plugin/steps/84/giving_an_input.rs").to_owned(),
+            21,
+        ),
+        (
+            "84/the_shorter_loan".into(),
+            include_str!("../../../rustviz-plugin/steps/84/the_shorter_loan.rs").to_owned(),
+            20,
+        ),
+    ];
+    common::run(
+        "a second argument",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!(r.bodies, count);
+            assert_eq!(r.drawn, count, "{path}");
+            assert!(rv.notes().is_empty());
+        },
+    );
+}
+
+#[test]
+fn the_literal_is_a_required_argument_without_a_local_loan() {
+    let source = include_str!("../../../rustviz-plugin/steps/84/keeping_both_inputs.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 37);
+    let timeline = page.timeline_panel_string();
+    // The other three links, the sentence and every restriction
+    // remain correct. Only the declared interface requires this one.
+    let keep = "[[143,12,23]],[[143,8,9]],[[143,24,25]]";
+    let tail = ",[[143,27,30]]";
+    let at = timeline.find(&format!("{keep}{tail}")).unwrap();
+    let shortened = timeline[at..]
+        .replacen(tail, "", 1)
+        .replacen("[1,2,3,4]", "[1,2,3]", 1);
+    let changed = format!("{}{shortened}", &timeline[..at]);
+    let error = std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+        .err()
+        .expect("accepted a missing tie");
+    assert!(error
+        .downcast_ref::<String>()
+        .is_some_and(|e| e.contains("wrong required positions in write_title")));
+}

@@ -214,21 +214,19 @@ pub(super) fn signature(
         hir::FnRetTy::Return(syntax) => lifetimes.outer(tcx, syntax, &result)?,
         _ => None,
     };
-    // All mutable suppliers name the result lifetime. The
-    // shared view from a mutable receiver still needs just one.
+    // At a call the result puts a demand on the declared lifetimes,
+    // irrespective of the mutability of any particular argument.
     let mutable = signature
         .inputs()
         .iter()
         .any(|t| matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)));
-    if result.is_mutable_reference() || (mutable && result.is_reference()) {
-        if !matches!(output, Some(Name::Parameter(_)))
-            || !lifetimes.outlives.is_empty()
-            || !mutable
-            || (!result.is_mutable_reference() && inputs.iter().flatten().count() != 1)
-            || signature.inputs().iter().zip(&inputs).any(|(t, name)| {
-                name.is_some()
-                    && (*name != output || !matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)))
-            })
+    if result.is_reference() && (result.is_mutable_reference() || mutable) {
+        if !mutable
+            || !matches!(output, Some(Name::Parameter(_)))
+            || inputs
+                .iter()
+                .flatten()
+                .any(|&r| !lifetimes.contributes(r, r))
         {
             return Err((Type, sig.decl.output.span()));
         }

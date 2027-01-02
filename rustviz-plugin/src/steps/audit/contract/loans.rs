@@ -243,10 +243,7 @@ impl Loans<'_> {
     }
 
     fn keeps(&self, head: Id, issue: Id) -> bool {
-        self.h
-            .paths
-            .get(&head)
-            .is_some_and(|p| p.binary_search(&issue).is_ok())
+        self.h.paths.get(&head).is_some_and(|p| p.contains(&issue))
     }
 
     fn last_tokens(&self, k: Id) -> Result<(Site, Option<Site>)> {
@@ -402,7 +399,7 @@ impl Loans<'_> {
     // each write, including copies, in the selection.
     fn suppliers(&self, demands: &[history::Demand], links: &mut Vec<Site>) -> Result<()> {
         let (f, h) = (self.f, self.h);
-        let mut needed = BTreeMap::new();
+        let mut needed = BTreeMap::<Id, BTreeSet<Id>>::new();
         for d in demands {
             // Only a shared issue can travel by copying.
             // Mutable ancestors of the same demand already have
@@ -430,27 +427,28 @@ impl Loans<'_> {
                     Action::Borrow { .. } if operand == d.issue => continue,
                     Action::Read { receipt, .. } | Action::Borrow { receipt, .. } => receipt,
                     Action::Call { .. }
-                        if h.issues(&Origin::Result(operand))?.contains(&d.issue) =>
+                        if h.issues(&Origin::Result(operand))?
+                            .iter()
+                            .any(|&head| self.keeps(head, d.issue)) =>
                     {
                         continue
                     }
                     _ => bail!("missing saved reference"),
                 },
             };
-            let origin = h
-                .shared
-                .references
-                .get(&id)
-                .context("missing keeper")?
-                .origin;
-            ensure!(
-                h.issues(&origin)?.contains(&d.issue)
-                    && needed.insert(id, origin).is_none_or(|x| x == origin),
-                "wrong requirements of a keeper"
-            );
+            needed.entry(id).or_default().insert(d.issue);
         }
         let mut trail = vec![];
-        while let Some((id, origin)) = needed.pop_last() {
+        while let Some((id, mut issues)) = needed.pop_last() {
+            let keeper = h.shared.references.get(&id).context("missing keeper")?;
+            let origin = keeper.origin;
+            let heads = h.issues(&origin)?;
+            ensure!(
+                issues
+                    .iter()
+                    .all(|&k| heads.iter().any(|&head| self.keeps(head, k))),
+                "wrong requirements of a keeper"
+            );
             let Action::Write {
                 target,
                 input: Input::From(i),
@@ -460,25 +458,46 @@ impl Loans<'_> {
                 bail!("no supplying write")
             };
             ensure!(
-                i < id
-                    && h.shared
-                        .references
-                        .get(&id)
-                        .is_some_and(|r| r.slot == target.slot && r.origin == origin),
+                i < id && keeper.slot == target.slot,
                 "wrong supplying write"
             );
             let token = match h.events[i].action {
-                Action::Borrow { source, .. } if origin == Origin::Issue(i) => source.token,
+                Action::Borrow {
+                    source,
+                    access,
+                    receipt,
+                } if origin == Origin::Issue(i) => {
+                    // The new loan explains its own issue. Earlier
+                    // issues can still be required through it.
+                    issues.remove(&i);
+                    if !issues.is_empty() {
+                        ensure!(
+                            access.through
+                                && receipt < i
+                                && h.shared
+                                    .references
+                                    .get(&receipt)
+                                    .is_some_and(|r| r.slot == source.slot),
+                            "unrelated reborrow"
+                        );
+                        needed.entry(receipt).or_default().extend(issues);
+                    }
+                    source.token
+                }
                 Action::Call { path, .. } if origin == Origin::Result(i) => path,
                 Action::Read {
                     source,
                     receipt,
-                    mode: Mode::Copy | Mode::Share,
+                    mode: Mode::Copy | Mode::Share | Mode::Move,
                 } if receipt < i => {
                     ensure!(
-                        needed.insert(receipt, origin).is_none_or(|k| k == origin),
-                        "inconsistent copy"
+                        h.shared
+                            .references
+                            .get(&receipt)
+                            .is_some_and(|r| r.slot == source.slot && r.origin == origin),
+                        "inconsistent copy or move"
                     );
+                    needed.entry(receipt).or_default().extend(issues);
                     source.token
                 }
                 _ => bail!("wrong supplier"),

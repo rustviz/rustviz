@@ -1260,7 +1260,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     loans::passed_inputs(group, source, &receivers, &mut inputs);
     returns.inputs(group, source, &pointers);
-    returns.mutable_inputs(group, source, &types, &exclusive_issues);
     for dot in group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
@@ -1315,6 +1314,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             issues.entry(from).or_default().push(token);
         }
     }
+    returns.mutable_inputs(group, source, &types, &exclusive_issues, &suppliers);
     let arms = loans::Arms::read(group, source);
     dates::chosen_list_inputs(group, source, f, &arms);
     dates::printing::check(group, source, f, &arms);

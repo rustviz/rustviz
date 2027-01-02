@@ -13,22 +13,7 @@ use crate::steps::{
 };
 use std::cmp::Reverse;
 
-// Outlives edges are instantiated at this one application. Start with
-// the destination itself and repeatedly close under the declarations.
-pub(super) fn sources(bounds: &[[usize; 2]], destination: usize) -> BTreeSet<usize> {
-    let mut set = BTreeSet::from([destination]);
-    loop {
-        let n = set.len();
-        for &[longer, shorter] in bounds {
-            if set.contains(&shorter) {
-                set.insert(longer);
-            }
-        }
-        if n == set.len() {
-            return set;
-        }
-    }
-}
+pub(super) use crate::steps::replay::sources;
 
 fn results(file: &File, proof: &Proof) -> Result<()> {
     let h = &proof.observed;
@@ -77,12 +62,6 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
             set
         });
         while let Some(input) = inputs.next_if(|v| v.call == a.call) {
-            if result.is_mutable_reference() {
-                ensure!(
-                    Some(input.region) == a.result,
-                    "different mutable input lifetime"
-                );
-            }
             if needed.as_ref().is_some_and(|s| s.contains(&input.region)) {
                 let link = expected.next().context("missing required argument")?;
                 ensure!(

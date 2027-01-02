@@ -111,6 +111,7 @@ impl Contract {
             }
             let mut previous = None;
             let mut issues = BTreeSet::new();
+            let mut mutable_supplier = false;
             for r in requires {
                 ensure!(
                     previous.is_none_or(|p| p < r.position),
@@ -119,20 +120,16 @@ impl Contract {
                 previous = Some(r.position);
                 let operand = args.get(r.position).context("missing argument position")?;
                 let k = match *operand.address(h.events) {
-                    Input::Constant if !mutable => continue,
+                    Input::Constant => continue,
                     Input::From(k) if k < i => k,
                     _ => bail!("not a reference operand"),
                 };
-                if mutable {
-                    ensure!(
-                        match &h.events[k].action {
-                            Action::Borrow { access, .. } =>
-                                access.kind != BorrowKind::Shared && !shared.weakens(k),
-                            Action::Call { result, .. } => result.is_mutable_reference(),
-                            _ => false,
-                        },
-                        "mutable result needs a mutable input"
-                    );
+                if mutable && !shared.weakens(k) {
+                    mutable_supplier |= match &h.events[k].action {
+                        Action::Borrow { access, .. } => access.kind != BorrowKind::Shared,
+                        Action::Call { result, .. } => result.is_mutable_reference(),
+                        _ => false,
+                    };
                 }
                 let (origin, token) = match h.events[k].action {
                     Action::Read {
@@ -262,8 +259,8 @@ impl Contract {
             }
             let form = if mutable {
                 ensure!(
-                    !owners.is_empty() && owners.len() == issues.len(),
-                    "each mutable input requires its own borrowed place"
+                    mutable_supplier && !owners.is_empty(),
+                    "mutable result needs a mutable input"
                 );
                 if shared.weakens(i) {
                     ensure!(

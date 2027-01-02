@@ -3,12 +3,14 @@
 use super::*;
 use syn::{spanned::Spanned, visit::Visit, Expr};
 
+pub(super) mod arguments;
 mod lists;
 pub(super) mod printing;
 pub(super) use lists::check as chosen_list_inputs;
 
 #[derive(Default)]
 pub(super) struct Ends {
+    arguments: arguments::Arguments,
     operations: BTreeMap<usize, usize>,
     subscripts: BTreeMap<usize, (Bytes, usize)>,
     index_of: BTreeMap<Extent, Extent>,
@@ -293,7 +295,10 @@ impl<'a> Visit<'a> for Ends {
                 self.operations
                     .insert(place.byte_range().start, place.start().line);
             }
-            Expr::Call(c) => self.inputs(operand(&c.func), e, c.args.iter()),
+            Expr::Call(c) => {
+                self.arguments.call(c);
+                self.inputs(operand(&c.func), e, c.args.iter());
+            }
             Expr::Struct(s) => self.inputs(&s.path, e, s.fields.iter().map(|f| &f.expr)),
             Expr::Tuple(t) => self.inputs(e, e, t.elems.iter()),
             Expr::Path(_) => self.add(e, e),
@@ -493,6 +498,7 @@ fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
     source.ends.get_or_init(|| {
         let file = syn::parse_file(source.text).unwrap();
         let mut ends = Ends::default();
+        ends.arguments.declarations(&file);
         ends.visit_file(&file);
         (file.shebang.as_deref().map_or(0, str::len), ends)
     })

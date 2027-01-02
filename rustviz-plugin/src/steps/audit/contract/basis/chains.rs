@@ -98,10 +98,6 @@ impl Basis<'_> {
         let mut loans = BTreeMap::new();
         let mut results = history::Results::new();
         let mut contributing = BTreeMap::<Id, BTreeSet<Id>>::new();
-        let view = matches!(f.result, Kind::Shared(_))
-            && f.bindings[..f.parameters]
-                .iter()
-                .any(|b| matches!(b.ty, Kind::Mutable(_)));
         let mut returned = BTreeSet::new();
         let mut returned_by = BTreeMap::<Id, Id>::new();
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
@@ -385,7 +381,8 @@ impl Basis<'_> {
                             k <= v
                                 && matches!(self.events[k].action, Borrow {source, access, receipt}
                             if source.slot < f.parameters && access.through
-                            && (access.kind != BorrowKind::Shared || matches!(f.result, Kind::Shared(_)))
+                            && (access.kind != BorrowKind::Shared || matches!(origin, Origin::Result(_))
+                                    || matches!(f.result, Kind::Shared(_)))
                             && matches!(self.events[receipt].action, Enter {slot} if slot == source.slot))
                                 && returned.insert(k),
                             "wrong returned reborrow"
@@ -496,7 +493,7 @@ impl Basis<'_> {
         }
         ensure!(due.is_empty(), "missing named destruction");
         ensure!(
-            !returned.is_empty() == (matches!(f.result, Kind::Mutable(_)) || view),
+            !returned.is_empty() || !matches!(f.result, Kind::Mutable(_)),
             "missing final reborrow"
         );
         let exit = changes

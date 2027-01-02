@@ -351,7 +351,8 @@ pub(super) fn predict(
                 for &issue in origin.issues(&shared.results) {
                     if !matches!(events[issue].action, Borrow { source, receipt, access }
                         if source.slot < f.parameters && access.through
-                        && (!f.result.is_mutable_reference() || access.kind != BorrowKind::Shared && !shared.weakens(issue))
+                        && (!f.result.is_mutable_reference() || matches!(origin, Origin::Result(_))
+                            || access.kind != BorrowKind::Shared && !shared.weakens(issue))
                         && matches!(events[receipt].action, Enter {slot} if slot == source.slot))
                         || !shared.returned.insert(issue)
                     {

@@ -4,6 +4,23 @@
 use super::*;
 use rustc_hir::def_id::DefId;
 
+// Outlives edges are instantiated at this one application. Start with
+// the destination itself and repeatedly close under the declarations.
+pub(in crate::steps) fn sources(bounds: &[[usize; 2]], destination: usize) -> BTreeSet<usize> {
+    let mut set = BTreeSet::from([destination]);
+    loop {
+        let n = set.len();
+        for &[longer, shorter] in bounds {
+            if set.contains(&shorter) {
+                set.insert(longer);
+            }
+        }
+        if n == set.len() {
+            return set;
+        }
+    }
+}
+
 const STATIC: usize = 0;
 
 fn reference(t: ty::Ty<'_>, i: usize) -> Check<ty::Region<'_>> {

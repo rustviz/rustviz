@@ -5,6 +5,7 @@ use super::*;
 use history::{Demand, Holder, Loss, State, Through};
 
 mod outgoing;
+mod required_inputs;
 mod reservations;
 mod returned;
 mod sentences;

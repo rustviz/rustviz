@@ -177,6 +177,9 @@ impl Expr {
                         .get(source.slot)
                         .is_some_and(|b| b.ty.is_mutable_reference())
             }
+            Form::Read(source) | Form::Share(source) => parameters
+                .get(source.slot)
+                .is_some_and(|b| matches!(b.ty, Kind::Shared(_))),
             Form::Slice(e) => supplies(e),
             Form::Call { args, selected, .. } => {
                 !selected.is_empty() && selected.iter().all(|&i| supplies(&args[i]))
@@ -1528,8 +1531,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             // Earlier loans behind this receipt are obligations, not
             // candidates for the direct type of the argument.
             if ty.is_mutable_reference()
-                && (selected.is_empty()
-                    || selected.iter().any(|&i| !args[i].ty.is_mutable_reference()))
+                && !selected.iter().any(|&i| args[i].ty.is_mutable_reference())
             {
                 return Err((MutableSupplier, e.span));
             }

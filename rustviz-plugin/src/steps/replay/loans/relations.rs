@@ -644,15 +644,16 @@ pub(super) fn origins(
     // of *all* arms. On one visit the return place holds a
     // selected address. Check both sets against local transfers.
     let mut from_promise = vec![false; graph.num_sccs()];
-    let outgoing = if !shared.returned.is_empty() {
+    // Even a visit copying a shared parameter has to account for a
+    // reborrow reaching the promised lifetime on another visit.
+    let returned = all.get(&mir::RETURN_PLACE).unwrap_or(&none);
+    let outgoing = if !returned.is_empty() || !shared.returned.is_empty() {
         let output = w
             .carriers
             .first(mir::RETURN_PLACE)
             .ok_or(bad(0, "missing return carrier"))?;
         let [r, promise] = w.evidence.promise.ok_or(bad(0, "missing return promise"))?;
-        let every = all
-            .get(&mir::RETURN_PLACE)
-            .ok_or(bad(0, "missing return transfers"))?;
+        let every = returned;
         if promise == 0
             || output.region != r
             || output

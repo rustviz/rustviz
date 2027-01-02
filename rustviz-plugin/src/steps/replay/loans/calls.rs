@@ -775,6 +775,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         edges.verify(&required, &instance.private, mid, i)?;
         let mut needs = BTreeSet::<Id>::new();
+        let mut mutable_supplier = false;
         let mut leaves = BTreeSet::new();
         let mut selected = vec![];
         let mut trail = Vec::new();
@@ -806,29 +807,30 @@ impl<'tcx> Walk<'_, 'tcx> {
                         return Err(bad(i, "expected reference parameter"));
                     };
                     let heads = origin.issues(&h.shared.results);
-                    if result.is_mutable_reference() && (!permission.is_mut() || heads.is_empty()) {
-                        return Err(bad(i, "missing mutable result input"));
-                    }
-                    for &issue in heads {
-                        // The region of a shared address can depend on
-                        // an exclusive loan. A mutable address still
-                        // needs exclusive permission at its source.
-                        let Borrow { access, .. } = h.events[issue].action else {
-                            return Err(bad(i, "missing result loan"));
-                        };
-                        if permission.is_mut()
-                            && (access.kind == BorrowKind::Shared || h.shared.weakens(issue))
-                        {
-                            return Err(bad(i, "expected a mutable argument"));
+                    // Check the permission at the input itself. A mutable
+                    // result passed on to another function can depend on
+                    // additional shared loans, even on this one input.
+                    if permission.is_mut() && (!heads.is_empty() || result.is_mutable_reference()) {
+                        match origin {
+                            Origin::Issue(k)
+                                if !h.shared.weakens(k)
+                                    && matches!(
+                                        h.events[k].action, Borrow {access, ..} if access.kind != BorrowKind::Shared
+                                    ) => {}
+                            Origin::Result(k)
+                                if !h.shared.weakens(k)
+                                    && matches!(
+                                        h.events[k].action, Call {ref result, ..} if result.is_mutable_reference()
+                                    ) => {}
+                            _ => return Err(bad(i, "missing mutable result input")),
                         }
-                        if !needs.insert(issue) && permission.is_mut() {
-                            return Err(bad(i, "two mutable inputs from one loan"));
-                        }
+                        mutable_supplier = true;
                     }
+                    needs.extend(heads);
                 }
             }
         }
-        if result.is_mutable_reference() && needs.is_empty() {
+        if result.is_mutable_reference() && (!mutable_supplier || needs.is_empty()) {
             return Err(bad(i, "no mutable supplier"));
         }
         if selected.into_iter().ne(requires.iter().map(|r| r.position)) {

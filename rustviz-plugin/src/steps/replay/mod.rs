@@ -27,6 +27,7 @@ use super::{
     Kind, LocalDefId, Paths, TyCtxt,
 };
 pub(super) use loans::pointers::{Instructions, Source};
+pub(super) use loans::sources;
 use outline::{site, token, Outline};
 use rustc_middle::mir::{
     self, BasicBlock, Body, Local, Operand, Rvalue, StatementKind as S, TerminatorKind as T,

@@ -1283,7 +1283,9 @@ pub(super) fn verify(
                     && access.through
                     && matches!(h.events[receipt].action, Enter {slot} if slot == source.slot)
                     && h.shared.loans.contains_key(&k)
-                    && (!f.result.is_mutable_reference() || access.kind != BorrowKind::Shared)
+                    && (!f.result.is_mutable_reference()
+                        || matches!(origin, Origin::Result(_))
+                        || access.kind != BorrowKind::Shared)
                     && match origin {
                         Origin::Issue(v) =>
                             k == v
@@ -1301,10 +1303,10 @@ pub(super) fn verify(
     } else {
         ensure!(
             !matches!(f.result, Kind::Mutable(_))
-                && (!matches!(f.result, Kind::Shared(_))
-                    || !f.bindings[..f.parameters]
-                        .iter()
-                        .any(|b| matches!(b.ty, Kind::Mutable(_)))),
+                && locals
+                    .get(&0)
+                    .and_then(|o| o.origin)
+                    .is_none_or(|o| issues(h, &o).is_ok_and(|loans| loans.is_empty())),
             "{wrong}, missing loan"
         );
     }

@@ -260,10 +260,11 @@ fn demand(f: &Function, h: &History, id: Id) -> Demand {
 impl Book<'_> {
     // Follow the names of each shared loan back through the copies.
     // A saved argument can itself be a copy. Several trails can share
-    // a prefix, so visit each receipt only once, in history order.
+    // a prefix. Reach each requested issue but link a receipt only once.
     fn suppliers(&self, demands: &[history::Demand], links: &mut Vec<Site>) {
         let events = &self.h.events;
         let mut names = std::collections::BTreeSet::new();
+        let mut followed = std::collections::BTreeSet::new();
         for d in demands {
             if !matches!(events[d.issue].action, Borrow { access, .. } if access.kind == BorrowKind::Shared)
             {
@@ -295,7 +296,8 @@ impl Book<'_> {
                     _ => unreachable!("reference argument"),
                 },
             };
-            while names.insert(receipt) {
+            while followed.insert((receipt, d.issue)) {
+                names.insert(receipt);
                 let Write {
                     input: Input::From(i),
                     ..
@@ -306,10 +308,13 @@ impl Book<'_> {
                 if i == d.issue || matches!(events[i].action, Call { .. }) {
                     break;
                 }
-                let Read { receipt: prior, .. } = events[i].action else {
-                    unreachable!("copy of a shared reference")
+                // A shared loan can also be required by a mutable
+                // result. Follow later reborrows to the name of that
+                // result, just as for a copy of the shared address.
+                receipt = match events[i].action {
+                    Read { receipt, .. } | Borrow { receipt, .. } => receipt,
+                    _ => unreachable!("missing reference source"),
                 };
-                receipt = prior;
             }
         }
         for id in names {

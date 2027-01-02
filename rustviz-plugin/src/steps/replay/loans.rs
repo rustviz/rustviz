@@ -11,6 +11,7 @@ pub(super) mod edits;
 mod enclosed;
 mod format;
 mod instance;
+pub(in crate::steps) use instance::sources;
 mod invalidations;
 mod observations;
 mod outgoing;
@@ -631,7 +632,8 @@ impl<'tcx> Walk<'_, 'tcx> {
         for &k in &public {
             if !matches!(h.events[k].action, Borrow {source, receipt, access}
             if access.through && source.slot < b.arg_count
-            && (mode != mir::Mutability::Mut || access.kind != BorrowKind::Shared && !h.shared.weakens(k))
+            && (mode != mir::Mutability::Mut || matches!(origin, Origin::Result(_))
+                || access.kind != BorrowKind::Shared && !h.shared.weakens(k))
             && matches!(h.events[receipt].action, Enter {slot} if slot == source.slot)
             && match origin {
                 Origin::Issue(v) => v == k && c.operand == Some(v) && c.root == Some(Object::Binding(source.slot)),
@@ -1469,12 +1471,20 @@ impl<'tcx> Walk<'_, 'tcx> {
         h.shared.caller_bound = relations::origins(self, input, &regions, h)?;
         for (_, c) in self.carriers.all() {
             if let Some(Origin::Issue(k)) = c.origin {
-                let public = c
-                    .trail
-                    .iter()
-                    .rev()
-                    .filter_map(|i| self.issued.get(i).copied());
-                if public.ne(h.shared.lineage(k)) {
+                // A saved second argument can be older than the first.
+                // Require each edge in order, with no order on siblings.
+                let mut seen = BTreeSet::new();
+                for ancestor in c.trail.iter().filter_map(|i| self.issued.get(i)) {
+                    if !h.shared.loans[ancestor]
+                        .parents
+                        .iter()
+                        .all(|p| seen.contains(p))
+                        || !seen.insert(*ancestor)
+                    {
+                        return Err(bad(c.first, "wrong order of reborrows"));
+                    }
+                }
+                if seen != h.shared.lineage(k).collect() {
                     return Err(bad(c.first, "issue ancestry"));
                 }
             }

@@ -91,7 +91,7 @@ impl Argument {
 
 #[derive(Default)]
 pub(super) struct Results<'a> {
-    pub mutable: BTreeMap<Token, BTreeMap<&'a str, Token>>,
+    pub mutable: BTreeMap<Token, BTreeMap<u32, BTreeSet<(Token, &'a str)>>>,
     pub(super) reborrowed: BTreeSet<Token>,
     pub slices: BTreeSet<&'a str>,
     pub via_string: BTreeSet<Token>,
@@ -111,37 +111,6 @@ impl<'a> Results<'a> {
 
     // Follow just the inputs marked on this return. A nested result
     // must be given to this call on the same visit. Stop at names.
-    fn borrowed_inputs(&self, via: Token, visit: u32) -> BTreeSet<(&'a str, Token, usize)> {
-        let mut pending = self
-            .origins
-            .iter()
-            .filter_map(|(&id, &site)| (site == via).then_some(id))
-            .collect::<Vec<_>>();
-        let mut seen = BTreeSet::new();
-        let mut loans = BTreeSet::new();
-        while let Some(call) = pending.pop() {
-            if !seen.insert(call) {
-                continue;
-            }
-            for &(to, v, from, input) in &self.required {
-                if to != call || v != visit {
-                    continue;
-                }
-                match input {
-                    Argument::Loan(issue, at) => {
-                        loans.insert((from, issue, at));
-                    }
-                    Argument::Nested => pending.push(from),
-                    Argument::Name(_) => {}
-                }
-            }
-        }
-        loans
-    }
-
-    // Read the required arguments from the result mark, independently
-    // of any later explanation of a conflict. A forwarded address
-    // has a return arrow with a function at each end.
     pub fn inputs(&mut self, group: Node<'a, '_>, source: &Source<'_>, pointers: &BTreeSet<&str>) {
         let mut given = BTreeMap::<(Token, u32), Vec<_>>::new();
         let mut results = Vec::new();
@@ -204,11 +173,12 @@ impl<'a> Results<'a> {
             }
         }
         for (mark, function, d) in results {
+            let target = usize::from(mark.attribute("data-rv-to") != Some("caller"));
+            dates::arguments::check(source, &d.pieces[0], &d.pieces[1 + target..]);
             for visit in visits(mark) {
                 let Some(arguments) = given.get(&(d.pieces[0][0], visit)) else {
                     continue;
                 };
-                let target = usize::from(mark.attribute("data-rv-to") != Some("caller"));
                 let mut end = 0;
                 for part in &d.pieces[1 + target..] {
                     if self.mutable.contains_key(&d.pieces[0][0]) {
@@ -1188,11 +1158,11 @@ impl<'a> Loans<'a> {
             }
             if let Some(call) = call_site {
                 assert!(!obstructed.is_empty(), "{sentence}");
-                if let Some(inputs) = self.returns.mutable.get(&call) {
+                if let Some(inputs) = self.returns.chosen(call, &visits) {
                     // The same input can have different first conflicts
                     // on different visits. Each pair above must be unique.
                     // Only inputs without such a pair precede the triples.
-                    let expected: BTreeSet<_> = inputs.values().copied().collect();
+                    let expected: BTreeSet<_> = inputs.keys().copied().collect();
                     assert!(!expected.is_disjoint(&obstructed), "{sentence}");
                     assert_eq!(other_inputs, &expected - &obstructed, "{sentence}");
                 }
@@ -1331,19 +1301,19 @@ impl<'a> Loans<'a> {
             for origin in premises {
                 let call = self.returns.calls[origin].0;
                 let expected = if reborrow {
-                    let inputs = &self.returns.mutable[origin];
+                    let inputs = self.returns.chosen(*origin, &visits).unwrap();
                     if self.returns.reborrowed.contains(origin) {
                         assert!(!pointer && path.len() >= inputs.len());
                     } else {
                         assert!(path.len() > inputs.len());
                     }
                     assert!(inputs
-                        .values()
+                        .keys()
                         .all(|&site| path.contains(&source.bytes(site))));
-                    if !branching && inputs.keys().all(|b| !headers[b].3) {
+                    if !branching && inputs.values().all(|b| !headers[b].3) {
                         let base = &path[path.len() - inputs.len()..];
                         assert!(inputs
-                            .values()
+                            .keys()
                             .all(|&site| base.contains(&source.bytes(site))));
                     }
                     if pointer {
@@ -1351,14 +1321,14 @@ impl<'a> Loans<'a> {
                     } else {
                         format!("{name} holds an immutable reborrow of the reference returned by {call}.")
                     }
-                } else if let Some(inputs) = self.returns.mutable.get(origin) {
+                } else if let Some(inputs) = self.returns.chosen(*origin, &visits) {
                     assert!(
                         pointer
                             && inputs
-                                .values()
+                                .keys()
                                 .all(|&site| path.contains(&source.bytes(site)))
                     );
-                    if !branching && inputs.keys().all(|b| !headers[b].3) {
+                    if !branching && inputs.values().all(|b| !headers[b].3) {
                         assert_eq!(path.len(), inputs.len());
                     }
                     format!("{name} holds the mutable reference returned by {call}. You can read or write through {name}.")
@@ -1415,10 +1385,10 @@ impl<'a> Loans<'a> {
                         "{sentence}"
                     );
                 }
-                if let Some(inputs) = self.returns.mutable.get(&site) {
+                if let Some(inputs) = self.returns.chosen(site, &visits) {
                     assert!(
                         inputs
-                            .values()
+                            .keys()
                             .all(|&site| path.contains(&source.bytes(site))),
                         "{sentence}"
                     );
