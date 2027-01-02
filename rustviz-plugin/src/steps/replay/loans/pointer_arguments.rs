@@ -98,9 +98,24 @@ pub(super) fn transfers<'tcx>(
                 .skip_binder();
             let formal = *signature.inputs().get(n).ok_or(bad(i, "inner formal"))?;
             let to = inner(formal).ok_or(bad(i, "inner formal lifetime"))?;
-            if !matches!(*formal.kind(),ty::Ref(r,_,_) if matches!(r.kind(),ty::ReBound(..)))
-                || !edges.contains(&(from, to, table.mid_index(loc)))
-            {
+            let at = table.mid_index(loc);
+            let ty::Ref(outer, _, _) = *formal.kind() else {
+                return Err(bad(i, "outer formal"));
+            };
+            let tied = match outer.kind() {
+                // The application proof supplies the bound outer position.
+                ty::ReBound(..) => true,
+                // An entire type parameter can stand for the nested
+                // pointer. Both positions then belong to the instance.
+                ty::ReVar(v) => {
+                    let actual = w.carriers.at(p.local, i).ok_or(bad(i, "outer input"))?;
+                    v.as_usize() != to
+                        && edges.contains(&(actual.region, v.as_usize(), at))
+                        && edges.contains(&(to, v.as_usize(), at))
+                }
+                _ => false,
+            };
+            if !tied || !edges.contains(&(from, to, at)) {
                 return Err(bad(i, "inner call edge"));
             }
         }

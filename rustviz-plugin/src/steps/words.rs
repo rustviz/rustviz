@@ -2311,6 +2311,7 @@ impl Claim {
                         let target = access.target(owner);
                         let action = match to {
                             Receipt::Binding(name) => format!("{name} borrows {target} immutably through {call}"),
+                            Receipt::Argument(outer) if *slice_result => format!("Rust borrows {target} immutably through {call}. A string slice is passed to {outer}"),
                             Receipt::Argument(outer) => format!("Rust borrows {target} immutably through {call} for {outer}"),
                             Receipt::Element(_) => unreachable!("handled as a copy"),
                             Receipt::Part => format!("Rust borrows {target} immutably through {call}. The reference becomes part of the new value"),

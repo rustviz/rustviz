@@ -370,3 +370,19 @@ fn the_direct_borrow_does_not_replace_the_selected_position() {
         "wrong lifetime requirements",
     );
 }
+
+#[test]
+fn a_search_of_a_book_requires_the_slice_of_that_book() {
+    for (printed, changed) in [
+        (
+            "A string slice is passed to contains.",
+            "A string slice is passed to trim.",
+        ),
+        (
+            "through names[0] for to_string.",
+            "through names[0]. A string slice is passed to to_string.",
+        ),
+    ] {
+        reject_word_change("84/looking_at_a_title", printed, changed);
+    }
+}

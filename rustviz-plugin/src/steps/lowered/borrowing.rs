@@ -228,29 +228,17 @@ pub(super) fn str_call<'tcx>(
     args: &[rustc_span::Spanned<Operand<'tcx>>],
     dest: Ty<'tcx>,
 ) -> bool {
-    let [arg] = args else {
+    use crate::steps::call_types::Text;
+    let Some(method) = Text::of(tcx, id) else {
         return false;
     };
-    if id.is_local() || tcx.def_kind(id) != DefKind::AssocFn || !params.is_empty() {
-        return false;
-    }
-    let Some(imp) = tcx.inherent_impl_of_assoc(id) else {
-        return false;
-    };
-    if !tcx
-        .type_of(imp)
-        .instantiate_identity()
-        .skip_norm_wip()
-        .is_str()
-    {
-        return false;
-    }
+    let [arg, rest @ ..] = args else { return false };
     let sig = tcx
         .fn_sig(id)
         .instantiate(tcx, params)
         .skip_norm_wip()
         .skip_binder();
-    let [formal] = sig.inputs() else {
+    let [formal, patterns @ ..] = sig.inputs() else {
         return false;
     };
     let ty::Ref(r, view, mir::Mutability::Not) = *formal.kind() else {
@@ -262,14 +250,33 @@ pub(super) fn str_call<'tcx>(
     {
         return false;
     }
-    if tcx.is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id) {
+    if method == Text::Search {
+        let ([pattern], [declared], [p]) = (rest, patterns, params.as_slice()) else {
+            return false;
+        };
+        let original = tcx
+            .fn_sig(id)
+            .instantiate_identity()
+            .skip_norm_wip()
+            .skip_binder();
+        return matches!(original.inputs(),[_,generic] if matches!(generic.kind(),ty::Param(param) if param.index==0))
+            && matches!(r.kind(), ty::ReBound(..))
+            && p.as_type() == Some(*declared)
+            && same(tcx, *declared, pattern.node.ty(&b.local_decls, tcx))
+            && sig.output().is_bool()
+            && dest.is_bool();
+    }
+    if !patterns.is_empty() || !params.is_empty() || !rest.is_empty() {
+        return false;
+    }
+    if method == Text::Trim {
         matches!(*sig.output().kind(), ty::Ref(s, t, mir::Mutability::Not) if s == r && t == view)
             && matches!(*dest.kind(), ty::Ref(_, t, mir::Mutability::Not) if t == view)
     } else {
-        let expected = match tcx.item_name(id).as_str() {
-            "len" => tcx.types.usize,
-            "is_empty" => tcx.types.bool,
-            _ => return false,
+        let expected = if method == Text::Length {
+            tcx.types.usize
+        } else {
+            tcx.types.bool
         };
         sig.output() == expected && dest == expected
     }

@@ -123,6 +123,10 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
                         result: Kind::Shared(Ground::String),
                         ..
                     } if elements::operand(&h.events[k].action).is_some() => None,
+                    Call {
+                        result: Kind::Shared(Ground::String),
+                        ..
+                    } if calls.contains(&k) => None,
                     _ => bail!("missing String receiver"),
                 }
             } else {

@@ -371,46 +371,66 @@ fn indexed_borrow<'tcx>(
     let hir::Node::Expr(parent) = tcx.parent_hir_node(e.hir_id) else {
         return Ok(false);
     };
-    let segment = match parent.kind {
+    let (token, position) = match parent.kind {
         E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) => {
             return Ok(place.hir_id == e.hir_id);
         }
-        E::MethodCall(segment, receiver, [], _) if receiver.hir_id == e.hir_id => segment,
+        E::MethodCall(segment, receiver, _, _) if receiver.hir_id == e.hir_id => {
+            (segment.ident.span, 0)
+        }
+        E::Binary(op, left, right) if types.type_dependent_def_id(parent.hir_id).is_some() => {
+            ensure!(
+                left.hir_id == e.hir_id || right.hir_id == e.hir_id,
+                "foreign operand"
+            );
+            (op.span, usize::from(right.hir_id == e.hir_id))
+        }
         _ => return Ok(false),
     };
     // The method may use the stored reference. In this case
     // any shared reborrow is through both pointers and the index
     // address itself is read, as checked at the assignment.
-    if matches!(types.expr_ty(e).kind(), ty::Ref(_, _, hir::Mutability::Not)) {
+    if !types.expr_ty_adjusted(e).is_ref() || types.expr_ty(e).is_ref() {
         return Ok(false);
     }
     let method = types
         .type_dependent_def_id(parent.hir_id)
         .context("method on slice")?;
-    let callee = locate(segment.ident.span).context("slice method token")?;
-    let [Adjustment {
+    let callee = locate(token).context("consumer token")?;
+    let [prefix @ .., Adjustment {
         kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
         target,
     }] = types.expr_adjustments(e)
     else {
         bail!("wrong adjustment on indexed receiver")
     };
-    let trim = Some(method) == proof.str_trim;
-    let owner = tcx
-        .inherent_impl_of_assoc(method)
-        .context("expected inherent method")?;
+    let place = match prefix {
+        [] => types.expr_ty(e),
+        [Adjustment {
+            kind: Adjust::Deref(ty::adjustment::DerefAdjustKind::Overloaded(d)),
+            target,
+        }] if !d.mutbl.is_mut() => *target,
+        _ => bail!("unsupported projection on indexed receiver"),
+    };
+    let bound = tcx
+        .fn_sig(method)
+        .instantiate(tcx, types.node_args(parent.hir_id))
+        .skip_norm_wip();
+    let sig = bound.skip_binder();
+    let Some(&formal) = sig.inputs().get(position) else {
+        bail!("missing operand")
+    };
     ensure!(
-        types.expr_ty(e).is_str()
-            && matches!(*target.kind(), ty::Ref(_, t, hir::Mutability::Not) if t.is_str())
-            && !method.is_local()
-            && tcx
-                .type_of(owner)
-                .instantiate_identity()
-                .skip_norm_wip()
-                .is_str()
-            && (trim || tcx.item_name(method) == rustc_span::sym::len),
-        "expected len or trim on a string slice"
+        matches!(*target.kind(), ty::Ref(_, t, hir::Mutability::Not) if t == place)
+            && crate::steps::lowered::same(
+                tcx,
+                tcx.instantiate_bound_regions_with_erased(bound).inputs()[position],
+                *target
+            ),
+        "wrong reference to indexed place"
     );
+    let retained = matches!((*formal.kind(),*sig.output().kind()),
+        (ty::Ref(r,_,_),ty::Ref(t,_,_)) if r == t);
     let mut uses = proof
         .observed
         .events
@@ -428,14 +448,15 @@ fn indexed_borrow<'tcx>(
         });
     let (args, requires, definition) = uses.next().context("method on indexed receiver")?;
     let required = match requires.as_slice() {
-        [r] => trim && r.position == 0 && Some(r.site) == locate(e.span),
-        [] => !trim,
+        [r] => retained && r.position == position && Some(r.site) == locate(e.span),
+        [] => !retained,
         _ => false,
     };
     ensure!(
         uses.next().is_none()
             && definition == &tcx.def_path_str(method)
-            && args.as_slice() == [Input::From(call)]
+            && args.len() == sig.inputs().len()
+            && args.get(position) == Some(&Input::From(call))
             && required,
         "wrong use of indexed receiver"
     );

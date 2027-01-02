@@ -157,6 +157,7 @@ impl Scan<'_> {
                         op: history::Operator::CopyElement,
                         ..
                     } => None,
+                    Form::Call { .. } => None,
                     _ => bail!("no binding behind slice"),
                 };
 

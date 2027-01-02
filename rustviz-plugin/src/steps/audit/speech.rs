@@ -1543,7 +1543,7 @@ impl Reader<'_> {
                 !joined
                     && argument.is_none()
                     && !slice
-                    && !c.slice_result
+                    && (!c.slice_result || matches!(c.to, Receipt::Argument(_)))
                     && still.is_none()
                     && access.kind == BorrowKind::Shared
                     && call.strip_prefix(owner).is_some_and(|s| s.starts_with('[')),
@@ -1565,7 +1565,11 @@ impl Reader<'_> {
             self.take(" through ")?;
             self.take(call)?;
             if let Receipt::Argument(f) = &c.to {
-                self.take(format!(" for {f}"))?;
+                if c.slice_result {
+                    self.take(format!(". A string slice is passed to {f}"))?;
+                } else {
+                    self.take(format!(" for {f}"))?;
+                }
             } else if c.to == Receipt::Part {
                 self.take(". The reference becomes part of the new value")?;
             }

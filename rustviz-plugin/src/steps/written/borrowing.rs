@@ -382,6 +382,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         if self_ty != base || mode == BorrowKind::Mutable {
             return Err((Adjustment, e.span));
         }
+        if self.produced(e) && self.types.expr_ty(e).is_ref() && mode == BorrowKind::Shared {
+            return self.expr_in(e, Some(Use::Argument));
+        }
         if self.produced(e) && !self.types.expr_ty(e).is_ref() {
             let ty = kind(
                 self.cx,
@@ -393,11 +396,12 @@ impl<'tcx> Reader<'_, 'tcx> {
             return self.lend_temporary(e, ty, mode, None);
         }
         source(self.cx, e.hir_id, e.span)?;
-        if mode == BorrowKind::Shared
-            && matches!(e.kind, E::Index(..))
-            && self.types.expr_ty(e).is_ref()
-        {
-            return self.expr_in(e, Some(Use::Argument));
+        if mode == BorrowKind::Shared && matches!(e.kind, E::Index(..)) {
+            return if self.types.expr_ty(e).is_ref() {
+                self.expr_in(e, Some(Use::Argument))
+            } else {
+                self.indexed_place(e)
+            };
         }
         if base.is_str() && mode == BorrowKind::Shared && matches!(e.kind, E::Lit(_)) {
             // A literal also has no named lender.
@@ -512,7 +516,15 @@ impl<'tcx> Reader<'_, 'tcx> {
         if result != Kind::STR {
             return Err((Call, receiver.span));
         }
-        let arg = self.expr(receiver)?;
+        let arg = if self.types.expr_ty(receiver).is_ref() {
+            self.expr(receiver)?
+        } else {
+            let (base, mode) = self.autoref(receiver)?;
+            if mode != BorrowKind::Shared || base != self.types.expr_ty(receiver) {
+                return Err((Adjustment, receiver.span));
+            }
+            self.receiver(receiver, base)?
+        };
         if arg.ty != Kind::Shared(Ground::String) {
             return Err((Type, receiver.span));
         }
@@ -532,9 +544,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             {
                 Some(source.slot)
             }
-            // The method still relates its receiver to the result.
-            // An indexed receiver has no name for a direct slice.
-            Form::Calculate {
+            // A reference delivered by another call (including Index)
+            // still determines this result. There is no named String.
+            Form::Call { .. }
+            | Form::Calculate {
                 op: Operator::CopyElement,
                 ..
             } => None,
@@ -595,79 +608,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    // Check the owner of len and is_empty as well as the name. Vec, String
-    // and a local type can each have a method with this name.
     pub(super) fn on_str(&self, id: DefId) -> bool {
-        !id.is_local()
-            && (self
-                .cx
-                .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id)
-                || (matches!(self.cx.item_name(id).as_str(), "len" | "is_empty")
-                    && self.cx.inherent_impl_of_assoc(id).is_some_and(|imp| {
-                        self.cx
-                            .type_of(imp)
-                            .instantiate_identity()
-                            .skip_norm_wip()
-                            .is_str()
-                    })))
-    }
-
-    // A String in method notation needs the same conversion as
-    // an explicit &s argument. The shared address has no written &.
-    fn string_receiver(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
-        let source = self.local(e)?;
-        let ty = &self.bindings[source.slot].ty;
-        let (through, adjustments) = match (ty, self.types.expr_adjustments(e)) {
-            (Kind::Value(Ground::String), steps) => (false, steps),
-            (
-                Kind::Mutable(Ground::String),
-                [Step {
-                    kind: Adjust::Deref(DerefAdjustKind::Builtin),
-                    target,
-                }, rest @ ..],
-            ) if matches!(self.types.expr_ty(e).kind(), ty::Ref(_, t, hir::Mutability::Mut) if t == target) => {
-                (true, rest)
-            }
-            _ => return Err((Adjustment, e.span)),
-        };
-        let [Step {
-            kind: Adjust::Deref(DerefAdjustKind::Overloaded(op)),
-            target: view,
-        }, Step {
-            kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
-            target,
-        }] = adjustments
-        else {
-            return Err((Adjustment, e.span));
-        };
-        if op.mutbl.is_mut()
-            || !view.is_str()
-            || !matches!(target.kind(), ty::Ref(_, inner, hir::Mutability::Not) if inner == view)
-        {
-            return Err((Adjustment, e.span));
-        }
-        self.charge(source.token);
-        let site = self.file.written(e.span)?;
-        let ungrouped = self.file.ungrouped(e)?;
-        let loan = Expr {
-            site,
-            ungrouped,
-            ty: Kind::Shared(Ground::String),
-            form: Form::Borrow {
-                source,
-                access: Access {
-                    through,
-                    kind: BorrowKind::Shared,
-                },
-                forward: None,
-            },
-        };
-        Ok(Expr {
-            site,
-            ungrouped,
-            ty: Kind::STR,
-            form: Form::Slice(Box::new(loan)),
-        })
+        crate::steps::call_types::Text::of(self.cx, id).is_some()
     }
 
     pub(super) fn str_call(
@@ -676,10 +618,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         id: DefId,
         result: Kind,
         receiver: &hir::Expr<'tcx>,
+        rest: &[hir::Expr<'tcx>],
+        params: ty::GenericArgsRef<'tcx>,
     ) -> Check<Form> {
-        let trim = self
-            .cx
-            .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id);
+        use crate::steps::call_types::Text;
+        let method = Text::of(self.cx, id).ok_or((Call, receiver.span))?;
+        let mut views = Views::new();
         let arg = match self.types.expr_ty(receiver).kind() {
             ty::Ref(_, _, hir::Mutability::Not) => self.expr(receiver)?,
             ty::Str if matches!(receiver.kind, E::Index(..)) => {
@@ -691,25 +635,43 @@ impl<'tcx> Reader<'_, 'tcx> {
                     form: self.subscript(receiver)?,
                 }
             }
-            _ => self.string_receiver(receiver)?,
+            _ => self
+                .view(receiver, Some(self.cx.types.str_), 0, &mut views)?
+                .ok_or((Adjustment, receiver.span))?,
         };
-        let expected = if trim {
-            Kind::STR
-        } else if self.cx.item_name(id).as_str() == "is_empty" {
-            Kind::Value(Ground::Bool)
-        } else {
-            Kind::Value(Ground::Usize)
+        let mut args = vec![arg];
+        if method == Text::Search {
+            let ([pattern], [p]) = (rest, params.as_slice()) else {
+                return Err((Call, receiver.span));
+            };
+            let actual = self.types.expr_ty_adjusted(pattern);
+            if p.as_type() != Some(actual) {
+                return Err((Type, pattern.span));
+            }
+            // P occurs once in the signature and never in the answer.
+            args.push(self.argument(pattern, 1, &mut views)?);
+        } else if !params.is_empty() || !rest.is_empty() {
+            return Err((Call, receiver.span));
+        }
+        let expected = match method {
+            Text::Trim => Kind::STR,
+            Text::Empty | Text::Search => Kind::Value(Ground::Bool),
+            Text::Length => Kind::Value(Ground::Usize),
         };
-        if result != expected || arg.ty != Kind::STR {
+        if result != expected || args[0].ty != Kind::STR {
             return Err((Type, receiver.span));
         }
         Ok(Form::Call {
             path,
             definition: self.cx.def_path_str(id),
-            views: Views::new(),
+            views,
             parameters: vec![],
-            args: vec![arg],
-            selected: if trim { vec![0] } else { vec![] },
+            args,
+            selected: if method == Text::Trim {
+                vec![0]
+            } else {
+                vec![]
+            },
             range: None,
             slice_of: None,
             text: None,
@@ -754,18 +716,21 @@ impl<'tcx> Reader<'_, 'tcx> {
             return self.program_call(local, path, e.span, result, Some(receiver), rest);
         }
         if self.on_str(id) {
-            if !rest.is_empty() || !self.types.node_args(e.hir_id).is_empty() {
-                return Err((Call, e.span));
-            }
             let path = self.file.written(segment.ident.span)?;
             self.charge(path);
-            return self.str_call(path, id, result, receiver);
+            return self.str_call(
+                path,
+                id,
+                result,
+                receiver,
+                rest,
+                self.types.node_args(e.hir_id),
+            );
         }
         if self.cx.inherent_impl_of_assoc(id).is_some()
             && self
                 .cx
                 .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id)
-            && self.types.expr_ty(receiver).is_ref()
         {
             if !rest.is_empty() || !self.types.node_args(e.hir_id).is_empty() {
                 return Err((Call, e.span));
@@ -773,34 +738,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             let path = self.file.written(segment.ident.span)?;
             self.charge(path);
             return self.string_view(path, id, result, receiver);
-        }
-        if result.is_reference() {
-            let (base, mode) = self.autoref(receiver)?;
-            if self
-                .cx
-                .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id)
-                && rest.is_empty()
-                && result == Kind::STR
-                && mode == BorrowKind::Shared
-                && base == self.types.expr_ty(receiver)
-            {
-                let slot = self.local(receiver)?.slot;
-                let arg = self.receiver(receiver, base)?;
-                let path = self.file.written(segment.ident.span)?;
-                self.charge(path);
-                return Ok(Form::Call {
-                    path,
-                    definition: self.cx.def_path_str(id),
-                    args: vec![arg],
-                    parameters: vec![],
-                    views: Views::new(),
-                    selected: vec![0],
-                    range: None,
-                    slice_of: Some(slot),
-                    text: None,
-                });
-            }
-            return Err((Call, e.span));
         }
         let tcx = self.cx;
         let params = self.types.node_args(e.hir_id);

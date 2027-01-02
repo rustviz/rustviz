@@ -1059,17 +1059,20 @@ impl<'tcx> Reader<'_, 'tcx> {
                             id,
                         )) =>
             {
-                let [receiver] = args else {
+                let [receiver, rest @ ..] = args else {
                     return Err((Call, f.span));
                 };
                 let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
                     return Err((Call, f.span));
                 };
-                if def != id || !params.is_empty() || segment.args().span_ext().is_some() {
+                if def != id || segment.args().span_ext().is_some() {
                     return Err((Call, f.span));
                 }
                 if self.on_str(id) {
-                    return self.str_call(path, id, ty, receiver);
+                    return self.str_call(path, id, ty, receiver, rest, params);
+                }
+                if !params.is_empty() || !rest.is_empty() {
+                    return Err((Call, f.span));
                 }
                 return self.string_view(path, id, ty, receiver);
             }

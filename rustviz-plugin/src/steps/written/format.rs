@@ -146,7 +146,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             // for a pointer) or materializes a computed result.
             inputs.push(match arg.kind {
                 E::Path(..) => FormatInput::Variable(self.place(arg)?),
-                E::Index(..) => FormatInput::Produced(Box::new(self.printed_element(arg)?)),
+                E::Index(..) => FormatInput::Produced(Box::new(self.indexed_place(arg)?)),
                 E::Lit(_)
                 | E::Call(..)
                 | E::MethodCall(..)
@@ -158,8 +158,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                     let mut value = self.expr(arg)?;
                     let actual = self.types.expr_ty(arg);
                     if matches!(value.form, Form::Literal(_))
-                        && (actual.is_integral() || actual.is_floating_point()
-                            || actual.is_bool() || actual == self.cx.types.char)
+                        && (actual.is_integral()
+                            || actual.is_floating_point()
+                            || actual.is_bool()
+                            || actual == self.cx.types.char)
                     {
                         value = Expr {
                             site: value.site,

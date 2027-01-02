@@ -57,6 +57,10 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/two_checks", 6),
         lesson!("84/copy_the_title", 4),
         lesson!("84/another_title", 27),
+        lesson!("84/looking_at_a_title", 20),
+        lesson!("84/searching_for_a_word", 20),
+        lesson!("84/a_search_pattern", 13),
+        lesson!("84/reading_a_word", 18),
         lesson!("84/passing_a_title", 9),
         lesson!("84/reading_a_slice", 12),
         lesson!("84/last_lookup", 9),
@@ -184,6 +188,27 @@ fn short_circuit_expressions_reach_the_library() {
                         "this immutable borrow of seats ends here, but seats is still borrowed."
                     ));
                 }
+            }
+            "84/another_title" => {
+                let permission = |name, row| {
+                    r.gaps
+                        .iter()
+                        .find(|g| g.name == name && g.row == row)
+                        .unwrap()
+                        .exclusive
+                };
+                for name in ["a", "b", "c"] {
+                    assert!(!permission(name, 60));
+                }
+                assert!(permission("books", 60));
+                assert!(permission("a", 69));
+                assert!(permission("b", 69));
+            }
+            "84/looking_at_a_title" => {
+                let text = rv.timeline_panel_string();
+                assert!(text.contains("A string slice is passed to contains."));
+                assert!(text.contains("through names[0] for to_string."));
+                assert!(text.contains("push reserves a mutable borrow of names."));
             }
             "84/copy_the_title" => {
                 let text = rv.timeline_panel_string();

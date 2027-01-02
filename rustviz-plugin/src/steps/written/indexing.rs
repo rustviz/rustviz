@@ -25,9 +25,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Kind::Shared(ground))
     }
 
-    /// The & supplied by the format expansion points at the element.
-    /// No copy or move of that element occurs between Index and the sink.
-    pub(super) fn printed_element(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+    /// A verified shared autoref or the & of a formatting field
+    /// takes the address of the element in place.
+    pub(super) fn indexed_place(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
         let base = self.pending.len();
         let item = kind(
             self.cx,
@@ -40,7 +40,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             Kind::Value(t) => Kind::Shared(t),
             _ => self.element_address(e, &item)?,
         };
-        let form = self.subscript(e)?;
+        let form = self.index_call(e)?;
         self.finish(base)?;
         Ok(Expr {
             site: self.file.written(e.span)?,
@@ -51,15 +51,6 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     pub(super) fn subscript(&mut self, e: &hir::Expr<'tcx>) -> Check<Form> {
-        let Some(Application::Index {
-            object: base,
-            key,
-            brackets,
-            bounds,
-        }) = Application::read(self.types, e)
-        else {
-            return Err((Projection, e.span));
-        };
         if self.positions.entry(e)? == Entry::Receiver && self.types.expr_ty(e).is_str() {
             // For s[..n].len() the place is str. Its sole adjustment
             // supplies the same shared address as the & in &s[..n].
@@ -70,6 +61,19 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else if !self.string_slice(e) {
             self.plain(e)?;
         }
+        self.index_call(e)
+    }
+
+    fn index_call(&mut self, e: &hir::Expr<'tcx>) -> Check<Form> {
+        let Some(Application::Index {
+            object: base,
+            key,
+            brackets,
+            bounds,
+        }) = Application::read(self.types, e)
+        else {
+            return Err((Projection, e.span));
+        };
         let tcx = self.cx;
         let method = self
             .types

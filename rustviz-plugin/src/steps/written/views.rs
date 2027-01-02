@@ -126,6 +126,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 .argument_address(e, m, x, m.is_mut().then_some(mode), ty)
                 .map(converted);
         }
+        if matches!(e.kind, E::Index(..)) && mode == BorrowKind::Shared && raw == owner {
+            return self.indexed_place(e).map(converted);
+        }
         if self.produced(e) {
             return self.lend_temporary(e, ty, mode, None).map(converted);
         }

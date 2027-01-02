@@ -1352,6 +1352,10 @@ impl Outline {
                             && tcx.erase_and_anonymize_regions(types.expr_ty_adjusted(e))
                                 == tcx.erase_and_anonymize_regions(types.expr_ty(e)) => {}
                     Some((_, hir::Node::Expr(parent))) if matches!(parent.kind, E::AddrOf(..)) => {}
+                    // An auto-borrow of an element lends its place to
+                    // the consumer, including an overloaded operator.
+                    // An element that is itself a pointer can be read.
+                    _ if !types.expr_ty(e).is_ref() && types.expr_ty_adjusted(e).is_ref() => {}
                     _ => {
                         if elements.insert(path.start, site(file, e.span)?).is_some() {
                             return Err(Error::Operand);

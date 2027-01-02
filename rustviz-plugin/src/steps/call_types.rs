@@ -26,3 +26,39 @@ pub(super) fn signature<'tcx>(
         ..sig
     }))
 }
+
+/// Inherent operations on str. Classification by definition only.
+/// The two readers still check their own applications and operands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Text {
+    Length,
+    Empty,
+    Trim,
+    Search,
+}
+
+impl Text {
+    pub(super) fn of(tcx: TyCtxt<'_>, id: DefId) -> Option<Self> {
+        if id.is_local() || tcx.def_kind(id) != rustc_hir::def::DefKind::AssocFn {
+            return None;
+        }
+        let owner = tcx.inherent_impl_of_assoc(id)?;
+        if !tcx
+            .type_of(owner)
+            .instantiate_identity()
+            .skip_norm_wip()
+            .is_str()
+        {
+            return None;
+        }
+        match tcx.item_name(id).as_str() {
+            "len" => Some(Self::Length),
+            "is_empty" => Some(Self::Empty),
+            "contains" | "starts_with" | "ends_with" => Some(Self::Search),
+            _ if tcx.is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id) => {
+                Some(Self::Trim)
+            }
+            _ => None,
+        }
+    }
+}

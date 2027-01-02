@@ -1709,6 +1709,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                                 result: Kind::Shared(Ground::String),
                                 ..
                             } if a.reference_element().is_some() => None,
+                            Call {
+                                result: Kind::Shared(Ground::String),
+                                ..
+                            } => None,
                             _ => return Err(Error::Operand),
                         }
                     } else {

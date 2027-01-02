@@ -868,6 +868,13 @@ fn instructions<'tcx>(
             };
             place(*destination, at)?;
             let result = b.local_decls[destination.local].ty;
+            // A private shared result can later supply an automatic
+            // reborrow. The receiving method still needs that reborrow.
+            let selected = destination.as_local().filter(|&l| {
+                matches!(result.kind(), ty::Ref(_, _, mir::Mutability::Not))
+                    && l.index() > b.arg_count
+                    && !b.local_decls[l].is_user_variable()
+            });
             let declared = id
                 .is_local()
                 .then(|| signature(tcx, file, id, at).ok())
@@ -878,9 +885,7 @@ fn instructions<'tcx>(
                 if let [receiver, key] = &args[..] {
                     indexing::check(tcx, b, id, params, &receiver.node, &key.node, result, at)?;
                     operand(tcx, file, b, &key.node, key.span)?;
-                    if let Some(local) = destination.as_local().filter(|&l| {
-                        l.index() > b.arg_count && !b.local_decls[l].is_user_variable()
-                    }) {
+                    if let Some(local) = selected {
                         receivers.insert(local, borrowing::Receiver::Selected);
                     }
                     continue;
@@ -936,6 +941,9 @@ fn instructions<'tcx>(
                         return Err((Call, at));
                     }
                     interfaces.insert(id.index.as_u32(), declared);
+                }
+                if let Some(local) = selected {
+                    receivers.insert(local, borrowing::Receiver::Selected);
                 }
                 for arg in args.iter() {
                     operand(tcx, file, b, &arg.node, arg.span)?;
