@@ -8,6 +8,7 @@ use rustc_middle::mir::{
 };
 use rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts;
 
+pub(in crate::steps) mod construction;
 mod forever;
 mod outline;
 pub(in crate::steps) use outline::candidate;
