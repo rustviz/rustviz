@@ -712,9 +712,11 @@ fn accounting(
         }
         "one_row_arguments" => {
             assert!(gap(r, "n", 9));
-            assert!(rv
-                .timeline_panel_string()
-                .contains("This arm supplies a u8 to two."));
+            let timeline = rv.timeline_panel_string();
+            for name in ["The if block", "The else branch"] {
+                let supply = format!(r#"data-tooltip-text="{name} supplies a u8 to two.""#);
+                assert_eq!(timeline.matches(&supply).count(), 2);
+            }
         }
         "maker_input" => {
             assert!(!gap(r, "x", 10));
@@ -4335,6 +4337,16 @@ fn moves_and_omissions_reach_the_library() {
             "same_receiver",
             include_str!("../../rustviz-plugin/steps/99/same_receiver.rs"),
             (1, 0, 1),
+        ),
+        (
+            "which_word",
+            include_str!("../../rustviz-plugin/steps/100/which_word.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "nested_number",
+            include_str!("../../rustviz-plugin/steps/100/nested_number.rs"),
+            (2, 0, 0),
         ),
         (
             "chosen_index",

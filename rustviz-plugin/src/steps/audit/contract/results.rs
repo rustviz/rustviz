@@ -212,7 +212,7 @@ impl ResultPlace {
             c.use_input(h, k, Destination::Saving(i, self), seen)?;
         } else {
             let word =
-                Sentence::event(i, Claim::Provides(kind.clone()), leaf).to(Some(self.anchor));
+                Sentence::event(i, provides(h, leaf, kind, None)?, leaf).to(Some(self.anchor));
             c.columns[self.slot].add(i, h.events[i].row, word, Access::Waiting);
         }
         Ok(())
@@ -300,6 +300,35 @@ impl ResultPlace {
         );
         Ok(())
     }
+}
+
+// A match can enclose an if or conversely. Recover the smallest
+// enclosing choice from the supplier, then read its selected index.
+pub(super) fn provides(h: &Facts<'_>, at: Site, ty: &Kind, call: Option<&str>) -> Result<Claim> {
+    use crate::steps::words::BranchName;
+    let turn = h
+        .turns
+        .iter()
+        .filter(|t| {
+            t.fork.arms[t.arm]
+                .body
+                .is_some_and(|body| body.start <= at.start && at.end <= body.end)
+        })
+        .min_by_key(|t| t.fork.extent.end - t.fork.extent.start)
+        .context("supply without a selected block")?;
+    let branch = match (turn.fork.arms[0].label, turn.arm) {
+        (Label::Case { .. }, _) => BranchName::MatchArm,
+        (Label::Then | Label::Let { .. }, 0) => BranchName::IfBlock,
+        (Label::Then | Label::Let { .. }, 1) if matches!(turn.fork.arms[1].label, Label::Else) => {
+            BranchName::ElseBranch
+        }
+        _ => bail!("no result on this branch"),
+    };
+    Ok(Claim::Provides {
+        branch,
+        ty: ty.clone(),
+        call: call.map(str::to_owned),
+    })
 }
 
 // A Save has one of the terminal suppliers of 23. Check it before
@@ -467,15 +496,7 @@ pub(super) fn argument(
         }
     }
     let (name, path) = &c.calls[&call];
-    let word = Sentence::event(
-        i,
-        Claim::SuppliesArgument {
-            call: name.clone(),
-            ty: kind.clone(),
-        },
-        leaf,
-    )
-    .to(Some(*path));
+    let word = Sentence::event(i, provides(h, leaf, kind, Some(name))?, leaf).to(Some(*path));
     let sign = FreeSign {
         call,
         row: h.events[i].row,

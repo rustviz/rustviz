@@ -349,6 +349,30 @@ pub(super) fn indexed_base(source: &Source<'_>, pieces: &[[usize; 3]]) -> Bytes 
     prefix + base.start..prefix + base.end
 }
 
+// A sign can be printed below a join. Read the branch from the
+// innermost body at the actual source of the value.
+pub(super) fn supply(source: &Source<'_>, at: [usize; 3]) -> &'static str {
+    let (prefix, ends) = index(source);
+    let start = source.bytes(at).start - prefix;
+    let (_, matched, arm) = ends
+        .choices
+        .iter()
+        .flat_map(|(_, arms, matched)| {
+            arms.iter()
+                .enumerate()
+                .map(move |(i, body)| (body, *matched, i))
+        })
+        .filter(|(body, ..)| body.contains(&start))
+        .min_by_key(|(body, ..)| body.len())
+        .expect("no branch for this supply");
+    match (matched, arm) {
+        (true, _) => "This arm",
+        (false, 0) => "The if block",
+        (false, 1) => "The else branch",
+        _ => unreachable!(),
+    }
+}
+
 // The fork key names a byte in the test, even when the test
 // has grouping parentheses. Recover the body from the source.
 pub(super) fn arm(source: &Source<'_>, test: usize, leg: usize) -> (Bytes, bool) {
@@ -723,6 +747,14 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
     // Read the operand anew, even for the first contact of
     // a payment with different issues on different visits.
     for item in &d.items {
+        if let Some((name, _)) = item.text.split_once(" supplies ") {
+            assert_eq!(
+                name,
+                supply(source, d.pieces[item.pieces[0] - 1][0]),
+                "{}",
+                item.text
+            );
+        }
         numbered(source, d, item);
         formatted(source, d, item);
         let fact = &item.fact;

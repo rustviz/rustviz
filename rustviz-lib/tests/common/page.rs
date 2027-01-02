@@ -584,11 +584,10 @@ fn projected_signs<'a>(
         return;
     }
     for sign in signs {
-        assert!(sign
-            .attribute("data-tooltip-text")
-            .unwrap()
-            .starts_with("This arm supplies "));
-        assert_eq!(&caption(sign, source).pieces[1], path);
+        let d = caption(sign, source);
+        let branch = dates::supply(source, d.pieces[0][0]);
+        assert!(d.items[0].text.starts_with(&format!("{branch} supplies ")));
+        assert_eq!(&d.pieces[1], path);
     }
     assert_eq!(visits, support);
 }

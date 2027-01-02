@@ -3980,7 +3980,7 @@ fn a_computed_result_does_not_claim_a_move_from_an_integer() {
     let page = draw("29/replace_number");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert!(marks(&d, "dot").any(|n| at(n, "4", "if result")
-        && n.attribute("data-tooltip-text") == Some("This arm supplies an i32.")));
+        && n.attribute("data-tooltip-text") == Some("The if block supplies an i32.")));
     assert!(marks(&d, "dot").any(|n| at(n, "7", "i")
         && n.attribute("data-tooltip-text")
             == Some("The value of the if expression is assigned to i.")));
@@ -4364,10 +4364,7 @@ fn the_notice_distinguishes_a_field_pattern_from_a_binding() {
 fn four_operands_for_the_same_call_on_one_row_keep_their_own_support() {
     let p = draw("30/one_row_arguments");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    for (row, word) in [
-        ("5", "This arm supplies a u8 to two."),
-        ("9", "n is copied into two."),
-    ] {
+    for row in ["5", "9"] {
         let signs = marks(&doc, "fn")
             .filter(|&n| at(n, row, "two"))
             .collect::<Vec<_>>();
@@ -4375,6 +4372,12 @@ fn four_operands_for_the_same_call_on_one_row_keep_their_own_support() {
         let mut sites = BTreeSet::new();
         let mut calls = BTreeSet::new();
         for (s, ways) in signs.iter().zip(["3", "c", "5", "a"]) {
+            let word = match (row, ways) {
+                ("5", "3" | "5") => "The if block supplies a u8 to two.",
+                ("5", "c" | "a") => "The else branch supplies a u8 to two.",
+                ("9", _) => "n is copied into two.",
+                _ => unreachable!(),
+            };
             assert_eq!(s.attribute("data-rv-ways"), Some(ways));
             assert_eq!(s.attribute("data-tooltip-text"), Some(word));
             let d = details(*s);

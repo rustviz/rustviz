@@ -987,6 +987,14 @@ fn final_use(
     }
 }
 
+/// The body that supplies a selected result, including a literal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum BranchName {
+    IfBlock,
+    ElseBranch,
+    MatchArm,
+}
+
 /// A competing use can be written farther down in a different arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Alternative {
@@ -1201,7 +1209,11 @@ pub enum Claim {
     Skip,
     Arm(usize),
     Assigned(String, Kind),
-    Provides(Kind),
+    Provides {
+        branch: BranchName,
+        ty: Kind,
+        call: Option<String>,
+    },
     TestColumn {
         call: String,
         keyword: &'static str,
@@ -1223,10 +1235,7 @@ pub enum Claim {
     },
     OldValue(String, Kind),
     AfterDrop(String),
-    SuppliesArgument {
-        call: String,
-        ty: Kind,
-    },
+
     Install {
         name: String,
         keyword: &'static str,
@@ -2231,7 +2240,20 @@ impl Claim {
                 format!("{x} is assigned an immutable reference to a string literal.")
             }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
-            Provides(ty) => format!("This arm supplies {}.", ty.noun()),
+            Provides {branch,ty,call}=>{
+                let who=match branch {
+                    BranchName::IfBlock=>"The if block",
+                    BranchName::ElseBranch=>"The else branch",
+                    BranchName::MatchArm=>"This arm",
+                };
+                let value=if *ty==Kind::STR {
+                    "a string literal of type &str".to_owned()
+                }else{ty.noun()};
+                match call {
+                    Some(call)=>format!("{who} supplies {value} to {call}."),
+                    None=>format!("{who} supplies {value}."),
+                }
+            }
             TestColumn { call, keyword } => {
                 format!("The result of {call} is a temporary. The {keyword} tests this value.")
             }
@@ -2260,10 +2282,7 @@ impl Claim {
                 format!("The old {noun} of {name} is dropped.")
             }
             AfterDrop(name) => format!("Then the result moves into {name}."),
-            SuppliesArgument { call, ty: Kind::STR } => {
-                format!("This arm supplies a string literal of type &str to {call}.")
-            }
-            SuppliesArgument { call, ty } => format!("This arm supplies {} to {call}.", ty.noun()),
+
             Install {
                 name,
                 keyword,
@@ -2883,9 +2902,10 @@ mod tests {
             (Move(x(), into_y()), "x moves into y."),
             (Move(x(), To::Caller), "x moves to the caller."),
             (
-                SuppliesArgument {
-                    call: "number".into(),
-                    ty: Kind::Value(Ground::I32),
+                Provides {
+                    branch:BranchName::MatchArm,
+                    call:Some("number".into()),
+                    ty:Kind::Value(Ground::I32),
                 },
                 "This arm supplies an i32 to number.",
             ),

@@ -880,7 +880,7 @@ impl Contract {
                                 Caller if *result == Kind::Value(Ground::Unit) => return Ok(()),
                                 Caller => Claim::Return(result.clone()),
                                 Slot(_) if matches!(to, Destination::Saving(..)) => {
-                                    Claim::Provides(result.clone())
+                                    results::provides(h, origin, result, None)?
                                 }
                                 _ => Claim::Assigned(self.name(dest).into(), result.clone()),
                             }

@@ -9,8 +9,8 @@ mod stretches;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, Change, Claim, EndCause, Exit, Hidden, Line, Pointee, ReadFor, Referent,
-    Remaining, Stretch, To, WriteFrom,
+    temporary, BorrowKind, BranchName, Change, Claim, EndCause, Exit, Hidden, Line, Pointee,
+    ReadFor, Referent, Remaining, Stretch, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, SliceRange, State};
@@ -1282,6 +1282,33 @@ impl Book<'_> {
         self.transfer(row, from, Port::Column(owner), false, word, dots);
     }
 
+    fn provides(&self, at: Site, ty: &Kind, call: Option<&str>) -> Claim {
+        // A delayed move can be outside the choice. The written
+        // supplier still belongs to the innermost selected body.
+        let label = self
+            .h
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| {
+                let arm = &turn.fork.arms[turn.arm];
+                let body = arm.body?;
+                (body.start <= at.start && at.end <= body.end).then_some(arm.label)
+            })
+            .expect("supplier outside the choice");
+        let branch = match label {
+            history::Label::Then | history::Label::Let { .. } => BranchName::IfBlock,
+            history::Label::Else => BranchName::ElseBranch,
+            history::Label::Case { .. } => BranchName::MatchArm,
+            history::Label::Skip => unreachable!("a skipped block has no value"),
+        };
+        Claim::Provides {
+            branch,
+            ty: ty.clone(),
+            call: call.map(str::to_owned),
+        }
+    }
+
     fn supply(&mut self, id: Id, from: Port, token: Site, ty: &Kind) {
         let receiver = self.to[id];
         let row = self.view.mark_row(self.file, id);
@@ -1485,7 +1512,7 @@ impl Book<'_> {
                     Claim::Result(self.body.calls[&i].0.clone(), ty.clone(), to)
                 }
                 (None, Port::Function(_)) if matches!(receiver, Destination::Saving(_)) => {
-                    Claim::Provides(ty.clone())
+                    self.provides(token, ty, None)
                 }
                 (None, Port::Function(_)) => match to {
                     To::Caller => Claim::Return(ty.clone()),
@@ -1818,15 +1845,9 @@ impl Book<'_> {
                         unreachable!()
                     };
                     let (name, path) = &self.body.calls[&call];
-                    let word = Word::new(
-                        fact,
-                        Claim::SuppliesArgument {
-                            call: name.clone(),
-                            ty: result.clone(),
-                        },
-                        e.arm_value.expect("argument in selected arm"),
-                    )
-                    .also(*path);
+                    let origin = e.arm_value.expect("argument in selected arm");
+                    let word = Word::new(fact, self.provides(origin, result, Some(name)), origin)
+                        .also(*path);
                     let mut m = Moment::dots(row, vec![]);
                     m.signs.push(Sign {
                         port: Port::Function(call),
@@ -1843,7 +1864,8 @@ impl Book<'_> {
                     let branch::ResultSlot { slot, token, .. } =
                         self.view.names().places[&choice.start];
                     let origin = e.arm_value.expect("selected supplier");
-                    let word = Word::new(fact, Claim::Provides(result.clone()), origin).also(token);
+                    let word =
+                        Word::new(fact, self.provides(origin, result, None), origin).also(token);
                     self.named(slot, word, Brush::Waiting)
                 }
                 Write {

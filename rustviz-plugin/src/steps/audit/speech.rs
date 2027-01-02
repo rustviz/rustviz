@@ -4,10 +4,10 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, CallInputs, Change,
-    Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Need,
-    NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining, Restriction, ResultForm,
-    Supply, Survival, To, WriteFrom,
+    Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, BranchName,
+    CallInputs, Change, Continuation, Coverage, Delivery, EndCause, Exit, Ground, Hidden, Join,
+    KeptBy, Line, Need, NextValue, Pointee, Product, ReadFor, Receipt, Referent, Remaining,
+    Restriction, ResultForm, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -1835,19 +1835,21 @@ impl Reader<'_> {
                 ensure!(*index > 0, "zero arm number");
                 self.take(format!("Arm {index}"))?;
             }
-            SuppliesArgument {
-                call,
-                ty: Kind::STR,
-            } => {
-                self.take("This arm supplies a string literal of type &str to ")?;
-                self.take(call)?;
-            }
-            Provides(t) | SuppliesArgument { ty: t, .. } => {
-                ensure!(!reference(t), "expected a value");
-                self.take("This arm supplies ")?;
-                self.noun(t, false, false)?;
-                if let SuppliesArgument { call, .. } = claim {
-                    self.take(format!(" to {call}"))?;
+            Provides { branch, call, ty } => {
+                self.take(match branch {
+                    BranchName::IfBlock => "The if block supplies ",
+                    BranchName::ElseBranch => "The else branch supplies ",
+                    BranchName::MatchArm => "This arm supplies ",
+                })?;
+                if *ty == Kind::STR && call.is_some() {
+                    self.take("a string literal of type &str")?;
+                } else {
+                    ensure!(!reference(ty), "expected a value");
+                    self.noun(ty, false, false)?;
+                }
+                if let Some(name) = call {
+                    self.take(" to ")?;
+                    self.take(name)?;
                 }
             }
             TestColumn { call, keyword } => {

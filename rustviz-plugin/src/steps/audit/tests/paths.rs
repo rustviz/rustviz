@@ -1625,6 +1625,37 @@ fn only_a_required_input_ends_because_a_result_is_unused() {
 }
 
 #[test]
+fn the_selected_body_names_its_own_supply() {
+    refuse_phrases(
+        "100/which_word",
+        &[
+            ("The if block supplies", "This arm supplies"),
+            ("The else branch supplies", "The if block supplies"),
+            (
+                "a string literal of type &amp;str to push_str",
+                "a String to push_str",
+            ),
+            ("[[4,22,27]]", "[[4,37,41]]"),
+        ],
+    );
+    refuse_phrases(
+        "100/nested_number",
+        &[
+            ("The if block supplies", "The else branch supplies"),
+            ("The else branch supplies", "This arm supplies"),
+            ("This arm supplies", "The if block supplies"),
+        ],
+    );
+    refuse_phrases(
+        "29/replace_number",
+        &[
+            ("The if block supplies an i32", "This arm supplies an i32"),
+            ("This arm supplies an i8", "The else branch supplies an i8"),
+        ],
+    );
+}
+
+#[test]
 fn the_argument_number_belongs_to_the_address() {
     refuse_phrases(
         "69/same_return",

@@ -284,7 +284,11 @@ fn a_literal_argument_has_one_sign_on_each_arm() {
         assert_eq!(s.attribute("data-rv-ways"), Some(ways));
         assert_eq!(
             s.attribute("data-tooltip-text"),
-            Some("This arm supplies a string literal of type &str to say.")
+            Some(match (line, ways) {
+                (16, "1") => "The if block supplies a string literal of type &str to say.",
+                (16, "2") => "The else branch supplies a string literal of type &str to say.",
+                _ => "This arm supplies a string literal of type &str to say.",
+            })
         );
         assert_eq!(
             details(s)["pieces"],
