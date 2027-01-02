@@ -42,10 +42,10 @@ impl<'tcx> Index<'_, 'tcx> {
             let Some(arg) = application.operands().find(|x| below.contains(&x.hir_id)) else {
                 continue;
             };
+            use super::super::application::Head;
+            let prefix = application.prefix.hir_id == arg.hir_id;
             let restricted = application.restricted_position(self.types, arg);
             if !decision(arg) || restricted || self.types.expr_ty(arg).is_unit() {
-                use super::super::application::Head;
-                let prefix = application.prefix.hir_id == arg.hir_id;
                 match application.head {
                     Head::Method(_) if prefix => self.add(ReceiverChoice, e.span),
                     Head::Index(..) if prefix => self.add(IndexedChoice, e.span),
@@ -53,7 +53,20 @@ impl<'tcx> Index<'_, 'tcx> {
                     _ => {}
                 }
             }
-            if !decision(arg) {
+            // Walk up through complete calls in the written list.
+            // Any intervening calculation, block, receiver or bound
+            // still supplies its own obstacle on this walk.
+            let ordinary = |node| {
+                super::super::application::Application::find(self.types, node)
+                    .is_some_and(|app| match app.head {
+                        Head::Function => matches!(self.types.expr_ty(app.prefix).kind(),
+                            ty::FnDef(id, _) if matches!(self.tcx.def_kind(*id), DefKind::Fn | DefKind::AssocFn)),
+                        Head::Method(..) => true,
+                        Head::Index(..) => false,
+                    })
+            };
+            let whole_call = !prefix && ordinary(call) && ordinary(arg);
+            if !decision(arg) && !whole_call {
                 self.add(
                     if conditional {
                         IfArgument

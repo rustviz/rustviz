@@ -38,7 +38,10 @@ It supplies no address by itself. A literal has no local
 supplier. A private copy or adjustment preserves the public
 supplier. A choice has one such operand per visit, verified
 against the [instruction that supplies it](96-arguments.md).
-These are all ways of filling the saved argument here.
+These explain the selected value. The [place itself](119-result-places.md#a-place-can-wait-for-a-later-argument)
+can have a lifetime requirement with no such supplier on this
+visit. Keep that reason separately. Use it only when the loan
+would otherwise go unexplained.
 
 Use the same set when looking for a last operand, a reason
 at an insertion, or a saved use across storage death. Every
@@ -53,7 +56,7 @@ intervals before comparing every demand and end.
 In [show](113/literal_arm.rs) rustc uses the same temporary
 for q on two visits and for `"hi"` on the third. The temporary
 becomes live inside the insertion before the literal. On
-this visit it can supply no holder. Its [only definition](../src/steps/replay/loans/definitions.rs)
+this visit it can supply no address from a local. Its [only definition](../src/steps/replay/loans/definitions.rs)
 is private, with literal origin, no operand from a name
 and no loans from adjustments. Passing a literal through a
 name would record the read of that name as an operand.

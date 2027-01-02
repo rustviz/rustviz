@@ -247,12 +247,7 @@ impl<'a> Facts<'a> {
             .iter()
             .find(|t| (t.start, t.fork.test.end) == when)
             .context("missing arm at end of demand")?;
-        Ok((
-            t.fork.arms[t.arm]
-                .body
-                .map_or(t.fork.test.last, |b| b.first),
-            Some(t),
-        ))
+        Ok((t.fork.entrance_row(t.arm), Some(t)))
     }
 
     pub fn moved(&self, id: Id) -> Result<usize> {

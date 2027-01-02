@@ -7,6 +7,8 @@ mod branches;
 mod construction;
 mod format;
 mod indexing;
+mod result_places;
+use result_places::ResultPlaces;
 mod interface;
 use interface::signature;
 mod vector;
@@ -42,6 +44,8 @@ pub(super) struct Function {
     /// The receiver is an operand, outside the written argument list.
     #[serde(skip)]
     pub dot_calls: BTreeSet<usize>,
+    #[serde(skip)]
+    pub result_places: ResultPlaces,
     #[serde(flatten)]
     pub body: Scope,
     /// All tracked statement results, in order of their semicolons.
@@ -721,6 +725,7 @@ struct Reader<'a, 'tcx> {
     suppliers: Vec<Supplier>,
     interfaces: Interfaces,
     dot_calls: BTreeSet<usize>,
+    result_places: ResultPlaces,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -1173,6 +1178,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                     }
                     if let Some(e) = &value {
                         self.suppliers[slot] = self.supplier(e);
+                        if e.ty.is_reference() {
+                            self.result_places.receive(&e.form, Some(slot));
+                        }
                     }
                     self.activate(slot);
                     Action::Let { slot, value }
@@ -1595,6 +1603,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if !target.through {
                     let slot = target.place.slot;
                     self.suppliers[slot] = self.supplier(&value);
+                    if value.ty.is_reference() {
+                        self.result_places.receive(&value.form, None);
+                    }
                     if self.bindings[slot].ty.is_mutable_reference() {
                         self.reassigned.insert(slot, (site, e.span));
                     }
@@ -1663,6 +1674,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             _ if outgoing.is_some() => return Err((Adjustment, e.span)),
             _ => {}
         }
+        if ty.is_reference() && (index || !self.types.expr_adjustments(e).is_empty()) {
+            // This includes the type-preserving shared reborrow accepted
+            // by plain(), and precedes distributing a slice to its leaves.
+            self.result_places.receive(&form, None);
+        }
         // An opaque mutable call can have changed an owner even
         // though rustc records no installation in the caller's slot.
         if let Form::Call { args, selected, .. } = &form {
@@ -1687,6 +1703,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.stable_inputs(args, site.end)?;
             }
             for arg in args {
+                self.result_places.argument(arg);
                 if let Form::Borrow { source, access, .. } = arg.form {
                     if !access.through && access.kind != BorrowKind::Shared {
                         self.changes[source.slot] += 1;
@@ -1761,6 +1778,7 @@ pub(super) fn at_positions(
         parameters: body.params.len(),
         interfaces: Interfaces::from([(def.local_def_index.as_u32(), interface)]),
         dot_calls: BTreeSet::new(),
+        result_places: ResultPlaces::default(),
         bangs,
         branching: false,
         cx: tcx,
@@ -1885,6 +1903,7 @@ pub(super) fn at_positions(
         ways,
         interfaces: r.interfaces,
         dot_calls: r.dot_calls,
+        result_places: r.result_places,
         body: scope,
         discards: r.discards,
         in_comment,

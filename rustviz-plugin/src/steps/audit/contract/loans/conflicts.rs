@@ -8,7 +8,10 @@ pub(super) struct Conflict {
     pub issue: Id,
     pub slot: Slot,
     pub owner: Slot,
-    pub through: bool,
+    // Both events use this name, sometimes at different depths.
+    // A view borrows *m. A later move of m prevents its use.
+    pub borrowed_through: bool,
+    pub action_through: bool,
     pub links: [Site; 3],
     pub cause: Why,
     pub line: usize,
@@ -80,6 +83,7 @@ fn obstacle(
     else {
         bail!("invalid issue")
     };
+    ensure!(source.slot == x, "wrong place for invalidated loan");
     // An event at k is beyond a gap of cut k. A block can
     // have closed at just this cut. Resolve this order by its brace.
     let mut at = usize::MAX;
@@ -88,12 +92,15 @@ fn obstacle(
             let Action::Read {
                 source,
                 mode: Mode::Move,
-                ..
+                receipt,
             } = h.events[k].action
             else {
                 bail!("missing move")
             };
-            ensure!(source.slot == x, "wrong move");
+            ensure!(
+                source.slot == x && receipt == h.shared.loans[&issue].receipt,
+                "wrong move"
+            );
             (k, Why::Move, false, source.token, h.events[k].row)
         }
         Loss::Replace(k) => {
@@ -260,7 +267,8 @@ fn obstacle(
         issue,
         slot,
         owner: x,
-        through,
+        borrowed_through: initial.through,
+        action_through: through,
         links: [owner.token, source.token, token],
         cause,
         line,
@@ -304,7 +312,7 @@ pub(in crate::steps::audit) fn extension(
         ensure!(w.line == line, "wrong date of proposed conflict");
         let act = occurrences.cite(
             &f.bindings[w.owner],
-            w.through,
+            w.action_through,
             w.cause,
             w.links[2],
             w.line,

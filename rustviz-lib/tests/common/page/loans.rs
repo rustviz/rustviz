@@ -808,7 +808,10 @@ impl<'a> Loans<'a> {
             .map(|&n| {
                 let pieces = &details.pieces[n - 1];
                 if pieces.len() > 1 && !self.returns.calls.contains_key(&pieces[0]) {
-                    let base = dates::indexed_base(source, pieces);
+                    let sites = item.pieces.iter().map(|&n| details.pieces[n - 1][0]);
+                    let Some(base) = dates::linked_expression(source, pieces, sites) else {
+                        return pieces[0];
+                    };
                     let mut inputs = self.issues.iter().filter_map(|(&binding, issues)| {
                         issues
                             .iter()

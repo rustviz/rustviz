@@ -368,6 +368,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             Ok(Cost::ONE)
         }
         Form::Call { path, args, .. } => {
+            let whole = matches!(position, Position::Result | Position::Unit);
             let mut cost = Cost::ONE;
             for arg in args {
                 let at = match &arg.form {
@@ -383,12 +384,12 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
                             arg.site,
                         ))
                     }
-                    Form::Choose { .. }
-                        if matches!(position, Position::Result | Position::Unit)
-                            && arg.ty != Kind::UNIT =>
-                    {
-                        Position::Result
-                    }
+                    // A call occupying one whole written argument
+                    // fills that position when it returns. Its own
+                    // inputs have the same delivery rules recursively.
+                    // A receiver or index has a separate boundary.
+                    Form::Call { .. } if whole && arg.site.start >= path.end => Position::Result,
+                    Form::Choose { .. } if whole && arg.ty != Kind::UNIT => Position::Result,
                     _ => Position::Argument,
                 };
                 cost.then(expression(arg, at)?);

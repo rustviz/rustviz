@@ -204,6 +204,7 @@ fn sender(h: &History, e: &history::LoanEnd) -> Result<From> {
                 From::Direct(pos)
             }
             Holder::Argument { .. }
+            | Holder::Temporary { .. }
             | Holder::Lifetime {
                 argument: Some(_), ..
             } => From::Call,

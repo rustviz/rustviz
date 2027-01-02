@@ -73,14 +73,19 @@ impl Walk<'_, '_> {
                 }
                 if let Some(slot) = self.outline.named(local) {
                     users.insert(self.named_holder(slot, index, i));
-                } else if let Some(operand) = self.carriers.at(local, i).and_then(|c| c.operand) {
+                } else if let Some(operand) = self
+                    .carriers
+                    .at(local, i)
+                    .and_then(|c| c.operand)
+                    .or_else(|| self.saved.get(&local).map(|s| s.operand))
+                {
                     // Private copies in flight can supply a call or a
                     // future assignment. Only the former already has
                     // a public consumer at this point.
                     if let Some(saved) = self
                         .saved
                         .values()
-                        .find(|v| v.operand == operand && v.indices.contains(&index))
+                        .find(|v| v.operand == operand && v.needs(index))
                     {
                         let call = saved.call;
                         if !(operand < at && at < call) {

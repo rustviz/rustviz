@@ -32,6 +32,8 @@ patterns, even for `false` before `true`. Pointing to a leg gives the
 arm number and marks the corresponding pattern. As in 21, each
 column takes the same leg and the lower ring brings them together.
 A direct read of the subject gets one dot. It makes no transfer.
+For the date of a release on entry, [follow the pattern to the
+first token after the arrow](119-entrance.md).
 
 ## A · Reconstruct the alternatives independently
 

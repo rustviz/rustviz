@@ -549,13 +549,20 @@ impl LastOperand {
     }
 }
 
-// One argument is evaluated on this visit. Its private local
-// may have other definitions on other visits. Keep only the
-// compiler indices attributable to this evaluation as a reason.
+// A choice supplies one operand on this visit. Its private place
+// can also owe a lifetime solely through a different definition.
 struct SavedInput {
     operand: Id,
     call: Id,
     indices: BTreeSet<usize>,
+    place: Id,
+    private: BTreeSet<usize>,
+}
+
+impl SavedInput {
+    fn needs(&self, index: usize) -> bool {
+        self.indices.contains(&index) || self.private.contains(&index)
+    }
 }
 
 struct Walk<'a, 'tcx> {
@@ -1322,12 +1329,19 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let ty::Ref(_, _, mutability) = *b.local_decls[p.local].ty.kind() else {
                         return Err(bad(i, "reborrow base"));
                     };
-                    if field.is_some()
-                        && (mutability.is_mut()
-                            || parent != Origin::Parameter(p.local.index() - 1)
-                            || !trail.is_empty())
-                    {
-                        return Err(bad(i, "field parameter"));
+                    if field.is_some() {
+                        // A parameter is a slot. Its current pointer may
+                        // have arrived in a later assignment. Require that
+                        // installation, then its exact field read below.
+                        let installed = source.receipt.and_then(|id| h.shared.references.get(&id));
+                        if mutability.is_mut()
+                            || !trail.is_empty()
+                            || !installed.is_some_and(|r| {
+                                r.slot == p.local.index() - 1 && r.origin == parent
+                            })
+                        {
+                            return Err(bad(i, "field parameter"));
+                        }
                     }
                     if mutability.is_mut() {
                         let (index, region, public) = self.reserve(h, i, &issues)?;
@@ -1485,7 +1499,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(0, "issue inventory"));
         }
         h.shared.returned = self.returned_loan(h)?;
-        h.shared.caller_bound = relations::origins(self, input, &regions, &h.shared)?;
+        h.shared.caller_bound = relations::origins(self, input, &regions, h)?;
         for (_, c) in self.carriers.all() {
             if let Origin::Issue(k) = c.origin {
                 let public = c
@@ -1641,6 +1655,12 @@ impl<'tcx> Walk<'_, 'tcx> {
             return false;
         };
         let extent = h.turns[turn].fork.extent;
+        // The switch must belong to a later operand of this exact
+        // MIR call. Its span includes any calls computing the input.
+        let block = &self.facts.body[self.path[last].block];
+        let mir::TerminatorKind::Call { args: actual, .. } = &block.terminator().kind else {
+            return false;
+        };
         self.evidence.formals.iter().any(|f| {
             if f.local() != Some(local.index()) || !self.events(last).contains(&f.call) {
                 return false;
@@ -1651,11 +1671,16 @@ impl<'tcx> Walk<'_, 'tcx> {
             let address = c.operand.map_or(Input::Constant, Input::From);
             args.get(f.argument)
                 .is_some_and(|a| a.address(&h.events) == &address)
-                && args[f.argument + 1..].iter().any(|arg| {
-                    matches!(*arg, Input::From(k) if self.points[k] > i + 1
-                        && matches!(h.events[k].action, Save { choice, .. }
-                            if choice.start <= extent.start && extent.end <= choice.end))
-                })
+                && args
+                    .iter()
+                    .zip(actual)
+                    .skip(f.argument + 1)
+                    .any(|(arg, mir)| {
+                        matches!(*arg, Input::From(k) if self.points[k] > i + 1
+                        && matches!(h.events[k].action, Save { .. } | Call { .. })
+                        && super::site(self.file, mir.span).is_ok_and(|site|
+                            site.start <= extent.start && extent.end <= site.end))
+                    })
         })
     }
 
@@ -1970,6 +1995,16 @@ impl<'tcx> Walk<'_, 'tcx> {
         // A contributing name can keep a loan alive even when
         // its current value brings no public issue to the call.
         let index = self.evidence.issues.get(&issue)?.index;
+        if let Some(saved) = self
+            .saved
+            .values()
+            .find(|s| s.operand == operand && s.call == call && s.private.contains(&index))
+        {
+            return Some(Holder::Temporary {
+                operand: saved.place,
+                call,
+            });
+        }
         self.named_inputs(shared, events, operand)
             .find(|(_, _, all)| all.contains(&index))
             .map(|(slot, receipt, _)| Holder::Lifetime {
@@ -2130,6 +2165,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(lo, "argument not ready"));
             }
             let mut holders = BTreeMap::<Slot, Vec<Demand>>::new();
+            let mut extra = BTreeMap::<usize, Vec<Demand>>::new();
             let mut paid = BTreeSet::new();
             let active = |step| {
                 self.evidence.at[&self.path[step]]
@@ -2147,17 +2183,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                 if self.formats.private.contains_key(&local) || indices.is_disjoint(&before) {
                     continue;
                 }
-                // A private join local can acquire an issue from a
-                // different arm in the whole-body transfer graph.
-                // On this visit a literal and its private adjustments
-                // supply no holder, even if the temporary becomes live
-                // inside the bracket. Still account for every live issue.
+                // A literal has no use of its own. Its private storage
+                // can acquire lifetime demands only after the save, even
+                // if the compiler installs it inside the gap bracket.
                 if self.carriers.first(local).is_some_and(|c| {
                     c.receipt.is_none()
                         && c.operand.is_none()
                         && c.origin == Origin::Literal
                         && c.trail.is_empty()
-                }) {
+                }) && !self.saved.get(&local).is_some_and(|s| s.place < g.cut)
+                {
                     continue;
                 }
                 let live = self.live.needed(local, self.path[lo]);
@@ -2198,7 +2233,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .saved
                             .get(&local)
                             .ok_or(bad(lo, "anonymous carrier at gap"))?;
-                        if !saved.indices.contains(&index) {
+                        if !saved.needs(index) {
                             // This operand supplies no reason on this visit.
                             // The full active set still needs an account below.
                             continue;
@@ -2206,6 +2241,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                         self.argument_holder(&h.shared, &h.events, saved.operand, saved.call, issue)
                             .ok_or(bad(lo, "unidentified operand"))?
                     };
+                    if matches!(by, Holder::Temporary { .. }) {
+                        extra.entry(index).or_default().push(Demand { issue, by });
+                        continue;
+                    }
                     let owner = h.shared.loans[&issue].owner;
                     holders.entry(owner).or_default().push(Demand { issue, by });
                     paid.insert(index);
@@ -2220,6 +2259,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                         by: Holder::Parameter { slot },
                     });
                     paid.insert(index);
+                }
+            }
+            // Report a private lifetime only where no name or
+            // selected operand already witnesses this restriction.
+            for (index, demands) in extra {
+                if paid.insert(index) {
+                    let owner = h.shared.loans[&self.issued[&index]].owner;
+                    holders.entry(owner).or_default().extend(demands);
                 }
             }
             if paid != before {
@@ -2905,6 +2952,62 @@ fn both_reborrows_need_their_constraints_on_the_chosen_way() {
             // The name of the helper alone cannot bridge two paths.
             proof.path_to_change(helper)[2] = usize::MAX;
             assert_eq!(proof.copied_regions(slot), None);
+        }
+    });
+}
+
+#[test]
+fn the_field_needs_the_assignment_and_the_address() {
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("119/changed_pen", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "ink")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let mut h = m.trace().unwrap();
+        let facts = m.facts.input_facts.as_deref().unwrap();
+        let actual = prove(&m, facts, &mut h).unwrap();
+        let [incoming, assignment] = actual.flows[&1].as_slice() else {
+            panic!("pen was assigned once")
+        };
+        let (&dst, address) = actual
+            .reborrows
+            .iter()
+            .find(|(_, rs)| rs[0].field == Some(0))
+            .unwrap();
+        let projection = actual.single_path(dst).unwrap();
+        assert_eq!(address[0].source, 1);
+        assert_eq!(incoming.last(), assignment.last());
+        assert_ne!(incoming[0], assignment[0]);
+        assert_eq!(assignment.last(), projection.first());
+        for (edge, expected) in [
+            (assignment.as_slice(), "missing assignment edge"),
+            (projection, "reborrow constraints"),
+        ] {
+            // Keep the original lifetime of pen and replace one
+            // dated edge at a time by the same edge at entry.
+            let mut changed = facts.clone();
+            let at = m
+                .facts
+                .location_table
+                .as_ref()
+                .unwrap()
+                .mid_index(m.path[0]);
+            let lost = changed
+                .subset_base
+                .iter_mut()
+                .find(|(a, b, _)| (a.as_usize(), b.as_usize()) == (edge[0], edge[1]))
+                .unwrap();
+            assert_ne!(lost.2, at);
+            lost.2 = at;
+            h.shared = Shared::default();
+            let failure = prove(&m, &changed, &mut h).expect_err("accepted a mistimed edge");
+            assert!(
+                matches!(failure, Error::Loan {reason, ..} if reason == expected),
+                "{failure:?}"
+            );
         }
     });
 }

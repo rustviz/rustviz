@@ -4,7 +4,9 @@
 use super::*;
 use crate::steps::{
     answer::Permissions,
-    words::{Across, Act, Coverage, Extension, Join, Line, Movement, Need, WouldKeep},
+    words::{
+        Across, Act, BorrowedPlace, Coverage, Extension, Join, Line, Movement, Need, WouldKeep,
+    },
     written::Binding,
 };
 
@@ -299,6 +301,7 @@ impl JointEvidence {
                     vacant |= bit;
                 }
                 Line::Invalid {
+                    borrowed,
                     name,
                     owner,
                     through,
@@ -313,8 +316,10 @@ impl JointEvidence {
                     );
                     if let Some(call) = via {
                         ensure!(
-                            call.owners
-                                .contains(&crate::steps::audit::borrowed_name(owner, *through)),
+                            call.owners.contains(&crate::steps::audit::borrowed_name(
+                                owner,
+                                *borrowed == BorrowedPlace::Referent
+                            )),
                             "unrelated owner of a result"
                         );
                         if let Some(common) = &a.via {

@@ -116,6 +116,7 @@ impl Loans<'_> {
             }
             | Holder::Parameter { slot } => (slot, false),
             Holder::Argument { operand, call }
+            | Holder::Temporary { operand, call }
             | Holder::Lifetime {
                 argument: Some((operand, call)),
                 ..

@@ -57,8 +57,10 @@ still excludes a choice where a partially evaluated value would
 have to cross the test. The receiver is operand zero in the
 compiler. The [numbers on the page](69-witnesses.md#the-receiver-and-the-written-list)
 start at one inside the parentheses.
-The [limits on receiver and nested argument positions](83-arguments.md)
-still apply. This table does not make all source forms legal.
+The [limits on receivers](83-arguments.md) still apply. For a
+[call that supplies a whole argument](119-result-places.md#one-call-inside-another),
+apply the table at each call. To find the place that first
+receives an arm’s value, work [from the tail out](119-result-places.md).
 
 ## Three checks
 

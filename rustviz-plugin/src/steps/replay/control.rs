@@ -591,6 +591,7 @@ enum Keeping {
     Parameter(Slot),
     Waiting { argument: Site, call: Site },
     Lifetime(Slot, Option<Id>, Option<(Id, Id)>),
+    Temporary { argument: Site, call: Site },
 }
 
 impl Witnesses {
@@ -645,7 +646,7 @@ impl Witnesses {
                         }
                     }
                     if let Some((operand, call)) = argument {
-                        if !matches!(&h.events[call].action,Call{args,..} if args.contains(&Input::From(operand)))
+                        if !matches!(&h.events[call].action,Call{args,..} if args.iter().any(|a| *a.address(&h.events)==Input::From(operand)))
                         || !h.shared.contributors(operand).iter().any(|&k|
                             matches!(h.events[k].action,Read{source,receipt:r,..}|Borrow{source,receipt:r,..}
                                 if source.slot==slot && Some(r)==receipt))
@@ -654,6 +655,23 @@ impl Witnesses {
                         }
                     }
                     Keeping::Lifetime(slot, receipt, argument)
+                }
+                Holder::Temporary { operand, call } => {
+                    let Call { path, ref args, .. } = h.events[call].action else {
+                        return Err(Error::Operand);
+                    };
+                    if !args.contains(&Input::From(operand)) {
+                        return Err(Error::Operand);
+                    }
+                    let argument = match &h.events[operand].action {
+                        Save { choice, result, .. } if result.is_reference() => *choice,
+                        Call { path, result, .. } if result.is_reference() => *path,
+                        _ => return Err(Error::Operand),
+                    };
+                    Keeping::Temporary {
+                        argument,
+                        call: path,
+                    }
                 }
                 Holder::Argument { operand, call } => {
                     let Call { path, .. } = h.events[call].action else {

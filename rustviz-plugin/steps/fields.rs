@@ -86,6 +86,39 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
 }
 
 #[test]
+fn a_changed_parameter_supplies_the_field_but_the_signature_still_binds_both_inputs() {
+    let rows = drawn("119/changed_pen");
+    for (name, current, origin) in [
+        ("ink", 3, json!({"Parameter":1})),
+        ("Pen::label", 5, json!({"Result":4})),
+        ("back", 8, json!({"Parameter":0})),
+    ] {
+        let r = rows.iter().find(|r| r["name"] == name).unwrap();
+        let h = &r["values"]["Ok"];
+        let events = h["events"].as_array().unwrap();
+        assert_eq!(events[current]["target"]["slot"], 0);
+        let field = &events[current + 1];
+        assert_eq!(field["mode"]["Field"]["name"], "ink");
+        assert_eq!(field["source"]["slot"], 0);
+        assert_eq!(field["receipt"], current);
+        assert_eq!(
+            h["shared"]["references"][current.to_string()]["origin"],
+            origin
+        );
+        assert_eq!(h["shared"]["loans"], json!({}));
+    }
+    let src = include_str!("119/changed_pen.rs");
+    let h = &rows.iter().find(|r| r["name"] == "display").unwrap()["values"]["Ok"];
+    for (slot, edit) in [
+        (0, "let probe = &mut left;"),
+        (1, "let probe = &mut right;"),
+    ] {
+        check_edit(src, h, 32, slot, "exclusive", edit, &[("E0502", 32, 31)]);
+        check_edit(src, h, 33, slot, "exclusive", edit, &[]);
+    }
+}
+
+#[test]
 fn the_second_book_supplies_both_titles_but_only_one_signature_also_requires_the_first() {
     for (example, src, row, positions) in [
         (

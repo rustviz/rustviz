@@ -99,6 +99,12 @@ pub enum Holder {
         operand: Id,
         call: Id,
     },
+    /// Only the lifetime of the private place holding a choice or
+    /// a call result for this argument. No address transfer is implied.
+    Temporary {
+        operand: Id,
+        call: Id,
+    },
     /// A subscript result used only by the following scalar copy.
     Element {
         call: Id,

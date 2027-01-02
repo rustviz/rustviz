@@ -136,6 +136,7 @@ fn argument(h: &History, operand: Id) -> Site {
     match h.events[operand].action {
         Read { source, .. } | Borrow { source, .. } | Load { source, .. } => source.token,
         Call { path, .. } => path,
+        Save { choice, .. } => choice,
         _ => unreachable!("saved reference operand"),
     }
 }
@@ -234,7 +235,9 @@ impl Book<'_> {
                 continue;
             }
             let mut receipt = match d.by {
-                Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
+                Holder::Lifetime { .. } | Holder::Temporary { .. } | Holder::Parameter { .. } => {
+                    continue
+                }
                 Holder::Element { .. } | Holder::Storage { .. } | Holder::Replaced { .. } => {
                     unreachable!("storage cannot carry a demand")
                 }
@@ -354,9 +357,6 @@ impl Book<'_> {
             };
             let loss = &self.losses[&receipt];
             let owner = &f.bindings[loss.source.slot];
-            let State::Full(receipt) = answer.state else {
-                unreachable!()
-            };
             let reference = &h.shared.references[&receipt];
             // The operation that blocks this use can name an
             // intermediate pointer. Only a conflict on a required
@@ -382,6 +382,7 @@ impl Book<'_> {
             };
             links.extend([owner.token, loss.source.token, loss.site]);
             Line::Invalid {
+                borrowed: loss.borrowed,
                 via,
                 through: loss.through,
                 name,
@@ -425,8 +426,9 @@ impl Book<'_> {
                         argument: Some((operand, call)),
                         ..
                     }
+                    | Holder::Temporary { operand, call }
                     | Holder::Argument { operand, call } => {
-                        if matches!(d.by, Holder::Lifetime { .. }) {
+                        if !matches!(d.by, Holder::Argument { .. }) {
                             links.push(argument(h, d.issue));
                         }
                         links.extend([argument(h, operand), body.calls[&call].1]);
@@ -444,9 +446,7 @@ impl Book<'_> {
                 history::Requirement::Entrance { turn } => {
                     let t = &h.turns[turn];
                     links.push(branch::entrance(self.file, &t.fork, t.arm).1);
-                    t.fork.arms[t.arm]
-                        .body
-                        .map_or(t.fork.test.last, |b| b.first)
+                    t.fork.entrance_row(t.arm)
                 }
             };
             self.suppliers(&answer.demands, &mut links);
@@ -1230,6 +1230,17 @@ impl Book<'_> {
                 if let Some(target) = receiver {
                     word = word.also(target.token);
                 }
+                let dot = self.named(owner, word, after);
+                self.body
+                    .moments
+                    .push(Moment::dots(self.h.events[end.after].row, vec![dot]));
+                return;
+            }
+            Holder::Temporary { operand, call } => {
+                let why = EndCause::Call(self.body.calls[&call].0.clone());
+                let word = witness
+                    .release(self.file, id, release(why), source.token)
+                    .also(argument(self.h, operand));
                 let dot = self.named(owner, word, after);
                 self.body
                     .moments

@@ -24,8 +24,9 @@ requires a shared borrow of a dereference and a field, in that
 order. Check the field against the struct and its declared type.
 For slot `i` starting at zero, [replay](../src/steps/replay/mod.rs)
 requires the named local `_(i+1)`, an argument. Local `_0` is
-reserved for the result. Check the field number and the receipt of
-that argument. The [loan proof](../src/steps/replay/loans.rs) starts
+reserved for the result. Check the field number and the current
+receipt of this local. An [assignment to the parameter](119-entrance.md)
+can change its supplier. The [loan proof](../src/steps/replay/loans.rs) starts
 at this parameter's local region. Require the constraint at the
 address instruction and the route to the result through any
 reborrows and the [String conversion](50-field-slices.md). The

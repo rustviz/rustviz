@@ -249,9 +249,7 @@ impl Application<'_> {
             ) => {
                 self.successor(end, departed.iter().map(|r| r.slot), word, *next)?;
                 let t = &h.turns[*turn];
-                let line = t.fork.arms[t.arm]
-                    .body
-                    .map_or(t.fork.test.last, |b| b.first);
+                let line = t.fork.entrance_row(t.arm);
                 ensure!(
                     detached == !self.transfers.contains_key(&(h.events.len() + i))
                         && *access == kind
@@ -267,10 +265,11 @@ impl Application<'_> {
             (
                 history::End::Use(history::LastUse {
                     by:
-                        Holder::Lifetime {
+                        by @ (Holder::Temporary { operand: arg, call }
+                        | Holder::Lifetime {
                             argument: Some((arg, call)),
                             ..
-                        },
+                        }),
                     after,
                 }),
                 Claim::Release {
@@ -286,7 +285,10 @@ impl Application<'_> {
                         && matches!(h.events[*after].action, Action::Complete { call: k } if k == *call)
                         && *name == self.name(*call)?
                         && matches!(&h.events[*call].action, Action::Call { args, .. }
-                            if args.iter().any(|a| *a.address(h.events) == Input::From(*arg)))
+                        if match by {
+                            Holder::Temporary { .. } => args.contains(&Input::From(*arg)),
+                            _ => args.iter().any(|a| *a.address(h.events) == Input::From(*arg)),
+                        })
                         && !h
                             .held
                             .get(&(*call, end.issue))

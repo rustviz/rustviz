@@ -1601,6 +1601,7 @@ impl Reader<'_> {
                 }
             }
             Invalid {
+                borrowed,
                 via,
                 name,
                 owner,
@@ -1631,8 +1632,10 @@ impl Reader<'_> {
                 }
                 if let Some(why) = via {
                     ensure!(
-                        why.owners
-                            .contains(&crate::steps::audit::borrowed_name(owner, *through)),
+                        why.owners.contains(&crate::steps::audit::borrowed_name(
+                            owner,
+                            *borrowed == BorrowedPlace::Referent
+                        )),
                         "result does not require this place"
                     );
                     self.would_keep(why, name, old)?;
@@ -2553,6 +2556,7 @@ mod tests {
             (Claim::Return(unit), "is returned", "is dropped"),
             (
                 replaceable(Line::Invalid {
+                    borrowed: BorrowedPlace::Binding,
                     via: None,
                     through: false,
                     name: "r".into(),

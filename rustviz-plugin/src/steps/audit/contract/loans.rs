@@ -234,6 +234,21 @@ impl Loans<'_> {
         Contract::last_tokens(self.file, self.grid, self.f, self.h, k)
     }
 
+    fn temporary(&self, operand: Id, call: Id) -> Result<Site> {
+        let events = self.h.events;
+        ensure!(
+            operand < call
+                && matches!(&events[call].action,
+            Action::Call {args,..} if args.contains(&Input::From(operand))),
+            "unrelated argument place"
+        );
+        match &events[operand].action {
+            Action::Save { choice, result, .. } if result.is_reference() => Ok(*choice),
+            Action::Call { path, result, .. } if result.is_reference() => Ok(*path),
+            _ => bail!("missing argument place"),
+        }
+    }
+
     // A saved operand can keep an issue through the lifetime
     // of a contributing name even when the address now comes
     // from the caller. In that case the operand has no sender.
@@ -355,7 +370,9 @@ impl Loans<'_> {
             }
             let id = match d.by {
                 Holder::Element { .. } => bail!("gap at an element copy"),
-                Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
+                Holder::Lifetime { .. } | Holder::Temporary { .. } | Holder::Parameter { .. } => {
+                    continue
+                }
                 Holder::Storage { .. } | Holder::Replaced { .. } => {
                     bail!("no carrier at primary kill")
                 }
@@ -596,7 +613,7 @@ impl Loans<'_> {
             let name = &f.bindings[slot];
             let act = self.occurrences.cite(
                 &f.bindings[loss.owner],
-                loss.through,
+                loss.action_through,
                 loss.cause.clone(),
                 loss.links[2],
                 loss.line,
@@ -689,7 +706,7 @@ impl Loans<'_> {
                             ensure!(
                                 owners.contains(&crate::steps::audit::borrowed_name(
                                     &f.bindings[o.owner].label,
-                                    o.through
+                                    o.borrowed_through
                                 )),
                                 "missing invalidated owner"
                             );
@@ -715,8 +732,13 @@ impl Loans<'_> {
                     };
                     links.extend(o.links);
                     Line::Invalid {
+                        borrowed: if o.borrowed_through {
+                            BorrowedPlace::Referent
+                        } else {
+                            BorrowedPlace::Binding
+                        },
                         via,
-                        through: o.through,
+                        through: o.action_through,
                         name,
                         owner: f.bindings[o.owner].label.clone(),
                         cause: o.cause.clone(),
@@ -773,6 +795,22 @@ impl Loans<'_> {
                                 };
                                 links.extend([source.token, f.bindings[s].token]);
                                 (KeptBy::Name(s), Need::Input, f.bindings[s].label.clone())
+                            }
+                            Holder::Temporary { operand, call } => {
+                                let Action::Borrow { source, .. } = h.events[d.issue].action else {
+                                    bail!("missing issue")
+                                };
+                                ensure!(
+                                    operand < gap.cut && gap.cut < call,
+                                    "unavailable argument place"
+                                );
+                                let path = c.calls[&call].1;
+                                links.extend([source.token, self.temporary(operand, call)?, path]);
+                                (
+                                    KeptBy::Call(path.start),
+                                    Need::Lifetime,
+                                    c.calls[&call].0.clone(),
+                                )
                             }
                             Holder::Lifetime {
                                 slot: s,
@@ -1123,9 +1161,7 @@ impl Loans<'_> {
                 history::End::Entry { turn, departed } => {
                     let t = &h.turns[*turn];
                     let site = arm_label(self.file, self.grid, &t.fork, t.arm)?.1;
-                    let row = t.fork.arms[t.arm]
-                        .body
-                        .map_or(t.fork.test.last, |s| s.first);
+                    let row = t.fork.entrance_row(t.arm);
                     let from = departed.first().context("no departing name")?.slot;
                     let mut names = Vec::new();
                     let mut related = Vec::new();
@@ -1314,6 +1350,19 @@ impl Loans<'_> {
                                 release(payment(why))
                                     .to(Some(f.bindings[slot].token))
                                     .to(recipient.map(|target| target.token)),
+                                None,
+                            )
+                        }
+                        Holder::Temporary { operand, call } => {
+                            ensure!(
+                                matches!(h.events[l.after].action, Action::Complete {call:k} if k==call),
+                                "wrong end of argument place"
+                            );
+                            let why = EndCause::Call(
+                                c.calls.get(&call).context("unidentified return")?.0.clone(),
+                            );
+                            (
+                                release(payment(why)).to(Some(self.temporary(operand, call)?)),
                                 None,
                             )
                         }

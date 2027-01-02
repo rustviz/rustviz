@@ -10,7 +10,8 @@ already has its receiver when it starts evaluating the `if`.
   the call. [At the call](../src/steps/replay/loans/calls.rs)
   its use, formal lifetime and public supplier must agree. A
   later operand of that same call must receive the result of
-  the choice. In [read](84/read_both.rs) both addresses can
+  the choice [directly or through calls](119-result-places.md#one-call-inside-another).
+  In [read](84/read_both.rs) both addresses can
   name `title`. One was taken before the test and one after it.
 * **Every visit accounts for the whole interval.** The
   [source check](../src/steps/audit/contract/basis/coverage.rs)

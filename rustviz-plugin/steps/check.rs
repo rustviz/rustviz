@@ -49,6 +49,7 @@ mod page;
 mod paired;
 mod printing;
 mod receipts;
+mod result_places;
 mod results;
 mod stored;
 mod suppliers;

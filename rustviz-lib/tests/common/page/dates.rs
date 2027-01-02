@@ -7,6 +7,9 @@ use syn::{spanned::Spanned, visit::Visit, Expr};
 pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
     subscripts: BTreeMap<usize, (Bytes, usize)>,
+    // A waiting reference can be attributed to the whole choice
+    // supplying a private argument. Index its extent and callee.
+    saved: BTreeMap<usize, (usize, Bytes)>,
     entries: BTreeMap<usize, usize>,
     assignments: BTreeMap<usize, Assignment>,
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
@@ -59,6 +62,15 @@ fn ungroup(mut e: &Expr) -> &Expr {
     e
 }
 
+// syn retains each surrounding pair of parentheses. The link to
+// a pattern in the drawing starts at the pattern inside them.
+fn inner_pattern(mut p: &syn::Pat) -> &syn::Pat {
+    while let syn::Pat::Paren(inner) = p {
+        p = &inner.pat;
+    }
+    p
+}
+
 fn operand(mut e: &Expr) -> &Expr {
     loop {
         e = match e {
@@ -80,12 +92,10 @@ pub(super) fn scalar_operand(text: &str, pattern: Bytes) -> Option<Bytes> {
     }
     impl Visit<'_> for Test {
         fn visit_expr_let(&mut self, t: &syn::ExprLet) {
-            if t.pat.span().byte_range() == self.pattern {
-                let mut p = &*t.pat;
-                while let Pat::Paren(inner) = p {
-                    p = &inner.pat;
-                }
-                if !matches!(p, Pat::Lit(_)) {
+            // rustc also points inside the grouping for E0503.
+            let pat = inner_pattern(&t.pat);
+            if pat.span().byte_range() == self.pattern {
+                if !matches!(pat, Pat::Lit(_)) {
                     return;
                 }
                 if let Expr::Path(path) = operand(&t.expr) {
@@ -169,11 +179,21 @@ impl Ends {
     // The value goes into the aggregate when the field is complete.
     fn inputs<'a>(&mut self, head: impl Spanned, e: &Expr, fields: impl Iterator<Item = &'a Expr>) {
         let at = head.span().byte_range().start;
+        let callee = head.span().byte_range();
         self.add(head, e);
         self.fields.insert(
             at,
             fields
-                .map(|v| (v.span().byte_range(), ungroup(v).span().end().line))
+                .map(|v| {
+                    let bytes = v.span().byte_range();
+                    let inner = ungroup(v);
+                    if matches!(e, Expr::Call(_) | Expr::MethodCall(_))
+                        && matches!(inner, Expr::If(_) | Expr::Match(_))
+                    {
+                        self.saved.insert(bytes.start, (bytes.end, callee.clone()));
+                    }
+                    (bytes, inner.span().end().line)
+                })
                 .collect(),
         );
     }
@@ -275,7 +295,7 @@ impl<'a> Visit<'a> for Ends {
                 // bypass the label is the if and only the test ran.
                 if let Expr::Let(test) = choice.cond.as_ref() {
                     self.entries.insert(
-                        test.pat.span().byte_range().start,
+                        inner_pattern(&test.pat).span().byte_range().start,
                         choice.then_branch.span().start().line,
                     );
                 }
@@ -302,7 +322,7 @@ impl<'a> Visit<'a> for Ends {
                 ));
                 for arm in &choice.arms {
                     self.entries.insert(
-                        arm.pat.span().byte_range().start,
+                        inner_pattern(&arm.pat).span().byte_range().start,
                         arm.body.span().start().line,
                     );
                 }
@@ -366,14 +386,27 @@ fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
     })
 }
 
-// A copied element has no continuing reference in a destination.
-// Its receiver can nevertheless be borrowed across several lines.
-// Recover the actual bracket pair and the base from the source.
-pub(super) fn indexed_base(source: &Source<'_>, pieces: &[[usize; 3]]) -> Bytes {
+// A subscript can borrow its base over several lines. A choice
+// waiting for its call can also span rows. Check every piece against
+// the parsed expression and return the base in the subscript case.
+pub(super) fn linked_expression(
+    source: &Source<'_>,
+    pieces: &[[usize; 3]],
+    mut links: impl Iterator<Item = [usize; 3]>,
+) -> Option<Bytes> {
     let (prefix, ends) = index(source);
     let open = source.bytes(pieces[0]).start;
-    let (base, close) = &ends.subscripts[&(open - prefix)];
-    let end = prefix + close;
+    let (base, end) = if let Some((base, close)) = ends.subscripts.get(&(open - prefix)) {
+        (Some(prefix + base.start..prefix + base.end), prefix + close)
+    } else {
+        let (close, call) = &ends.saved[&(open - prefix)];
+        let callee = prefix + call.start..prefix + call.end;
+        assert!(
+            links.any(|site| source.bytes(site) == callee),
+            "missing call for saved choice"
+        );
+        (None, prefix + close)
+    };
     assert_eq!(source.bytes(*pieces.last().unwrap()).end, end);
     let mut parts = pieces.iter().map(|&p| source.bytes(p)).peekable();
     for row in pieces[0][0]..=pieces.last().unwrap()[0] {
@@ -393,11 +426,11 @@ pub(super) fn indexed_base(source: &Source<'_>, pieces: &[[usize; 3]]) -> Bytes 
         };
         assert!(
             source.text[lo..next].trim().is_empty(),
-            "missing part of subscript"
+            "missing part of linked expression"
         );
     }
     assert!(parts.next().is_none());
-    prefix + base.start..prefix + base.end
+    base
 }
 
 // A sign can be printed below a join. Read the branch from the

@@ -4490,6 +4490,46 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "changed_pen",
+            include_str!("../../rustviz-plugin/steps/119/changed_pen.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "entrance_rows",
+            include_str!("../../rustviz-plugin/steps/119/entrance_rows.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "saved_place",
+            include_str!("../../rustviz-plugin/steps/119/saved_place.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "receiving_place",
+            include_str!("../../rustviz-plugin/steps/119/receiving_place.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "other_assignment",
+            include_str!("../../rustviz-plugin/steps/119/other_assignment.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "moving_the_result",
+            include_str!("../../rustviz-plugin/steps/119/moving_the_result.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "inner_arguments",
+            include_str!("../../rustviz-plugin/steps/119/inner_arguments.rs"),
+            (11, 0, 0),
+        ),
+        (
+            "moving_the_pointer",
+            include_str!("../../rustviz-plugin/steps/119/moving_the_pointer.rs"),
+            (9, 0, 0),
+        ),
+        (
             "after_the_supply",
             include_str!("../../rustviz-plugin/steps/116/after_the_supply.rs"),
             (2, 0, 0),

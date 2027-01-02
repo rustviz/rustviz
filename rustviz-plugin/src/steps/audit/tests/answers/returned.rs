@@ -172,11 +172,13 @@ fn a_shared_view_needs_both_loans_but_they_have_different_jobs() {
 
 #[test]
 fn the_argument_lends_the_string_behind_the_pointer() {
+    use crate::steps::words::BorrowedPlace;
     wrong_words(
         "76/without_spaces",
         "announce",
         |c| {
             let Line::Invalid {
+                borrowed,
                 through,
                 via: Some(via),
                 ..
@@ -185,7 +187,11 @@ fn the_argument_lends_the_string_behind_the_pointer() {
                 panic!()
             };
             assert_eq!(via.owners, ["what title points to"]);
+            assert_eq!(*borrowed, BorrowedPlace::Referent);
             assert!(*through);
+            // Change both places so the signature clause still
+            // agrees with its premise when the grammar reads it.
+            *borrowed = BorrowedPlace::Binding;
             *through = false;
             via.owners[0] = "title".into();
         },
@@ -771,5 +777,54 @@ fn the_incoming_arrow_needs_the_last_use_through_the_result() {
         },
         "until it returns.",
         "wrong continuation of argument",
+    );
+}
+
+#[test]
+fn a_move_and_the_loan_it_prevents_have_separate_places() {
+    use crate::steps::words::BorrowedPlace;
+    const CASE: &str = "119/moving_the_pointer";
+    wrong_words(
+        CASE,
+        "pointer",
+        |c| {
+            let Line::Invalid {
+                through, borrowed, ..
+            } = line(c, "t", |l| matches!(l, Line::Invalid { .. }))
+            else {
+                panic!()
+            };
+            assert!(!*through);
+            assert_eq!(*borrowed, BorrowedPlace::Referent);
+            *through = true;
+        },
+        "What m points to moved on L10",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        CASE,
+        "pointer",
+        |c| {
+            let Line::Invalid {
+                borrowed,
+                via: Some(call),
+                ..
+            } = line(c, "t", |l| matches!(l, Line::Invalid { .. }))
+            else {
+                panic!()
+            };
+            // Even a self-consistent statement about a move of m
+            // and a loan of m would cite the wrong input place.
+            assert_eq!(call.owners, ["what m points to"]);
+            call.owners[0] = "m".into();
+            *borrowed = BorrowedPlace::Binding;
+        },
+        "m moved on L10, so you can’t use t. By as_str’s signature, using t would keep m borrowed.",
+        "sentence contradicts the answer",
+    );
+    reject_word_change(
+        CASE,
+        "m may have moved on L43, or what m points to may have been reassigned on L45",
+        "m may have moved on L43, or m may have been reassigned on L45",
     );
 }

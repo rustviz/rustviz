@@ -2,13 +2,14 @@
 //! can occur on another column. The later access supplies the place,
 //! the change of shape and its date, even for questions after a join.
 use super::*;
-use crate::steps::words::{Act, Relative};
+use crate::steps::words::{Act, BorrowedPlace, Relative};
 use history::Loss;
 
 #[derive(Clone)]
 pub(in crate::steps::page) struct Obstruction {
     pub dot: Fact,
     pub source: Place,
+    pub borrowed: BorrowedPlace,
     pub through: bool,
     pub cause: Change,
     pub site: Site,
@@ -42,7 +43,7 @@ impl Obstruction {
         issue: Id,
         loss: Loss,
     ) -> Self {
-        let Borrow { source, .. } = h.events[issue].action else {
+        let Borrow { source, access, .. } = h.events[issue].action else {
             unreachable!()
         };
         let mark = |i: Id, cause| {
@@ -143,6 +144,11 @@ impl Obstruction {
         Self {
             dot,
             source,
+            borrowed: if access.through {
+                BorrowedPlace::Referent
+            } else {
+                BorrowedPlace::Binding
+            },
             through,
             cause,
             site,

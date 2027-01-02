@@ -289,7 +289,7 @@ impl Schedule {
     // A saved input keeps all its requirements until the call. This
     // remains true when a pointer was copied from a different source
     // here and the inclusion comes from another arm.
-    fn operands(&mut self, h: &History, supply: &Supplies) -> Check<()> {
+    fn operands(&mut self, f: &Function, h: &History, supply: &Supplies) -> Check<()> {
         for (id, e) in h.events.iter().enumerate() {
             match e.action {
                 Write {
@@ -305,6 +305,15 @@ impl Schedule {
                     } else {
                         continue;
                     };
+                    // Returning into a place and completing the arguments
+                    // touch at one instruction. Its other region inputs
+                    // can continue an existing loan without contributing
+                    // to the address returned by this signature.
+                    if let Call { path, .. } = h.events[k].action {
+                        for slot in f.result_places.inputs(path) {
+                            required.extend(supply.get(&slot).into_iter().flatten());
+                        }
+                    }
                     for input in h.shared.contributors(k) {
                         if let Read { source, .. } | Borrow { source, .. } = h.events[input].action
                         {
@@ -325,56 +334,101 @@ impl Schedule {
                         });
                     }
                 }
-                Complete { call } => {
-                    let Call { ref args, .. } = h.events[call].action else {
-                        return Err(Error::Carrier);
-                    };
-                    for arg in args {
-                        let Input::From(operand) = *arg.address(&h.events) else {
-                            continue;
-                        };
-                        let actual = h
-                            .shared
-                            .arguments
-                            .get(&operand)
-                            .into_iter()
-                            .flat_map(|w| h.shared.kept(w))
-                            .collect::<BTreeSet<_>>();
-                        let mut inputs = BTreeMap::new();
-                        for i in actual {
-                            inputs.insert(i, Holder::Argument { operand, call });
-                        }
-                        for input in h.shared.contributors(operand) {
-                            if let Read {
-                                source, receipt, ..
-                            }
-                            | Borrow {
-                                source, receipt, ..
-                            } = h.events[input].action
-                            {
-                                for &i in supply.get(&source.slot).into_iter().flatten() {
-                                    inputs.entry(i).or_insert(Holder::Lifetime {
-                                        slot: source.slot,
-                                        receipt: Some(receipt),
-                                        argument: Some((operand, call)),
-                                    });
-                                }
-                            }
-                        }
-                        for (i, by) in inputs {
-                            self.intervals.entry(i).or_default().push(Stretch {
-                                start: Self::from(h, operand),
-                                until: Requirement::Use(id),
-                                by,
-                            });
-                        }
-                    }
-                }
+                Complete { call } => self.arguments(f, h, supply, id, call)?,
                 _ => (),
             }
         }
         for blocks in self.intervals.values_mut() {
             blocks.sort_by_key(|s| s.start);
+        }
+        Ok(())
+    }
+
+    // Only actual suppliers can justify an arrow. A separate reason
+    // covers the interval that a saved place needs on this path.
+    fn arguments(
+        &mut self,
+        f: &Function,
+        h: &History,
+        supply: &Supplies,
+        id: Id,
+        call: Id,
+    ) -> Check<()> {
+        let Call { ref args, .. } = h.events[call].action else {
+            return Err(Error::Carrier);
+        };
+        let mut accounted = BTreeSet::new();
+        for arg in args {
+            let Input::From(saved) = *arg else { continue };
+            // A literal in a choice supplies no address. Its
+            // temporary still has a lifetime on the way out.
+            let operand = match *arg.address(&h.events) {
+                Input::From(k) => k,
+                Input::Constant => saved,
+                _ => continue,
+            };
+            let actual = h
+                .shared
+                .arguments
+                .get(&operand)
+                .into_iter()
+                .flat_map(|w| h.shared.kept(w))
+                .collect::<BTreeSet<_>>();
+            let mut inputs = BTreeMap::new();
+            for i in actual {
+                inputs.insert(i, Holder::Argument { operand, call });
+            }
+            for input in h.shared.contributors(operand) {
+                if let Read {
+                    source, receipt, ..
+                }
+                | Borrow {
+                    source, receipt, ..
+                } = h.events[input].action
+                {
+                    for &i in supply.get(&source.slot).into_iter().flatten() {
+                        inputs.entry(i).or_insert(Holder::Lifetime {
+                            slot: source.slot,
+                            receipt: Some(receipt),
+                            argument: Some((operand, call)),
+                        });
+                    }
+                }
+            }
+            accounted.extend(inputs.keys().copied());
+            for (i, by) in inputs {
+                self.intervals.entry(i).or_default().push(Stretch {
+                    start: Self::from(h, operand),
+                    until: Requirement::Use(id),
+                    by,
+                });
+            }
+            // Only supply a missing reason. A private join
+            // never takes the credit from an earlier input.
+            let mut temporary = |slot, start| {
+                for &i in supply.get(&slot).into_iter().flatten() {
+                    if accounted.insert(i) {
+                        self.intervals.entry(i).or_default().push(Stretch {
+                            start,
+                            until: Requirement::Use(id),
+                            by: Holder::Temporary {
+                                operand: saved,
+                                call,
+                            },
+                        });
+                    }
+                }
+            };
+            if let Call { path, .. } = h.events[operand].action {
+                for slot in f.result_places.inputs(path) {
+                    temporary(slot, Self::from(h, operand));
+                }
+            }
+            if let Save { choice, .. } = h.events[saved].action {
+                for slot in f.result_places.choice(choice) {
+                    temporary(slot, saved);
+                }
+            }
         }
         Ok(())
     }
@@ -559,7 +613,15 @@ impl Active<'_> {
                 continue;
             }
             let owner = self.shared.loans[&issue].owner;
+            // A temporary lifetime can keep the chain connected,
+            // but adds no occurrence of a named or passed address.
+            let visible = self
+                .reasons(issue, cut)
+                .any(|by| !matches!(by, Holder::Temporary { .. }));
             for by in self.reasons(issue, cut) {
+                if visible && matches!(by, Holder::Temporary { .. }) {
+                    continue;
+                }
                 if matches!(by,Holder::Named{receipt,..}
                         |Holder::Lifetime{receipt:Some(receipt),argument:None,..} if event(receipt)>=cut)
                 {
@@ -593,7 +655,7 @@ pub(super) fn resolve(
         let supply = transfers.reaching(&h.shared);
         let mut schedule = Schedule::named(h, names, &tests, &supply);
         schedule.inputs(f, h, &supply)?;
-        schedule.operands(h, &supply)?;
+        schedule.operands(f, h, &supply)?;
         h.shared.ends = schedule.ends(h)?;
         h.shared.carried = schedule.later;
         let active = Active {

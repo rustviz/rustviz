@@ -1,7 +1,7 @@
 //! Compare the input relations with the MIR and with the actual
 //! outlives graph used by the default borrow checker.
 use super::{bad, Check, PoloniusInput, Regions, Walk};
-use crate::steps::history::{Origin, Shared};
+use crate::steps::history::{Action, History, Id, Input, Origin};
 use rustc_borrowck::consumers::PoloniusLocationTable;
 use rustc_middle::{
     mir::{
@@ -391,12 +391,61 @@ pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<BTreeMap<Local, BTreeSet<usiz
     Ok(result)
 }
 
+// The call identifies the value, but a move of a name starts a
+// new operand with adjustments of its own. Work back through the
+// actual receipts and contributing positions on this visit. A
+// different copy of the same value cannot supply a private link.
+fn operands(h: &History, first: Id) -> Check<BTreeSet<Id>> {
+    use Action::*;
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![first];
+    while let Some(k) = pending.pop() {
+        if !seen.insert(k) {
+            continue;
+        }
+        let mut follow = |input: &Input| match *input.address(&h.events) {
+            Input::Constant => Ok(()),
+            Input::From(id) if id < k => {
+                pending.push(id);
+                Ok(())
+            }
+            _ => Err(bad(k, "late result operand")),
+        };
+        match &h
+            .events
+            .get(k)
+            .ok_or(bad(k, "missing result operand"))?
+            .action
+        {
+            Call { args, requires, .. } => {
+                for r in requires {
+                    follow(
+                        args.get(r.position)
+                            .ok_or(bad(k, "missing result argument"))?,
+                    )?;
+                }
+            }
+            Borrow { access, .. } if !access.through => (),
+            Read { receipt, .. } | Borrow { receipt, .. } if *receipt < k => {
+                match &h.events[*receipt].action {
+                    Enter { .. } => (),
+                    Write { input, .. } => follow(input)?,
+                    _ => return Err(bad(k, "missing result receipt")),
+                }
+            }
+            _ => return Err(bad(k, "missing result operand")),
+        }
+    }
+    Ok(seen)
+}
+
 pub(super) fn origins(
     w: &mut Walk<'_, '_>,
     raw: &PoloniusInput,
     regions: &Regions,
-    shared: &Shared,
+    h: &History,
 ) -> Check<BTreeSet<super::Slot>> {
+    let shared = &h.shared;
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
         graph
@@ -476,33 +525,23 @@ pub(super) fn origins(
                 let required = shared.obligations(c.origin);
                 let mut expected = required
                     .iter()
-                    .flat_map(|issue| {
-                        let forwarded = w
-                            .evidence
-                            .forwarded
-                            .get(issue)
-                            .into_iter()
-                            .flatten()
-                            .map(|v| v.index);
-                        w.evidence
-                            .issues
-                            .get(issue)
-                            .into_iter()
-                            .map(|v| v.index)
-                            .chain(forwarded)
-                    })
+                    .map(|issue| w.evidence.issues[issue].index)
                     .collect::<BTreeSet<_>>();
-                // The chosen arm can take a private reborrow of a
-                // returned mutable address before installing it. Count
-                // that issue from its definition onwards. The call's
-                // own result local precedes that instruction.
-                for link in w.evidence.forwarded.get(call).into_iter().flatten() {
-                    if w.path
-                        .iter()
-                        .take(c.first)
-                        .any(|&at| super::position(at) == link.reserve)
-                    {
-                        expected.insert(link.index);
+                let ids = operands(h, c.operand.ok_or(bad(c.first, "no result operand"))?)?;
+                if !ids.contains(call) {
+                    return Err(bad(c.first, "missing result supplier"));
+                }
+                // Only adjustments already made belong to this
+                // carrier. The call's output precedes them, even
+                // when the last adjustment writes a named place.
+                for id in ids {
+                    for link in w.evidence.forwarded.get(&id).into_iter().flatten() {
+                        if w.path[..c.first]
+                            .iter()
+                            .any(|&at| super::position(at) == link.reserve)
+                        {
+                            expected.insert(link.index);
+                        }
                     }
                 }
                 public.copied().collect::<BTreeSet<_>>() == required

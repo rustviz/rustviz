@@ -358,7 +358,20 @@ fn names(
             if let Some(k) = operand {
                 let start = available(h, k);
                 ensure!(start < receipt, "late pointer delivery");
-                let extra = required.inputs(h, k)?;
+                let other = if matches!(h.events[k].action, Call { .. }) {
+                    let output = required
+                        .results
+                        .get(&k)
+                        .context("missing result destination")?;
+                    ensure!(actual.is_subset(output), "missing result input");
+                    output.difference(&actual).copied().collect()
+                } else {
+                    required
+                        .inputs(h, k)?
+                        .into_keys()
+                        .filter(|i| !actual.contains(i))
+                        .collect()
+                };
                 held.push(Holding {
                     start,
                     end: receipt,
@@ -371,11 +384,7 @@ fn names(
                     end: receipt,
                     departure: None,
                     by: lifetime,
-                    issues: extra
-                        .keys()
-                        .filter(|i| !actual.contains(i))
-                        .copied()
-                        .collect(),
+                    issues: other,
                 });
             }
             let end = if let Some(date) = ptr.used.filter(|&d| d > at) {
@@ -490,9 +499,13 @@ fn operands(
         let Call { ref args, .. } = e.action else {
             continue;
         };
-        for input in args {
-            let Input::From(operand) = *input.address(&h.events) else {
-                continue;
+        let mut covered = BTreeSet::new();
+        for (position, input) in args.iter().enumerate() {
+            let Input::From(place) = *input else { continue };
+            let operand = match *input.address(&h.events) {
+                Input::From(k) => k,
+                Input::Constant => place,
+                _ => continue,
             };
             let mut extra = required.inputs(h, operand)?;
             let mut actual = BTreeSet::new();
@@ -500,7 +513,27 @@ fn operands(
                 ensure!(w.call == call, "wrong call of a saved input");
                 actual.extend(chain(h, &w.issues)?);
             }
-            if actual.is_empty() && extra.is_empty() {
+            covered.extend(actual.iter().chain(extra.keys()).copied());
+            let mut private = BTreeMap::<_, Vec<_>>::new();
+            if let Some(issues) = required.saved.get(&(call, position)) {
+                for &issue in issues {
+                    if covered.insert(issue) {
+                        // An inclusion reaching the output of the inner
+                        // call itself can begin before the final save.
+                        let from = if required
+                            .results
+                            .get(&operand)
+                            .is_some_and(|r| r.contains(&issue))
+                        {
+                            available(h, operand)
+                        } else {
+                            place
+                        };
+                        private.entry(from).or_default().push(issue);
+                    }
+                }
+            }
+            if actual.is_empty() && extra.is_empty() && private.is_empty() {
                 continue;
             }
             let end = call.checked_sub(1).context("missing completion")?;
@@ -512,6 +545,19 @@ fn operands(
                     && location(dates, call)? == *at,
                 "wrong completion"
             );
+            for (from, issues) in private {
+                ensure!(from < end, "late argument place");
+                held.push(Holding {
+                    start: from,
+                    end,
+                    by: Holder::Temporary {
+                        operand: place,
+                        call,
+                    },
+                    issues,
+                    departure: None,
+                });
+            }
             let start = available(h, operand);
             for i in &actual {
                 extra.remove(i);
@@ -677,6 +723,7 @@ fn gaps(
             .context("missing insertion row")?;
         let at = (g.cut, byte);
         let mut due = BTreeMap::<Slot, Vec<Demand>>::new();
+        let mut attributed = BTreeSet::new();
         for v in held {
             if g.cut <= v.start || at > v.until(h) {
                 continue;
@@ -690,6 +737,9 @@ fn gaps(
                 if !retired.get(&owner).is_some_and(|&end| end < g.cut)
                     && !replaced.get(&receipt).is_some_and(|&end| end < g.cut)
                 {
+                    if !matches!(v.by, Holder::Temporary { .. }) {
+                        attributed.insert(issue);
+                    }
                     due.entry(owner)
                         .or_default()
                         .push(Demand { issue, by: v.by });
@@ -698,6 +748,11 @@ fn gaps(
         }
         for (s, a) in g.active.iter().zip(&g.slots) {
             let mut expected = due.remove(s).unwrap_or_default();
+            // Cite an input's private storage only for an issue with no active
+            // name or actual argument explaining its requirement.
+            expected.retain(|d| {
+                !matches!(d.by, Holder::Temporary { .. }) || !attributed.contains(&d.issue)
+            });
             expected.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
             ensure!(expected == a.demands, "wrong holders at gap");
         }
@@ -1167,13 +1222,22 @@ pub(super) fn verify(
     for (id, e) in h.events.iter().enumerate() {
         if let Read {
             source,
+            receipt,
             mode: Mode::Field(_),
-            ..
         } = &e.action
         {
+            // names followed the definitions in order and checked this
+            // read against the value installed at the projection.
+            let base = h
+                .shared
+                .references
+                .get(receipt)
+                .context("missing field base")?;
             let result = locals.get(&0).context("missing field reference")?;
             ensure!(
-                result.origin == Origin::Parameter(source.slot)
+                base.slot == source.slot
+                    && result.origin == base.origin
+                    && issues(h, &base.origin)?.is_empty()
                     && result.operand == Some(id)
                     && result.name.is_none()
                     && result.slice == h.shared.slices.contains(&id),

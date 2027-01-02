@@ -41,6 +41,15 @@ pub(super) struct Fork {
     pub arms: Vec<Arm>,
 }
 
+impl Fork {
+    /// An unused continuation can release a loan before its first
+    /// operation. A skip has no body, so the test is its last token.
+    /// The page reader checks this date against the listing.
+    pub fn entrance_row(&self, i: usize) -> usize {
+        self.arms[i].body.map_or(self.test.last, |body| body.first)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Arm {
     pub label: Label,
@@ -983,9 +992,7 @@ impl LoanEnd {
             End::Use(u) => h.events[u.after].row,
             End::Entry { turn, .. } => {
                 let t = &h.turns[turn];
-                t.fork.arms[t.arm]
-                    .body
-                    .map_or(t.fork.test.last, |b| b.first)
+                t.fork.entrance_row(t.arm)
             }
         }
     }

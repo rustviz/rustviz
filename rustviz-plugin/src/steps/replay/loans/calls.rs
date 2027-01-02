@@ -559,20 +559,27 @@ impl<'tcx> Walk<'_, 'tcx> {
                 from,
                 region,
             });
-            if *input == Input::Constant && origin == Origin::Literal {
-                continue;
-            }
-            let (local, c) = carrier.ok_or(bad(i, "expected argument carrier"))?;
-            let Input::From(operand) = *input else {
-                return Err(bad(i, "lost argument"));
+            let Input::From(place) = inputs[argument] else {
+                if *input == Input::Constant && origin == Origin::Literal {
+                    continue;
+                }
+                return Err(bad(i, "missing argument place"));
             };
-            if c.operand != Some(operand)
-                || end.is_none_or(|k| operand >= k)
-                || self.points[operand] > c.first
-            {
+            let (local, c) = carrier.ok_or(bad(i, "expected argument carrier"))?;
+            let operand = match *input {
+                Input::From(k) if c.operand == Some(k) => k,
+                Input::From(_) => return Err(bad(i, "argument order")),
+                Input::Constant if c.operand.is_none() && origin == Origin::Literal => place,
+                _ => return Err(bad(i, "lost argument")),
+            };
+            if place >= call || end.is_none_or(|k| operand >= k) || self.points[operand] > c.first {
                 return Err(bad(i, "argument order"));
             }
             match h.events[operand].action {
+                Save {
+                    input: Input::Constant,
+                    ..
+                } if c.origin == Origin::Literal => {}
                 Borrow { .. } if c.origin == Origin::Issue(operand) => {}
                 Call { .. } if c.origin == Origin::Result(operand) => {}
                 Read {
@@ -586,10 +593,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .is_some_and(|r| r.origin == c.origin && r.slot == source.slot) => {}
                 _ => return Err(bad(i, "argument supplier")),
             }
-            // A private join local can be assigned by another arm.
-            // Attribute a last use to this input only for the selected
-            // carrier and the lifetimes of its contributing names.
-            // Keep every global demand when computing loan liveness.
+            // Prefer a real supplier. Attribute an otherwise uncovered
+            // index to the lifetime of the argument place. A later
+            // actual use can still be last at this same call.
             if let Some(all) = self.origins.get(&local) {
                 let mut selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
                 for (_, _, origins) in self.named_inputs(&h.shared, &h.events, operand) {
@@ -597,10 +603,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
                 selected.retain(|index| all.contains(index));
                 self.last_operand.record(call, operand, &selected);
+                let private = all
+                    .iter()
+                    .copied()
+                    .filter(|&index| self.last_operand.at(call, index).is_none())
+                    .collect::<BTreeSet<_>>();
+                self.last_operand.record(call, operand, &private);
                 let saved = SavedInput {
                     operand,
                     call,
                     indices: selected,
+                    place,
+                    private,
                 };
                 if self.saved.insert(local, saved).is_some() {
                     return Err(bad(i, "reused operand"));

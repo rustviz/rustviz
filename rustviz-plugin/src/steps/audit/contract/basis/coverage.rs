@@ -74,12 +74,18 @@ impl Reasons {
                     ..
                 } = b.events[id].action
                 {
-                    let (start, owed) = Self::pending(b, s, all, source)?;
+                    let (start, due) = Self::pending(b, s, all, source)?;
+                    let mut owed: BTreeSet<_> = due.into_keys().collect();
+                    if let Call { path, .. } = b.events[source].action {
+                        for input in b.f.result_places.inputs(path) {
+                            owed.extend(&all[input]);
+                        }
+                    }
                     ensure!(
-                        owed.keys().all(|k| all[slot].contains(k)),
+                        owed.is_subset(&all[slot]),
                         "missing inclusion for an installation"
                     );
-                    for issue in owed.into_keys() {
+                    for issue in owed {
                         self.charge(
                             issue,
                             Self::holder(s, id, slot, issue),
@@ -138,17 +144,36 @@ impl Reasons {
             for &k in operands {
                 add(k)?;
             }
-            if !due.is_empty() {
-                start = value.checked_sub(1).context("missing return boundary")?;
-                ensure!(
-                    matches!(b.events[start].action, Complete {call} if call == value),
-                    "missing return boundary"
-                );
+            // Even a literal result can meet a non-contributing
+            // input at completion through the receiving place.
+            if value > 0 && matches!(b.events[value-1].action, Complete {call} if call == value) {
+                start = value - 1;
+            } else {
+                ensure!(due.is_empty(), "missing return boundary");
             }
         } else {
             add(value)?;
         }
         Ok((start, due))
+    }
+
+    // Follow whole arguments in the event graph, backwards in
+    // evaluation order. Only a save in this subtree can account
+    // for a fork while an earlier reference waits at the call.
+    fn supplies(b: &Basis<'_>, t: &history::Turn, before: Id, args: &[Input]) -> bool {
+        args.iter().any(|arg| {
+            let Input::From(k) = *arg else { return false };
+            if !(t.start..before).contains(&k) {
+                return false;
+            }
+            match &b.events[k].action {
+                Save { choice, .. } => {
+                    choice.start <= t.fork.extent.start && t.fork.extent.end <= choice.end
+                }
+                Call { args, .. } if t.end <= k => Self::supplies(b, t, k, args),
+                _ => false,
+            }
+        })
     }
 
     fn inputs(
@@ -183,9 +208,13 @@ impl Reasons {
             let Call { args, format, .. } = &e.action else {
                 continue;
             };
+            let mut paid = BTreeSet::new();
             for (position, arg) in args.iter().enumerate() {
-                let Input::From(operand) = *arg.address(b.events) else {
-                    continue;
+                let Input::From(place) = *arg else { continue };
+                let operand = match *arg.address(b.events) {
+                    Input::From(k) => k,
+                    Input::Constant => place,
+                    _ => continue,
                 };
                 ensure!(operand < call, "argument position");
                 let (token, issues) = match b.events[operand].action {
@@ -213,10 +242,36 @@ impl Reasons {
                     Call { path, .. } if s.results.contains_key(&operand) => {
                         (path, s.results[&operand].clone())
                     }
+                    Save {
+                        choice,
+                        result: Kind::Shared(_),
+                        input: Input::Constant,
+                    } => (choice, vec![]),
                     _ => continue,
                 };
-                let (start, required) = Self::pending(b, s, all, operand)?;
-                if required.is_empty() {
+                let (start, required) = if matches!(b.events[operand].action, Save { .. }) {
+                    (operand, BTreeMap::new())
+                } else {
+                    Self::pending(b, s, all, operand)?
+                };
+                paid.extend(required.keys().copied());
+                let mut anonymous = BTreeMap::new();
+                if let Save { choice, .. } = b.events[place].action {
+                    for slot in b.f.result_places.choice(choice) {
+                        for &i in &all[slot] {
+                            anonymous.insert(i, place);
+                        }
+                    }
+                }
+                if let Call { path, .. } = b.events[operand].action {
+                    for slot in b.f.result_places.inputs(path) {
+                        for &i in &all[slot] {
+                            anonymous.insert(i, start);
+                        }
+                    }
+                }
+                anonymous.retain(|&i, _| paid.insert(i));
+                if required.is_empty() && anonymous.is_empty() {
                     ensure!(issues.is_empty(), "untracked reference argument");
                     continue;
                 }
@@ -231,15 +286,8 @@ impl Reasons {
                     .iter()
                     .filter(|t| operand < t.start && t.start <= after)
                 {
-                    let region = t.fork.extent;
-                    let delivered = args[position + 1..].iter().any(|a| {
-                        let Input::From(k) = *a else { return false };
-                        (t.start..after).contains(&k)
-                            && matches!(b.events[k].action, Save { choice, .. }
-                                if choice.start <= region.start && region.end <= choice.end)
-                    });
                     ensure!(
-                        t.end <= after && delivered,
+                        t.end <= after && Self::supplies(b, t, after, &args[position + 1..]),
                         "unrelated choice between argument and call"
                     );
                 }
@@ -257,6 +305,17 @@ impl Reasons {
                             .insert(operand, Waiting { issues, call })
                             .is_none(),
                         "repeated argument"
+                    );
+                }
+                for (i, from) in anonymous {
+                    self.charge(
+                        i,
+                        Holder::Temporary {
+                            operand: place,
+                            call,
+                        },
+                        from,
+                        operation(after),
                     );
                 }
                 for (issue, (slot, receipt)) in required {
@@ -460,7 +519,10 @@ impl Basis<'_> {
         // outrun this date. Additional obligations can extend it.
         for n in &keepers {
             let d = n.demand;
-            if !matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) {
+            if !matches!(
+                d.by,
+                Holder::Lifetime { .. } | Holder::Parameter { .. } | Holder::Temporary { .. }
+            ) {
                 let last = actual.get(&d.by).context("unknown actual keeper")?;
                 ensure!(
                     *last <= through[&(d.issue, d.by)],

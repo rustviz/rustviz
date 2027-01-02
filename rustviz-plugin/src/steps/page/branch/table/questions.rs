@@ -78,7 +78,8 @@ fn keeper(
             argument: None,
             ..
         } => (KeptBy::Name(slot), Need::Lifetime),
-        Holder::Lifetime {
+        Holder::Temporary { call, .. }
+        | Holder::Lifetime {
             argument: Some((_, call)),
             ..
         } => (argument(call)?, Need::Lifetime),

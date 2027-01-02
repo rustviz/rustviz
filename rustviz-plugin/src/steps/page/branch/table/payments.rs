@@ -65,6 +65,7 @@ fn reason(h: &History, to: &[delivery::Use], e: &history::LoanEnd) -> Reason {
                 Reason::Unused
             }
             Holder::Argument { .. }
+            | Holder::Temporary { .. }
             | Holder::Lifetime {
                 argument: Some(_), ..
             } => Reason::Call,
@@ -113,6 +114,7 @@ impl Table<'_> {
                     Some(Port::Function(self.date(r, Local::Event(call))?))
                 }
                 Holder::Lifetime { .. }
+                | Holder::Temporary { .. }
                 | Holder::Storage { .. }
                 | Holder::Replaced { .. }
                 | Holder::Parameter { .. } => None,

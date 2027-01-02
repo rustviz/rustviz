@@ -144,3 +144,34 @@ fn the_letters_above_the_shaft_are_checked_even_with_an_unchanged_hover() {
         });
     }
 }
+
+#[test]
+fn a_field_uses_the_installed_value_even_if_the_original_returns() {
+    for name in ["ink", "back", "Pen::label"] {
+        alter_both("119/changed_pen", name, "missing last pointer use", |h| {
+            let (read, event) = h
+                .events
+                .iter_mut()
+                .enumerate()
+                .find(|(_, e)| {
+                    matches!(
+                        e.action,
+                        history::Action::Read {
+                            mode: history::Mode::Field(_),
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            let history::Action::Read {
+                source, receipt, ..
+            } = &mut event.action
+            else {
+                unreachable!()
+            };
+            assert_eq!(source.slot, 0);
+            assert_eq!(*receipt, read - 1);
+            *receipt = 0;
+        });
+    }
+}

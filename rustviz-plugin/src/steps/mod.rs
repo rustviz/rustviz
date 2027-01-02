@@ -553,6 +553,7 @@ mod tests {
             ways: 1,
             interfaces: Interfaces::new(),
             dot_calls: Default::default(),
+            result_places: Default::default(),
             body: written::Scope {
                 block: site,
                 statements: vec![],

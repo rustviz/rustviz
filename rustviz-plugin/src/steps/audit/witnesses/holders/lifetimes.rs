@@ -133,8 +133,7 @@ impl Continuations {
                 );
             }
         }
-        let mut required = BTreeMap::new();
-        for (&slot, &local) in &d.named {
+        let trace = |local| {
             let mut needs = BTreeSet::new();
             let mut seen = BTreeSet::new();
             let mut stack = vec![local];
@@ -149,9 +148,41 @@ impl Continuations {
                     stack.extend(earlier);
                 }
             }
-            required.insert(slot, needs);
+            needs
+        };
+        let named = d.named.iter().map(|(&slot, &l)| (slot, trace(l))).collect();
+        // The immediate destination may also be a private local
+        // assigned along several incoming edges. Use the actual call
+        // instruction, before following any reborrow or movement.
+        let mut results = BTreeMap::new();
+        for p in &d.pointers {
+            if let Source::Call = p.from {
+                let call = event(
+                    proof,
+                    p.defined,
+                    |a| matches!(a, Call {result,..} if result.is_reference()),
+                )?;
+                ensure!(
+                    results.insert(call, trace(p.local)).is_none(),
+                    "two destinations of a call"
+                );
+            }
         }
-        Ok(Obligations(required))
+        let mut saved = BTreeMap::new();
+        for formal in &proof.loans.formals {
+            if let Some(local) = formal.local() {
+                let key = (formal.call, formal.argument);
+                ensure!(
+                    saved.insert(key, trace(local)).is_none(),
+                    "duplicate argument place"
+                );
+            }
+        }
+        Ok(Obligations {
+            named,
+            results,
+            saved,
+        })
     }
 
     pub(super) fn departure(
@@ -174,16 +205,19 @@ impl Continuations {
     }
 }
 
-pub(super) struct Obligations(BTreeMap<Slot, BTreeSet<Id>>);
+pub(super) struct Obligations {
+    named: BTreeMap<Slot, BTreeSet<Id>>,
+    pub(super) results: BTreeMap<Id, BTreeSet<Id>>,
+    pub(super) saved: BTreeMap<(Id, usize), BTreeSet<Id>>,
+}
 
 impl Obligations {
     pub(super) fn for_slot(&self, slot: Slot) -> impl Iterator<Item = Id> + '_ {
-        self.0.get(&slot).into_iter().flatten().copied()
+        self.named.get(&slot).into_iter().flatten().copied()
     }
 
-    // Before the destination gets its value only the actual operands
-    // count. Resolve nested calls by the already checked positions of
-    // their required inputs. The earliest occurrence identifies the
+    // For the operands themselves, resolve nested calls by the checked
+    // positions of their required inputs. The earliest use identifies the
     // supplying name when several operands carry the same region.
     pub(super) fn inputs(&self, h: &History, argument: Id) -> Result<BTreeMap<Id, (Slot, Id)>> {
         let mut needed = BTreeMap::new();

@@ -60,7 +60,14 @@ impl Basis<'_> {
                 let b = &self.f.bindings[slot];
                 let current = visible[&b.name];
                 let visible = current == slot;
-                let demands = waiting.remove(&slot).unwrap_or_default();
+                let mut demands = waiting.remove(&slot).unwrap_or_default();
+                let attributed = demands
+                    .iter()
+                    .filter_map(|d| (!matches!(d.by, Holder::Temporary { .. })).then_some(d.issue))
+                    .collect::<BTreeSet<_>>();
+                demands.retain(|d| {
+                    !matches!(d.by, Holder::Temporary { .. }) || !attributed.contains(&d.issue)
+                });
                 let changes = &s.changes[slot];
                 let n = changes.partition_point(|&(i, _)| i < cut);
                 let state = changes[n.checked_sub(1).context("missing declaration at break")?].1;

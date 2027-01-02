@@ -499,7 +499,7 @@ impl Question<'_> {
 
 #[test]
 fn a_pattern_diagnostic_only_witnesses_its_own_scalar_operand() {
-    let text = "#!/usr/bin/env rust\nfn f() { if let true = (α) {} if let true = *p {} if let 4 = g(α) {} if let None = a {} }";
+    let text = "#!/usr/bin/env rust\nfn f() { if let true = (α) {} if let true = *p {} if let 4 = g(α) {} if let None = a {} if let ((12)) = x {} }";
     let site = |s: &str| {
         let i = text.find(s).unwrap();
         i..i + s.len()
@@ -532,4 +532,7 @@ fn a_pattern_diagnostic_only_witnesses_its_own_scalar_operand() {
     ));
     assert_eq!(scalar_operand(text, site("4")), None);
     assert_eq!(scalar_operand(text, site("None")), None);
+    assert_eq!(scalar_operand(text, site("12")), Some(site("x")));
+    assert_eq!(scalar_operand(text, site("((12))")), None);
+    assert_eq!(scalar_operand(text, site("1")), None);
 }

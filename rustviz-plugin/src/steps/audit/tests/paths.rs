@@ -3,6 +3,8 @@
 use super::*;
 use history::{Action, End, History, State};
 
+mod result_place;
+
 type Change = fn(usize, &mut History) -> Option<usize>;
 
 fn refused(source: &str, function: &'static str, change: Change, message: &'static str) {
@@ -3442,4 +3444,68 @@ fn a_move_and_a_refill_have_distinct_witnesses() {
             ("s may have moved on L41", "s moved on L41"),
         ],
     );
+}
+
+#[test]
+fn releases_name_the_first_row_of_the_selected_arm() {
+    with_compiler("119/entrance_rows", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        let grid = Grid::new(&file);
+        let panel = Document::parse(&page.timeline_panel).unwrap();
+        // In path order. A nested choice can inherit the same
+        // release twice. Keep its enclosing else as the reason.
+        for (name, dates, words) in [
+            ("braces", &[8][..], "L8 or L11"),
+            ("after_else", &[20, 20], "L18 or L20"),
+            ("skipped", &[29], "L29 or L32"),
+            ("patterns", &[41, 43], "L46 or earlier"),
+            ("some", &[54], "L54 or L57"),
+            ("no_value", &[66], "L64 or L66"),
+            ("compact", &[72], "L72"),
+            ("grouped", &[81], "L81 or L84"),
+        ] {
+            let r = records.iter().find(|r| r.name == name).unwrap();
+            let mut rows = Vec::new();
+            for path in r.values.as_ref().unwrap().as_ref().unwrap().iter() {
+                let h = &path.value;
+                for end in &h.shared.ends {
+                    let End::Entry { turn, .. } = end.point else {
+                        continue;
+                    };
+                    assert_eq!(h.shared.loans[&end.issue].owner, 0);
+                    rows.push(end.row(h));
+                    let t = &h.turns[turn];
+                    arm_label(&file, &grid, &t.fork, t.arm).unwrap();
+                    // Keep every byte and every linked token. Propose
+                    // a different date to the text reader alone.
+                    let mut wrong = t.fork.clone();
+                    if let Some(body) = &mut wrong.arms[t.arm].body {
+                        body.first += 1;
+                    } else {
+                        wrong.test.last -= 1;
+                    }
+                    let error = arm_label(&file, &grid, &wrong, t.arm).unwrap_err();
+                    assert!(
+                        error.to_string().contains("wrong row on entry"),
+                        "{name}: {error}"
+                    );
+                }
+            }
+            assert_eq!(rows, dates, "{name}");
+            let want = format!("a is borrowed immutably by r. This borrow ends on {words}.");
+            assert_eq!(
+                panel
+                    .descendants()
+                    .filter(|n| n
+                        .attribute("data-tooltip-text")
+                        .is_some_and(|s| s.starts_with(&want)))
+                    .count(),
+                1,
+                "{name}"
+            );
+        }
+        publish(tcx, &file, &records, page).unwrap();
+    });
 }

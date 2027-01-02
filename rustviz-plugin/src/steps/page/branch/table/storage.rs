@@ -86,6 +86,7 @@ impl Retirement {
                         ..
                     } => (KeptBy::Name(slot), f.bindings[slot].token, false),
                     Holder::Argument { call, .. }
+                    | Holder::Temporary { call, .. }
                     | Holder::Lifetime {
                         argument: Some((_, call)),
                         ..

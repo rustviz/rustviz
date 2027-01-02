@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     history::{Answer, Through},
-    words::{Coverage, KeptBy, Line, Need},
+    words::{BorrowedPlace, Coverage, KeptBy, Line, Need},
 };
 
 mod suppliers;
@@ -141,6 +141,7 @@ impl Interval {
                 name == label && free && occupied && hidden == Some((spelling, by)) && no_use
             }
             Line::Invalid {
+                borrowed,
                 name,
                 hidden,
                 cause,
@@ -161,11 +162,15 @@ impl Interval {
                 let issue = reference.obstacle().context("missing cause of loss")?;
                 let slot = h.shared.loans[&issue].owner;
                 let subject = &f.bindings[slot];
+                let Action::Borrow { access, .. } = h.events[issue].action else {
+                    bail!("no borrowed place for invalid reference");
+                };
                 let (reason, indirect, date) = words.loss(loss, slot)?;
                 name == label
                     && owner == &subject.label
                     && selected(hidden)
                     && *cause == reason
+                    && (*borrowed == BorrowedPlace::Referent) == access.through
                     && *through == indirect
                     && *line == date
                     && *via == words.owners(receipt, issue)?
@@ -251,6 +256,7 @@ impl Interval {
                             };
                             (call_site(call)?, need)
                         }
+                        Holder::Temporary { call, .. } => (call_site(call)?, Need::Lifetime),
                         Holder::Lifetime { slot, argument, .. } => {
                             let by = if let Some((_, call)) = argument {
                                 call_site(call)?

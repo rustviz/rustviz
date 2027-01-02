@@ -717,6 +717,10 @@ pub enum Line {
         hidden: Option<(String, String)>,
     },
     Invalid {
+        /// The loan required by this value. Its place can differ
+        /// from the place affected by the later action.
+        borrowed: BorrowedPlace,
+        /// Did that later action go through the pointer?
         through: bool,
         via: Option<WouldKeep>,
         name: String,
@@ -1875,6 +1879,7 @@ impl Line {
                 text
             }
             Invalid {
+                borrowed: _,
                 through,
                 via,
                 name,
@@ -2809,6 +2814,7 @@ mod tests {
         );
         assert_eq!(
             replaceable(Line::Invalid {
+                borrowed: BorrowedPlace::Binding,
                 through: false,
                 via: Some(WouldKeep{signature:Some("pair".into()),owners: vec![x(), "y".into()], alternatives: vec![]}),
                 name: r(),
@@ -2822,6 +2828,7 @@ mod tests {
         );
         let expired = |cause| {
             unavailable(Line::Invalid {
+                borrowed: BorrowedPlace::Binding,
                 through: false,
                 via: None,
                 name: r(),
@@ -2851,6 +2858,7 @@ mod tests {
         );
         assert_eq!(
             unavailable(Line::Invalid {
+                borrowed: BorrowedPlace::Binding,
                 through: false,
                 via: None,
                 name: "r₁".into(),

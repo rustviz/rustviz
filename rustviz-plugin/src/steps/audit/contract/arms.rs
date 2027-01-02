@@ -1,6 +1,23 @@
 //! The label of a leg and any release on entry must point to
 //! the same *whole* pattern or control token.
 use super::*;
+use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+
+fn tokens(
+    file: &File,
+    mut at: usize,
+    stop: usize,
+) -> Result<impl Iterator<Item = (K, usize, usize)> + '_> {
+    let text = file.text.get(at..stop).context("arm margin")?;
+    Ok(tokenize(text, FrontmatterAllowed::No).filter_map(move |t| {
+        let start = at;
+        at += t.len as usize;
+        match t.kind {
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => None,
+            kind => Some((kind, start, at)),
+        }
+    }))
+}
 
 // Read the link as a range of complete tokens, together with its
 // unlinked margin. A literal alone inside `-1` has valid token
@@ -13,7 +30,6 @@ fn pattern_link(
     choice: Selector,
     case: bool,
 ) -> Result<()> {
-    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     ensure!(
         left <= p.start
             && p.start < p.end
@@ -21,28 +37,16 @@ fn pattern_link(
             && file.range(p.start, p.end) == Some(p),
         "pattern extent"
     );
-    let mut pos = left;
     let mut prior = None;
     let mut linked = Vec::new();
     let mut after = Vec::new();
-    for t in tokenize(
-        file.text.get(left..right).context("arm margin")?,
-        FrontmatterAllowed::No,
-    ) {
-        let start = pos;
-        pos += t.len as usize;
-        if matches!(
-            t.kind,
-            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }
-        ) {
-            continue;
-        }
-        if pos <= p.start {
-            prior = Some(t.kind)
+    for (kind, start, end) in tokens(file, left, right)? {
+        if end <= p.start {
+            prior = Some(kind)
         } else if start >= p.end {
-            after.push(t.kind)
+            after.push(kind)
         } else {
-            linked.push((t.kind, start, pos))
+            linked.push((kind, start, end))
         }
     }
     ensure!(
@@ -89,24 +93,12 @@ pub fn arm_label(
         // Follow the complete subject to its separator, including
         // any grouping after the last operand. Then find the end of
         // the choice independently, starting from its keyword.
-        use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
         let (head, limit, want) = match a.label {
             Label::Case { pattern, .. } => ("match", pattern.start, Some(K::OpenBrace)),
             _ => ("if", a.body.context("missing then block")?.start, None),
         };
         let word = grid.control(file, span.start, key, head)?;
-        let after = file
-            .text
-            .get(fork.test.end..limit)
-            .context("overlapping arm")?;
-        let separator = tokenize(after, FrontmatterAllowed::No)
-            .map(|t| t.kind)
-            .find(|k| {
-                !matches!(
-                    k,
-                    K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }
-                )
-            });
+        let separator = tokens(file, fork.test.end, limit)?.next().map(|t| t.0);
         ensure!(
             file.range(fork.test.start, fork.test.end) == Some(fork.test)
                 && file.range(span.start, span.end) == Some(span)
@@ -161,5 +153,35 @@ pub fn arm_label(
         _ => bail!("wrong arm anchor"),
     };
 
+    // The release date can differ from the underlined label. Locate
+    // the relevant token without using the proposed line numbers.
+    let byte = if a.label == Label::Skip {
+        // A test can end in grouping and be followed by comments.
+        let brace = fork.arms[0].body.context("missing then block")?.start;
+        let (_, _, end) = tokens(file, span.start, brace)?
+            .last()
+            .context("missing condition")?;
+        ensure!(end == fork.test.end, "incomplete condition");
+        end - 1
+    } else {
+        let from = match a.label {
+            Label::Then | Label::Let { .. } => fork.test.end,
+            _ => site.end,
+        };
+        let mut next = tokens(file, from, span.end)?;
+        if matches!(a.label, Label::Case { .. }) {
+            // pattern_link checked that only grouping can intervene
+            // between this label and the two tokens of the arrow.
+            next.find(|t| t.0 == K::Gt).context("missing arm arrow")?;
+        }
+        let (_, start, _) = next.next().context("missing arm body")?;
+        ensure!(
+            a.body.is_some_and(|s| s.start == start),
+            "wrong first token of arm"
+        );
+        start
+    };
+    let row = file.lines.partition_point(|&start| start <= byte);
+    ensure!(row == fork.entrance_row(i), "wrong row on entry to arm");
     Ok((claim, site))
 }

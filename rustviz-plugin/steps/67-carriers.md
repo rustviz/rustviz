@@ -238,6 +238,11 @@ The operands leading to the installation were already required
 through it. No backward extension across the installation is
 missing.
 
+For a call through a pointer see [the table of later
+actions](119-result-places.md#when-a-call-borrowed-through-a-pointer).
+The place of a later move can differ from the one that the
+result requires.
+
 **First conflict.** For each such issue, keep the first
 incompatible action `C` after generation, including the loss
 of the ground owner. Use the reservation and activation test of

@@ -201,6 +201,7 @@ impl Charge {
                     (3, Contract::input_number(h, call, k)?)
                 }
                 Holder::Argument { .. }
+                | Holder::Temporary { .. }
                 | Holder::Lifetime {
                     argument: Some(_), ..
                 } => (1, 0),
