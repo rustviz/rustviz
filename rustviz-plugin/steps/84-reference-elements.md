@@ -107,3 +107,122 @@ instead *borrow* the element for display. In a call taking a
 reference it can borrow through the reference. The claimed
 value transfer and the date of its completion both need their
 own instructions. Neither case follows from the brackets alone.
+
+## A repeated requirement on the private return
+
+The first trial of first_book exposed an extra constraint.
+At the lookup the element lifetime outlives the outer lifetime
+of the return. The outer lifetime thus sees three loans, of red,
+blue and books. Counting only a direct loan of books there gave
+an incomplete check. For an issue outside the direct chain at
+this address, require it at the interior position of **both**
+the actual receiver and the private return. The input and the
+return already owe that loan over their whole periods. This is
+the same test as for a conversion of a borrowed list. At the
+dereference only the inner lifetime transfers to title, carrying
+red and blue. No such exception is made for an unexplained loan
+on title.
+
+## Words from the loans at this line
+
+The sentence about two owners belongs on the lines for the
+owners. In [first_book](84/copy_the_title.rs) the title requires
+loans against both red and blue. On L13 the student can already
+clear books. Even on L15, after moving books, Rust rejects adding
+a change to either book. On L16 it allows both changes. The
+subscript has only the short borrow of books. The name copies a
+reference. Its type and its supplier are useful facts even
+when every book name is a string literal, as in
+[reading_list](83/reading_list.rs).
+
+In [later_book](84/books_in_use.rs) blue is *not yet borrowed*
+on L6. Changing blue there succeeds. Immediately afterwards
+the same edit fails with E0502 and the pin points to L6.
+The additional sentence cannot be based on the set of reachable
+lifetime positions alone. On a visit, collect the owner columns
+whose current demands name this installation of title. Say
+“red and blue stay borrowed while title is used” only where
+both are currently required. One owner already has the ordinary
+sentence about that owner. A reference copied on from title can
+also require both. Each installation has its own dates.
+
+For the page check, start at the original issues reaching the
+installation. Intersect with the loans already made and still
+needed there. Check both names against the columns, and the
+sign and links against the selection. At a join, a difference
+between the incoming obligations still needs the ordinary words
+for different ways. The grouped sentence makes no claim that
+one particular book is the one selected at run time.
+
+## Following the arrows in the installed page
+
+An edit after both calls to push in later_book can make *two*
+older conflicts visible. Inserting a read of books at that point
+requires red and blue. The second entered the existing list in a
+method. Looking only for arrows whose tips are at the name of the
+list would miss blue. The input showing the mutable receiver is
+evidence of a route back into that list. The other inputs at the
+same call supply possible loans for its contents. At an element
+copy follow the address of the list to its inputs without counting
+that transient borrow itself as the origin of the copied value.
+
+These routes give candidates for the diagnostic spans. Check an
+actual loan against the issuer, and the conflict against the
+operation and both spans in the compiler's answer, as for other
+carriers. Include only arrows up to the break on the same visit.
+In particular no later push or borrow on a different arm can
+explain an extra conflict now.
+
+## Two shelves and one name after a choice
+
+Take one reference out of each of two different lists. Choose
+one of the names with an if expression. Print the chosen name.
+
+```rust
+let day = vec![&red];
+let night = vec![&blue];
+let first = day[0];
+let second = night[0];
+let title = if ready { first } else { second };
+println!("{title}");
+```
+
+The page lost the drawing in this case. On the first arrival the
+account of the written program gave title only red. Rustc gives
+its lifetime both red and blue. With mutable owners an added push
+on either book after the choice gives E0502. Inside the first
+arm before delivery it accepts a push on blue, even if first has
+already been copied into another name private to that arm. Inside
+the other arm it accepts a push on red. Moving the subscripts
+inside the arms gives the same answers. Taking both books from
+one list makes *both* edits fail inside either arm.
+
+The mistake was treating the lifetime of an element as a
+property of a walk. A name has the same lifetime positions
+throughout the body. Use the same positions on each visit, and
+add every transfer at the typed positions it connects. This
+includes loads and stores, formal parameters, and the step from
+the inside of a private address to the first position of a name.
+A private intermediate only connects those positions through the
+edges of the operation that made it. Copying those edges for a
+second visit does not add another named position. Reachability
+through a chain of named transfers may use edges on different
+visits, just as for the [ordinary first position](84-joins.md).
+
+The loans **issued** on one visit still belong to it alone.
+Keep the actual uses and installation periods on that visit too.
+In particular, a loan of blue can reach the position of title
+on the first visit even if that visit has a hole between the
+last use of night and delivery to title. A disconnected interval
+does not revive that loan. For an edit at the join both arrivals
+must allow it. A change to blue still fails on the other arrival.
+
+The written calculation propagates each visit's issues forward
+through all these constraints. To check the answer pull a demand
+back to the names it can require. Between named positions, trace
+the prerequisites within one operation sequence. Collect these
+relations from every sequence before answering the question on
+any of them. Keep the evidence that a relation goes through an
+element copy, even if there is also a direct path. Only source
+loans on the actual walk answer the demand. The compiler check
+has its own constraints on the lifetimes of the MIR locals.

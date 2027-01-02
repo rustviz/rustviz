@@ -27,14 +27,15 @@ pub(super) fn copy(f: &Function, events: &[Event], id: Id) -> Result<Option<(Id,
             input: Input::From(k),
         } => {
             let b = f.bindings.get(target.slot).context("element destination")?;
+            let Some(Action::Call {
+                result: Kind::Shared(base),
+                ..
+            }) = events.get(*k).map(|e| &e.action)
+            else {
+                return Ok(None);
+            };
             if b.ty.is_reference()
-                || !matches!(
-                    events.get(*k).map(|e| &e.action),
-                    Some(Action::Call {
-                        result: Kind::Shared(_),
-                        ..
-                    })
-                )
+                && !matches!(base, crate::steps::words::Ground::Whole(w) if w.name.starts_with('&'))
             {
                 return Ok(None);
             }
@@ -48,11 +49,30 @@ pub(super) fn copy(f: &Function, events: &[Event], id: Id) -> Result<Option<(Id,
         } => (operand(a).context("missing address to copy")?, None, result),
         _ => return Ok(None),
     };
+    let Action::Call {
+        result: Kind::Shared(t),
+        ..
+    } = &events[call].action
+    else {
+        bail!("no element address")
+    };
+    use crate::steps::words::{Ground, Transfer};
+    let right_type = match (t, ty) {
+        (_, Kind::Value(v)) => t == v,
+        (Ground::Whole(w), Kind::Shared(v)) => {
+            let defs = match v {
+                Ground::Whole(item) => &item.definitions[..],
+                _ => &[],
+            };
+            w.name == ty.spelling()
+                && w.definitions == defs
+                && w.transfer == Transfer::Copy
+                && w.invariant.strip_prefix(&[false]) == Some(ty.inner_lifetimes())
+        }
+        _ => false,
+    };
     ensure!(
-        call < id
-            && call + 1 == id
-            && matches!((&events[call].action, ty),
-        (Action::Call {result: Kind::Shared(t),..}, Kind::Value(v)) if t == v),
+        call < id && call + 1 == id && right_type,
         "wrong element delivery"
     );
     Ok(Some((call, target)))
@@ -109,6 +129,7 @@ pub(super) fn receipt(
         }
     }
     let copy = CopiedElement {
+        reference: target.is_some_and(|p| f.bindings[p.slot].ty.is_reference()),
         owner: f.bindings[source.slot].label.clone(),
         name: target.map(|b| f.bindings[b.slot].label.clone()),
         expression: simple.then_some(parts),

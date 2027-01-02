@@ -18,6 +18,7 @@ pub(in crate::steps) enum Source {
     Field(Local, usize),
     Call,
     Copy(Local),
+    Element(Local),
     Move(Local),
     Literal,
 }
@@ -68,6 +69,11 @@ pub(super) fn read(
                     Rvalue::Use(Operand::Move(p)) => {
                         Source::Move(p.as_local().ok_or((Projection, span))?)
                     }
+                    Rvalue::Use(Operand::Copy(p))
+                        if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
+                    {
+                        Source::Element(p.local)
+                    }
                     Rvalue::Use(Operand::Copy(p)) => {
                         Source::Copy(p.as_local().ok_or((Projection, span))?)
                     }
@@ -78,6 +84,7 @@ pub(super) fn read(
                 // before it is read, on this very walk.
                 match value {
                     Source::Copy(src)
+                    | Source::Element(src)
                     | Source::Move(src)
                     | Source::Through(src)
                     | Source::Field(src, _)

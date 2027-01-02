@@ -165,7 +165,7 @@ impl Basis<'_> {
             let needed: &[Id] = match &r.origin {
                 Origin::Issue(k) => std::slice::from_ref(k),
                 Origin::Result(call) => &s.results[call],
-                Origin::Parameter(_) | Origin::Literal => continue,
+                Origin::Parameter(_) | Origin::Literal | Origin::Element(_) => continue,
             };
             let mut losses = BTreeMap::new();
             let mut earliest = None;

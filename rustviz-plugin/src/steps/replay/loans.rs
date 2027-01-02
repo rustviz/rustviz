@@ -1348,6 +1348,29 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                     (Some(Origin::Literal), v.as_usize(), None, None)
                 }
+                Rvalue::Use(Operand::Copy(p))
+                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
+                {
+                    value = Source::Element(p.local);
+                    let address = self
+                        .carriers
+                        .at(p.local, i)
+                        .ok_or(bad(i, "missing element address"))?;
+                    let Some(Origin::Result(call)) = address.origin else {
+                        return Err(bad(i, "not a returned address"));
+                    };
+                    let from = relations::element_region(b.local_decls[p.local].ty)
+                        .ok_or(bad(i, "missing element region"))?;
+                    if address.last != Some(i)
+                        || address.receipt.is_some()
+                        || !input.subset_base.iter().any(|&(x, y, at)| {
+                            at.as_usize() == point && (x.as_usize(), y.as_usize()) == (from, region)
+                        })
+                    {
+                        return Err(bad(i, "missing projected copy edge"));
+                    }
+                    (Some(Origin::Element(call)), from, None, Some(call))
+                }
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
                     if !p.projection.is_empty() {
                         return Err(bad(i, "pointer operand"));
@@ -1599,7 +1622,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             // A call supplies a pointer even when no operand can
             // identify its target. Follow compiler copies and moves
             // from the first name, including through temporaries.
-            if matches!(origin, Origin::Result(_)) && carrier.root.is_none() {
+            if matches!(origin, Origin::Result(_) | Origin::Element(_)) && carrier.root.is_none() {
                 carrier.root = Some(slot);
             }
             h.shared.references.insert(id, Reference::new(slot, origin));
@@ -2032,10 +2055,17 @@ impl<'tcx> Walk<'_, 'tcx> {
                         return Some(LoanEnd::used(issue, after, by));
                     }
                     ref action
-                        if !h.shared.references.contains_key(&after)
-                            && action
-                                .installation_or_copy()
-                                .is_some_and(|k| h.shared.results.contains_key(&k)) =>
+                        if action.installation_or_copy().is_some_and(|k| {
+                            h.shared.results.get(&k).is_some_and(|issues| {
+                                issues
+                                    .iter()
+                                    .any(|&j| h.shared.lineage(j).any(|l| l == issue))
+                            }) && h
+                                .shared
+                                .references
+                                .get(&after)
+                                .is_none_or(|r| r.origin == Origin::Element(k))
+                        }) =>
                     {
                         let call = action.installation_or_copy()?;
                         let loc = self.path[i];

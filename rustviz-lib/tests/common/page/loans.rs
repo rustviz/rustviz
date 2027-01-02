@@ -4,6 +4,7 @@
 use super::*;
 
 mod edits;
+mod elements;
 
 type Token = [usize; 3];
 type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
@@ -23,6 +24,7 @@ pub(super) struct Results<'a> {
     pub slices: BTreeSet<&'a str>,
     pub via_string: BTreeSet<Token>,
     pub origins: BTreeMap<&'a str, Token>,
+    pub(super) elements: BTreeMap<&'a str, (Token, &'a str)>,
     pub calls: BTreeMap<Token, (&'a str, Option<String>)>,
     // A shared result can keep more than one argument alive.
     pub(super) required: BTreeSet<(&'a str, u32, &'a str, Option<Token>)>,
@@ -38,6 +40,7 @@ impl<'a> Results<'a> {
     // of any later explanation of a conflict. For a nested call the
     // result is delivered at a function symbol instead of an arrow.
     pub fn inputs(&mut self, group: Node<'a, '_>, source: &Source<'_>, pointers: &BTreeSet<&str>) {
+        self.element_copies(group, source, pointers);
         let mut given = BTreeMap::<(Token, u32), Vec<_>>::new();
         let mut results = Vec::new();
         for mark in group.children() {
@@ -299,6 +302,7 @@ struct Origins<'a> {
     heads: BTreeSet<Token>,
     owners: BTreeSet<&'a str>,
     calls: BTreeSet<Token>,
+    elements: BTreeSet<(Token, &'a str)>,
 }
 
 impl Question<'_> {
@@ -347,7 +351,9 @@ impl<'a> Loans<'a> {
                 until = if from == holder { at - 1 } else { at };
                 if !headers.contains_key(from) {
                     assert!(origin.is_none());
-                    if let Some(&call) = self.returns.origins.get(from) {
+                    if let Some(&copy) = self.returns.elements.get(from) {
+                        result.elements.insert(copy);
+                    } else if let Some(&call) = self.returns.origins.get(from) {
                         result.calls.insert(call);
                         self.predecessors(source, from, Some(visit), &mut result.path);
                     }
@@ -488,7 +494,10 @@ impl<'a> Loans<'a> {
         });
         let container = self.containers.contains(slot);
         let moved_holder = (pointer || container) && moved;
-        if container || (reference && sentence.contains(" borrowed across the ")) {
+        if container
+            || !origins.elements.is_empty()
+            || (reference && sentence.contains(" borrowed across the "))
+        {
             // All displayed operands leading to a name on an arrival,
             // up to the selected break. A later conflicting use may
             // reach further back than the currently installed value.
@@ -503,7 +512,15 @@ impl<'a> Loans<'a> {
                         if edge.at > at {
                             continue;
                         }
-                        if let Some(site) = edge.issue {
+                        // A copy drops the outer list address. A store
+                        // through a mutable receiver cannot store that
+                        // receiver loan back in the list.
+                        if let Some(site) = edge.issue.filter(|site| {
+                            !self.returns.elements.contains_key(dst)
+                                && !(self.containers.contains(edge.from)
+                                    && self.exclusive.contains(site)
+                                    && dst.starts_with('f'))
+                        }) {
                             let bytes = source.bytes(site);
                             if !path.contains(&bytes) {
                                 path.push(bytes);
@@ -801,7 +818,20 @@ impl<'a> Loans<'a> {
         let received = sentence.contains(" holds the immutable reference returned by ")
             || sentence.contains(" holds the mutable reference returned by ")
             || sentence.contains(" holds a slice of the String that ");
-        if reborrow || received {
+        if let Some(list) = sentence
+            .strip_prefix(&format!(
+                "{name} holds an immutable reference copied out of "
+            ))
+            .and_then(|s| s.strip_suffix('.'))
+        {
+            assert!(reference && !pointer && other.is_none() && !premises.is_empty());
+            assert_eq!(
+                origins.elements,
+                premises.iter().map(|&k| (k, list)).collect(),
+                "{sentence}"
+            );
+            assert!(origins.calls.is_empty() && origins.heads.is_empty());
+        } else if reborrow || received {
             assert!(reference && other.is_none() && !premises.is_empty());
             assert_eq!(
                 origins.calls,

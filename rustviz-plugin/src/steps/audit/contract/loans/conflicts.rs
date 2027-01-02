@@ -37,7 +37,9 @@ impl Loans<'_> {
                     ensure!(r.ancestor.is_none(), "result with mutable ancestor");
                     Contract::conflict(h, r.origin, lost)?
                 }
-                Origin::Parameter(_) | Origin::Literal => bail!("expired external reference"),
+                Origin::Parameter(_) | Origin::Literal | Origin::Element(_) => {
+                    bail!("expired external reference")
+                }
             };
             ensure!(
                 issue < receipt && r.conflicts.contains(&(issue, lost)),

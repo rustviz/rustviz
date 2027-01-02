@@ -71,7 +71,7 @@ impl<'a> Facts<'a> {
     pub(super) fn issues<'b>(&'b self, origin: &'b Origin) -> Result<&'b [Id]> {
         Ok(match origin {
             Origin::Issue(id) => std::slice::from_ref(id),
-            Origin::Literal | Origin::Parameter(_) => &[],
+            Origin::Literal | Origin::Parameter(_) | Origin::Element(_) => &[],
             Origin::Result(call) => self
                 .shared
                 .results

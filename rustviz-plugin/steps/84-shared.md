@@ -240,3 +240,43 @@ states the argument. The changes to shared files are as follows.
 | audit/marks/branch/family, family/remaining and family/support | Include losses on all installed values that carry loans. Distinguish release after the tag from release on return. |
 | steps/tested | Require the anonymous inspection between the call and dispatch, keeping the original tests on both destruction orders. |
 | audit/tests/list_inputs and rustviz-lib/tests/delivery/short_circuit | Shift the tag date in an otherwise unchanged proof. Read the public examples and test their proposed edits. |
+
+## References copied out of lists
+
+Paths below start in rustviz-plugin/src/steps and end in .rs
+unless another directory is given. The argument, including
+the extra outlives constraint on the private return, is in
+[84-reference-elements](84-reference-elements.md).
+
+* written and written/indexing recognize the type inside a
+  private lookup address. lowered, lowered/indexing and
+  lowered/transfers check its only permitted use and its
+  actual element type. replay/mod selects this private type
+  reader only at the lookup. replay/elements matches the
+  particular assignment.
+* history distinguishes an address from the value it supplied.
+  values/carriers and values/choices keep the borrow against
+  the list until the use of that address. values/enclosed
+  follows lifetime positions exposed by a copy.
+* replay/loans, replay/loans/pointers and replay/loans/relations
+  recover the projected source, the required assignment edge,
+  and the set of loans in each position from rustc.
+* audit/elements checks both types and both ends of the
+  transfer. audit/witnesses, audit/witnesses/holders and
+  audit/witnesses/holders/lifetimes recover the suppliers and
+  uses in the instruction evidence. In audit/contract, basis
+  and basis/{chains,conflicts,contents,coverage,family,positions}
+  check the corresponding claims independently, walking from
+  each use back to earlier positions.
+* words, page/describe and page/describe/elements name a copy
+  and the owners still needed by it. audit/speech reads these
+  sentences. audit/contract/{loans,loans/conflicts,loans/lifetime,
+  statements/suppliers} check them against current owners,
+  blocked uses and actual suppliers. page/project and
+  audit/contract/excerpt keep the lookup with its receiving name.
+* The lesson tests in rustviz-plugin/steps/short_circuit and
+  the page changes in audit/tests/short_circuit exercise each
+  responsibility. rustviz-lib/tests/delivery/short_circuit adds
+  the examples. rustviz-lib/tests/common/page/loans and its
+  new elements module follow a reference back to the visible
+  copy arrow, incoming list, brackets and destination.

@@ -93,3 +93,80 @@ pub(super) fn via(h: &Facts<'_>, demands: &[history::Demand]) -> Option<Slot> {
         _ => None,
     }
 }
+
+/// Work back from the interior positions of each installation to
+/// the original issues. Only count occurrences that are open and
+/// actually require this installation at the given break.
+pub(super) fn elements(
+    f: &Function,
+    h: &Facts<'_>,
+    gap: &history::Gap,
+    owner: Slot,
+    demands: &[history::Demand],
+    links: &mut Vec<Site>,
+) -> Result<Vec<crate::steps::words::ElementLoans>> {
+    let mut found = BTreeSet::new();
+    let mut groups = BTreeMap::<BTreeSet<Slot>, Vec<Slot>>::new();
+    for d in demands {
+        let Holder::Named { slot, receipt } = d.by else {
+            continue;
+        };
+        let Some(r) = h.shared.references.get(&receipt) else {
+            continue;
+        };
+        let Origin::Element(call) = r.origin else {
+            continue;
+        };
+        if !found.insert(receipt) {
+            continue;
+        }
+        ensure!(
+            elements::copy(f, &h.events, call + 1)?.is_some(),
+            "missing list selection"
+        );
+        let held = h
+            .shared
+            .enclosed
+            .get(&receipt)
+            .context("missing element lifetime")?;
+        let mut owners = BTreeSet::new();
+        for &k in &held.issues {
+            if k >= gap.cut {
+                continue;
+            }
+            let Action::Borrow { source, access, .. } = h.events[k].action else {
+                bail!("missing element loan")
+            };
+            let Ok(j) = gap.active.binary_search(&source.slot) else {
+                continue;
+            };
+            if access.kind == BorrowKind::Shared
+                && !access.through
+                && gap.slots[j].demands.contains(&history::Demand {
+                    issue: k,
+                    by: held.by,
+                })
+            {
+                owners.insert(source.slot);
+            }
+        }
+        if owners.len() >= 2 && owners.contains(&owner) {
+            groups.entry(owners).or_default().push(slot);
+        }
+    }
+    let mut items = Vec::new();
+    for (owners, readers) in groups {
+        links.extend(owners.iter().map(|&s| f.bindings[s].token));
+        items.push(crate::steps::words::ElementLoans {
+            names: readers
+                .iter()
+                .map(|&s| f.bindings[s].label.clone())
+                .collect(),
+            owners: owners
+                .iter()
+                .map(|&s| f.bindings[s].label.clone())
+                .collect(),
+        });
+    }
+    Ok(items)
+}

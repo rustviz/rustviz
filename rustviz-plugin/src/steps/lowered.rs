@@ -588,8 +588,9 @@ fn statement<'tcx>(
                         && p.local.index() > b.arg_count
                         && !b.local_decls[p.local].is_user_variable()
                         && matches!(*b.local_decls[p.local].ty.kind(),
-                            ty::Ref(_, t, mir::Mutability::Not) if t == result)
-                        && scalar(tcx, result).is_some()
+                            ty::Ref(_, t, mir::Mutability::Not) if same(tcx, t, result))
+                        && (scalar(tcx, result).is_some()
+                            || matches!(result.kind(), ty::Ref(_, _, mir::Mutability::Not)))
                         && !result.is_unit()
                         && pair.0.projection.is_empty() =>
                 {
@@ -1016,6 +1017,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     if roots.windows(2).any(|p| p[0].token.end > p[1].token.start) {
         return Err((Name, b.span));
     }
+    let addresses = indexing::addresses(tcx, b);
     for (l, d) in b.local_decls.iter_enumerated() {
         if formats.private.contains_key(&l) || vectors.boxes.contains(&l) {
             continue;
@@ -1077,7 +1079,12 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
                 }
                 continue;
             }
-            let kind = classify(tcx, file, b.local_decls[source].ty, at)?;
+            let read = if addresses.contains_key(&l) {
+                indexing::result
+            } else {
+                classify
+            };
+            let kind = read(tcx, file, b.local_decls[source].ty, at)?;
             // A classification cannot excuse itself from these checks.
             // Ask for every public declaration, including scalar, tuple,
             // reference, return and scratch types.

@@ -21,13 +21,16 @@ impl Machine<'_, '_> {
             return Err(Error::Operand);
         };
         let expr = site(self.file, span)?;
-        let copied =
-            lowered::scalar(self.tcx, self.body.local_decls[target].ty).ok_or(Error::Operand)?;
+        let copied = lowered::classify(self.tcx, self.file, self.body.local_decls[target].ty, span)
+            .map_err(|_| Error::Operand)?;
+        let address =
+            lowered::indexing::result(self.tcx, self.file, self.body.local_decls[source].ty, span)
+                .map_err(|_| Error::Operand)?;
         if k + 1 != self.events.len()
             || !self.file.snippet(path).starts_with('[')
             || expr.start >= path.start
             || expr.end < path.end
-            || !matches!((result, &copied), (Kind::Shared(x),Kind::Value(y)) if x == y)
+            || result != &address
         {
             return Err(Error::Operand);
         }
@@ -43,7 +46,7 @@ impl Machine<'_, '_> {
             }
             return Ok(value);
         };
-        if expr.start < whole.start || expr.end > whole.end {
+        if copied.is_reference() || expr.start < whole.start || expr.end > whole.end {
             return Err(Error::Operand);
         }
         let id = self.record(

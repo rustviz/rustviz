@@ -18,6 +18,7 @@ use Position::*;
 struct Inverse {
     requires: BTreeMap<Position, Vec<Position>>,
     sources: BTreeMap<Position, Id>,
+    opened: BTreeSet<(Position, Position)>,
 }
 
 impl Inverse {
@@ -28,17 +29,23 @@ impl Inverse {
         }
     }
 
-    fn collect(&self, s: &Sources, cells: impl Iterator<Item = Position>) -> Vec<Id> {
+    fn collect(&self, s: &Sources, cells: impl Iterator<Item = (Position, bool)>) -> Vec<Id> {
         let mut walk: Vec<_> = cells.collect();
         let mut seen = BTreeSet::new();
         let mut loans = BTreeSet::new();
-        while let Some(p) = walk.pop() {
-            if seen.insert(p) {
-                if let Some(issue) = self.sources.get(&p) {
-                    loans.extend(s.paths[issue].iter().copied());
+        while let Some((p, interior)) = walk.pop() {
+            if seen.insert((p, interior)) {
+                if interior {
+                    if let Some(issue) = self.sources.get(&p) {
+                        loans.extend(s.paths[issue].iter().copied());
+                    }
                 }
                 if let Some(sources) = self.requires.get(&p) {
-                    walk.extend(sources);
+                    walk.extend(
+                        sources
+                            .iter()
+                            .map(|&q| (q, interior || self.opened.contains(&(p, q)))),
+                    );
                 }
             }
         }
@@ -135,6 +142,9 @@ impl Basis<'_> {
                         invariant: vec![false; prefix],
                     };
                     graph.sources.insert(Operand(i, 0), i);
+                    if prefix == 2 {
+                        graph.connect(Operand(i, 1), Binding(slot, 0), false);
+                    }
                     let inner = match &self.f.bindings[slot].ty {
                         Kind::Value(v) | Kind::Shared(v) | Kind::Mutable(v) => v,
                     };
@@ -167,12 +177,17 @@ impl Basis<'_> {
                 } => {
                     let offset = usize::from(matches!(e.action, Store { .. }));
                     let t = &shapes[*k];
+                    let deref = usize::from(elements::copy(self.f, self.events, i)?.is_some());
                     ensure!(
-                        t.width() + offset == types[target.slot].width(),
+                        t.width() + offset == types[target.slot].width() + deref,
                         "store lifetime arity"
                     );
-                    for (n, &inv) in t.invariant.iter().enumerate() {
-                        graph.connect(Binding(target.slot, n + offset), Operand(*k, n), inv);
+                    for (n, &inv) in t.invariant.iter().enumerate().skip(deref) {
+                        let to = Binding(target.slot, n + offset - deref);
+                        if deref == 1 && n == 1 {
+                            graph.opened.insert((to, Operand(*k, n)));
+                        }
+                        graph.connect(to, Operand(*k, n), inv);
                     }
                     if offset == 0 {
                         consumers.insert(
@@ -258,7 +273,13 @@ impl Basis<'_> {
                         let output = &parameters[args.len()];
                         ensure!(output.len() == shapes[i].width(), "result lifetime count");
                         for (n, &p) in output.iter().enumerate() {
-                            ensure!(p != 0, "returned independent lifetime");
+                            if p == 0 {
+                                ensure!(
+                                    n == 0 && !requires.is_empty(),
+                                    "returned independent lifetime"
+                                );
+                                continue;
+                            }
                             graph.connect(Operand(i, n), Formal(i, p), shapes[i].invariant[n]);
                         }
                     }
@@ -300,10 +321,7 @@ impl Basis<'_> {
         let mut held = BTreeMap::new();
         for (slot, changes) in s.changes.iter().enumerate() {
             let t = &types[slot];
-            if t.width() == t.outer {
-                continue;
-            }
-            let issues = graph.collect(s, (t.outer..t.width()).map(|p| Binding(slot, p)));
+            let issues = graph.collect(s, (0..t.width()).map(|p| (Binding(slot, p), p >= t.outer)));
             if issues.is_empty() {
                 continue;
             }
@@ -329,7 +347,10 @@ impl Basis<'_> {
             } else {
                 shapes[k].outer
             };
-            let issues = graph.collect(s, (first..shapes[k].width()).map(|p| Operand(k, p)));
+            let issues = graph.collect(
+                s,
+                (0..shapes[k].width()).map(|p| (Operand(k, p), p >= first)),
+            );
             if !issues.is_empty() {
                 ensure!(k < last, "consumption before production");
                 ensure!(

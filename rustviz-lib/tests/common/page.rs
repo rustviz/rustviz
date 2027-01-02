@@ -522,16 +522,22 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     let mut inputs = BTreeMap::<_, Vec<_>>::new();
     let mut exclusive_issues = BTreeSet::new();
     let mut suppliers = loans::Suppliers::new();
-    let pointers: BTreeSet<_> = group
+    let mut pointers = BTreeSet::new();
+    let mut containers = BTreeSet::new();
+    for header in group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("header"))
-        .filter(|n| {
-            caption(*n, source).items[0]
-                .text
-                .starts_with(&format!("{}: &", n.attribute("data-rv-label").unwrap()))
-        })
-        .map(|n| n.attribute("data-rv-var").unwrap())
-        .collect();
+    {
+        let slot = header.attribute("data-rv-var").unwrap();
+        let name = header.attribute("data-rv-label").unwrap();
+        let details = caption(header, source);
+        let ty = &details.items[0].text;
+        if ty.starts_with(&format!("{name}: &")) {
+            pointers.insert(slot);
+        } else if ty.split(", which ").next().unwrap().contains('&') {
+            containers.insert(slot);
+        }
+    }
     // A transfer ending at a star delivers a value through
     // the pointer. Match the actual receiving dot by occurrence,
     // even on a row with several transfers to the same name.
@@ -573,6 +579,22 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 from,
                 issue: (event == "borrow").then_some(site),
             });
+            // A method taking a mutable list can store another input
+            // in its contents. Keep that route for later span checks.
+            if containers.contains(from)
+                && event == "borrow"
+                && shaft.attribute("stroke-width") == Some("4")
+                && to.starts_with('f')
+            {
+                inputs
+                    .entry((from, visit))
+                    .or_default()
+                    .push(loans::Supply {
+                        at: track(shaft).max().unwrap(),
+                        from: to,
+                        issue: None,
+                    });
+            }
         }
         if pointers.contains(to)
             && !occurrence(&evidence).is_some_and(|id| stars.contains(&(to, id)))
@@ -934,7 +956,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         exclusive: exclusive_issues,
         suppliers,
         inputs,
-        containers: BTreeSet::new(),
+        containers,
         returns,
         types: BTreeMap::new(),
     };
@@ -1163,16 +1185,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     panic!("declaration on several rows")
                 };
                 let reference = details.items[0].text.starts_with(&format!("{name}: &"));
-                if !reference
-                    && details.items[0]
-                        .text
-                        .split(", which ")
-                        .next()
-                        .unwrap()
-                        .contains('&')
-                {
-                    loans.containers.insert(slot);
-                }
                 let pointer = details.items[0].text.starts_with(&format!("{name}: &mut "));
                 if reference {
                     let title = &details.items[0].text;

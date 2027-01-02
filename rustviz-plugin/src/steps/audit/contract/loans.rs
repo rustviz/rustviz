@@ -167,6 +167,24 @@ impl Loans<'_> {
                 }
             }
             Origin::Literal => Referent::Literal,
+            Origin::Element(k) => {
+                let Action::Call { path, .. } = h.events[k].action else {
+                    bail!("missing brackets")
+                };
+                let (_, dest) =
+                    elements::copy(f, &h.events, k + 1)?.context("missing reference copy")?;
+                let (crate::steps::words::Receipt::Element(item), _) =
+                    elements::receipt(self.file, f, &h.events, k, dest)?
+                else {
+                    bail!("missing element")
+                };
+                ensure!(
+                    item.reference && dest.is_some_and(|p| f.bindings[p.slot].ty == b.ty),
+                    "wrong selected reference"
+                );
+                links.push(path);
+                Referent::Element(item.owner)
+            }
             Origin::Issue(_) => {
                 let slot = *h
                     .targets
@@ -903,6 +921,8 @@ impl Loans<'_> {
                         ensure!(date == usage, "keepers disagree on the end of a borrow");
                     }
                     let last = *dates.values().max().context("missing last demand")?;
+                    restriction.elements =
+                        lifetime::elements(f, h, gap, slot, &answer.demands, &mut links)?;
                     if let Some(slot) = lifetime::via(h, &answer.demands) {
                         links.push(f.bindings[slot].token);
                         restriction.element_lifetime = Some(f.bindings[slot].label.clone());

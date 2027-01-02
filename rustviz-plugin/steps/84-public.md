@@ -124,3 +124,13 @@ programs agree with the page. Shifting an inspection by one
 instruction to the switch was refused for four cases, including
 a receipt whose last use is later. The independent edit check
 for the tag is in [84-reading-a-tag](84-reading-a-tag.md).
+
+## Copying the reference kept in a list
+
+[copy_the_title](84/copy_the_title.rs), [books_in_use](84/books_in_use.rs)
+and [scores_and_titles](84/scores_and_titles.rs) add 17 drawings.
+The installed run passed 33 files, 245 functions, 239 drawings,
+9,175 marks and 5,277 edits. The installed reader first omitted
+the route through push when looking for blue in later_book. The
+[arrows for the receiver](84-reference-elements.md) account for
+the second diagnostic on a new use of books.

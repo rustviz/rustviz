@@ -252,3 +252,53 @@ fn each_copy_needs_its_own_brackets_loan_and_last_use() {
         assert!(Member::derive(tcx, &file, &Grid::new(&file), r).is_err());
     });
 }
+
+#[test]
+fn the_borrow_of_books_and_the_two_borrows_of_titles_have_different_ends() {
+    with_compiler("84/copy_the_title", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        publish(tcx, &file, &records, draw()).unwrap();
+        for (truth, wrong) in [
+            (
+                "books[0] copies a reference out of books into title.",
+                "books[0] copies an element out of books into title.",
+            ),
+            (
+                "title holds an immutable reference copied out of books.",
+                "title is an immutable reference to books.",
+            ),
+            (
+                "red and blue stay borrowed while title is used.",
+                "red and books stay borrowed while title is used.",
+            ),
+            (
+                "red and blue stay borrowed while first, second, or saved is used.",
+                "red and blue stay borrowed while first or second is used.",
+            ),
+        ] {
+            let mut p = draw();
+            let text = &mut p.timeline_panel;
+            assert!(text.matches(truth).count() >= 2, "{truth}");
+            *text = text.replace(truth, wrong);
+            Document::parse(text).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{wrong}");
+        }
+        let r = records.iter_mut().find(|r| r.name == "first_book").unwrap();
+        let h = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .observed;
+        let reference = h.shared.references.values_mut().next().unwrap();
+        let history::Origin::Element(k) = reference.origin else {
+            panic!("no title")
+        };
+        reference.origin = history::Origin::Result(k);
+        assert!(Member::derive(tcx, &file, &Grid::new(&file), r).is_err());
+    });
+}

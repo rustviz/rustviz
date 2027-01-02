@@ -602,6 +602,11 @@ impl Reader<'_> {
                     self.take(" pointed to on entry")?;
                 }
                 Referent::Literal => self.take("a string literal")?,
+                Referent::Element(list) => {
+                    self.take("what the reference copied from ")?;
+                    self.take(list)?;
+                    self.take(" points to")?;
+                }
                 Referent::Received(name) => {
                     self.take("what ")?;
                     self.take(name)?;
@@ -948,7 +953,11 @@ impl Reader<'_> {
                 "unexpected element reference"
             );
             self.take(copy.expression.as_deref().unwrap_or("Rust"))?;
-            self.take(" copies an element out of ")?;
+            self.take(if copy.reference {
+                " copies a reference out of "
+            } else {
+                " copies an element out of "
+            })?;
             self.take(&copy.owner)?;
             if let Some(name) = &copy.name {
                 self.take(" into ")?;
@@ -1300,6 +1309,11 @@ impl Reader<'_> {
                 self.take(". You can read or write through ")?;
                 self.take(x)?;
             }
+            Reference(x, Referent::Element(list)) => {
+                self.take(x)?;
+                self.take(" holds an immutable reference copied out of ")?;
+                self.take(list)?;
+            }
             Reference(x, Referent::Result(f)) => {
                 self.take(x)?;
                 self.take(" holds the immutable reference returned by ")?;
@@ -1359,6 +1373,19 @@ impl Reader<'_> {
                 })?;
                 self.take(" ends")?;
                 self.dates(until)?;
+                for item in &restriction.elements {
+                    ensure!(
+                        item.owners.len() >= 2
+                            && item.owners.contains(owner)
+                            && item.names.iter().all(|name| holders.contains(name)),
+                        "missing element holder or owner"
+                    );
+                    self.take(". ")?;
+                    self.list(&item.owners)?;
+                    self.take(" stay borrowed while ")?;
+                    self.alternatives(&item.names)?;
+                    self.take(" is used")?;
+                }
                 if hidden.is_none() {
                     self.permission(owner, restriction, allowed)?;
                 }
@@ -2249,6 +2276,7 @@ mod tests {
             (
                 replaceable(Line::Borrowed {
                     restriction: Restriction {
+                        elements: vec![],
                         element_lifetime: None,
                         through: true,
                         mutable: Some((vec!["q".into()], BorrowKind::Mutable)),

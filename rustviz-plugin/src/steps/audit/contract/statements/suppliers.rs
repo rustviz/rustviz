@@ -8,6 +8,7 @@ enum Base {
     Literal,
     Place(Slot),
     Result(Id),
+    Element(Id),
 }
 
 struct Delivery {
@@ -17,7 +18,7 @@ struct Delivery {
 }
 
 impl Delivery {
-    fn of(h: &Facts<'_>, mut receipt: Id) -> Result<Self> {
+    fn of(f: &Function, h: &Facts<'_>, mut receipt: Id) -> Result<Self> {
         let mut adjusted = false;
         let mut reborrow = false;
         let source = loop {
@@ -35,6 +36,9 @@ impl Delivery {
             };
             adjusted |= h.shared.slices.contains(&id);
             receipt = match h.events[id].action {
+                Action::Call { .. } if elements::copy(f, &h.events, receipt)?.is_some() => {
+                    break Base::Element(id)
+                }
                 Action::Call { .. } => break Base::Result(id),
                 Action::Read { receipt: k, .. } if k < id => k,
                 Action::Borrow {
@@ -110,7 +114,7 @@ impl Wording<'_> {
             source,
             adjusted,
             reborrow,
-        } = Delivery::of(h, receipt)?;
+        } = Delivery::of(f, h, receipt)?;
         let ty = &f.bindings[r.slot].ty;
         let object = h.targets.get(&receipt).copied();
         if adjusted && *ty != Kind::STR {
@@ -143,6 +147,22 @@ impl Wording<'_> {
                         }
                         _ => false,
                     }
+            }
+            Base::Element(call) => {
+                let (_, p) =
+                    elements::copy(f, &h.events, call + 1)?.context("no projected assignment")?;
+                let root = p.context("no receiver for a reference")?;
+                let (crate::steps::words::Receipt::Element(copy), _) =
+                    elements::receipt(self.file, f, &h.events, call, p)?
+                else {
+                    bail!("no indexed source")
+                };
+                !adjusted
+                    && !reborrow
+                    && copy.reference
+                    && object == Some(root.slot)
+                    && r.origin == Origin::Element(call)
+                    && target == &Referent::Element(copy.owner)
             }
             Base::Result(call) => {
                 let Action::Call { ref result, .. } = h.events[call].action else {
@@ -181,7 +201,7 @@ impl Wording<'_> {
         receipt: Id,
         issue: Id,
     ) -> Result<Option<crate::steps::words::WouldKeep>> {
-        let Base::Result(call) = Delivery::of(self.h, receipt)?.source else {
+        let Base::Result(call) = Delivery::of(self.f, self.h, receipt)?.source else {
             return Ok(None);
         };
         let origin = Origin::Result(call);
@@ -242,7 +262,7 @@ impl Wording<'_> {
                     }
                     let label = &f.bindings[slot].label;
                     let supplier = if r.is_some() {
-                        Delivery::of(h, receipt)?.signature(access.through)
+                        Delivery::of(f, h, receipt)?.signature(access.through)
                     } else {
                         None
                     };

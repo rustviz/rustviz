@@ -2,6 +2,34 @@
 use super::*;
 
 impl<'tcx> Reader<'_, 'tcx> {
+    /// The extra layer belongs to the library result only.
+    pub(super) fn element_address(
+        &self,
+        e: &hir::Expr<'tcx>,
+        element: &Kind,
+        usage: Use,
+    ) -> Check<Kind> {
+        let ground = match element {
+            Kind::Value(t) if !element.marked_result() && *element != Kind::UNIT => t.clone(),
+            Kind::Shared(_) if usage == Use::Element => {
+                let env = ty::TypingEnv::non_body_analysis(self.cx, self.types.hir_owner.def_id);
+                let Kind::Value(t) = crate::steps::whole::classify(
+                    self.cx,
+                    self.file,
+                    env,
+                    self.types.expr_ty(e),
+                    e.span,
+                )?
+                else {
+                    return Err((Projection, e.span));
+                };
+                t
+            }
+            _ => return Err((Projection, e.span)),
+        };
+        Ok(Kind::Shared(ground))
+    }
+
     pub(super) fn subscript(&mut self, e: &hir::Expr<'tcx>) -> Check<Form> {
         let Some(Application::Index {
             object: base,
@@ -90,7 +118,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         let path = self.file.written(brackets)?;
         self.charge(path);
         Ok(Form::Call {
-            parameters: vec![],
+            parameters: if vector && self.types.expr_ty(e).is_ref() {
+                // The result is &Self::Output. Every lifetime below
+                // the receiver lifetime also occurs below this address.
+                let positions: Vec<_> = (0..=args[0].ty.inner_lifetimes().len()).collect();
+                vec![positions.clone(), vec![], positions]
+            } else {
+                vec![]
+            },
             views: Views::new(),
             path,
             definition: tcx.def_path_str(method),

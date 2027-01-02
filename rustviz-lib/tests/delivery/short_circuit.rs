@@ -44,6 +44,9 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/first_seat", 16),
         lesson!("84/choosing_a_seat", 4),
         lesson!("84/two_checks", 6),
+        lesson!("84/copy_the_title", 4),
+        lesson!("84/books_in_use", 11),
+        lesson!("84/scores_and_titles", 2),
     ];
     common::run("short circuit", &files, "RV_JOBS", |path, &count, rv, r| {
         assert_eq!(r.drawn, count, "{path}");
@@ -98,6 +101,17 @@ fn short_circuit_expressions_reach_the_library() {
                         "this immutable borrow of seats ends here, but seats is still borrowed."
                     ));
                 }
+            }
+            "84/copy_the_title" => {
+                let text = rv.timeline_panel_string();
+                assert!(text.contains("books[0] copies a reference out of books into title."));
+                assert!(text.contains("red and blue stay borrowed while title is used."));
+                assert!(!text.contains("title is an immutable reference to books."));
+                assert!(!text.split("data-tooltip-text=\"").skip(1).any(|s| s
+                    .split('"')
+                    .next()
+                    .unwrap()
+                    .contains("Index::index")));
             }
             "82/later_reader" => {
                 assert!(gap(r, "saved", 24));

@@ -41,6 +41,58 @@ pub(in crate::steps) fn generated(at: Span) -> bool {
     )
 }
 
+/// Private destinations of overloaded subscripts. The complete
+/// method, type and operands are checked at their terminators.
+pub(in crate::steps) fn addresses<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+) -> BTreeMap<mir::Local, mir::Local> {
+    body.basic_blocks
+        .iter()
+        .filter_map(|block| {
+            let T::Call {
+                call_source: mir::CallSource::OverloadedOperator,
+                func: Operand::Constant(f),
+                destination,
+                args,
+                ..
+            } = &block.terminator().kind
+            else {
+                return None;
+            };
+            let ty::FnDef(id, _) = *f.const_.ty().kind() else {
+                return None;
+            };
+            if tcx.trait_of_assoc(id) != tcx.lang_items().index_trait() {
+                return None;
+            }
+            let target = destination.as_local()?;
+            let receiver = args.first()?.node.place()?.as_local()?;
+            (target.index() > body.arg_count && !body.local_decls[target].is_user_variable())
+                .then_some((target, receiver))
+        })
+        .collect()
+}
+
+/// Only an Index return may keep a shared reference inside a
+/// private shared address. No such type is admitted for a name.
+pub(in crate::steps) fn result<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    t: Ty<'tcx>,
+    at: Span,
+) -> Check<Kind> {
+    if let ty::Ref(_, element, mir::Mutability::Not) = *t.kind() {
+        if matches!(element.kind(), ty::Ref(_, _, mir::Mutability::Not)) {
+            let Kind::Value(g) = types::whole(tcx, file, element, at)? else {
+                return Err((Type, at));
+            };
+            return Ok(Kind::Shared(g));
+        }
+    }
+    classify(tcx, file, t, at)
+}
+
 pub(super) fn check<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
@@ -61,7 +113,7 @@ pub(super) fn check<'tcx>(
     };
     let position = position.as_type().ok_or(bad)?;
     let element = matches!(*base.kind(), ty::Adt(adt, args)
-        if tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) && args.type_at(0)==item)
+        if tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) && same(tcx, args.type_at(0), item))
         && position == tcx.types.usize;
     let text = base.is_str()
         || matches!(*base.kind(),ty::Adt(adt,_)
@@ -77,7 +129,7 @@ pub(super) fn check<'tcx>(
         || !(element || slice)
         || !matches!(receiver, Operand::Move(p) if p.projection.is_empty())
         || !matches!(*receiver.ty(&b.local_decls, tcx).kind(),
-            ty::Ref(_, target, mir::Mutability::Not) if target == base)
+            ty::Ref(_, target, mir::Mutability::Not) if same(tcx, target, base))
         || key.ty(&b.local_decls, tcx) != position
     {
         return Err(bad);

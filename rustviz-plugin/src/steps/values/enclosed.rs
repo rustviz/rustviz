@@ -22,6 +22,9 @@ struct Value {
 struct Flow {
     edges: Vec<Vec<usize>>,
     seeds: Vec<(usize, Id)>,
+    // The pointed-to value becomes the value of a reference name.
+    // Requirements crossing this edge count even at its first lifetime.
+    opens: BTreeSet<(usize, usize)>,
 }
 
 impl Flow {
@@ -106,12 +109,20 @@ impl Flow {
         Ok(())
     }
 
-    fn finish(self) -> Vec<BTreeSet<Id>> {
-        let mut reached = vec![BTreeSet::new(); self.edges.len()];
-        let mut queue = self.seeds;
-        while let Some((p, issue)) = queue.pop() {
-            if reached[p].insert(issue) {
-                queue.extend(self.edges[p].iter().map(|&q| (q, issue)));
+    fn finish(self) -> Vec<[BTreeSet<Id>; 2]> {
+        let mut reached = vec![[BTreeSet::new(), BTreeSet::new()]; self.edges.len()];
+        let mut queue: Vec<_> = self
+            .seeds
+            .into_iter()
+            .map(|(p, issue)| (p, issue, false))
+            .collect();
+        while let Some((p, issue, opened)) = queue.pop() {
+            if reached[p][usize::from(opened)].insert(issue) {
+                queue.extend(
+                    self.edges[p]
+                        .iter()
+                        .map(|&q| (q, issue, opened || self.opens.contains(&(p, q)))),
+                );
             }
         }
         reached
@@ -143,7 +154,22 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                 let slot = target.slot;
                 receipts.insert(id, slot);
                 if let Input::From(k) = *input {
-                    flow.transfer(&values[k].cells, &names[slot].cells)?;
+                    let mut from = &values[k].cells[..];
+                    let into = &names[slot].cells[..];
+                    let selected = shared
+                        .references
+                        .get(&id)
+                        .is_some_and(|r| r.origin == Origin::Element(k));
+                    if selected
+                        || !f.bindings[slot].ty.is_reference() && shared.results.contains_key(&k)
+                    {
+                        from = from.get(1..).ok_or(Error::Carrier)?;
+                        if selected {
+                            flow.opens
+                                .insert((from.first().ok_or(Error::Carrier)?.node, into[0].node));
+                        }
+                    }
+                    flow.transfer(from, into)?;
                     consumers.insert(k, (Holder::Named { slot, receipt: id }, id));
                 }
             }
@@ -162,7 +188,9 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                 // The formatter can also borrow a reference itself.
                 // Its outer two paths are handled by Waiting.
                 if ty.is_reference() && !access.through {
-                    value.cells.push(flow.fresh(false));
+                    let address = flow.fresh(false);
+                    flow.edge(name.cells[0], address, false);
+                    value.cells.push(address);
                 }
                 value.skip = value.cells.len();
                 for (&invariant, &source) in
@@ -281,6 +309,7 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
             }
             Call {
                 parameters,
+                requires,
                 views,
                 args,
                 result,
@@ -290,6 +319,12 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                 flow.connect(&values, args, parameters, views, &value)?;
                 if result.is_reference() {
                     let head = value.cells[0];
+                    for requirement in requires {
+                        if let Input::From(k) = args[requirement.position] {
+                            let parent = values[k].cells.first().ok_or(Error::Carrier)?;
+                            flow.edge(*parent, head, false);
+                        }
+                    }
                     flow.seeds.extend(
                         shared
                             .required(&Origin::Result(id))
@@ -316,10 +351,14 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
         values.push(value);
     }
     let reached = flow.finish();
-    let mut save = |id, by, last, cells: &[Position]| {
+    let mut save = |id, by, last, value: &Value, skip| {
         let mut issues = BTreeSet::new();
-        for p in cells {
-            issues.extend(reached[p.node].iter().copied());
+        for (position, p) in value.cells.iter().enumerate() {
+            let [direct, opened] = &reached[p.node];
+            issues.extend(opened.iter().copied());
+            if position >= skip {
+                issues.extend(direct.iter().copied());
+            }
         }
         if !issues.is_empty() {
             shared.enclosed.insert(
@@ -338,7 +377,8 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
             receipt,
             Holder::Named { slot, receipt },
             last.get(&receipt).copied().unwrap_or(receipt),
-            &name.cells[name.skip..],
+            name,
+            name.skip,
         );
     }
     for (producer, (by, last)) in consumers {
@@ -348,7 +388,7 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
         } else {
             value.skip
         };
-        save(producer, by, last, &value.cells[skip..]);
+        save(producer, by, last, value, skip);
     }
     Ok(())
 }

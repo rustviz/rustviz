@@ -29,14 +29,14 @@ pub(super) fn heads<'a>(results: &'a history::Results, origin: &'a Origin) -> Re
     Ok(match origin {
         Origin::Issue(i) => std::slice::from_ref(i),
         Origin::Result(k) => results.get(k).context("unknown result")?,
-        Origin::Literal | Origin::Parameter(_) => &[],
+        Origin::Literal | Origin::Parameter(_) | Origin::Element(_) => &[],
     })
 }
 
 impl Sources {
     pub(super) fn obligations(&self, r: &Reference) -> BTreeSet<Id> {
         let heads: &[Id] = match &r.origin {
-            Origin::Literal | Origin::Parameter(_) => &[],
+            Origin::Literal | Origin::Parameter(_) | Origin::Element(_) => &[],
             Origin::Issue(k) => std::slice::from_ref(k),
             Origin::Result(call) => &self.results[call],
         };
@@ -227,7 +227,7 @@ impl Basis<'_> {
                                 Some(k)
                             }
                             Origin::Parameter(_) => None,
-                            Origin::Literal => bail!("reborrow from literal"),
+                            Origin::Literal | Origin::Element(_) => bail!("no mutable supplier"),
                         }
                     } else {
                         None
@@ -390,7 +390,13 @@ impl Basis<'_> {
                         ..
                     } if k < id => match self.events[k].action {
                         Borrow { .. } => Origin::Issue(k),
-                        Call { .. } if results.contains_key(&k) => Origin::Result(k),
+                        Call { .. } if results.contains_key(&k) => {
+                            if elements::copy(self.f, self.events, id)?.is_some() {
+                                Origin::Element(k)
+                            } else {
+                                Origin::Result(k)
+                            }
+                        }
                         Read { receipt, .. } => {
                             references
                                 .get(&receipt)
@@ -488,7 +494,9 @@ impl Basis<'_> {
                 Write {
                     input: Input::From(k),
                     ..
-                } if s.references.contains_key(&i) => {
+                } if s.references.contains_key(&i)
+                    && elements::copy(self.f, self.events, i)?.is_none() =>
+                {
                     extend(&mut need[*k], date.context("missing reference delivery")?);
                 }
                 Call { args, requires, .. } => {

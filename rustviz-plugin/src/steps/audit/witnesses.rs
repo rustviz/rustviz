@@ -201,7 +201,7 @@ fn arguments(h: &History) -> Result<()> {
 pub(super) fn issues<'a>(h: &'a History, origin: &'a Origin) -> Result<&'a [Id]> {
     Ok(match origin {
         Origin::Issue(id) => std::slice::from_ref(id),
-        Origin::Literal | Origin::Parameter(_) => &[],
+        Origin::Literal | Origin::Parameter(_) | Origin::Element(_) => &[],
         Origin::Result(call) => h
             .shared
             .results

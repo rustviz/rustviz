@@ -25,7 +25,9 @@ impl Sources {
         match r.origin {
             Origin::Parameter(slot) => Ok(slot),
             Origin::Literal => bail!("no object for a literal"),
-            Origin::Result(call) => places.get(&call).copied().context("no result place"),
+            Origin::Result(call) | Origin::Element(call) => {
+                places.get(&call).copied().context("no result place")
+            }
             Origin::Issue(head) => {
                 if let Some(call) = self.returned_by.get(&head) {
                     return places.get(call).copied().context("no reborrowed place");
@@ -58,7 +60,7 @@ impl Basis<'_> {
         let mut targets = BTreeMap::new();
         let mut places = BTreeMap::new();
         for (&receipt, r) in &sources.references {
-            if let Origin::Result(call) = r.origin {
+            if let Origin::Result(call) | Origin::Element(call) = r.origin {
                 places.entry(call).or_insert(r.slot);
             }
             if r.origin != Origin::Literal {

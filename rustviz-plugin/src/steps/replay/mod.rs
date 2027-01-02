@@ -1590,7 +1590,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                         row = row.max(call.finish);
                     }
                     let ty = self.body.local_decls[destination.local].ty;
-                    let result = lowered::classify(self.tcx, self.file, ty, t.source_info.span)
+                    let read_type = if index {
+                        lowered::indexing::result
+                    } else {
+                        lowered::classify
+                    };
+                    let result = read_type(self.tcx, self.file, ty, t.source_info.span)
                         .map_err(|_| Error::Operand)?;
                     let slice_of = if !id.is_local()
                         && self

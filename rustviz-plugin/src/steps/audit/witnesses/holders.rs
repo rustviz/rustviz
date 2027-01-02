@@ -270,6 +270,20 @@ fn names(
                 );
                 (None, p.operand)
             }
+            Source::Element(l) => {
+                let address = locals.get(&l).context("no private address")?;
+                let Some(Origin::Result(k)) = address.origin else {
+                    bail!("missing element call")
+                };
+                ensure!(
+                    address.name.is_none()
+                        && d.elements
+                            .get(&l)
+                            .is_some_and(|&(end, slot, _)| end == at && slot == ptr.slot),
+                    "wrong element assignment"
+                );
+                (Some(Origin::Element(k)), Some(k))
+            }
             Source::Call => {
                 let k = event(
                     proof,
@@ -343,7 +357,9 @@ fn names(
                 receipt: Some(receipt),
                 argument: None,
             };
-            if let Some(k) = operand {
+            // The address supplying a projected assignment is owed
+            // independently by the element consumer, below.
+            if let Some(k) = operand.filter(|_| !matches!(ptr.from, Source::Element(_))) {
                 let start = available(h, k);
                 ensure!(start < receipt, "late pointer delivery");
                 let extra = required.inputs(h, k)?;

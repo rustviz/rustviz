@@ -27,6 +27,9 @@ impl Transfers {
                 else {
                     continue;
                 };
+                if r.origin == Origin::Element(k) {
+                    continue;
+                }
                 for operand in h.shared.contributors(k) {
                     let from = match h.events[operand].action {
                         Read { source, .. } => source.slot,
@@ -283,11 +286,15 @@ impl Schedule {
     fn operands(&mut self, h: &History, supply: &Supplies) -> Check<()> {
         for (id, e) in h.events.iter().enumerate() {
             if let Some(k) = e.action.installation_or_copy() {
-                let place = h.shared.references.get(&id);
+                let place = h
+                    .shared
+                    .references
+                    .get(&id)
+                    .filter(|r| r.origin != Origin::Element(k));
                 let mut required = if let Some(r) = place {
                     h.shared.obligations(r.origin)
                 } else if h.shared.results.contains_key(&k) {
-                    // A scalar access through the Index result.
+                    // Only the use of the outer address is due here.
                     h.shared.obligations(Origin::Result(k))
                 } else {
                     continue;

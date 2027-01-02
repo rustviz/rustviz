@@ -74,7 +74,11 @@ impl Reasons {
                     ..
                 } = b.events[id].action
                 {
-                    let (start, owed) = Self::pending(b, s, all, source)?;
+                    let (start, owed) = if elements::copy(b.f, b.events, id)?.is_some() {
+                        (source, BTreeMap::new())
+                    } else {
+                        Self::pending(b, s, all, source)?
+                    };
                     ensure!(
                         owed.keys().all(|k| all[slot].contains(k)),
                         "missing inclusion for an installation"

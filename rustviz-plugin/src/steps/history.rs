@@ -697,11 +697,11 @@ impl Shared {
                 Origin::Parameter(s) => return Some(s),
                 // The first name receiving this call's result
                 // supplies its history of contents across copies.
-                Origin::Result(call) => {
+                Origin::Result(_) | Origin::Element(_) => {
                     return self
                         .references
                         .range(..=receipt)
-                        .find(|(_, p)| p.origin == Origin::Result(call))
+                        .find(|(_, p)| p.origin == r.origin)
                         .map(|(_, p)| p.slot);
                 }
                 Origin::Literal => return None,
@@ -773,6 +773,9 @@ pub(super) enum Origin {
     Literal,
     Issue(Id),
     Result(Id),
+    /// The reference *inside* the result of this selection. The
+    /// list's own issue belongs only to Result.
+    Element(Id),
 }
 
 pub(super) type Results = std::collections::BTreeMap<Id, Vec<Id>>;
@@ -782,7 +785,7 @@ impl Origin {
         match self {
             Self::Issue(k) => std::slice::from_ref(k),
             Self::Result(call) => &results[call],
-            Self::Parameter(_) | Self::Literal => &[],
+            Self::Parameter(_) | Self::Literal | Self::Element(_) => &[],
         }
     }
 }
@@ -829,7 +832,7 @@ impl Reference {
                 .iter()
                 .find(|(_, c)| *c == loss)
                 .map(|&(k, _)| k),
-            Origin::Literal | Origin::Parameter(_) => None,
+            Origin::Literal | Origin::Parameter(_) | Origin::Element(_) => None,
         }
     }
 }

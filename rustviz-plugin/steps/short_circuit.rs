@@ -632,3 +632,62 @@ fn an_early_skip_has_its_own_releases_before_the_next_split() {
         }
     }
 }
+
+#[test]
+fn clearing_the_list_and_changing_a_book_answer_different_questions() {
+    let src = include_str!("84/copy_the_title.rs");
+    let rows = checked("84/copy_the_title");
+    let first = &rows[1]["values"]["Ok"];
+    let h = &first["shared"];
+    let end = &h["ends"][0];
+    let key = end["after"].to_string();
+    let call = &end["by"]["Element"]["call"];
+    assert!(call.is_number());
+    assert_eq!(h["references"][&key]["origin"]["Element"], *call);
+    let owners = h["enclosed"][&key]["issues"].as_array().unwrap();
+    assert_eq!(owners.len(), 2);
+    assert!(!owners.contains(&end["issue"]));
+    check_edit(src, first, 13, 2, "exclusive", "books.clear();", &[]);
+    for (slot, edit) in [(0, "red.push('!');"), (1, "blue.push('!');")] {
+        check_edit(
+            src,
+            first,
+            15,
+            slot,
+            "exclusive",
+            edit,
+            &[("E0502", 15, 11)],
+        );
+        check_edit(src, first, 16, slot, "exclusive", edit, &[]);
+    }
+    check_edit(
+        src,
+        &rows[3]["values"]["Ok"],
+        35,
+        2,
+        "read",
+        "let list = books;",
+        &[],
+    );
+}
+
+#[test]
+fn a_later_element_does_not_borrow_its_book_early() {
+    let src = include_str!("84/books_in_use.rs");
+    let rows = checked("84/books_in_use");
+    for (i, line) in [(0, 6), (1, 15)] {
+        let h = &rows[i]["values"]["Ok"];
+        let change = "blue.push('!');";
+        check_edit(src, h, line, 1, "exclusive", change, &[]);
+        check_edit(
+            src,
+            h,
+            line + 1,
+            1,
+            "exclusive",
+            change,
+            &[("E0502", line + 1, line)],
+        );
+        check_edit(src, h, line + 2, 1, "exclusive", change, &[]);
+    }
+}

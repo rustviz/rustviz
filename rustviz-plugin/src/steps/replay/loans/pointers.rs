@@ -47,6 +47,7 @@ pub(in crate::steps) enum Source {
     Borrow(Option<usize>),
     Call,
     Local(usize),
+    Element(usize),
     Reborrow(usize),
     // A reference to a compiler temporary can forward a saved
     // address. Preserve the identity of that inner pointer.
@@ -166,6 +167,11 @@ impl Walk<'_, '_> {
                         Source::Borrow((!p.projection.is_empty()).then_some(p.local.index()))
                     }
                     Rvalue::Ref(_, _, p) => Source::Reborrow(p.local.index()),
+                    Rvalue::Use(Operand::Copy(p))
+                        if matches!(p.projection.as_ref(), [mir::PlaceElem::Deref]) =>
+                    {
+                        Source::Element(p.local.index())
+                    }
                     Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
                         Source::Local(p.local.index())
                     }

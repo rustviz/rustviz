@@ -141,7 +141,7 @@ pub(super) fn ancestors(
 ) -> Result<(Ancestors, BTreeSet<Slot>)> {
     let mut from = vec![BTreeSet::<Slot>::new(); s.changes.len()];
     for peer in peers {
-        for e in peer.events {
+        for (id, e) in peer.events.iter().enumerate() {
             let Action::Write {
                 target,
                 input: Input::From(k),
@@ -149,7 +149,9 @@ pub(super) fn ancestors(
             else {
                 continue;
             };
-            if !reference(&peer.f.bindings[target.slot].ty) {
+            if !reference(&peer.f.bindings[target.slot].ty)
+                || elements::copy(peer.f, peer.events, id)?.is_some()
+            {
                 continue;
             }
             // The statement account records the direct argument

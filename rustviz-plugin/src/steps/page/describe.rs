@@ -493,6 +493,8 @@ impl Book<'_> {
                         .push(label);
                 }
             }
+            restriction.elements =
+                self.element_loans(&h.gaps[gap_id], slot, &answer.demands, &mut links);
             if let Some(slot) = lifetime::via(h, &answer.demands) {
                 restriction.element_lifetime = Some(f.bindings[slot].label.clone());
                 links.push(f.bindings[slot].token);
@@ -574,6 +576,18 @@ impl Book<'_> {
                             Referent::External(kind.clone(), f.bindings[s].label.clone())
                         }
                         Origin::Literal => Referent::Literal,
+                        Origin::Element(k) => {
+                            let (crate::steps::words::Receipt::Element(copy), _) =
+                                self.element_receipt(k)
+                            else {
+                                unreachable!()
+                            };
+                            let Call { path, .. } = h.events[k].action else {
+                                unreachable!()
+                            };
+                            links.push(path);
+                            Referent::Element(copy.owner)
+                        }
                         origin @ Origin::Result(k) => {
                             let call = self.via(origin, &mut links).unwrap();
                             if matches!(direct, Origin::Issue(_)) {

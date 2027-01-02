@@ -116,7 +116,10 @@ impl Continuations {
                             }
                         }
                     }
-                    Source::Parameter | Source::Literal | Source::Borrow(None) => (),
+                    Source::Parameter
+                    | Source::Literal
+                    | Source::Borrow(None)
+                    | Source::Element(_) => (),
                 }
             }
         }

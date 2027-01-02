@@ -4,10 +4,64 @@ use super::*;
 use crate::steps::words::{CopiedElement, Receipt};
 
 impl Book<'_> {
+    /// Use the demands at this break. A loan from an element
+    /// inserted later cannot be mentioned before that insertion.
+    pub(super) fn element_loans(
+        &self,
+        gap: &history::Gap,
+        slot: Slot,
+        demands: &[history::Demand],
+        links: &mut Vec<Site>,
+    ) -> Vec<crate::steps::words::ElementLoans> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut groups = std::collections::BTreeMap::<Vec<_>, Vec<_>>::new();
+        for d in demands {
+            let Holder::Named {
+                slot: name,
+                receipt,
+            } = d.by
+            else {
+                continue;
+            };
+            if !self
+                .h
+                .shared
+                .references
+                .get(&receipt)
+                .is_some_and(|r| matches!(r.origin, Origin::Element(_)))
+                || !seen.insert(name)
+            {
+                continue;
+            }
+            let owners: Vec<_> = gap.active.iter().copied().zip(&gap.slots).filter_map(|(s, a)| {
+                a.demands.iter().any(|other| other.by == d.by
+                    && matches!(self.h.events[other.issue].action, Borrow { access, .. } if access.direct_shared())
+                ).then_some(s)
+            }).collect();
+            if owners.len() >= 2 && owners.contains(&slot) {
+                groups
+                    .entry(owners)
+                    .or_default()
+                    .push(self.f.bindings[name].label.clone());
+            }
+        }
+        groups
+            .into_iter()
+            .map(|(slots, names)| {
+                links.extend(slots.iter().map(|&s| self.f.bindings[s].token));
+                let owners = slots
+                    .into_iter()
+                    .map(|s| self.f.bindings[s].label.clone())
+                    .collect();
+                crate::steps::words::ElementLoans { names, owners }
+            })
+            .collect()
+    }
+
     pub(super) fn copies_element(&self, index: Id) -> bool {
         matches!(self.to[index], Destination::Calculation)
-            || matches!(self.to[index], Destination::Store(_, target)
-                if !self.f.bindings[target.slot].ty.is_reference())
+            || matches!(self.to[index], Destination::Store(receipt, _)
+                if self.h.shared.references.get(&receipt).is_none_or(|r| r.origin == Origin::Element(index)))
     }
 
     pub(super) fn element_receipt(&self, index: Id) -> (Receipt, Option<Site>) {
@@ -26,6 +80,7 @@ impl Book<'_> {
             _ => unreachable!("wrong destination for an element"),
         };
         let copy = CopiedElement {
+            reference: target.is_some_and(|p| self.f.bindings[p.slot].ty.is_reference()),
             expression: expression(self.file, source.token, path),
             owner: self.body.columns[source.slot].label.clone(),
             name: target.map(|p| self.body.columns[p.slot].label.clone()),

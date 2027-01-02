@@ -1603,16 +1603,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
         }
         if matches!(e.kind, E::Index(..)) {
-            let Kind::Value(ground) = &ty else {
-                return Err((Projection, e.span));
-            };
-            if ty.marked_result() || ty == Kind::UNIT {
-                return Err((Projection, e.span));
-            }
             let call = Expr {
                 site,
                 ungrouped,
-                ty: Kind::Shared(ground.clone()),
+                ty: self.element_address(e, &ty, usage)?,
                 form,
             };
             return Ok(Expr {

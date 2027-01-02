@@ -317,7 +317,21 @@ impl Live {
 // its base's edges as well as its own BorrowIndex, if present.
 // This graph has compiler *locals* as vertices. It cannot use the
 // region graph to decide which ancestors we ought to find in it.
-pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<BTreeMap<Local, BTreeSet<usize>>> {
+type Suppliers = BTreeMap<Local, BTreeSet<usize>>;
+type Uses = BTreeMap<Local, BTreeSet<Local>>;
+
+pub(super) fn element_region(t: ty::Ty<'_>) -> Option<usize> {
+    let ty::Ref(_, element, mir::Mutability::Not) = *t.kind() else {
+        return None;
+    };
+    let ty::Ref(r, _, mir::Mutability::Not) = *element.kind() else {
+        return None;
+    };
+    let ty::ReVar(v) = r.kind() else { return None };
+    Some(v.as_usize())
+}
+
+fn users(w: &Walk<'_, '_>) -> Check<Uses> {
     use mir::{Operand as O, Rvalue as R, StatementKind as S};
     let b = &w.facts.body;
     let mut users = BTreeMap::<Local, BTreeSet<Local>>::new();
@@ -382,9 +396,13 @@ pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<BTreeMap<Local, BTreeSet<usiz
             }
         }
     }
-    let mut result = BTreeMap::<Local, BTreeSet<usize>>::new();
-    for (index, data) in w.facts.borrow_set.location_map().values().enumerate() {
-        let mut stack = vec![data.assigned_place().local];
+    Ok(users)
+}
+
+fn spread(users: &Uses, seeds: impl IntoIterator<Item = (Local, usize)>) -> Suppliers {
+    let mut result = Suppliers::new();
+    for (dest, index) in seeds {
+        let mut stack = vec![dest];
         while let Some(l) = stack.pop() {
             if result.entry(l).or_default().insert(index) {
                 if let Some(next) = users.get(&l) {
@@ -393,7 +411,18 @@ pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<BTreeMap<Local, BTreeSet<usiz
             }
         }
     }
-    Ok(result)
+    result
+}
+
+pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<Suppliers> {
+    let seeds = w
+        .facts
+        .borrow_set
+        .location_map()
+        .values()
+        .enumerate()
+        .map(|(i, d)| (d.assigned_place().local, i));
+    Ok(spread(&users(w)?, seeds))
 }
 
 pub(super) fn origins(
@@ -453,6 +482,36 @@ pub(super) fn origins(
     if actual != regions.locals {
         return Err(bad(0, "use lifetime inventory"));
     }
+    // Only an actual projected copy can bring obligations from
+    // inside the list to the first lifetime of a pointer.
+    let body = &w.facts.body;
+    let mut seeds = Vec::new();
+    for block in body.basic_blocks.iter() {
+        for stmt in &block.statements {
+            let mir::StatementKind::Assign(a) = &stmt.kind else {
+                continue;
+            };
+            let mir::Rvalue::Use(mir::Operand::Copy(place)) = a.1 else {
+                continue;
+            };
+            let Some(dst) = a.0.as_local() else { continue };
+            if !matches!(place.projection.as_ref(), [mir::PlaceElem::Deref])
+                || !body.local_decls[dst].ty.is_ref()
+                || w.formats.private.contains_key(&dst)
+            {
+                continue;
+            }
+            let r = element_region(body.local_decls[place.local].ty)
+                .ok_or(bad(0, "projected lifetime"))?;
+            seeds.extend(reach[component(r)?.as_usize()].iter().map(|&k| (dst, k)));
+        }
+    }
+    let opened = if seeds.is_empty() {
+        Suppliers::new()
+    } else {
+        spread(&users(w)?, seeds)
+    };
+    let mut result = Suppliers::new();
     let inner = super::pointer_arguments::transfers(w, tcx, raw)?;
     for (&l, &r) in &inner {
         let expected = w.temporaries.addresses.locals[&l]
@@ -461,6 +520,15 @@ pub(super) fn origins(
             .flatten()
             .copied()
             .collect::<BTreeSet<_>>();
+        let mut expected = expected;
+        if let Some(src) = w.temporaries.addresses.locals[&l] {
+            if let Some(extra) = opened.get(&src).cloned() {
+                expected.extend(&extra);
+                // This occurrence is one level inside a saved
+                // pointer, no longer at its first position.
+                result.entry(l).or_default().extend(extra);
+            }
+        }
         if !actual.contains(&(l, r)) || reach[component(r)?.as_usize()] != expected {
             return Err(bad(
                 w.carriers
@@ -472,7 +540,6 @@ pub(super) fn origins(
             ));
         }
     }
-    let mut result = BTreeMap::<Local, BTreeSet<usize>>::new();
     for (l, r) in actual {
         if inner.get(&l) == Some(&r)
             || w.formats.private.contains_key(&l)
@@ -489,6 +556,7 @@ pub(super) fn origins(
             result.entry(l).or_default().extend(issues);
         }
     }
+    let addresses = crate::steps::lowered::indexing::addresses(tcx, body);
     let all = &w.origins;
     let none = BTreeSet::new();
     // At a mutable return, all the reborrows on the path
@@ -523,7 +591,9 @@ pub(super) fn origins(
         let mut public = c.trail.iter().filter_map(|k| w.issued.get(k));
         let supplied = match &c.origin {
             Some(Origin::Issue(k)) => public.next_back() == Some(k),
-            Some(Origin::Parameter(_) | Origin::Literal) | None => public.next().is_none(),
+            Some(Origin::Parameter(_) | Origin::Literal | Origin::Element(_)) | None => {
+                public.next().is_none()
+            }
             Some(origin @ Origin::Result(_)) => {
                 let required = origin.issues(results);
                 public.eq(required)
@@ -564,18 +634,27 @@ pub(super) fn origins(
         // the outer address. Both input and output must already
         // carry each extra loan at an interior position.
         let expected = all.get(&l).unwrap_or(&none);
+        let through = opened.get(&l).unwrap_or(&none);
         let redundant = |issue: &usize| {
-            w.temporaries.views.private.get(&l).is_some_and(|input| {
-                [*input, l]
-                    .iter()
-                    .all(|v| result.get(v).is_some_and(|set| set.contains(issue)))
-            })
+            w.temporaries
+                .views
+                .private
+                .get(&l)
+                .or_else(|| addresses.get(&l))
+                .is_some_and(|input| {
+                    [*input, l]
+                        .iter()
+                        .all(|v| result.get(v).is_some_and(|set| set.contains(issue)))
+                })
         };
         if !supplied
             || selected.len() != c.trail.len()
             || !selected.is_subset(expected)
             || !expected.is_subset(actual)
-            || !actual.difference(expected).all(redundant)
+            || !through.is_subset(actual)
+            || !actual
+                .difference(expected)
+                .all(|k| through.contains(k) || redundant(k))
         {
             return Err(bad(c.first, "unrelated loan"));
         }
@@ -588,7 +667,9 @@ pub(super) fn origins(
     for v in &w.outline.vars {
         if v.kind.is_reference() && w.carriers.first(v.local).is_none() {
             let region = w.region(v.local, regions)?;
-            if &reach[component(region)?.as_usize()] != all.get(&v.local).unwrap_or(&none) {
+            let expected = all.get(&v.local).unwrap_or(&none);
+            let through = opened.get(&v.local).unwrap_or(&none);
+            if reach[component(region)?.as_usize()] != expected.union(through).copied().collect() {
                 return Err(bad(0, "unsupported empty region"));
             }
         }
@@ -661,6 +742,9 @@ pub(super) fn origins(
         if !reach[component(r.as_usize())?.as_usize()].is_empty() {
             return Err(bad(0, "destruction requires a loan"));
         }
+    }
+    for (l, extra) in opened {
+        result.entry(l).or_default().extend(extra);
     }
     w.interior = result;
     let mut tied = BTreeSet::new();

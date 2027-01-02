@@ -135,9 +135,9 @@ impl Request {
         }
         for r in h.shared.references.values() {
             match r.origin {
-                history::Origin::Issue(i) | history::Origin::Result(i) => {
-                    self.join(r.slot, self.events + i)
-                }
+                history::Origin::Issue(i)
+                | history::Origin::Result(i)
+                | history::Origin::Element(i) => self.join(r.slot, self.events + i),
                 history::Origin::Parameter(s) => self.join(r.slot, s),
                 history::Origin::Literal => {}
             }

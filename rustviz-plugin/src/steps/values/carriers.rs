@@ -103,7 +103,9 @@ pub(super) fn predict(
                             };
                             Some(parent)
                         }
-                        Origin::Literal | Origin::Result(_) => return Err(Error::Carrier),
+                        Origin::Literal | Origin::Result(_) | Origin::Element(_) => {
+                            return Err(Error::Carrier)
+                        }
                     }
                 } else {
                     None
@@ -255,7 +257,18 @@ pub(super) fn predict(
                     Write {
                         input: Input::From(k),
                         ..
-                    } => *operands.get(&k).ok_or(Error::Carrier)?,
+                    } => match &events[k].action {
+                        Call { result, .. }
+                            if result.inner_lifetimes().len()
+                                == 1 + f.bindings[slot].ty.inner_lifetimes().len() =>
+                        {
+                            if k + 1 != id || !result.is_reference() {
+                                return Err(Error::Carrier);
+                            }
+                            Origin::Element(k)
+                        }
+                        _ => *operands.get(&k).ok_or(Error::Carrier)?,
+                    },
                     _ => return Err(Error::Carrier),
                 };
                 shared.references.insert(id, Reference::new(slot, origin));

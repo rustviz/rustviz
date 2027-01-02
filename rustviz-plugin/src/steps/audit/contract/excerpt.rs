@@ -138,7 +138,7 @@ impl Obligations {
         for r in h.shared.references.values() {
             match r.origin {
                 Origin::Issue(i) => self.pair(Name(r.slot), Name(h.shared.loans[&i].owner)),
-                Origin::Result(i) => self.pair(Name(r.slot), Call(i)),
+                Origin::Result(i) | Origin::Element(i) => self.pair(Name(r.slot), Call(i)),
                 Origin::Parameter(p) => self.pair(Name(r.slot), Name(p)),
                 Origin::Literal => {}
             }

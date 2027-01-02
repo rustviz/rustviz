@@ -263,6 +263,7 @@ pub enum Hidden {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Referent {
+    Element(String),
     Reborrow(String),
     Result(String),
     ResultSlice(String),
@@ -282,6 +283,9 @@ impl Referent {
                 .iter()
                 .map(|x| match x {
                     Self::Local(name) => name.clone(),
+                    Self::Element(name) => {
+                        format!("what the reference copied from {name} points to")
+                    }
                     Self::External(_, parameter) => format!("what {parameter} pointed to on entry"),
                     Self::Received(name) => format!("what {name} first pointed to"),
                     Self::Result(name) | Self::Reborrow(name) => {
@@ -398,8 +402,17 @@ impl Borrowing {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ElementLoans {
+    pub names: Vec<String>,
+    pub owners: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Restriction {
+    /// Several currently open loans reach a copied reference.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<ElementLoans>,
     /// A later argument and an earlier result use this list's element lifetime.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub element_lifetime: Option<String>,
@@ -552,6 +565,7 @@ pub enum Delivery {
 /// or another test. Its exact tokens remain linked on the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CopiedElement {
+    pub reference: bool,
     pub owner: String,
     pub expression: Option<String>,
     pub name: Option<String>,
@@ -1260,6 +1274,9 @@ impl Line {
                 name,
                 format!("{name} holds a mutable reborrow of the reference returned by {call}."),
             ),
+            Reference(name, Referent::Element(owner)) => {
+                format!("{name} holds an immutable reference copied out of {owner}.")
+            }
             Reference(name, Referent::Reborrow(call)) => {
                 format!("{name} holds an immutable reborrow of the reference returned by {call}.")
             }
@@ -1282,6 +1299,7 @@ impl Line {
                     Referent::External(ty, _) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
                     Referent::Received(_)
+                    | Referent::Element(_)
                     | Referent::Reborrow(_)
                     | Referent::Result(_)
                     | Referent::ResultSlice(_)
@@ -1396,6 +1414,13 @@ impl Line {
                     "This borrow"
                 };
                 loan.push(format!("{end} ends {}.", dates(until)));
+                for item in &restriction.elements {
+                    loan.push(format!(
+                        "{} stay borrowed while {} is used.",
+                        conjunction(&item.owners),
+                        disjunction(&item.names)
+                    ));
+                }
                 if let Some((spelling, by)) = hidden {
                     return format!(
                         "{owner} has a value, but here {spelling} means {by}. {}",
@@ -1806,7 +1831,8 @@ impl Claim {
                         Receipt::Element(copy) => {
                             let who = copy.expression.as_deref().unwrap_or("Rust");
                             let dest = copy.name.as_ref().map_or(String::new(), |x| format!(" into {x}"));
-                            format!("{who} copies an element out of {}{dest}.", copy.owner)
+                            let what = if copy.reference { "a reference" } else { "an element" };
+                            format!("{who} copies {what} out of {}{dest}.", copy.owner)
                         }
                         Receipt::Binding(name) => {
                             format!(
