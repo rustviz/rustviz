@@ -3142,6 +3142,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "another_arm",
+            include_str!("../../rustviz-plugin/steps/69/another_arm.rs"),
+            (4, 0, 0),
+        ),
+        (
             "which_borrow",
             include_str!("../../rustviz-plugin/steps/69/which_borrow.rs"),
             (3, 0, 0),

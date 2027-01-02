@@ -7,7 +7,7 @@ mod order;
 mod storage;
 use super::*;
 use crate::steps::words::{
-    Alternative, BorrowedPlace, EndCause, Keeper, KeptBy, Line, Need, NextValue, Readers,
+    Alternative, BorrowedPlace, Coverage, EndCause, Keeper, KeptBy, Line, Need, NextValue, Readers,
     Remaining, Survival,
 };
 pub(in crate::steps::audit) use order::corresponding;
@@ -671,7 +671,7 @@ impl Loans<'_> {
                         restrictions.push(Restriction {
                             access,
                             holders,
-                            possible: false,
+                            coverage: Coverage::LOCAL,
                         });
                     }
                     // Each issue has to agree on its own, even where
@@ -818,7 +818,7 @@ impl Loans<'_> {
             }
             let still = still.map(|place| Remaining {
                 place,
-                possible: false,
+                coverage: Coverage::LOCAL,
             });
             let Action::Borrow { source, access, .. } = h.events[k].action else {
                 bail!("issue")

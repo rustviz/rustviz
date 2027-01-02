@@ -3,6 +3,14 @@
 use super::*;
 use crate::steps::words::{Across, Act, Conflicts, Extension, Relative};
 
+// A written occurrence may have visits outside this sentence.
+fn conditional(arrivals: u64, visits: u64) -> Result<bool> {
+    partial(Coverage {
+        arrivals,
+        on: visits & arrivals,
+    })
+}
+
 struct Obstruction {
     owner: String,
     through: bool,
@@ -34,7 +42,7 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
             Change::Reservation | Change::Activation(None) => Change::Borrow,
             _ => act.change.clone(),
         };
-        let certain = arrivals & !act.visits == 0;
+        let certain = !conditional(arrivals, act.visits)?;
         declarations.insert(act.owner.as_str(), act.declaration);
         let key = (
             &act.owner,
@@ -59,7 +67,7 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
         result.push(Obstruction {
             owner: key.0.clone(),
             through: key.1,
-            possible: arrivals & support != arrivals,
+            possible: conditional(arrivals, support)?,
             causes: alternatives
                 .into_iter()
                 .map(|(k, v)| (k, v.into_iter().collect()))
@@ -156,7 +164,7 @@ impl Reader<'_> {
 
     fn action(&mut self, action: &Act, domain: u64) -> Result<()> {
         ensure!(domain & action.visits != 0, "unrelated action");
-        let uncertain = domain & !action.visits != 0;
+        let uncertain = conditional(domain, action.visits)?;
         let past = action.order == Relative::Before;
         if action.change == Change::Reservation {
             self.take("Rust ")?;
@@ -238,7 +246,7 @@ impl Reader<'_> {
             arrivals != 0 && action.visits & arrivals != 0,
             "empty support"
         );
-        if action.visits & arrivals == arrivals {
+        if !conditional(arrivals, action.visits)? {
             return Ok(false);
         }
         self.action(action, arrivals)?;
@@ -265,11 +273,16 @@ impl Reader<'_> {
                 "wrong extent of other arm"
             );
             self.take(format!("Using {name} here "))?;
-            self.take(if act.visits & !e.witnesses == 0 {
-                "would"
-            } else {
-                "could"
-            })?;
+            self.take(
+                if partial(Coverage {
+                    arrivals: act.visits,
+                    on: e.witnesses,
+                })? {
+                    "could"
+                } else {
+                    "would"
+                },
+            )?;
             self.take(" also keep ")?;
             if first {
                 self.take("that borrow alive")?;
@@ -385,6 +398,7 @@ impl Reader<'_> {
                     && a.obstacles.is_empty()
                     && a.restrictions.len() == 1
                     && a.restrictions[0].holders.len() == 1
+                    && partial(a.restrictions[0].coverage)?
                     && !a.moves.is_empty()
                     && allowed.refuses_assignment(),
                 "not complementary"

@@ -445,7 +445,7 @@ fn a_possible_loan_has_one_actual_date() {
                         name: "a".into(),
                         restrictions: vec![crate::steps::words::Restriction {
                             access: history::Access::SHARED,
-                            possible: true,
+                            coverage: crate::steps::words::Coverage { arrivals: 3, on: 1 },
                             holders: vec![crate::steps::words::Keeper {
                                 by: crate::steps::words::KeptBy::Name(3),
                                 name: "r".into(),
@@ -460,6 +460,18 @@ fn a_possible_loan_has_one_actual_date() {
                 rights,
             )
         };
+        // A different single visit would keep the very same
+        // sentence. The premises still determine which one it is.
+        let expected = claim(10).say();
+        for on in [0, 2, 3, 4] {
+            let mut altered = claim(10);
+            let Claim::AtBreak(Line::Joined(Join::Across(a), _), _) = &mut altered else {
+                unreachable!()
+            };
+            a.restrictions[0].coverage.on = on;
+            assert!(conclusion(&m.f.bindings[1], &altered, &facts).is_err());
+            assert_eq!(speech::check(&altered, &expected).is_ok(), on == 2);
+        }
         for date in [6, 8, 10, 11] {
             let statement = claim(date);
             speech::check(&statement, &statement.say()).unwrap();
@@ -601,7 +613,10 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
                     Join::Unavailable {
                         name: b.label.clone(),
                         lines: vec![7],
-                        possible,
+                        moved: crate::steps::words::Coverage {
+                            arrivals: 3,
+                            on: if possible { 1 } else { 3 },
+                        },
                         empty: false,
                     },
                     winner,
@@ -1105,10 +1120,19 @@ fn conjunction_uses_the_witnesses_of_each_name() {
                 name: name.into(),
                 need: Need::Address,
             };
-            let part = |holders| Restriction {
-                access: history::Access::SHARED,
-                possible: true,
-                holders,
+            let part = |holders: Vec<Keeper>| {
+                let who = &holders[0].name;
+                let (arrivals, on) = match name {
+                    "one" => (3, 1),
+                    "both_arms" => (3, if who == "p" { 1 } else { 2 }),
+                    "varying" => (15, if who == "p" { 3 } else { 5 }),
+                    _ => unreachable!(),
+                };
+                Restriction {
+                    access: history::Access::SHARED,
+                    coverage: crate::steps::words::Coverage { arrivals, on },
+                    holders,
+                }
             };
             for together in [true, false] {
                 let (p, q) = (keeper("p"), keeper("q"));

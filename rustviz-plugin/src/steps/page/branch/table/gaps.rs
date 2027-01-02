@@ -6,8 +6,8 @@ use super::*;
 use crate::steps::{
     answer::Permissions,
     words::{
-        Across, Act, Alternative, BorrowKind, Change, Claim, Conflicts, Extension, Join, Keeper,
-        KeptBy, Line, Need, Other, Referent, Relative, Restriction,
+        Across, Act, Alternative, BorrowKind, Change, Claim, Conflicts, Coverage, Extension, Join,
+        Keeper, KeptBy, Line, Need, Other, Referent, Relative, Restriction,
     },
 };
 use history::State;
@@ -22,7 +22,7 @@ impl<'a> View<'a> {
     pub fn needs(self, f: &Function, gap: usize, slot: Slot) -> (Vec<Restriction>, bool, Id) {
         let q = self.question(gap, slot);
         let bit = self.row.bit();
-        let rules = self.table.restrictions(f, q.on(bit), bit);
+        let rules = self.table.restrictions(f, q.on(bit), None);
         let last = q
             .last
             .values()
@@ -123,7 +123,12 @@ impl Table<'_> {
         })
     }
 
-    fn restrictions(&self, f: &Function, clauses: Vec<Clause>, ways: Ways) -> Vec<Restriction> {
+    fn restrictions(
+        &self,
+        f: &Function,
+        clauses: Vec<Clause>,
+        ways: Option<Ways>,
+    ) -> Vec<Restriction> {
         clauses
             .into_iter()
             .map(|c| {
@@ -140,7 +145,10 @@ impl Table<'_> {
                     .collect();
                 Restriction {
                     access: c.mode,
-                    possible: c.support != ways,
+                    coverage: ways.map_or(Coverage::LOCAL, |arrivals| Coverage {
+                        arrivals,
+                        on: c.support,
+                    }),
                     holders,
                 }
             })
@@ -385,7 +393,7 @@ impl Table<'_> {
                     acts: losses.into_iter().map(|(a, _)| a).collect(),
                 };
             }
-            joint.restrictions = self.restrictions(f, q.clauses(), ways);
+            joint.restrictions = self.restrictions(f, q.clauses(), Some(ways));
             joint.until = until.into_iter().collect();
             joint.several = q.several != 0;
             let mut sites = BTreeMap::new();
@@ -428,7 +436,10 @@ impl Table<'_> {
                 joined(Join::Unavailable {
                     name: name.clone(),
                     lines: dates,
-                    possible: states.full,
+                    moved: Coverage {
+                        arrivals: ways,
+                        on: q.moves.values().fold(0, |set, m| set | m.ways),
+                    },
                     empty: states.empty,
                 })
             } else if states.full {

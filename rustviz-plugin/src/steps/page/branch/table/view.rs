@@ -3,7 +3,7 @@
 //! is paid and which other arrivals owe the same reason.
 use super::super::describe::{construction::Mount, Destination};
 use super::*;
-use crate::steps::words::{Alternative, BorrowedPlace, NextValue, Remaining};
+use crate::steps::words::{Alternative, BorrowedPlace, Coverage, NextValue, Remaining};
 use delivery::Use;
 use stops::Place;
 
@@ -315,7 +315,10 @@ impl<'a> View<'a> {
                 earliest,
                 Remaining {
                     place,
-                    possible: issues.ways != t.crossing(at),
+                    coverage: Coverage {
+                        arrivals: t.crossing(at),
+                        on: issues.ways,
+                    },
                 },
             ));
         }

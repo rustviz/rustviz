@@ -3,7 +3,7 @@
 //! separate from one lost only by making the proposed edit.
 use super::*;
 use crate::steps::words::{
-    Across, Borrowing, Change, Conflicts, Keeper, Need, Referent, Restriction, Stretch,
+    Across, Borrowing, Change, Conflicts, Coverage, Keeper, Need, Referent, Restriction, Stretch,
 };
 
 pub(in crate::steps::audit::marks) struct Gap {
@@ -53,7 +53,10 @@ fn clauses(mut atoms: Vec<(Borrowing, &Keeper, Ways)>, all: Ways) -> Vec<Restric
         .map(|((access, bits), holders)| Restriction {
             holders,
             access,
-            possible: bits != all,
+            coverage: Coverage {
+                arrivals: all,
+                on: bits,
+            },
         })
         .collect::<Vec<_>>();
     clauses.sort_by_key(|r| (r.access, role(&r.holders[0])));
@@ -447,7 +450,10 @@ impl Arrivals<'_> {
                 (m, e) => joined(Join::Unavailable {
                     name: name.clone(),
                     lines: self.loss.dates(),
-                    possible: m | e != self.ways,
+                    moved: Coverage {
+                        arrivals: self.ways,
+                        on: m,
+                    },
                     empty: e != 0,
                 }),
             };

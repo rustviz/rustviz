@@ -126,6 +126,55 @@ Both the order and the whole set must agree. A previous
 optional action takes the past tense. A later one takes
 the prospective form.
 
+### A closed rule for sentences
+
+There are three ways to discharge the obligation for a clause.
+They cover the [claim language](../src/steps/words.rs).
+The [inverse grammar](../src/steps/audit/speech.rs) has to
+account for every constructor.
+
+1. **Uniform premises.** For a local claim check its names,
+   types, operands, rows and causes on the one visit. A local
+   proof has domain and support both `{0}`. Copying this proof
+   to a common mark requires the same premise on each visit.
+   On a conditional payment these are the visits paying it.
+   The [payment check](../src/steps/audit/marks/branch/family/payments.rs)
+   recovers just that set before reading the qualification.
+   The analogous check for destruction uses the visits with
+   storage still occupied. A reported permission has the
+   universal quantifier of the edit itself.
+2. **Alternatives.** Recover the premises on every arrival
+   first. For example, the move sites listed with “or” are
+   the image of the moved arrivals under the local date map.
+   The two tests are coverage of the arrivals and equality of
+   the image with the printed dates. Equal dates may collapse
+   only in the latter test. Apply this also to the targets of
+   a reference, the dates of last uses and the sites of loans
+   returned together. A list qualified by a preceding clause
+   ranges over the arrivals satisfying that clause. In
+   particular “until” describes the restrictions just named.
+3. **Variable support.** Keep the pair `Coverage { arrivals,
+   on }` whenever the choice of a verb depends on which
+   arrivals supply a move, a keeper, a reader of a reservation
+   or a remaining restriction. For a cited act intersect its
+   incidence set with the chosen audience. The
+   [conclusion check](../src/steps/audit/contract/conclusion.rs)
+   enumerates the actual visit numbers, including holes at
+   an inner join. It compares the whole pair for each keeper
+   even in a conjunction. For a return, use
+   [corresponding cuts](../src/steps/audit/marks/branch/family/remaining.rs)
+   to include the nonpaying arrivals when testing a surviving
+   loan. The grammar requires a nonempty subset and admits
+   the unqualified verb exactly at equality.
+
+Consequently changing a proper subset to a different proper
+subset fails even when the text is unchanged. Conversely,
+changing just the verb fails even when the two copies of
+the text on the page still agree. A new sentence with a
+new fact needs an inverse case and an argument for one of
+these rules. The compiler checks exhaustion of the cases.
+The meaning of new English still needs a proof.
+
 ## E · An action on the other arm
 
 Suppose `V(c)` and `G` are disjoint. There is a unique choice

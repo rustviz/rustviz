@@ -4,9 +4,9 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, EndCause, Exit,
-    Ground, Hidden, Join, KeptBy, Line, Need, NextValue, Pointee, Product, ReadFor, Referent,
-    Remaining, Restriction, Supply, Survival, To, WriteFrom,
+    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Coverage, Delivery,
+    EndCause, Exit, Ground, Hidden, Join, KeptBy, Line, Need, NextValue, Pointee, Product, ReadFor,
+    Referent, Remaining, Restriction, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -118,6 +118,17 @@ fn abbreviated(name: &str) -> String {
 }
 
 mod across;
+
+// Uniform premises have already been proved on every contributing
+// visit. For a clause assembled across visits require an exact,
+// nonempty subset and read its modal verb from that set here.
+fn partial(Coverage { arrivals, on }: Coverage) -> Result<bool> {
+    ensure!(
+        on != 0 && on & !arrivals == 0,
+        "clause without matching arrivals"
+    );
+    Ok(on.count_ones() < arrivals.count_ones())
+}
 
 struct Reader<'a>(&'a str);
 
@@ -300,7 +311,7 @@ impl Reader<'_> {
         if let Some(place) = still {
             self.take(", but ")?;
             self.target(owner, place.place == BorrowedPlace::Referent)?;
-            self.take(if place.possible {
+            self.take(if partial(place.coverage)? {
                 " may still be borrowed"
             } else {
                 " is still borrowed"
@@ -372,7 +383,7 @@ impl Reader<'_> {
         let immutable = r.access.kind == BorrowKind::Shared;
         if r.access.kind == BorrowKind::Reserved {
             ensure!(
-                !r.possible && !lifetime && !derived,
+                !partial(r.coverage)? && !lifetime && !derived,
                 "uncertain reservation"
             );
             let [call] = r.holders.as_slice() else {
@@ -389,7 +400,7 @@ impl Reader<'_> {
         ensure!(!immutable || !derived, "wrong kind of reborrow");
         self.subject(x, r.access.through)?;
         let chain = !immutable && (derived || r.holders.len() > 1);
-        match (r.possible, lifetime || chain) {
+        match (partial(r.coverage)?, lifetime || chain) {
             (false, false) => self.take(" is borrowed ")?,
             (true, false) => self.take(" may be borrowed ")?,
             (false, true) => self.take(" is still borrowed ")?,
@@ -770,14 +781,14 @@ impl Reader<'_> {
                 self.possible_drop("it", t, *still)?;
                 self.take(" here")
             }
-            Exit::Departed { lines, possible } => {
+            Exit::Departed { lines, moved } => {
                 ensure!(takes(t), "move on a Copy type");
                 self.take(if string(t) {
                     ". Its String"
                 } else {
                     ". Its value"
                 })?;
-                if *possible {
+                if partial(*moved)? {
                     self.take(" may have")?;
                 }
                 self.take(" moved")?;
@@ -819,14 +830,16 @@ impl Reader<'_> {
             Join::Unavailable {
                 name,
                 lines,
-                possible,
+                moved,
                 empty,
             } => {
                 self.take(name)?;
                 if *empty {
                     self.take(" may have no value yet or")?;
                 }
-                if *possible || *empty {
+                let may = partial(*moved)?;
+                ensure!(!*empty || may, "empty despite a move on every visit");
+                if may {
                     self.take(" may have")?;
                 }
                 self.take(" moved")?;
@@ -911,7 +924,10 @@ impl Reader<'_> {
                 }
                 ensure!(!restrictions.is_empty(), "missing restriction");
                 for (i, r) in restrictions.iter().enumerate() {
-                    ensure!(!r.possible, "alternative at a uniform gap");
+                    ensure!(
+                        r.coverage == Coverage::LOCAL,
+                        "alternative at a uniform gap"
+                    );
                     if i > 0 {
                         ensure!(
                             i == 1
@@ -1392,17 +1408,32 @@ impl Reader<'_> {
                     self.take(" reserves a mutable borrow of ")?;
                     self.target(owner, access.through)?;
                     ensure!(still.is_none(), "reservation after return");
-                    if let Some(Readers::Across { certain, possible }) = readers {
-                        ensure!(!certain.is_empty() || !possible.is_empty(), "no reader");
-                        if !certain.is_empty() {
+                    if let Some(Readers::Across { groups }) = readers {
+                        let mut certain = None;
+                        let mut possible = Vec::new();
+                        let mut masks = BTreeSet::new();
+                        for (coverage, holders) in groups {
+                            ensure!(
+                                !holders.is_empty()
+                                    && coverage.arrivals == groups[0].0.arrivals
+                                    && masks.insert(coverage.on),
+                                "inconsistent reservation readers"
+                            );
+                            if partial(*coverage)? {
+                                possible.push(holders);
+                            } else {
+                                certain = Some(holders);
+                            }
+                        }
+                        ensure!(!masks.is_empty(), "no reader");
+                        if let Some(names) = certain {
                             self.take(". Rust still needs ")?;
                             self.target(owner, access.through)?;
                             self.take(" for ")?;
-                            self.list(certain)?;
+                            self.list(names)?;
                         }
                         for (i, group) in possible.iter().enumerate() {
-                            ensure!(!group.is_empty(), "no possible reader");
-                            if i == 0 && !certain.is_empty() {
+                            if i == 0 && certain.is_some() {
                                 self.take(", and may also need it for ")?;
                             } else {
                                 self.take(". Rust may still need ")?;
@@ -1465,7 +1496,7 @@ impl Reader<'_> {
                     if let Some(place) = still {
                         self.take(". After that, ")?;
                         self.target(owner, place.place == BorrowedPlace::Referent)?;
-                        self.take(if place.possible {
+                        self.take(if partial(place.coverage)? {
                             " may still be borrowed"
                         } else {
                             " is still borrowed"

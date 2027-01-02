@@ -210,7 +210,10 @@ impl Dot {
             } else {
                 Exit::Departed {
                     lines: exits.dates(),
-                    possible: exits.moved != self.ways,
+                    moved: crate::steps::words::Coverage {
+                        arrivals: self.ways,
+                        on: exits.moved,
+                    },
                 }
             };
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);

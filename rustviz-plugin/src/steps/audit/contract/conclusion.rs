@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     answer::Permissions,
-    words::{Across, Act, Extension, Join, Line, Need},
+    words::{Across, Act, Coverage, Extension, Join, Line, Need},
     written::Binding,
 };
 
@@ -44,7 +44,19 @@ pub(in crate::steps::audit) fn conclusion(
     word: &Claim,
     premises: &[&Claim],
 ) -> Result<()> {
-    check_conclusion(binding, word, premises, &JointEvidence::default())
+    ensure!(
+        (1..=64).contains(&premises.len()),
+        "wrong number of premises"
+    );
+    check_conclusion(
+        binding,
+        word,
+        premises,
+        &JointEvidence {
+            arrivals: u64::MAX >> (64 - premises.len()),
+            ..JointEvidence::default()
+        },
+    )
 }
 
 pub(in crate::steps::audit) fn check_conclusion(
@@ -56,7 +68,10 @@ pub(in crate::steps::audit) fn check_conclusion(
     let Claim::AtBreak(line, rights) = word else {
         bail!("no statement at a break")
     };
-    ensure!(!premises.is_empty(), "statement with no visits");
+    ensure!(
+        !premises.is_empty() && evidence.arrivals.count_ones() as usize == premises.len(),
+        "missing statement visit"
+    );
     let mut arrivals = Vec::with_capacity(premises.len());
     for claim in premises {
         let Claim::AtBreak(local, actual) = claim else {
@@ -152,6 +167,18 @@ pub(in crate::steps::audit) fn check_conclusion(
     }
 }
 
+// The premises are dense. Their visit numbers need not be.
+fn bits(mut arrivals: u64) -> impl Iterator<Item = u64> {
+    std::iter::from_fn(move || {
+        if arrivals == 0 {
+            return None;
+        }
+        let bit = 1u64 << arrivals.trailing_zeros();
+        arrivals ^= bit;
+        Some(bit)
+    })
+}
+
 // Check the assertion in both directions. Every alternative has a
 // witness and every arrival explains one of the alternatives.
 fn joined(
@@ -167,7 +194,8 @@ fn joined(
             let mut occupied = false;
             let mut vacant = false;
             let mut moves = BTreeSet::new();
-            for line in arrivals {
+            let mut on = 0;
+            for (bit, line) in bits(evidence.arrivals).zip(arrivals) {
                 match line {
                     Line::Full(..)
                     | Line::Reference(..)
@@ -187,20 +215,25 @@ fn joined(
                         ..
                     } => {
                         moves.insert(*line);
+                        on |= bit;
                     }
                     _ => bail!("omitted reason for loss"),
                 }
             }
             let states = if let Join::Unavailable {
                 lines,
-                possible,
+                moved,
                 empty,
                 ..
             } = form
             {
                 !moves.is_empty()
                     && moves.into_iter().eq(lines.iter().copied())
-                    && *possible == occupied
+                    && *moved
+                        == (Coverage {
+                            arrivals: evidence.arrivals,
+                            on,
+                        })
                     && *empty == vacant
             } else {
                 occupied && vacant && moves.is_empty()
@@ -233,7 +266,7 @@ impl JointEvidence {
         let mut causes = Vec::new();
         let mut uses = Vec::new();
         let mut restricted = 0;
-        for (i, l) in arrivals.iter().enumerate() {
+        for (i, (bit, l)) in bits(self.arrivals).zip(arrivals).enumerate() {
             match l {
                 Line::Empty(_)
                 | Line::Shadow {
@@ -306,7 +339,7 @@ impl JointEvidence {
                     restricted += 1;
                     for r in restrictions {
                         for k in &r.holders {
-                            uses.push((r.access, k, i));
+                            uses.push((r.access, k, bit));
                         }
                     }
                 }
@@ -335,7 +368,7 @@ impl JointEvidence {
         for r in &a.restrictions {
             let mut support = None;
             for k in &r.holders {
-                let mut found = BTreeSet::new();
+                let mut found = 0;
                 let mut need = None;
                 uses.retain(|&(access, u, i)| {
                     if access != r.access
@@ -345,16 +378,21 @@ impl JointEvidence {
                     {
                         return true;
                     }
-                    found.insert(i);
+                    found |= i;
                     need = need.max(Some(u.need));
                     false
                 });
                 ensure!(
-                    need == Some(k.need) && r.possible == (found.len() != arrivals.len()),
+                    need == Some(k.need)
+                        && r.coverage
+                            == (Coverage {
+                                arrivals: self.arrivals,
+                                on: found
+                            }),
                     "wrong keeper or certainty of a borrow"
                 );
                 ensure!(
-                    support.get_or_insert_with(|| found.clone()) == &found,
+                    support.get_or_insert(found) == &found,
                     "conjunction without common witnesses"
                 );
             }

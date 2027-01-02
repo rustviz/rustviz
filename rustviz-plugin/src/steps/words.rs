@@ -225,11 +225,28 @@ impl To {
     }
 }
 
+/// Evidence for one clause, in the coordinates of the complete
+/// family. A local premise has one visit of its own. Only
+/// pointwise agreement permits keeping such a premise as is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Coverage {
+    pub arrivals: u64,
+    pub on: u64,
+}
+
+impl Coverage {
+    pub const LOCAL: Self = Self { arrivals: 1, on: 1 };
+
+    fn possible(self) -> bool {
+        self.on != self.arrivals
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Exit {
     Plain,
     MaybeDropped { still: bool },
-    Departed { lines: Vec<usize>, possible: bool },
+    Departed { lines: Vec<usize>, moved: Coverage },
     Dropped,
     Moved(usize),
 }
@@ -309,12 +326,12 @@ pub enum BorrowedPlace {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Remaining {
     pub place: BorrowedPlace,
-    pub possible: bool,
+    pub coverage: Coverage,
 }
 
 impl Remaining {
     fn explain(self, owner: &str) -> String {
-        let verb = if self.possible {
+        let verb = if self.coverage.possible() {
             "may still be"
         } else {
             "is still"
@@ -397,7 +414,7 @@ pub struct Keeper {
 pub struct Restriction {
     pub access: Borrowing,
     pub holders: Vec<Keeper>,
-    pub possible: bool,
+    pub coverage: Coverage,
 }
 
 /// Only a construction with checked contents can claim a particular
@@ -533,8 +550,7 @@ pub enum Readers {
     /// Even when both names are certain, copying can make the
     /// number of distinct loans vary from one arrival to another.
     Across {
-        certain: Vec<String>,
-        possible: Vec<Vec<String>>,
+        groups: Vec<(Coverage, Vec<String>)>,
     },
 }
 
@@ -808,7 +824,7 @@ pub enum Join {
     Unavailable {
         name: String,
         lines: Vec<usize>,
-        possible: bool,
+        moved: Coverage,
         empty: bool,
     },
 }
@@ -1232,13 +1248,21 @@ impl Readers {
                 };
                 format!("{reason} {finish} before {call} uses its mutable borrow.")
             }
-            Self::Across { certain, possible } => {
+            Self::Across { groups } => {
                 let mut clauses = Vec::new();
-                let mut groups = possible.iter();
-                if !certain.is_empty() {
+                let mut possible = groups
+                    .iter()
+                    .filter(|(c, _)| c.possible())
+                    .map(|(_, names)| names);
+                let which = if possible.clone().next().is_some() {
+                    "Any such borrow"
+                } else {
+                    "Each immutable borrow"
+                };
+                if let Some((_, certain)) = groups.iter().find(|(c, _)| !c.possible()) {
                     let mut text =
                         format!("Rust still needs {target} for {}", conjunction(certain));
-                    if let Some(names) = groups.next() {
+                    if let Some(names) = possible.next() {
                         text.push_str(&format!(
                             ", and may also need it for {}",
                             conjunction(names)
@@ -1246,17 +1270,12 @@ impl Readers {
                     }
                     clauses.push(text);
                 }
-                for names in groups {
+                for names in possible {
                     clauses.push(format!(
                         "Rust may still need {target} for {}",
                         conjunction(names)
                     ));
                 }
-                let which = if possible.is_empty() {
-                    "Each immutable borrow"
-                } else {
-                    "Any such borrow"
-                };
                 clauses.push(format!(
                     "{which} ends before {call} uses its mutable borrow."
                 ));
@@ -1344,7 +1363,7 @@ impl Restriction {
         } else {
             "by"
         };
-        let verb = match (self.possible, relation == "by") {
+        let verb = match (self.coverage.possible(), relation == "by") {
             (false, true) => "is",
             (true, true) => "may be",
             (false, false) => "is still",
@@ -1370,7 +1389,7 @@ impl Restriction {
         Self {
             access,
             holders,
-            possible: false,
+            coverage: Coverage::LOCAL,
         }
     }
 }
@@ -1399,12 +1418,12 @@ impl Join {
             Unavailable {
                 name,
                 lines,
-                possible,
+                moved,
                 empty,
             } => {
                 let start = if *empty {
                     "may have no value yet or may have moved"
-                } else if *possible {
+                } else if moved.possible() {
                     "may have moved"
                 } else {
                     "moved"
@@ -1790,13 +1809,13 @@ impl Claim {
                     Exit::MaybeDropped { still } => {
                         format!("{end} {}", conditional_drop("it", ty, *still, "here"))
                     }
-                    Exit::Departed { lines, possible } => {
+                    Exit::Departed { lines, moved } => {
                         let what = if *ty == Kind::STRING {
                             "String"
                         } else {
                             "value"
                         };
-                        let how = if *possible { "may have moved" } else { "moved" };
+                        let how = if moved.possible() { "may have moved" } else { "moved" };
                         format!("{end} Its {what} {how} {}.", dates(lines))
                     }
                     Exit::Dropped if *ty == Kind::STRING => {
@@ -2150,7 +2169,7 @@ mod tests {
                 why:EndCause::Last{next:NextValue::None,here:None,names:vec![r()],line:Some(7)},
                 issued:vec![],
                 access: Borrowing::SHARED,
-                still: Some(Remaining{place:BorrowedPlace::Binding,possible:false}),
+                still: Some(Remaining{place:BorrowedPlace::Binding,coverage:Coverage::LOCAL}),
                 owner: x(),
             }
             .say(),

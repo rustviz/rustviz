@@ -3,7 +3,7 @@
 //! Observe all arrivals at the operation, including those on which
 //! there is no returning arrow or no loss of storage.
 use super::*;
-use crate::steps::words::Readers;
+use crate::steps::words::{Coverage, Readers};
 use history::{Demand, End, Holder, State};
 
 #[derive(Default)]
@@ -34,26 +34,29 @@ impl Consequences {
             }
             ((), active.ways, f.bindings[slot].label.clone())
         }));
-        let mut possible = Vec::new();
-        let mut certain = Vec::new();
-        for group in classes {
-            if group.support == all {
-                certain = group.names;
-            } else {
-                possible.push(group.names);
-            }
-        }
-        if possible.is_empty() {
+        let mut groups = classes
+            .into_iter()
+            .map(|g| {
+                (
+                    Coverage {
+                        arrivals: all,
+                        on: g.support,
+                    },
+                    g.names,
+                )
+            })
+            .collect::<Vec<_>>();
+        if matches!(groups.as_slice(), [(c, _)] if c.on == all) {
             let loans = charges.values().next().unwrap().len();
             if charges.values().all(|ds| ds.len() == loans) {
                 return Readers::Present {
-                    holders: certain,
+                    holders: groups.pop().unwrap().1,
                     lifetime,
                     loans,
                 };
             }
         }
-        Readers::Across { certain, possible }
+        Readers::Across { groups }
     }
 
     pub fn collect(f: &Function, t: &Table<'_>) -> Result<Self> {
