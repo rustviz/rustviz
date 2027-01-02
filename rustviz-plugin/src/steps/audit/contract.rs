@@ -728,7 +728,7 @@ impl Contract {
         Ok(())
     }
 
-    // Placement uses the dot. The sentence cites the target.
+    // Return the date of the act and the token identifying its place.
     // A replacing drop must be on this very dot.
     fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<(usize, written::Place)> {
         let cause = h.events.get(k).context("missing cause of loss")?;

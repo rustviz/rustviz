@@ -257,6 +257,8 @@ pub enum Change {
     Read,
     Update,
     SharedBorrow,
+    /// A grouped mark dates the end of the formatting call.
+    Formatting,
     Reservation,
 }
 
@@ -545,6 +547,7 @@ impl Stretch {
                     Change::Read => "read",
                     Change::Update => "update",
                     Change::SharedBorrow => "immutable borrow",
+                    Change::Formatting => "call, which ends",
                     Change::Reservation => "reservation",
                 };
                 format!("The borrow behind {x} can’t extend past this {what} on L{line}.")
@@ -798,6 +801,7 @@ impl Line {
                     }
                     Change::Read => "was read",
                     Change::SharedBorrow => "was borrowed immutably",
+                    Change::Formatting => "was borrowed immutably by the call that ended",
                     Change::Update => "was updated",
                 };
                 let subject = subject(owner, *through);

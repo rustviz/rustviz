@@ -2,6 +2,7 @@
 //! These tests use only the two SVGs, public inventory and source.
 //! The stricter history-to-geometry comparison runs in the plugin.
 mod dates;
+mod positions;
 
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
@@ -60,6 +61,11 @@ fn panel<'a>(s: &'a str, kind: &str, height: i32) -> Document<'a> {
             e.tag_name().name(),
             "script" | "foreignObject" | "a" | "image" | "use"
         ));
+        // These measurements assume panel coordinates. Only the
+        // arrowhead has a local origin, checked against the shaft.
+        if e.has_attribute("transform") {
+            assert!(e.has_tag_name("polygon") && e.attribute("class") == Some("arrow-head"));
+        }
         for a in e.attributes() {
             assert!(
                 !a.name().starts_with("on") && a.name() != "href",
@@ -160,7 +166,7 @@ struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
-    baselines: Vec<usize>,
+    tracks: BTreeMap<usize, std::ops::RangeInclusive<usize>>,
     ends: std::cell::OnceCell<(usize, dates::Ends)>,
 }
 
@@ -171,15 +177,27 @@ impl<'a> Source<'a> {
         let mut visible = vec![];
         let directives = directives(text);
         let mut original = text.split('\n');
-        let mut baselines = vec![];
+        let mut previous: Option<(usize, usize)> = None;
+        let mut tracks = BTreeMap::new();
         for row in code.descendants().filter(|n| n.has_tag_name("text")) {
             let i = visible.len() + 1;
             assert_eq!(number(row, "data-rv-line"), i);
             assert_eq!(row.attribute("data-rv-id").unwrap(), format!("code:L{i}"));
             assert_eq!(row.attribute("data-rv-kind"), Some("code_line"));
             let y = number(row, "y");
-            assert!(baselines.last().is_none_or(|&prev| y > prev));
-            baselines.push(y);
+            let spread = row
+                .attribute("data-rv-spread")
+                .map_or(0, |_| number(row, "data-rv-spread"));
+            let top = y - 5 - spread / 2;
+            // Every point of the interval must be nearer this
+            // printed baseline, even if its declared spread is wrong.
+            if let Some((above, bottom)) = previous {
+                assert!(above < y && bottom < top);
+                assert!(top.abs_diff(y) < top.abs_diff(above));
+                assert!(bottom.abs_diff(above) < bottom.abs_diff(y));
+            }
+            previous = Some((y, top + spread));
+            tracks.insert(i, top..=top + spread);
             let gutter = row.first_element_child().unwrap();
             assert_eq!(gutter.attribute("class"), Some("line-number"));
             assert_eq!(gutter.text().unwrap().trim(), i.to_string());
@@ -200,7 +218,7 @@ impl<'a> Source<'a> {
             text,
             physical,
             visible,
-            baselines,
+            tracks,
             ends: Default::default(),
         }
     }
@@ -331,7 +349,6 @@ impl Source<'_> {
 
 struct Conflict {
     code: &'static str,
-    line: usize,
     issued: Bytes,
     lost: Bytes,
 }
@@ -424,9 +441,9 @@ impl Question<'_> {
                         && matches_issue(&c.issued)
                         && spans.iter().any(|s| {
                             s["is_primary"] == !end
+                                // Rustc may underline only the place. Check
+                                // the date independently against the syntax.
                                 && covers(s, &c.lost)
-                                && s["line_start"].as_u64().unwrap() as usize <= c.line
-                                && c.line <= s["line_end"].as_u64().unwrap() as usize
                         })
                 }) {
                     expired = true;
@@ -647,7 +664,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         fresh.push('_');
     }
     let load = format!("let {fresh} = *");
-    dates::writes(group, source);
+    positions::check(group, source);
     let mut visible_names = BTreeSet::new();
     let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();
@@ -670,24 +687,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             kind == "line" || settled
         );
         if settled {
-            let path = mark.first_element_child().unwrap();
-            let end = path
-                .attribute("points")
-                .unwrap()
-                .rsplit(',')
-                .next()
-                .unwrap();
-            let y: usize = end.parse().unwrap();
-            let row = (0..source.baselines.len())
-                .min_by_key(|&i| y.abs_diff(source.baselines[i]))
-                .unwrap();
+            // The endpoint was measured in positions::check.
+            let row = number(mark, "data-rv-line-end");
             let unfinished = group.children().any(|m| {
                 m.attribute("data-rv-kind") == Some("scope")
                     && m.attribute("data-rv-var") == Some(slot)
                     && m.attribute("data-rv-line-end")
-                        .is_some_and(|last| row + 1 < last.parse().unwrap())
+                        .is_some_and(|last| row < last.parse().unwrap())
             });
-            assert!(!unfinished, "full ink for {name} on L{}", row + 1);
+            assert!(!unfinished, "full ink for {name} on L{row}");
         }
         if matches!(kind, "line" | "scope" | "connector") {
             assert!(!mark.has_attribute("pointer-events"));
@@ -696,20 +704,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             assert!(hit.has_tag_name("polyline"));
             assert_eq!(hit.attribute("class"), Some("hit"));
             assert_eq!(number(hit, "stroke-width"), 13);
-            let heights = |path: Node<'_, '_>| {
-                path.attribute("points")
-                    .unwrap()
-                    .split_whitespace()
-                    .map(|at| at.split_once(',').unwrap().1.parse::<usize>().unwrap())
-                    .collect::<Vec<_>>()
-            };
-            let target = heights(hit);
+            let target = positions::heights(hit);
             assert!(target.len() == 2 && target[0] < target[1]);
             let ink: Vec<_> = paths.collect();
             assert!(matches!(ink.len(), 1 | 2));
             for path in ink {
                 assert!(path.has_tag_name("polyline") && !path.has_attribute("class"));
-                assert_eq!(target, heights(path));
+                assert_eq!(target, positions::heights(path));
             }
         }
         if kind == "temporary" {
@@ -766,16 +767,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert!(mark.children().any(|n| n.has_tag_name("polygon")));
             }
             "dot" => {
-                // Independently read the nearest printed line. Use the
-                // actual baseline, without trusting the track metadata.
-                let y = number(mark.first_element_child().unwrap(), "cy");
-                let d = y.abs_diff(source.baselines[a - 1]);
-                if a > 1 {
-                    assert!(d < y.abs_diff(source.baselines[a - 2]));
-                }
-                if let Some(&next) = source.baselines.get(a) {
-                    assert!(d < y.abs_diff(next));
-                }
                 let triangle = mark
                     .children()
                     .any(|n| n.attribute("class") == Some("notch"));
@@ -792,15 +783,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .children()
                     .any(|n| n.has_tag_name("text") && n.text() == Some(digits)));
                 assert!(mark.children().any(|n| n.has_tag_name("polygon")));
-                let hit = mark.first_element_child().unwrap();
-                assert!(hit.has_tag_name("rect"));
-                let y = number(hit, "y") + number(hit, "height") / 2;
-                let nearest = y.abs_diff(source.baselines[a - 1]);
-                assert!(source
-                    .baselines
-                    .iter()
-                    .enumerate()
-                    .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
             }
             "connector" => {
                 let [message] = &details.items[..] else {
@@ -921,6 +903,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             "E0502"
                         }
                     } else if sentence.contains(" was borrowed immutably on L")
+                        || sentence.contains(" was borrowed immutably by the call that ended on L")
                         || sentence.contains(" was borrowed mutably once ")
                             && sentence.contains("’s arguments were ready, on L")
                     {
@@ -934,7 +917,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert!(path.contains(&issued), "{name} {sentence}");
                     invalid = Some(Conflict {
                         code,
-                        line: dates::number_in(sentence).unwrap(),
                         issued,
                         lost: source.bytes(loss[0]),
                     });
@@ -1038,11 +1020,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
 }
 
 pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
+    verify_timeline(src, rv, &rv.timeline_panel_string(), oracle)
+}
+
+pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Report {
     let normalized = normalized(src);
-    let (left, right) = (rv.code_panel_string(), rv.timeline_panel_string());
+    let left = rv.code_panel_string();
     let code = panel(&left, "code", rv.height());
     let source = Source::read(&normalized, &code);
-    let timeline = panel(&right, "timeline", rv.height());
+    let timeline = panel(right, "timeline", rv.height());
     let mut r = Report::default();
     let mut ids = BTreeSet::new();
     for n in code.descendants().chain(timeline.descendants()) {

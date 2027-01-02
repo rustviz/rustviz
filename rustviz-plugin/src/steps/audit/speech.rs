@@ -590,6 +590,7 @@ impl Reader<'_> {
                         " was borrowed mutably"
                     }
                     Change::SharedBorrow => " was borrowed immutably",
+                    Change::Formatting => " was borrowed immutably by the call that ended",
                     Change::Read => " was read",
                     Change::Update => " was updated",
                 })?;
@@ -657,6 +658,7 @@ impl Reader<'_> {
                     Change::Reservation => "reservation",
                     Change::Borrow => "mutable borrow",
                     Change::SharedBorrow => "immutable borrow",
+                    Change::Formatting => "call, which ends",
                     Change::Move => "move",
                     Change::Update => "update",
                     Change::Read => "read",

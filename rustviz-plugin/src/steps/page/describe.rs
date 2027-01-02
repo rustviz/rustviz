@@ -156,22 +156,32 @@ impl Book<'_> {
             };
             (source.token, access.through)
         };
-        // Cite the token we link, even when placement waits for
-        // an operand on a later row. Only activation names a
-        // separate boundary, the end of the argument list.
-        let at = |kind, (site, through): (Site, bool)| (kind, site.first, site, through);
+        // The link identifies the place. The date belongs to the
+        // act that changes the column, including a replacing drop.
+        let at = |i: Id, kind, (site, through)| (kind, h.events[i].row, site, through);
         let (cause, row, site, through) = match loss {
-            Loss::Move(i) => at(Change::Move, (argument(h, i), false)),
-            Loss::Replace(i) => at(Change::Assignment, assignment(h, i)),
-            Loss::Update(i) => at(Change::Update, assignment(h, i)),
+            Loss::Move(i) => at(i, Change::Move, (argument(h, i), false)),
+            Loss::Replace(i) => at(i, Change::Assignment, assignment(h, i)),
+            Loss::Update(i) => at(i, Change::Update, assignment(h, i)),
             Loss::Read(i) => at(
+                i,
                 Change::Read,
                 (argument(h, i), matches!(h.events[i].action, Load { .. })),
             ),
-            Loss::Close(_) => at(Change::End, (last_byte(owner.scope), false)),
-            Loss::Borrow(i) => at(Change::Borrow, address(i)),
-            Loss::SharedBorrow(i) => at(Change::SharedBorrow, address(i)),
-            Loss::Reservation(i) => at(Change::Reservation, address(i)),
+            Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope), false),
+            Loss::Borrow(i) => at(i, Change::Borrow, address(i)),
+            Loss::SharedBorrow(i) => {
+                let (site, through) = address(i);
+                // Several inputs can be grouped on a single return.
+                // Only the end of that call has the date of the dot.
+                let kind = if site.first < h.events[i].row {
+                    Change::Formatting
+                } else {
+                    Change::SharedBorrow
+                };
+                at(i, kind, (site, through))
+            }
+            Loss::Reservation(i) => at(i, Change::Reservation, address(i)),
             Loss::Activation(i) => {
                 let (name, path) = &body.calls[&i];
                 let (_, end) = reservation(h, h.shared.loans[&k].owner, i);

@@ -2917,7 +2917,7 @@ fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
 }
 
 #[test]
-fn a_format_conflict_cites_the_underlined_name_while_the_dot_marks_completion() {
+fn a_format_conflict_links_the_name_and_dates_the_dot() {
     for (example, name, dot, row, start, end) in [
         ("17/last_loan", "price", "28", 26, 8, 13),
         ("19/last_pointer", "r", "9", 7, 8, 9),
@@ -2925,7 +2925,9 @@ fn a_format_conflict_cites_the_underlined_name_while_the_dot_marks_completion() 
     ] {
         let p = draw(example);
         let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-        let reason = format!("{name} was borrowed immutably on L{row}, so you can’t use old.");
+        let reason = format!(
+            "{name} was borrowed immutably by the call that ended on L{dot}, so you can’t use old."
+        );
         let line = marks(&doc, "line")
             .find(|n| n.attribute("data-tooltip-text") == Some(&reason))
             .unwrap();

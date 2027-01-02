@@ -1623,19 +1623,26 @@ fn read_both_ends_of_a_handoff_and_the_intervening_close() {
 fn even_two_matching_texts_must_explain_the_right_loan() {
     for (example, before, after) in [
         ("19/braces", " add still needs the reference.", ""),
+        ("18/store_tracks", "reassigned on L9", "reassigned on L7"),
+        ("18/store_tracks", "assignment on L9", "assignment on L7"),
         (
             "19/last_pointer",
-            "r was borrowed immutably on L7",
-            "What r points to was borrowed immutably on L7",
+            "r was borrowed immutably by the call that ended on L9",
+            "What r points to was borrowed immutably by the call that ended on L9",
         ),
         (
             "17/last_loan",
-            "price was borrowed immutably on L26",
-            "price was borrowed immutably on L28",
+            "price was borrowed immutably by the call that ended on L28",
+            "price was borrowed immutably by the call that ended on L26",
         ),
         (
             "19/last_pointer",
-            "r was borrowed immutably on L7",
+            "r was borrowed immutably by the call that ended on L9",
+            "r was borrowed immutably by the call that ended on L7",
+        ),
+        (
+        "19/last_pointer",
+            "r was borrowed immutably by the call that ended on L9",
             "r was borrowed immutably on L9",
         ),
         (

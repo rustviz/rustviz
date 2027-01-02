@@ -62,7 +62,7 @@
   <strong role="heading" aria-level="3">What isn't drawn</strong>
   <ul>
     <li>An arrow for a number, <code>bool</code> or <code>char</code> read only in a calculation or comparison: <code>next(x)</code> has an arrow from <code>x</code>, <code>next(x + 1)</code> has none.</li>
-    <li>An arrow between two dots on different rows. You can also see two dots for a copy through <code>*</code> if they share a column or a borrow ends in between. In <code>let b = &amp;a; a = *b;</code> the copy comes first, then the borrow ends, then the write.</li>
+    <li>An arrow when a value leaves on one row and arrives on a later one. You see two dots; point at each to read where the value goes. The same happens on one row in <code>let b = &amp;a; a = *b;</code>: first the copy, then the borrow ends, then the write.</li>
     <li>Numbers, <code>bool</code>, <code>char</code> and <code>()</code> that go straight from one call into another.</li>
     <li>A call that neither takes nor gives back anything the drawing shows, such as <code>hello()</code>.</li>
   </ul>

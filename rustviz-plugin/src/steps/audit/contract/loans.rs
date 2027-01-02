@@ -221,8 +221,7 @@ impl Loans<'_> {
             bail!("invalid issue")
         };
         links.extend([owner.token, source.token]);
-        let mut activation = None;
-        let (cause, site, through) = match lost {
+        let (cause, site, through, row) = match lost {
             Loss::Move(k) => {
                 let Action::Read {
                     source,
@@ -233,10 +232,10 @@ impl Loans<'_> {
                     bail!("missing move")
                 };
                 ensure!(source.slot == x, "wrong move");
-                (Why::Move, source.token, false)
+                (Why::Move, source.token, false, h.events[k].row)
             }
             Loss::Replace(k) => {
-                let (_, target) = c.assignment(h, k)?;
+                let (row, target) = c.assignment(h, k)?;
                 ensure!(target.slot == x, "wrong replacement");
                 let source = h.shared.loans[&issue].receipt;
                 let same = match h.events[k].action {
@@ -256,7 +255,7 @@ impl Loans<'_> {
                     h.events[k].action,
                     Action::Store { .. } | Action::DropThrough { .. }
                 );
-                (Why::Assignment, target.token, through)
+                (Why::Assignment, target.token, through, row)
             }
             Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Reservation(k) => {
                 let Action::Borrow { source, access, .. } = h.events[k].action else {
@@ -271,7 +270,23 @@ impl Loans<'_> {
                     (Loss::SharedBorrow(_), BorrowKind::Shared)
                         if initial.kind == BorrowKind::Mutable =>
                     {
-                        Why::SharedBorrow
+                        if source.token.first == h.events[k].row {
+                            Why::SharedBorrow
+                        } else {
+                            let call = h.shared.arguments.get(&k).context("missing call")?.call;
+                            ensure!(
+                                matches!(
+                                    h.events[call].action,
+                                    Action::Call {
+                                        format: Some(_),
+                                        ..
+                                    }
+                                ) && matches!(h.events[call-1].action, Action::Complete {call: id} if id == call)
+                                    && h.events[call - 1].row == h.events[k].row,
+                                "missing grouped return"
+                            );
+                            Why::Formatting
+                        }
                     }
                     (Loss::Reservation(_), BorrowKind::Reserved)
                         if initial.kind == BorrowKind::Mutable =>
@@ -280,7 +295,7 @@ impl Loans<'_> {
                     }
                     _ => bail!("compatible loans"),
                 };
-                (why, source.token, access.through)
+                (why, source.token, access.through, h.events[k].row)
             }
             Loss::Read(k) => {
                 let (Action::Read {
@@ -304,6 +319,7 @@ impl Loans<'_> {
                     Why::Read,
                     source.token,
                     matches!(h.events[k].action, Action::Load { .. }),
+                    h.events[k].row,
                 )
             }
             Loss::Update(k) => {
@@ -333,6 +349,7 @@ impl Loans<'_> {
                     Why::Update,
                     target.token,
                     matches!(h.events[k].action, Action::Store { .. }),
+                    c.assignment(h, k)?.0,
                 )
             }
             Loss::Activation(call) => {
@@ -353,23 +370,22 @@ impl Loans<'_> {
                 let date = h.end(after)?;
                 let call = (path.first < date || source.token.first < date)
                     .then(|| c.calls[&call].0.clone());
-                activation = Some(date);
-                (Why::Activation(call), path, access.through)
+                (Why::Activation(call), path, access.through, date)
             }
             Loss::Close(s) => {
                 ensure!(s == x, "wrong end of storage");
-                (Why::End, end_token(file, owner.scope, "}")?, false)
+                (
+                    Why::End,
+                    end_token(file, owner.scope, "}")?,
+                    false,
+                    owner.scope.last,
+                )
             }
         };
         let line = file.lines.partition_point(|&p| p <= site.start);
         ensure!(line == site.first, "wrong conflict link");
         links.push(site);
-        Ok((
-            owner.label.clone(),
-            cause,
-            activation.unwrap_or(line),
-            through,
-        ))
+        Ok((owner.label.clone(), cause, row, through))
     }
 
     // The last demand can be later than the close of the pointer

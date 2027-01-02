@@ -1,5 +1,5 @@
-//! Read citations in the two printed panels. Neither the date of
-//! a transfer dot nor the first row in a diagnostic defines an end.
+//! Read dates from source occurrences. The same operation can be
+//! pictured here and cited in an answer much further down the page.
 use super::*;
 use syn::{spanned::Spanned, visit::Visit, Expr};
 
@@ -7,6 +7,44 @@ use syn::{spanned::Spanned, visit::Visit, Expr};
 pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
     assignments: BTreeMap<usize, usize>,
+    bindings: BTreeMap<usize, usize>,
+    macros: Vec<(Bytes, usize)>,
+    fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
+    calculations: BTreeMap<(usize, usize), usize>,
+    tails: BTreeMap<usize, Tail>,
+}
+
+// A call that is itself a block tail delivers () at the brace.
+// Other result types are delivered at the call. This distinction
+// is semantic even in a function whose signature we cannot see.
+struct Tail {
+    bytes: Bytes,
+    close: usize,
+    unit: std::cell::OnceCell<bool>,
+}
+
+impl Tail {
+    fn unit(&self, source: &Source<'_>, prefix: usize) -> bool {
+        *self.unit.get_or_init(|| {
+            let mut code = source.text.to_string();
+            let end = prefix + self.bytes.end;
+            code.insert_str(end, "; }");
+            code.insert_str(prefix + self.bytes.start, "{ let _: () = ");
+            let errors = diagnostics(&code).unwrap();
+            assert!(
+                errors.is_empty() || errors.iter().any(|e| e["code"]["code"] == "E0308"),
+                "{errors:?}"
+            );
+            errors.is_empty()
+        })
+    }
+}
+
+fn ungroup(mut e: &Expr) -> &Expr {
+    while let Expr::Paren(p) = e {
+        e = &p.expr;
+    }
+    e
 }
 
 fn operand(mut e: &Expr) -> &Expr {
@@ -19,10 +57,74 @@ fn operand(mut e: &Expr) -> &Expr {
     }
 }
 
+fn assignment(e: &Expr) -> Option<(&Expr, &Expr)> {
+    use syn::BinOp::*;
+    match e {
+        Expr::Assign(a) => Some((&a.left, &a.right)),
+        Expr::Binary(b)
+            if matches!(
+                b.op,
+                AddAssign(_) | SubAssign(_) | MulAssign(_) | DivAssign(_) | RemAssign(_)
+            ) =>
+        {
+            Some((&b.left, &b.right))
+        }
+        _ => None,
+    }
+}
+
+fn scalar(e: &Expr) -> bool {
+    matches!(e, Expr::Lit(_))
+        || matches!(e, Expr::Unary(u)
+        if matches!(u.op, syn::UnOp::Neg(_)) && matches!(ungroup(&u.expr), Expr::Lit(_)))
+}
+
+// A constant or calculation can have just one link, the name
+// being declared. Follow the initializer to its supplying tail.
+// A block delivers its own unit value even after an assignment.
+fn supplied(e: &Expr) -> usize {
+    let mut value = ungroup(e);
+    let mut close = None;
+    while let Expr::Block(b) = value {
+        let end = b.block.span().end().line;
+        let Some(syn::Stmt::Expr(tail, None)) = b.block.stmts.last() else {
+            return end;
+        };
+        close = Some(end);
+        value = ungroup(tail);
+    }
+    if scalar(value) {
+        if close.is_some() {
+            value.span().start().line
+        } else {
+            e.span().end().line
+        }
+    } else if matches!(value, Expr::Tuple(t) if t.elems.is_empty()) {
+        close.unwrap_or(e.span().end().line)
+    } else if assignment(value).is_some() {
+        close.unwrap_or(value.span().end().line)
+    } else {
+        value.span().end().line
+    }
+}
+
 impl Ends {
     fn add(&mut self, token: impl Spanned, value: impl Spanned) {
         self.operations
             .insert(token.span().byte_range().start, value.span().end().line);
+    }
+
+    // The link to a field can be a literal in the tail of a block.
+    // The value goes into the aggregate when the field is complete.
+    fn inputs<'a>(&mut self, head: impl Spanned, e: &Expr, fields: impl Iterator<Item = &'a Expr>) {
+        let at = head.span().byte_range().start;
+        self.add(head, e);
+        self.fields.insert(
+            at,
+            fields
+                .map(|v| (v.span().byte_range(), ungroup(v).span().end().line))
+                .collect(),
+        );
     }
 
     fn write(&mut self, left: &Expr, right: &Expr) {
@@ -38,22 +140,54 @@ impl<'a> Visit<'a> for Ends {
         // A write includes the complete right operand. Record it
         // after visiting the dereference on the left.
         syn::visit::visit_expr(self, e);
+        if let Some((left, right)) = assignment(e) {
+            self.write(left, right);
+            return;
+        }
+        let inner = ungroup(e);
+        if matches!(inner, Expr::Binary(_) | Expr::Unary(_)) {
+            let bytes = e.span().byte_range();
+            let row = if scalar(inner) {
+                inner.span().start().line
+            } else {
+                inner.span().end().line
+            };
+            self.calculations.insert((bytes.start, bytes.end), row);
+        }
         match e {
-            Expr::Assign(a) => self.write(&a.left, &a.right),
-            Expr::Binary(b)
-                if matches!(
-                    b.op,
-                    syn::BinOp::AddAssign(_)
-                        | syn::BinOp::SubAssign(_)
-                        | syn::BinOp::MulAssign(_)
-                        | syn::BinOp::DivAssign(_)
-                        | syn::BinOp::RemAssign(_)
-                ) =>
-            {
-                self.write(&b.left, &b.right)
+            Expr::Block(b) => {
+                let Some(syn::Stmt::Expr(tail, None)) = b.block.stmts.last() else {
+                    return;
+                };
+                let call = ungroup(tail);
+                let start = match call {
+                    Expr::Call(c) => operand(&c.func).span(),
+                    Expr::MethodCall(c) => c.method.span(),
+                    Expr::Macro(m) => m.mac.path.span(),
+                    _ => return,
+                };
+                let close = b.block.span().end().line;
+                if close > call.span().end().line {
+                    self.tails.insert(
+                        start.byte_range().start,
+                        Tail {
+                            bytes: tail.span().byte_range(),
+                            close,
+                            unit: Default::default(),
+                        },
+                    );
+                }
             }
             Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.add(operand(e), &u.expr),
-            Expr::Call(c) => self.add(operand(&c.func), e),
+            Expr::Reference(r) => {
+                // Taking the address of *p uses p without a load.
+                self.operations
+                    .remove(&operand(&r.expr).span().byte_range().start);
+            }
+            Expr::Call(c) => self.inputs(operand(&c.func), e, c.args.iter()),
+            Expr::Struct(s) => self.inputs(&s.path, e, s.fields.iter().map(|f| &f.expr)),
+            Expr::Tuple(t) => self.inputs(e, e, t.elems.iter()),
+            Expr::Path(_) => self.add(e, e),
             Expr::MethodCall(m) => self.add(&m.method, e),
             _ => {}
         }
@@ -61,6 +195,10 @@ impl<'a> Visit<'a> for Ends {
 
     fn visit_macro(&mut self, m: &'a syn::Macro) {
         self.add(&m.path, m);
+        // An implicit borrow linked inside an invocation belongs
+        // to the whole invocation, also for an imported macro.
+        self.macros
+            .push((m.span().byte_range(), m.span().end().line));
     }
 
     fn visit_local(&mut self, l: &'a syn::Local) {
@@ -71,6 +209,8 @@ impl<'a> Visit<'a> for Ends {
         };
         if let (syn::Pat::Ident(id), Some(init)) = (pat, &l.init) {
             self.add(&id.ident, &init.expr);
+            self.bindings
+                .insert(id.ident.span().byte_range().start, supplied(&init.expr));
         }
     }
 }
@@ -84,43 +224,97 @@ fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
     })
 }
 
-// The two column dots can share a link to the target even when a
-// loan ends between them. The last linked dot must be the receipt.
-// A triangle for a replaced value must itself stand at that date.
-pub(super) fn writes(group: Node<'_, '_>, source: &Source<'_>) {
+pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
     let (prefix, ends) = index(source);
-    let mut receipts = BTreeMap::new();
-    for dot in group
-        .children()
-        .filter(|d| d.attribute("data-rv-kind") == Some("dot"))
-    {
-        let d = caption(dot, source);
-        let row = number(dot, "data-rv-line");
-        for i in d.items.iter().filter(|i| i.fact["Event"].is_number()) {
-            for &link in &i.pieces {
-                let at = d.pieces[link - 1][0];
-                let key = source.bytes(at).start - prefix;
-                if let Some(&last) = ends.assignments.get(&key) {
-                    if dot.has_attribute("data-rv-drop") {
-                        assert_eq!(row, last, "replacement at {at:?}");
-                    }
-                    let seen = receipts.entry(at).or_insert((row, last));
-                    seen.0 = seen.0.max(row);
-                }
+    let key = source.bytes(at).start - prefix;
+    ends.operations
+        .get(&key)
+        .copied()
+        .or_else(|| {
+            ends.macros
+                .iter()
+                .find(|(span, _)| span.contains(&key))
+                .map(|&(_, row)| row)
+        })
+        .unwrap_or(at[0])
+}
+
+// A saved input and its receipt have the same two links. Distinguish
+// them in evaluation order before looking at any row or coordinate.
+#[derive(Default)]
+pub(super) struct Transfers(BTreeMap<([usize; 3], [usize; 3]), u64>);
+
+impl Transfers {
+    pub(super) fn record(&mut self, d: &Details) {
+        for item in &d.items {
+            if let (Some(id), &[a, b, ..]) = (item.fact["Event"].as_u64(), item.pieces.as_slice()) {
+                let last = self
+                    .0
+                    .entry((d.pieces[a - 1][0], d.pieces[b - 1][0]))
+                    .or_default();
+                *last = (*last).max(id);
             }
         }
     }
-    for (at, (row, last)) in receipts {
-        assert_eq!(row, last, "write at {at:?}");
-    }
-}
 
-fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
-    let (prefix, ends) = index(source);
-    ends.operations
-        .get(&(source.bytes(at).start - prefix))
-        .copied()
-        .unwrap_or(at[0])
+    pub(super) fn check(&self, source: &Source<'_>, d: &Details, row: usize) {
+        let (prefix, ends) = index(source);
+        let key = |at| source.bytes(at).start - prefix;
+        for item in &d.items {
+            let links: Vec<_> = item.pieces.iter().map(|&i| &d.pieces[i - 1]).collect();
+            let first = links[0];
+            let at = first[0];
+            let fact = &item.fact;
+            let expected = if let Some(id) = fact["Event"].as_u64() {
+                let start = key(at);
+                let stop = source.bytes(*first.last().unwrap()).end - prefix;
+                let mut date = ends
+                    .calculations
+                    .get(&(start, stop))
+                    .or_else(|| ends.bindings.get(&start))
+                    .copied()
+                    .unwrap_or_else(|| end(source, at));
+                if let Some(tail) = ends.tails.get(&start) {
+                    if tail.unit(source, *prefix) {
+                        date = tail.close;
+                    }
+                }
+                if let [_, second, rest @ ..] = links.as_slice() {
+                    let to = second[0];
+                    if self.0[&(at, to)] == id {
+                        if let Some(&write) = ends.assignments.get(&key(to)) {
+                            date = write;
+                        } else if let [close] = rest {
+                            if source.token(close[0]) == "}" {
+                                date = close[0][0];
+                            }
+                        }
+                    }
+                }
+                date
+            } else if fact["Release"].is_number() || fact["Direct"].is_array() {
+                end(source, at)
+            } else if fact["Element"].is_array() {
+                ends.fields[&key(links[1][0])]
+                    .iter()
+                    .find(|(span, _)| span.contains(&key(at)))
+                    .expect("missing field")
+                    .1
+            } else if fact["End"].is_number() {
+                at[0]
+            } else {
+                // The column close already covers Storage. A construction's
+                // type accompanies its result. A paired sign follows its arrow.
+                assert!(
+                    fact["Storage"].is_array()
+                        || fact["ResultType"].is_number()
+                        || fact["Function"].is_number()
+                );
+                continue;
+            };
+            assert_eq!(row, expected, "{fact} at {links:?}");
+        }
+    }
 }
 
 pub(super) fn number_in(text: &str) -> Option<usize> {
@@ -171,6 +365,16 @@ fn moved(mark: Node<'_, '_>, source: &Source<'_>, line: usize) -> Bytes {
     source.bytes(at)
 }
 
+// A same-row answer underlines the semicolon where an edit
+// fits. The last operation link precedes that extra address.
+pub(super) fn links(source: &Source<'_>, d: &Details, i: &Item) -> Vec<[usize; 3]> {
+    let mut sites: Vec<_> = i.pieces.iter().map(|&p| d.pieces[p - 1][0]).collect();
+    if i.fact["Gap"].is_array() && source.token(*sites.last().unwrap()) == ";" {
+        sites.pop();
+    }
+    sites
+}
+
 pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> Option<Bytes> {
     let mut transfer = None;
     for i in &d.items {
@@ -178,7 +382,7 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
         let Some(line) = number_in(text) else {
             continue;
         };
-        let links: Vec<_> = i.pieces.iter().map(|&p| d.pieces[p - 1][0]).collect();
+        let links = links(source, d, i);
         let name = mark.attribute("data-rv-label").unwrap();
         let expected = if text.contains(" ends on L") {
             // Repeated borrowers can have a shared final call. Its
@@ -196,13 +400,9 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
             }
         } else if i.fact.get("Event").is_some() || text.contains(" is dropped on L") {
             links[0][0]
-        } else if text.contains("’s arguments were ready")
-            || text.contains("’s arguments are ready")
-        {
-            end(source, *links.last().unwrap())
         } else {
-            // Conflicting place, end of scope or declaration ';'.
-            links.last().unwrap()[0]
+            // The last link identifies the operation or terminator.
+            end(source, *links.last().unwrap())
         };
         assert_eq!(line, expected, "{text} {links:?}");
     }

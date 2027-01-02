@@ -154,7 +154,10 @@ impl Interval {
                         | (Why::End, Some(Loss::Close(_)))
                         | (Why::Update, Some(Loss::Update(_)))
                         | (Why::Read, Some(Loss::Read(_)))
-                        | (Why::SharedBorrow, Some(Loss::SharedBorrow(_)))
+                        | (
+                            Why::SharedBorrow | Why::Formatting,
+                            Some(Loss::SharedBorrow(_))
+                        )
                         | (Why::Reservation, Some(Loss::Reservation(_)))
                         | (Why::Borrow, Some(Loss::Borrow(_)))
                         | (Why::Activation(_), Some(Loss::Activation(_)))

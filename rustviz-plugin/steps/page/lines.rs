@@ -1,10 +1,10 @@
-//! A citation is a claim independent of the mark and the underline.
+//! A number dates the act. The underline identifies its place.
 use super::super::compiler_errors;
 use super::*;
 
 // These examples are ASCII. The compiler's columns are one-based.
 #[test]
-fn an_assignment_cites_the_target_even_if_its_dot_is_lower() {
+fn an_assignment_links_the_target_and_dates_the_write() {
     for (lesson, name, after, pointer, count) in [
         ("15/joins", "assigned", 40, "r", 2),
         ("15/parentheses", "pack", 35, "old", 2),
@@ -72,7 +72,7 @@ fn an_assignment_cites_the_target_even_if_its_dot_is_lower() {
                 .split(|c: char| !c.is_ascii_digit())
                 .next()
                 .unwrap();
-            assert_eq!(date, row.to_string(), "{text}");
+            assert_eq!(date, after.to_string(), "{text}");
             found += 1;
         }
         assert_eq!(found, count, "{name}");
