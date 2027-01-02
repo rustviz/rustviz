@@ -63,6 +63,11 @@ pub(super) fn required(
         .flat_map(|c| c.slots.iter().map(move |&s| (s, c)))
         .collect::<BTreeMap<_, _>>();
     for (&i, loan) in &h.shared.loans {
+        // The result sent to the caller has no local interval
+        // to extend by adding a statement.
+        if h.shared.returned == Some(i) {
+            continue;
+        }
         let occupied = spans.entry(i).or_default();
         for s in &intervals[&i] {
             // An open cut precedes both a possible dispatch at the
@@ -73,7 +78,6 @@ pub(super) fn required(
         }
         let owner = loan.owner;
         if owner >= f.bindings.len()
-            || h.shared.returned == Some(i)
             || h.shared.suspended.contains_key(&i)
             || (i < h.first() && f.bindings[owner].scope != f.body.block)
         {

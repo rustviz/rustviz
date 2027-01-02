@@ -23,6 +23,7 @@ pub(super) enum Fact {
     /// The borrowing occurrence and the anchor of this return.
     ReleaseAt(usize, usize),
     ReleaseOn(usize, usize, u64),
+    ReleaseFrom(usize, usize, u64, Id),
     OneEnd(usize, usize, usize),
     Prior(usize),
     Way(usize, usize),
@@ -51,7 +52,10 @@ pub(super) enum Fact {
 
 impl Fact {
     pub fn branch_end(self) -> bool {
-        matches!(self, Self::ReleaseAt(..) | Self::ReleaseOn(..))
+        matches!(
+            self,
+            Self::ReleaseAt(..) | Self::ReleaseOn(..) | Self::ReleaseFrom(..)
+        )
     }
 }
 

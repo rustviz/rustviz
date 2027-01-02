@@ -321,8 +321,9 @@ pub(in crate::steps::audit) fn extension(
         source.token,
         x.from,
         Some(gap),
+        x.issue < h.first,
     )?;
-    let (conflict, links) = if let Some((cause, line)) = x.conflict {
+    let (conflict, mut links) = if let Some((cause, line)) = x.conflict {
         let w = obstacle(file, f, h, c, slot, x.issue, cause)?;
         ensure!(w.line == line, "wrong date of proposed conflict");
         let act = occurrences.cite(
@@ -332,6 +333,7 @@ pub(in crate::steps::audit) fn extension(
             w.links[2],
             w.line,
             Some(gap),
+            cause.before(h.first),
         )?;
         (Some(act), Vec::from(w.links))
     } else {
@@ -341,10 +343,22 @@ pub(in crate::steps::audit) fn extension(
         );
         (None, vec![f.bindings[slot].token, source.token])
     };
+    let loop_at = match issue.order {
+        crate::steps::words::Relative::Before => None,
+        _ => {
+            let s = f
+                .iteration
+                .as_ref()
+                .context("out of order issue without a loop")?;
+            links.insert(2, s.keyword);
+            Some(s.keyword.first)
+        }
+    };
     Ok((
         crate::steps::words::Extension {
             arrivals,
             witnesses: x.witnesses,
+            loop_at,
             issue,
             conflict,
             other: None,

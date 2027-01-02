@@ -75,23 +75,31 @@ struct Ends {
     crossing: Ways,
     remaining: Option<crate::steps::words::Remaining>,
     on: Ways,
+    joint: Ways,
     // The local end and all its original evidence on each arrival.
     parts: BTreeMap<usize, (Id, Sentence)>,
 }
 
 impl Ends {
-    fn sentence(&self, support: Ways, identify: bool) -> Result<Sentence> {
+    fn sentence(&self, support: Ways, identify: bool, generation: Option<Id>) -> Result<Sentence> {
         ensure!(
             support != 0 && support & self.visits == support,
             "no actual evidence"
         );
         let mut expected = self.word.clone();
         let partial = self.arrows != 0 && self.arrows != self.visits;
-        if partial || self.parts.values().any(|(_, w)| w.sites != expected.sites) {
+        if generation.is_some()
+            || partial
+            || self.parts.values().any(|(_, w)| w.sites != expected.sites)
+        {
             let Fact::ReleaseAt(site, anchor) = expected.fact else {
                 bail!("not a payment")
             };
-            expected.fact = Fact::ReleaseOn(site, anchor, 1 << self.witness.0);
+            let bit = 1 << self.witness.0;
+            expected.fact = match generation {
+                Some(issue) => Fact::ReleaseFrom(site, anchor, bit, issue),
+                None => Fact::ReleaseOn(site, anchor, bit),
+            };
             expected.sites.clear();
         }
         // Read the incidences of this particular glyph, in visit
@@ -106,7 +114,7 @@ impl Ends {
                 part.sites[0] == self.word.sites[0] && !part.sites[1..].contains(&part.sites[0]),
                 "ambiguous payment links"
             );
-            if matches!(expected.fact, Fact::ReleaseOn(..)) {
+            if matches!(expected.fact, Fact::ReleaseOn(..) | Fact::ReleaseFrom(..)) {
                 expected.sites.extend_from_slice(&part.sites);
             }
             lines.insert(part.sites[1].first);
@@ -116,9 +124,16 @@ impl Ends {
             issued,
             still,
             arguments,
+            together,
             ..
         } = &mut expected.claim
         {
+            if self.joint & support != 0 {
+                *together = Some(Coverage {
+                    arrivals: support,
+                    on: self.joint & support,
+                });
+            }
             // A narrower arrow still describes the same payment.
             // Check the claim about the argument on all its dots.
             let mut inputs = BTreeSet::new();
@@ -237,6 +252,7 @@ impl Family<'_> {
                                 crossing,
                                 remaining: None,
                                 on: 0,
+                                joint: 0,
                                 parts: BTreeMap::new(),
                             });
                             group.len() - 1
@@ -250,6 +266,17 @@ impl Family<'_> {
                         g.parts.insert(i, (k, raw)).is_none(),
                         "two payments in the same position"
                     );
+                    // Recover the overlap from the verified local ends
+                    // before combining their captions across arrivals.
+                    if h.shared.ends.iter().any(|peer| {
+                        if peer.issue == end.issue || peer.at(&h.turns) != end.at(&h.turns) {
+                            return false;
+                        }
+                        matches!(h.events[peer.issue].action, Action::Borrow { source, .. }
+                            if source.slot == s && source.token == g.parts[&i].1.sites[1])
+                    }) {
+                        g.joint |= bit;
+                    }
                     if let Some(r) = remaining {
                         ensure!(
                             r.coverage == Coverage::LOCAL && *g.remaining.get_or_insert(r) == r,
@@ -296,9 +323,18 @@ impl Family<'_> {
                 crossing: g.crossing,
             };
             let identify = repeated.contains(&g.place);
-            let expected = g.sentence(g.visits, identify)?;
+            let mut generation = None;
+            for (&i, (k, _)) in &g.parts {
+                let v = &self.visits[i].history;
+                if v.shared.ends[*k].issue < v.first {
+                    let (row, index) = g.witness;
+                    generation = Some(self.visits[row].history.shared.ends[index].issue);
+                    break;
+                }
+            }
+            let expected = g.sentence(g.visits, identify, generation)?;
             let sender = (g.arrows != 0)
-                .then(|| g.sentence(g.arrows, identify))
+                .then(|| g.sentence(g.arrows, identify, generation))
                 .transpose()?;
             for (i, (k, raw)) in g.parts {
                 let v = &mut self.visits[i];

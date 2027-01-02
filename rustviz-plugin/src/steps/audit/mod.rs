@@ -205,7 +205,7 @@ impl<'a> Member<'a> {
                 }
             }
             let mut lines = vec![0; f.bindings.len()];
-            for event in h.events {
+            for event in &h.events[h.first..] {
                 if let history::Action::Read { source, .. }
                 | history::Action::Borrow { source, .. }
                 | history::Action::Mention { source, .. }

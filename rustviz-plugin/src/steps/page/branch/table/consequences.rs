@@ -81,7 +81,20 @@ impl Consequences {
         for (r, a) in t.rows() {
             let h = a.history;
             let mut active = BTreeMap::<_, BTreeSet<_>>::new();
-            let mut begin = h.shared.loans.keys().copied().peekable();
+            // An older issue only describes this visit if it
+            // crossed its incoming edge. Retain its *original*
+            // event number for holder and ordering comparisons.
+            let mut begin = h
+                .shared
+                .loans
+                .keys()
+                .copied()
+                .filter(|&k| {
+                    k >= a.first
+                        || t.payments.until[r.0].contains_key(&k)
+                        || h.shared.suspended.contains_key(&k)
+                })
+                .peekable();
             let mut finish = h.shared.ends.iter().peekable();
             let key = |k: Id| {
                 let Action::Borrow { source, access, .. } = h.events[k].action else {

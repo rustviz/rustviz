@@ -20,6 +20,7 @@ mod packing;
 mod paint;
 mod payments;
 mod position;
+mod prior;
 mod questions;
 mod schedule;
 mod stops;
@@ -165,7 +166,7 @@ impl<'h> Table<'h> {
         self.dates[row.0]
             .get(&local)
             .copied()
-            .context("unpaid occurrence")
+            .with_context(|| format!("unpaid occurrence {local:?} on visit {}", row.0))
     }
 
     fn rows(&self) -> impl Iterator<Item = (Row, Arrival<'h>)> + '_ {

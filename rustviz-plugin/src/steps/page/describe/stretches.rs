@@ -2,7 +2,7 @@
 //! makes it true. The layout knows when that mark has been reached,
 //! but neither a brush nor a neighbouring answer supplies a fact.
 use super::*;
-use crate::steps::words::{Conflicts, Relative, Stretch};
+use crate::steps::words::{Conflicts, Stretch};
 
 impl Book<'_> {
     fn waiting(&mut self, target: Place, k: Id) {
@@ -114,6 +114,13 @@ impl Book<'_> {
                 _ => continue,
             };
             let b = &f.bindings[s];
+            if id < h.first()
+                && f.iteration
+                    .as_ref()
+                    .is_some_and(|it| b.token.start > it.keyword.start)
+            {
+                continue;
+            }
             let word = |what| {
                 Word::new(
                     Fact::Between(s, id),
@@ -183,11 +190,36 @@ impl Book<'_> {
             let word = finish.into_iter().fold(word, Word::also);
             self.body.columns[s].inside.loans.push(Loan {
                 issue: k,
-                end: match end.last().map(|u| u.by) {
+                end: Some(match end.last().map(|u| u.by) {
                     Some(Holder::Storage { slot, .. }) => Fact::End(slot),
                     _ => Fact::Release(index),
-                },
+                }),
                 priority: access.kind != BorrowKind::Shared,
+                word,
+            });
+        }
+        for &issue in h.shared.suspended.keys() {
+            let Borrow { source, access, .. } = h.events[issue].action else {
+                unreachable!()
+            };
+            let s = source.slot;
+            let name = self.body.columns[s].label.clone();
+            let word = Word::new(
+                Fact::Between(s, issue),
+                Claim::Between(
+                    name,
+                    Stretch::Borrow {
+                        access,
+                        until: vec![],
+                    },
+                ),
+                source.token,
+            )
+            .also(f.iteration.as_ref().unwrap().keyword);
+            self.body.columns[s].inside.loans.push(Loan {
+                issue,
+                end: None,
+                priority: access.kind == BorrowKind::Mutable,
                 word,
             });
         }
@@ -202,7 +234,7 @@ impl Book<'_> {
             let claim = Claim::Between(f.bindings[s].label.clone(), Stretch::ForCaller { mutable });
             self.body.columns[s].inside.loans.push(Loan {
                 issue,
-                end: Fact::End(s),
+                end: Some(Fact::End(s)),
                 priority: mutable,
                 word: Word::new(Fact::Between(s, issue), claim, source.token),
             });
@@ -215,7 +247,7 @@ impl Book<'_> {
                 let Some(&at) = col.invalid.get(&id) else {
                     continue;
                 };
-                let visits = self.view.conflict_visits(id);
+                let (visits, order) = self.view.conflict_visits(id, loss.site, &loss.cause);
                 let sites = [
                     f.bindings[loss.source.slot].token,
                     loss.source.token,
@@ -227,7 +259,7 @@ impl Book<'_> {
                         b.label.clone(),
                         Stretch::Conflict(Conflicts {
                             arrivals: visits,
-                            acts: vec![loss.act(f, visits, Relative::Before)],
+                            acts: vec![loss.act(f, visits, order)],
                         }),
                     ),
                     b.token,

@@ -1706,6 +1706,9 @@ impl Reader<'_> {
                 })?;
                 self.take(" borrow of ")?;
                 self.target(x, access.through)?;
+                if until.is_empty() {
+                    return self.take(" is still active here");
+                }
                 self.take(" ends")?;
                 self.dates(until)
             }
@@ -1807,8 +1810,12 @@ impl Reader<'_> {
                         })?;
                         self.take(" borrow of ")?;
                         self.target(name, access.through)?;
-                        self.take(" ends")?;
-                        self.dates(until)?;
+                        if until.is_empty() {
+                            self.take(" is still active here")?;
+                        } else {
+                            self.take(" ends")?;
+                            self.dates(until)?;
+                        }
                     }
                     Stretch::Reserved { through, call } => {
                         self.take(format!("{call} may have reserved a mutable borrow of "))?;
@@ -2409,7 +2416,23 @@ impl Reader<'_> {
                 issued,
                 still,
                 arguments,
-            } => self.release(owner, *access, why, issued, *still, arguments)?,
+                together,
+            } => {
+                self.release(owner, *access, why, issued, *still, arguments)?;
+                if let Some(Coverage { on, arrivals }) = together {
+                    ensure!(*on != 0 && on & !arrivals == 0, "invalid joint end support");
+                    self.take(match access.kind {
+                        BorrowKind::Shared => ". Immutable borrows of ",
+                        _ => ". Mutable borrows of ",
+                    })?;
+                    self.target(owner, access.through)?;
+                    self.take(" from different iterations")?;
+                    if on != arrivals {
+                        self.take(" can")?;
+                    }
+                    self.take(" end together here")?;
+                }
+            }
             OneReturn(call) => self.take(format!(
                 "{call} has returned. One immutable borrow ends here"
             ))?,

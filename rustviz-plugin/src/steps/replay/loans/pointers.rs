@@ -29,7 +29,7 @@ pub(in crate::steps) struct Instructions {
     pub named: BTreeMap<Slot, usize>,
     pub uses: BTreeMap<usize, Vec<usize>>,
     /// For each copied element, the private pointer, date, target and expression.
-    pub elements: BTreeMap<usize, (usize, Slot, rustc_span::Span)>,
+    pub elements: BTreeMap<(usize, usize), (usize, Slot, rustc_span::Span)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -65,12 +65,10 @@ impl Walk<'_, '_> {
             .location_table
             .as_ref()
             .ok_or(bad(0, "locations"))?;
-        let dates: BTreeMap<_, _> = self
-            .path
-            .iter()
-            .enumerate()
-            .map(|(i, &loc)| (table.mid_index(loc), i + 1))
-            .collect();
+        let mut dates = BTreeMap::<_, Vec<_>>::new();
+        for (i, &loc) in self.path.iter().enumerate() {
+            dates.entry(table.mid_index(loc)).or_default().push(i + 1);
+        }
         let named = self
             .outline
             .vars
@@ -85,9 +83,9 @@ impl Walk<'_, '_> {
             .collect();
         let mut uses = BTreeMap::<usize, Vec<usize>>::new();
         for &(l, p) in &raw.var_used_at {
-            if let Some(&d) = dates.get(&p) {
+            if let Some(d) = dates.get(&p) {
                 if b.local_decls[l].ty.is_ref() {
-                    uses.entry(l.index()).or_default().push(d);
+                    uses.entry(l.index()).or_default().extend_from_slice(d);
                 }
             }
         }
@@ -117,6 +115,9 @@ impl Walk<'_, '_> {
                 |l: Local| b.local_decls[l].ty.is_ref() && !self.formats.private.contains_key(&l);
             if let Some(s) = block.statements.get(loc.statement_index) {
                 if let S::StorageDead(l) = s.kind {
+                    if i < self.paid {
+                        continue;
+                    }
                     if let Some(slot) = self.outline.named(l) {
                         if matches!(b.local_decls[l].ty.kind(), rustc_middle::ty::Ref(_, _, m) if m.is_mut())
                             && storage.insert(slot, (i + 1, s.source_info.span)).is_some()
@@ -137,7 +138,7 @@ impl Walk<'_, '_> {
                                 .and_then(|l| self.outline.named(l))
                                 .ok_or(bad(i, "element destination"))?;
                         if elements
-                            .insert(p.local.index(), (i + 1, slot, s.source_info.span))
+                            .insert((p.local.index(), i + 1), (i + 1, slot, s.source_info.span))
                             .is_some()
                         {
                             return Err(bad(i, "repeated element copy"));
@@ -168,7 +169,9 @@ impl Walk<'_, '_> {
                 let next = self.path.get(i + 1).ok_or(bad(i, "missing arm"))?;
                 let candidate = b[next.block].statements.is_empty()
                     && matches!(b[next.block].terminator().kind, T::FalseEdge { .. });
-                switches.push([i + 1, i + 1 + usize::from(candidate)]);
+                if i >= self.paid {
+                    switches.push([i + 1, i + 1 + usize::from(candidate)]);
+                }
             } else if let T::Call {
                 call_source,
                 args,

@@ -68,7 +68,7 @@ fn edits_in_a_plain_loop() {
         &[
             ("plain_loop", 10, 175, 107),
             ("other_bodies", 7, 261, 135),
-            ("line_breaks", 9, 77, 26),
+            ("line_breaks", 9, 84, 31),
             ("every_iteration", 12, 510, 290),
             ("a_new_book", 7, 366, 224),
         ],
@@ -79,6 +79,6 @@ fn edits_in_a_plain_loop() {
 fn a_move_is_different_from_a_use() {
     borrows::edits(
         87,
-        &[("the_next_use", 10, 688, 425), ("same_line", 5, 266, 174)],
+        &[("the_next_use", 10, 688, 425), ("same_line", 5, 273, 179)],
     );
 }

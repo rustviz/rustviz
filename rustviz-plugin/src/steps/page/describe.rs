@@ -1057,6 +1057,17 @@ impl Book<'_> {
             self.h.shared.ends[self.releases[r]].at(&self.h.turns)
         });
         let mut brush = held(self.f, s);
+        for &k in self.h.shared.suspended.keys() {
+            if (k, usize::MAX) <= point && self.h.shared.loans[&k].owner == s {
+                let Borrow { access, .. } = self.h.events[k].action else {
+                    unreachable!()
+                };
+                if access.kind == BorrowKind::Mutable {
+                    return Brush::Missing;
+                }
+                brush = Brush::Double;
+            }
+        }
         for (rank, &id) in self.releases.iter().enumerate() {
             let end = &self.h.shared.ends[id];
             if self.h.shared.loans[&end.issue].owner == s
@@ -1147,6 +1158,7 @@ impl Book<'_> {
             unreachable!()
         };
         let release = |why| Claim::Release {
+            together: None,
             arguments: self.view.arguments(id),
             access,
             owner: label,
@@ -1175,9 +1187,11 @@ impl Book<'_> {
                 next,
                 names,
                 line: None,
-                here: self
-                    .view
-                    .qualifier(id, end.row(self.h), departed.iter().map(|r| r.slot)),
+                here: self.view.qualifier(
+                    id,
+                    t.fork.entrance_row(t.arm),
+                    departed.iter().map(|r| r.slot),
+                ),
             });
             let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
             for r in departed {

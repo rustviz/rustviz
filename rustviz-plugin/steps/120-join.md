@@ -104,3 +104,49 @@ can skip the body. A plain loop has no such exit.
 
 Check the exact small programs against the pinned compiler in
 edition 2024 before treating these predictions as evidence.
+
+## Paying once for a visit
+
+The saved prefix supplies the identities used by the current visit.
+It does not put copies of its events in this visit's columns. In
+particular the reference at the test can already have lost its
+permission. The loss has a cause before the first event of this
+visit. Reconstruct the state at this cut, retain the cause, and
+draw the loss mark only where the conflict actually occurs.
+
+* On an edge into another entry carry every open issue. The
+  witness reader reconstructs inherited issues from the complete
+  prefixes and the obligations of their continuations. A newly
+  issued loan has its local creation date. A carried loan is
+  present at the cut. A use keeping either alive may lie on a
+  different piece. Its absence from this visit's list of ends
+  gives no date on this visit.
+* At one use two loans with the same spelling can both end.
+  Preserve each payment and its own issue identity. Give the
+  owner a dot on the paying visits and link an address back
+  only on the subset with that sender. The drawing intersects
+  those sets with the visits paying another loan from this site
+  at the same date. The reader finds peers by checked end and
+  issuing range in each local history, then counts separately
+  for each end and each arrow. Alternatives alone do not make a
+  joint end. See `keep_two_addresses` in
+  [borrow_kept_by_a_copy](86/borrow_kept_by_a_copy.rs).
+* An insertion inside a line has its own byte. Its owner,
+  demands and prior conflicts refer to that cut on each arrival.
+  The reader reconstructs the margin independently from statement
+  boundaries. An edit at the line start would answer a different
+  question and can even land outside the function.
+
+## Leaving the body
+
+There are two orders to preserve. The source tree decides which
+arms enclose a jump. Each arm still has a structural end. The
+active paths at the next instruction exclude just those that
+jumped. A name can leave through either brace or jump. Index
+its departure by visit and name, and require at most one date
+for that pair. The inverse gives all names leaving at a date,
+in the reverse of their declaration order. Use it for scope
+ends, drop triangles and the end of storage. On resumption
+the false test and all targeting breaks share the column, but
+only false tests pay the failed-test entrance. A break does
+not owe a receipt for a condition it never tested again.

@@ -17,7 +17,17 @@ pub(super) fn check_targets(timeline: &Document<'_>) {
         };
         assert!(matches!(
             mark.attribute("data-rv-kind"),
-            Some("line" | "connector" | "scope" | "rail" | "leg")
+            Some(
+                "line"
+                    | "connector"
+                    | "scope"
+                    | "rail"
+                    | "leg"
+                    | "back"
+                    | "leave"
+                    | "break"
+                    | "continue"
+            )
         ));
         assert!(mark
             .attribute("class")
@@ -38,6 +48,31 @@ pub(super) fn check_targets(timeline: &Document<'_>) {
                 .collect::<Vec<_>>()
         };
         let (ink, target) = (points(path), points(hit));
+        if let Some(kind @ ("back" | "continue" | "break" | "leave")) =
+            mark.attribute("data-rv-kind")
+        {
+            let returns = matches!(kind, "back" | "continue");
+            assert_eq!(target.len(), 8);
+            assert_eq!(width(hit), 11.0);
+            assert_eq!(width(path), 2.0);
+            assert_eq!(target[1], target[3]);
+            assert_eq!(target[2], target[4]);
+            assert_eq!(target[1] > target[7], returns);
+            assert_eq!(target[2] < target[6], returns);
+            if ink.len() == 6 {
+                // The arrowhead names the end of the same target.
+                assert_eq!(&ink[2..4], &target[6..8]);
+                assert_eq!(ink[0], ink[4]);
+                assert_eq!(ink[2] - ink[0], if returns { 9.0 } else { -9.0 });
+                assert_eq!(ink[1] + 6.0, ink[3]);
+                assert_eq!(ink[3] + 6.0, ink[5]);
+            } else {
+                assert_eq!(target, ink);
+            }
+            assert!(details(mark)["items"][0]["fact"]["Control"].is_array());
+            assert!(mark.has_attribute("data-rv-next"));
+            continue;
+        }
         assert_eq!(target.len(), 4);
         assert_eq!(width(hit), 13.0);
         if mark.attribute("data-rv-kind") == Some("leg") {

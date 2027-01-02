@@ -336,29 +336,39 @@ impl Arrivals<'_> {
                     via,
                     ..
                 } => {
+                    let State::Full(receipt) = a.state else {
+                        bail!("absent reference")
+                    };
+                    let contract = visits[bit.trailing_zeros() as usize].1;
+                    let triple = &contract.obstacles[&receipt];
+                    // Two roles can have the same written token on
+                    // successive visits. Require all distinct links.
+                    let prefix = 1 + usize::from(self.winner.is_some());
+                    let mut distinct = Vec::new();
+                    for &site in triple {
+                        if !distinct.contains(&site) {
+                            distinct.push(site)
+                        }
+                    }
                     ensure!(
                         ptr == name
                             && a.invalid.is_some()
                             && self.state == Access::None
                             && *hidden == self.winner
                             && if via.is_some() {
-                                w.sites.len() >= 5 + usize::from(self.winner.is_some())
+                                w.sites.len() > prefix
+                                    && distinct.iter().all(|s| w.sites.contains(s))
                             } else {
-                                w.sites.len() == 4 + usize::from(self.winner.is_some())
+                                w.sites.get(prefix..) == Some(distinct.as_slice())
                             },
                         "wrong unusable reference"
                     );
-                    let (prefix, triple) = w.sites.split_at(w.sites.len() - 3);
                     if let Some(call) = via {
-                        supplier
-                            .get_or_insert((call, prefix[1 + usize::from(self.winner.is_some())]));
+                        supplier.get_or_insert((call, w.sites[prefix]));
                     }
                     if !obstructions.contains(&triple) {
                         obstructions.push(triple);
                     }
-                    let State::Full(receipt) = a.state else {
-                        bail!("absent reference")
-                    };
                     let local = &visits[bit.trailing_zeros() as usize].1.conflicts[&receipt];
                     let Claim::Between(_, Stretch::Conflict(loss)) = &local.claim else {
                         bail!("missing first conflict")

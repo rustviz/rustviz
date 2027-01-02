@@ -294,7 +294,8 @@ fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
 // A cut is before the event at its index. Within one closing brace
 // storage ends in reverse declaration order. Compare all causes in
 // this order, including changes with identical printed line numbers.
-fn losses(f: &Function, h: &History) -> Result<()> {
+fn losses(f: &Function, proof: &Proof, future: &Continuations) -> Result<()> {
+    let h = &proof.observed;
     if h.shared.references.is_empty() {
         return Ok(());
     }
@@ -304,6 +305,22 @@ fn losses(f: &Function, h: &History) -> Result<()> {
             ensure!(closes.insert(slot, c).is_none(), "repeated close");
         }
     }
+    // The next lexical stop belongs to this installation. A
+    // later instance of a local has its own closing brace, even
+    // when the source bytes of the two braces are identical.
+    let mut stops = BTreeMap::new();
+    for (s, cut, scope) in future.arrivals.prior_ends(proof) {
+        stops.insert((s, cut), scope);
+    }
+    for (&s, c) in &closes {
+        stops.insert((s, c.cut), c.block);
+    }
+    let closing = |s, at| {
+        stops
+            .range((s, at + 1)..=(s, usize::MAX))
+            .next()
+            .map(|(&(_, cut), &scope)| (cut, scope))
+    };
     let moved = h
         .events
         .iter()
@@ -321,23 +338,27 @@ fn losses(f: &Function, h: &History) -> Result<()> {
     for (&id, value) in h.shared.references.iter().rev() {
         let mut first = None;
         let mut conflicts = Vec::new();
-        let stop = closes.get(&value.slot).context("missing reference close")?;
+        let stop = closing(value.slot, id);
+        let horizon = stop.map_or(h.events.len(), |c| c.0);
         // A moved pointer is no longer a candidate for extension
         // from this name. Its new holder has its own receipt.
-        let until = later.insert(value.slot, id).unwrap_or(stop.cut);
+        let until = later.insert(value.slot, id).unwrap_or(horizon).min(horizon);
         if !moved.contains(&id) {
             for issue in holders::chain(h, issues(h, &value.origin)?)? {
                 let owner = h.shared.loans[&issue].owner;
-                let end = closes.get(&owner).context("missing owner close")?;
+                let end = closing(owner, issue);
                 let (order, loss) = match changes.get(&issue) {
                     Some(&(i, reason)) if i < until => ((i, usize::MAX, Reverse(0)), reason),
-                    _ if !matches!(f.bindings[owner].ty, Kind::Mutable(_) | Kind::Shared(_))
-                        && end.cut <= until
-                        && end.block.end < stop.block.end =>
-                    {
-                        ((end.cut, end.block.end, Reverse(owner)), Loss::Close(owner))
+                    _ => {
+                        let Some(end) = end.filter(|c| {
+                            !matches!(f.bindings[owner].ty, Kind::Mutable(_) | Kind::Shared(_))
+                                && c.0 <= until
+                                && c.1.end < f.bindings[value.slot].scope.end
+                        }) else {
+                            continue;
+                        };
+                        ((end.0, end.1.end, Reverse(owner)), Loss::Close(owner))
                     }
-                    _ => continue,
                 };
                 conflicts.push((issue, loss));
                 if first.is_none_or(|(k, _, _)| order < k) {
@@ -743,5 +764,5 @@ pub(super) fn verify(
     results(file, proof)?;
     arguments(&proof.observed)?;
     holders::verify(file, f, proof, future)?;
-    losses(f, &proof.observed)
+    losses(f, proof, future)
 }

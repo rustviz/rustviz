@@ -4,6 +4,7 @@
 mod conflicts;
 pub(in crate::steps::audit) use conflicts::extension;
 mod order;
+pub(super) use order::Point;
 mod storage;
 use super::*;
 use crate::steps::words::{
@@ -551,6 +552,33 @@ impl Loans<'_> {
     fn stretches(&self, c: &mut Contract) -> Result<()> {
         use crate::steps::words::Stretch;
         let h = self.h;
+        for &i in h.shared.suspended.keys() {
+            let Action::Borrow { source, access, .. } = h.events[i].action else {
+                bail!("suspended issue without a borrow")
+            };
+            let slot = h.shared.loans[&i].owner;
+            ensure!(
+                slot == source.slot && access.kind != BorrowKind::Reserved,
+                "wrong continuing loan"
+            );
+            let head = self.f.iteration.as_ref().context("missing loop")?.keyword;
+            let word = Sentence::at(
+                Fact::Between(slot, i),
+                Claim::Between(
+                    c.columns[slot].label.clone(),
+                    Stretch::Borrow {
+                        access,
+                        until: vec![],
+                    },
+                ),
+                source.token,
+            )
+            .to(Some(head));
+            ensure!(
+                c.loans_inside.insert(i, word).is_none(),
+                "two restrictions on one issue"
+            );
+        }
         for end in &h.shared.ends {
             let i = end.issue;
             let Action::Borrow { source, access, .. } = h.events[i].action else {
@@ -627,6 +655,7 @@ impl Loans<'_> {
                 loss.links[2],
                 loss.line,
                 None,
+                loss.lost.before(h.first),
             )?;
             let word = Sentence::at(
                 Fact::Between(slot, receipt),
@@ -1201,6 +1230,7 @@ impl Loans<'_> {
                     issued.push(source.token.first);
                 }
                 Claim::Release {
+                    together: None,
                     arguments: Contract::call_inputs(f, h, end),
                     owner: label,
                     access,
@@ -1276,7 +1306,11 @@ impl Loans<'_> {
                     let (next, write) = self.next_write(point, departed.iter().map(|r| r.slot))?;
                     let why = EndCause::Last {
                         next,
-                        here: self.here(point, row, departed.iter().map(|r| r.slot)),
+                        here: self.here(
+                            point,
+                            t.fork.entrance_row(t.arm),
+                            departed.iter().map(|r| r.slot),
+                        ),
                         names,
                         line: None,
                     };

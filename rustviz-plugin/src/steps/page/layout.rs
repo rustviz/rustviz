@@ -427,6 +427,7 @@ impl Track {
                     Fact::Release(_)
                         | Fact::ReleaseAt(..)
                         | Fact::ReleaseOn(..)
+                        | Fact::ReleaseFrom(..)
                         | Fact::Storage(..)
                         | Fact::StorageAt(..)
                         | Fact::StorageOn(..)
@@ -751,7 +752,9 @@ impl Inside {
         if let Some(l) = self
             .loans
             .iter()
-            .filter(|l| dates[&Fact::Event(l.issue)] <= start && end <= dates[&l.end])
+            .filter(|l| {
+                dates[&Fact::Event(l.issue)] <= start && l.end.is_none_or(|at| end <= dates[&at])
+            })
             .max_by_key(|l| (l.priority, l.issue))
         {
             return l.word.clone();

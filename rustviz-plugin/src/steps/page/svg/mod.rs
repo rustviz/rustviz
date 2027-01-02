@@ -657,7 +657,10 @@ impl Artist<'_> {
         let event = match arrow.from {
             _ if matches!(
                 arrow.word.fact,
-                Fact::Release(_) | Fact::ReleaseAt(..) | Fact::ReleaseOn(..)
+                Fact::Release(_)
+                    | Fact::ReleaseAt(..)
+                    | Fact::ReleaseOn(..)
+                    | Fact::ReleaseFrom(..)
             ) =>
             {
                 "end_borrow"

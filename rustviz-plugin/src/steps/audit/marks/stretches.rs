@@ -50,7 +50,12 @@ impl<'a> Inside<'a> {
                 Action::Write { target, .. } => target.slot,
                 _ => continue,
             };
-            if owner == slot {
+            if owner == slot
+                && (i >= h.first
+                    || f.iteration
+                        .as_ref()
+                        .is_none_or(|it| f.bindings[slot].declared.end <= it.keyword.start))
+            {
                 revisions.insert(if i < h.first { 0 } else { geo.time(i)? }, i);
             }
         }
@@ -71,8 +76,14 @@ impl<'a> Inside<'a> {
         let mut loans = Vec::new();
         for (i, end) in h.shared.ends.iter().enumerate() {
             if h.shared.loans[&end.issue].owner == slot {
-                let (from, to) = geo.loan(slot, i, end)?;
+                let (from, to) = geo.loan(slot, i, end, h.first)?;
                 loans.push((from, to, end.issue));
+            }
+        }
+        for &issue in h.shared.suspended.keys() {
+            if h.shared.loans[&issue].owner == slot {
+                let from = if issue < h.first { 0 } else { geo.time(issue)? };
+                loans.push((from, Px::MAX, issue));
             }
         }
         Ok(Self {

@@ -10,6 +10,7 @@ use mir::BasicBlock;
 struct Watch {
     issue: Id,
     first: usize,
+    paid_from: usize,
     slots: BTreeSet<Slot>,
     until: Option<(usize, Loss)>,
     missing: Vec<Location>,
@@ -54,6 +55,9 @@ impl Watches {
                     issue,
                     first: w.points[issue],
                     slots: BTreeSet::new(),
+                    // A conflict can be explained from a later word.
+                    // Count its support only where it actually occurs.
+                    paid_from: w.paid,
                     until: first.get(&issue).map(|c| (c.at.0, c.cause)),
                     missing: vec![],
                 });
@@ -222,7 +226,7 @@ pub(in crate::steps::replay) fn check(
                 else {
                     return Err(Error::Operand);
                 };
-                let connected = if w.until.is_some() {
+                let connected = if w.until.is_some_and(|(n, _)| n > w.paid_from) {
                     w.missing
                         .iter()
                         .fold(edits, |b, &loc| b & live[table.start_index(loc).as_usize()])

@@ -44,17 +44,17 @@ fn field_delivery_precedes_ownership() {
         "86/build_a_pair",
         &[
             (
-                "state",
+                "connector",
                 "13",
                 "pair",
-                "pair has no value yet.",
+                "The value for pair is still being built.",
                 "pair owns a (String, String).",
             ),
             (
-                "state",
+                "connector",
                 "21",
                 "pair",
-                "pair has no value yet.",
+                "The value for pair is still being built.",
                 "pair owns a (String, String).",
             ),
             (
@@ -62,7 +62,7 @@ fn field_delivery_precedes_ownership() {
                 "13",
                 "pair",
                 "pair owns a (String, String).",
-                "pair has no value yet.",
+                "The value for pair is still being built.",
             ),
         ],
     );
@@ -74,31 +74,31 @@ fn the_test_consumes_the_ticket_on_both_ways() {
         "86/after_a_read",
         &[
             (
-                "state",
+                "connector",
                 "58",
                 "ticket",
                 "ticket owns a String.",
-                "ticket moved on L58.",
+                "ticket moved into check on L58. It has no value here.",
             ),
             (
-                "state",
+                "connector",
                 "58",
                 "ticket",
-                "ticket moved on L58.",
+                "ticket moved into check on L58. It has no value here.",
                 "ticket owns a String.",
             ),
             (
-                "state",
+                "connector",
                 "59",
                 "ticket",
-                "ticket moved on L58.",
+                "ticket moved into check on L58. It has no value here.",
                 "ticket owns a String.",
             ),
             (
-                "state",
+                "connector",
                 "62",
                 "ticket",
-                "ticket moved on L58.",
+                "ticket moved into check on L58. It has no value here.",
                 "ticket owns a String.",
             ),
         ],
@@ -114,7 +114,7 @@ fn the_owner_the_issue_and_the_conflict_are_separate_links() {
         &[
             ("line", "12", "m", "[1,2,3,3]", "[1,2,3]"),
             ("line", "12", "m", "[1,2,3,3]", "[1,2,3,2]"),
-            ("line", "12", "m", "second may have been", "second was"),
+            ("line", "12", "m", "second was", "second may have been"),
         ],
     );
     check_marks(

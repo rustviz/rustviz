@@ -91,12 +91,15 @@ impl<'a> Readings<'a> {
                         }
                     }
                     (
-                        Stretch::Borrow { access, .. },
+                        Stretch::Borrow {
+                            access,
+                            until: first,
+                        },
                         Stretch::Borrow {
                             access: kind,
                             until,
                         },
-                    ) if access == kind => {
+                    ) if access == kind && first.is_empty() == until.is_empty() => {
                         dates.extend(until.iter().copied());
                     }
                     (Stretch::Conflict(_), Stretch::Conflict(reason)) => {

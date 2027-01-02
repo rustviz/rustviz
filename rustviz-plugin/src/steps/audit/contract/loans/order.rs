@@ -3,26 +3,37 @@
 //! path sorts after every proper continuation of itself.
 use super::*;
 
-type Issue = (usize, usize);
+// Only the suffix is aligned at a written use. Two copies
+// of that use in the evidence for an arrival can represent
+// different live suppliers, including on the same visit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Issue {
+    Incoming(usize, Id),
+    Issued(usize, usize),
+}
 
-fn occurrence(h: &Facts<'_>, k: Id) -> Result<Issue> {
+fn occurrence(v: usize, h: &Facts<'_>, k: Id) -> Result<Issue> {
     let Action::Borrow { source, .. } = h.events[k].action else {
         bail!("no public issue")
     };
-    Ok(source.token.bounds())
+    Ok(if k < h.first {
+        Issue::Incoming(v, k)
+    } else {
+        Issue::Issued(source.token.start, source.token.end)
+    })
 }
 
 impl Contract {
     fn end_order(visits: &[Facts<'_>]) -> Result<BTreeMap<Issue, usize>> {
         let mut levels = BTreeMap::<Issue, usize>::new();
         let mut earlier = BTreeMap::<Issue, BTreeSet<Issue>>::new();
-        for h in visits {
+        for (v, h) in visits.iter().enumerate() {
             let mut chain = BTreeSet::new();
             for (i, e) in h.events.iter().enumerate() {
                 if !matches!(e.action, Action::Borrow { .. }) {
                     continue;
                 }
-                let at = occurrence(h, i)?;
+                let at = occurrence(v, h, i)?;
                 let loan = h.shared.loans.get(&i).context("borrow without loan")?;
                 // A formatting address must be released before each
                 // outstanding head of the value being printed.
@@ -34,7 +45,7 @@ impl Contract {
                     .flat_map(|w| w.issues.iter().copied().skip(1));
                 for k in supplied.chain(loan.parents.iter().copied()) {
                     ensure!(k < i, "parent not yet issued");
-                    earlier.entry(at).or_default().insert(occurrence(h, k)?);
+                    earlier.entry(at).or_default().insert(occurrence(v, h, k)?);
                 }
                 let d = levels.entry(at).or_default();
                 *d = (*d).max(chain.len());
@@ -70,7 +81,7 @@ impl Contract {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Point {
+pub(in crate::steps::audit::contract) enum Point {
     Arm(usize, usize, usize),
     Read(usize, usize),
     Load(usize, usize),
@@ -107,7 +118,10 @@ impl Point {
         })
     }
 
-    fn of(h: &Facts<'_>, end: &history::LoanEnd) -> Result<Self> {
+    pub(in crate::steps::audit::contract) fn of(
+        h: &Facts<'_>,
+        end: &history::LoanEnd,
+    ) -> Result<Self> {
         match end.point {
             history::End::Use(u) => {
                 Self::op(h, &h.events[u.after].action).context("unidentified completion")
@@ -140,6 +154,7 @@ pub(in crate::steps::audit) fn corresponding(
         .events
         .iter()
         .enumerate()
+        .skip(w.first)
         .filter(|(_, e)| Point::op(w, &e.action) == Some(at));
     let (id, _) = positions.next().context("no corresponding use")?;
     ensure!(positions.next().is_none(), "several occurrences of one use");
@@ -181,7 +196,7 @@ impl Charge {
                         .get(&j)
                         .is_some_and(|&i| completion(h, &h.shared.ends[i]) == completion(h, e))
             }) {
-                parents.insert(occurrence(h, p)?);
+                parents.insert(occurrence(v, h, p)?);
             }
         }
         // Keep a direct argument, a possible dot-only payment,
@@ -211,7 +226,7 @@ impl Charge {
         Ok(Self {
             visit: v,
             end,
-            site: source.token.bounds(),
+            site: occurrence(v, h, k)?,
             owner: source.slot,
             access,
             sender,

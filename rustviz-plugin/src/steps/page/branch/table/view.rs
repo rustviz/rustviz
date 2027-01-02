@@ -55,9 +55,25 @@ impl<'a> View<'a> {
         }
     }
 
-    pub fn conflict_visits(self, receipt: Id) -> Ways {
-        self.table
-            .crossing(self.table.payments.obstacles[&(self.row, receipt)])
+    pub fn conflict_visits(
+        self,
+        receipt: Id,
+        site: Site,
+        change: &crate::steps::words::Change,
+    ) -> (Ways, crate::steps::words::Relative) {
+        use crate::steps::words::Relative;
+        if self.history().shared.references[&receipt]
+            .lost
+            .is_some_and(|loss| loss.before(self.history().first()))
+        {
+            (self.table.past(site, change), Relative::Earlier)
+        } else {
+            (
+                self.table
+                    .crossing(self.table.payments.obstacles[&(self.row, receipt)]),
+                Relative::Before,
+            )
+        }
     }
 
     pub fn names(self) -> &'a Labels {
@@ -372,7 +388,17 @@ impl<'a> View<'a> {
             let Some(ids) = issues.get(self.row) else {
                 continue;
             };
-            let earliest = ids.iter().map(|k| self.until()[k]).min().unwrap();
+            let earliest = ids
+                .iter()
+                .map(|k| {
+                    if self.history().shared.suspended.contains_key(k) {
+                        usize::MAX
+                    } else {
+                        self.until()[k]
+                    }
+                })
+                .min()
+                .unwrap();
             candidates.push((
                 earliest,
                 Remaining {

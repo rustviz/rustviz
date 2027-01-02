@@ -297,6 +297,11 @@ impl Live {
                 }
                 end += 1;
             }
+            // A later visit can reuse this very MIR temporary.
+            // Include reads on the defining instruction itself.
+            if self.defs.contains(&(local, p)) {
+                break;
+            }
         }
         Ok((end > first).then(|| end - 1))
     }
@@ -540,9 +545,9 @@ pub(super) fn origins(
         // The selected heads are the immediate requirements.
         // Independently follow each head to the root, then include
         // the private adjustments on every contributing loan.
-        let mut public = c.trail.iter().filter_map(|k| w.issued.get(k));
+        let mut public = c.trail.iter().filter(|k| w.issued.contains_key(k)).copied();
         let supplied = match &c.origin {
-            Origin::Issue(k) => public.next_back() == Some(k),
+            Origin::Issue(k) => public.next_back() == Some(w.evidence.issues[k].index),
             Origin::Parameter(_) | Origin::Literal => public.next().is_none(),
             Origin::Result(call) => {
                 let required = shared.obligations(c.origin);
@@ -567,7 +572,11 @@ pub(super) fn origins(
                         }
                     }
                 }
-                public.copied().collect::<BTreeSet<_>>() == required
+                public.collect::<BTreeSet<_>>()
+                    == required
+                        .iter()
+                        .map(|id| w.evidence.issues[id].index)
+                        .collect()
                     && c.trail.iter().copied().collect::<BTreeSet<_>>() == expected
             }
         };

@@ -16,6 +16,7 @@ pub(super) struct Occurrences {
     // Independent written ranges visited by each piece. A body
     // read cannot be paid on a skipped turn or beyond a jump.
     ranges: Vec<(usize, usize, u64)>,
+    prefixes: BTreeMap<(usize, Change), u64>,
     actions: BTreeMap<((usize, usize), Change), Vec<(usize, Point)>>,
     gaps: BTreeMap<Position, BTreeMap<usize, Point>>,
 }
@@ -81,7 +82,7 @@ impl Occurrences {
                     .or_default()
                     .insert(v, (gap.cut, gap.byte(&file.lines)));
             }
-            for (i, event) in h.events.iter().enumerate().skip(h.first) {
+            for (i, event) in h.events.iter().enumerate() {
                 let (site, what) = match event.action {
                     Action::Read {
                         source,
@@ -113,6 +114,10 @@ impl Occurrences {
                     }
                     _ => continue,
                 };
+                if i < h.first {
+                    *result.prefixes.entry((site.start, what)).or_default() |= bit;
+                    continue;
+                }
                 result
                     .actions
                     .entry((site.bounds(), what))
@@ -164,6 +169,7 @@ impl Occurrences {
         site: Site,
         line: usize,
         gap: Option<Position>,
+        prior: bool,
     ) -> Result<Act> {
         let operation = match &change {
             Change::Formatting => Change::SharedBorrow,
@@ -171,6 +177,22 @@ impl Occurrences {
             Change::Update => Change::Assignment,
             other => other.clone(),
         };
+        if prior {
+            let visits = *self
+                .prefixes
+                .get(&(site.start, operation))
+                .context("unwitnessed earlier action")?;
+            return Ok(Act {
+                owner: owner.label.clone(),
+                declaration: owner.token.start,
+                through,
+                change,
+                site: site.start,
+                line,
+                visits,
+                order: Relative::Earlier,
+            });
+        }
         let hits = self
             .actions
             .get(&(site.bounds(), operation))
@@ -214,7 +236,9 @@ impl Occurrences {
 /// the words, without relying on a parent or an order of forks.
 pub(super) fn scope(e: &Extension, forks: &BTreeMap<usize, marks::Fork>) -> Result<Option<Other>> {
     ensure!(
-        e.issue.order == Relative::Before && e.witnesses != 0 && e.witnesses & !e.issue.visits == 0,
+        (e.issue.order == Relative::Before) == e.loop_at.is_none()
+            && e.witnesses != 0
+            && e.witnesses & !e.issue.visits == 0,
         "missing extended issue"
     );
     let Some(act) = &e.conflict else {
@@ -222,7 +246,7 @@ pub(super) fn scope(e: &Extension, forks: &BTreeMap<usize, marks::Fork>) -> Resu
         return Ok(None);
     };
     ensure!(e.witnesses & !act.visits == 0, "missing conflicting action");
-    if act.order != Relative::Apart {
+    if e.loop_at.is_some() || act.order != Relative::Apart {
         return Ok(None);
     }
     let mut result = None;
@@ -281,13 +305,27 @@ pub(super) fn verify(
     n: usize,
     forks: &BTreeMap<usize, marks::Fork>,
 ) -> Result<()> {
-    let expected = occurrences.domain(act.site, n, forks);
+    let expected = if act.order == Relative::Earlier {
+        let kind = match &act.change {
+            Change::Activation(_) => Change::Activation(None),
+            Change::Formatting => Change::SharedBorrow,
+            Change::Update => Change::Assignment,
+            k => k.clone(),
+        };
+        *occurrences
+            .prefixes
+            .get(&(act.site, kind))
+            .context("missing earlier action")?
+    } else {
+        occurrences.domain(act.site, n, forks)
+    };
     ensure!(
         act.visits == expected && expected != 0,
         "wrong witnesses for an action"
     );
     ensure!(
-        (expected & arrivals == 0) == (act.order == Relative::Apart),
+        act.order == Relative::Earlier
+            || (expected & arrivals == 0) == (act.order == Relative::Apart),
         "wrong relation to an action"
     );
     Ok(())

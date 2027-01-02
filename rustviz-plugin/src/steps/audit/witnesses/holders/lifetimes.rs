@@ -5,6 +5,7 @@ use super::*;
 
 #[derive(Default)]
 pub(in crate::steps::audit) struct Continuations {
+    pub(in crate::steps::audit::witnesses) arrivals: super::arrivals::Arrivals,
     future: BTreeSet<([usize; 2], usize)>,
     incoming: BTreeMap<usize, BTreeSet<usize>>,
 }
@@ -14,6 +15,10 @@ impl Continuations {
         proofs: impl Iterator<Item = &'a Proof>,
     ) -> Result<Self> {
         let mut all = Self::default();
+        let proofs = proofs.collect::<Vec<_>>();
+        for proof in &proofs {
+            all.arrivals.collect(proof)?;
+        }
         for proof in proofs {
             let raw = &proof.loans;
             let d = &raw.instructions;
@@ -32,7 +37,15 @@ impl Continuations {
                     0 < first && first <= entry && entry < d.path.len(),
                     "bad dispatch"
                 );
-                for &local in d.named.values() {
+                for (&slot, &local) in &d.named {
+                    if all.arrivals.next(&proof.observed, slot)
+                        && !d
+                            .pointers
+                            .iter()
+                            .any(|p| p.local == local && first < p.defined)
+                    {
+                        all.future.insert((d.path[first - 1], local));
+                    }
                     let Some(dates) = d.uses.get(&local) else {
                         continue;
                     };

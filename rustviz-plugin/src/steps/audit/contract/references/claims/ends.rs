@@ -12,7 +12,13 @@ impl Application<'_> {
         for (&issue, loan) in &self.h.shared.loans {
             if loan.owner != slot
                 || (issue, usize::MAX) > at
-                || self.finish.get(&issue).is_some_and(|t| *t <= at)
+                || self.finish.get(&issue).map_or_else(
+                    || {
+                        !self.h.shared.suspended.contains_key(&issue)
+                            && Some(issue) != self.h.shared.returned
+                    },
+                    |t| *t <= at,
+                )
             {
                 continue;
             }
@@ -42,34 +48,45 @@ impl Application<'_> {
         word: &Sentence,
         next: NextValue,
     ) -> Result<()> {
-        let point = completion(self.h, end);
-        let cut = point.0 + usize::from(matches!(end.point, history::End::Use(_)));
+        use crate::steps::audit::contract::loans::Point;
+        let at = Point::of(self.h, end)?;
         let mut answer = None;
         let mut varies = false;
+        // A predecessor contributes provenance, never an offset
+        // into a different visit. Ask each corresponding payment
+        // which of its holders is assigned again before departure.
         for peer in self.peers {
-            let same = self
-                .h
-                .turns
-                .iter()
-                .take_while(|turn| (turn.start, turn.fork.test.end) <= point)
-                .enumerate()
-                .all(|(n, turn)| {
-                    peer.turns
-                        .get(n)
-                        .is_some_and(|t| t.fork.test == turn.fork.test && t.arm == turn.arm)
-                });
-            if !same {
-                continue;
-            }
-            let later = peer.events.get(cut..).context("no shared prefix")?;
-            for s in slots.clone() {
-                let site = later.iter().find_map(|e| match e.action {
-                    Action::Write { target, rhs, .. } if target.slot == s => {
-                        Some((target.token, rhs.last))
+            for due in &peer.shared.ends {
+                if Point::of(peer, due)? != at {
+                    continue;
+                }
+                let point = completion(peer, due);
+                for s in slots.clone() {
+                    let held = match &due.point {
+                        history::End::Entry { departed, .. } => {
+                            departed.iter().any(|d| d.slot == s)
+                        }
+                        history::End::Use(u) => matches!(u.by,Holder::Named{slot,..} |
+                            Holder::Lifetime {slot,argument:None,..} if slot==s),
+                    };
+                    if !held {
+                        continue;
                     }
-                    _ => None,
-                });
-                varies |= *answer.get_or_insert(site) != site;
+                    let site = peer
+                        .events
+                        .iter()
+                        .enumerate()
+                        .skip(point.0)
+                        .find_map(|(i, e)| match e.action {
+                            Action::Write { target, rhs, .. }
+                                if (i, usize::MAX) > point && target.slot == s =>
+                            {
+                                Some((target.token, rhs.last))
+                            }
+                            _ => None,
+                        });
+                    varies |= *answer.get_or_insert(site) != site;
+                }
             }
         }
         let expected = match answer.context("no continuation at last use")? {

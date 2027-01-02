@@ -84,7 +84,10 @@ impl Table<'_> {
             bail!("extension without a loan")
         };
         let owner = &f.bindings[source.slot];
-        let date = self.date(row, Local::Event(x.issue))?;
+        let date = (x.issue >= h.first())
+            .then(|| self.date(row, Local::Event(x.issue)))
+            .transpose()?;
+        let where_ = date.map_or(Relative::Earlier, order);
         let issue = Act {
             owner: owner.label.clone(),
             declaration: owner.token.start,
@@ -96,11 +99,24 @@ impl Table<'_> {
             },
             site: source.token.start,
             line: x.from,
-            visits: self.crossing(date),
-            order: order(date),
+            visits: date.map_or_else(
+                || self.past(source.token, &Change::Borrow),
+                |d| self.crossing(d),
+            ),
+            order: where_,
         };
-        ensure!(issue.order == Relative::Before, "no issue before extension");
         links.extend([owner.token, source.token]);
+        let loop_at = if issue.order != Relative::Before {
+            let head = f
+                .iteration
+                .as_ref()
+                .context("extension without a path to the issue")?
+                .keyword;
+            links.push(head);
+            Some(head.first)
+        } else {
+            None
+        };
         let mut other = None;
         let conflict = if let Some((lost, _)) = x.conflict {
             let d = self
@@ -108,7 +124,7 @@ impl Table<'_> {
                 .context("missing conflict")?;
             let why = describe::loss::Obstruction::new(file, f, h, x.issue, lost);
             links.push(why.site);
-            if order(d) == Relative::Apart {
+            if loop_at.is_none() && order(d) == Relative::Apart {
                 other = Some(self.sibling(d, arrivals)?);
             }
             Some(why.act(f, self.crossing(d), order(d)))
@@ -118,6 +134,7 @@ impl Table<'_> {
         Ok(Extension {
             arrivals,
             witnesses: x.witnesses,
+            loop_at,
             issue,
             conflict,
             other,
@@ -280,7 +297,7 @@ impl Table<'_> {
         for (&(_, position), ids) in &q.losses {
             let visits = match position {
                 When::Here(d) => self.crossing(d),
-                When::Before(..) => bail!("need the incoming domain of an earlier operation"),
+                When::Before(row, _) => row.bit(),
             };
             // The read and store of a compound update have one
             // written target. A first conflict on its read already
@@ -326,12 +343,34 @@ impl Table<'_> {
                     ..
                 } => {
                     let &(visits, update) = causes.get(r).context("unpaid cost")?;
-                    let (prefix, triple) = i.word.pieces.split_at(i.word.pieces.len() - 3);
+                    // A later generation can invalidate an address
+                    // made at this very token. A set of links then
+                    // has fewer members than there are roles.
+                    let h = self.history(r);
+                    let State::Full(receipt) = q.answers.get(r).context("missing answer")?.state
+                    else {
+                        bail!("lost empty binding")
+                    };
+                    let reference = &h.shared.references[&receipt];
+                    let loss = reference.lost.context("missing first loss")?;
+                    let issue = reference
+                        .obstacle()
+                        .context("missing loan of lost reference")?;
+                    let why = describe::loss::Obstruction::new(file, f, h, issue, loss);
+                    let prefix = &i.word.pieces;
+                    let links = [
+                        f.bindings[why.source.slot].token,
+                        why.source.token,
+                        why.site,
+                    ];
+                    let (visits, order) = if loss.before(h.first()) {
+                        (self.past(why.site, &why.cause), Relative::Earlier)
+                    } else {
+                        (visits, Relative::Before)
+                    };
                     if let Some(why) = via {
                         supplier.get_or_insert((why, prefix[1 + usize::from(hidden.is_some())]));
                     }
-                    let links: [Site; 3] =
-                        triple.try_into().context("missing links for a conflict")?;
                     let act = Act {
                         owner: owner.clone(),
                         declaration: links[0].start,
@@ -344,7 +383,7 @@ impl Table<'_> {
                         line: *line,
                         visits,
                         site: links[2].start,
-                        order: Relative::Before,
+                        order,
                     };
                     losses.push((act, links));
                 }

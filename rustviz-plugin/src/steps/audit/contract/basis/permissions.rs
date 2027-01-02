@@ -148,6 +148,7 @@ impl Basis<'_> {
         turns: &[history::Turn],
         ends: &[LoanEnd],
         keepers: &[Need],
+        carried: &BTreeMap<Id, Vec<history::Departed>>,
     ) -> Result<BTreeMap<Id, history::AcrossStorage>> {
         let mut observations = BTreeMap::new();
         for (slot, at) in s
@@ -155,6 +156,9 @@ impl Basis<'_> {
             .range(self.f.parameters..)
             .flat_map(|(&slot, times)| times.iter().map(move |&at| (slot, at)))
         {
+            if at < self.part.first {
+                continue;
+            }
             let head = s.changes[slot]
                 .iter()
                 .rev()
@@ -178,6 +182,11 @@ impl Basis<'_> {
                     && end.at(turns) >= family::operation(at)
                     && (s.loans[&issue].owner == slot || bases.contains(&issue))
                 {
+                    on.insert(issue, Vec::new());
+                }
+            }
+            for &issue in carried.keys() {
+                if issue < at && bases.contains(&issue) {
                     on.insert(issue, Vec::new());
                 }
             }
@@ -226,7 +235,7 @@ impl Basis<'_> {
     ) -> Result<BTreeMap<Id, Vec<Demand>>> {
         let f = self.f;
         let mut expected = BTreeMap::new();
-        for (&id, loan) in &s.loans {
+        for (&id, loan) in s.loans.range(self.part.first..) {
             let Action::Borrow { access, .. } = self.events[id].action else {
                 bail!("missing loan")
             };

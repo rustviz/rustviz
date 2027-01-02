@@ -348,9 +348,14 @@ impl<'a> Facts<'a> {
     // The initializer inspection precedes every use by name. If it
     // is the last use, no later written occurrence can be owed.
     pub fn named_after(&self, receipt: Id, at: Id) -> bool {
-        self.last
-            .get(&receipt)
-            .is_some_and(|&k| k > at && !matches!(self.events[k].action, Action::Inspect { .. }))
+        self.shared
+            .suspended
+            .values()
+            .flatten()
+            .any(|d| d.receipt == Some(receipt) && !d.uses.is_empty())
+            || self.last.get(&receipt).is_some_and(|&k| {
+                k > at && !matches!(self.events[k].action, Action::Inspect { .. })
+            })
             || self
                 .shared
                 .carried
@@ -419,6 +424,7 @@ impl<'a> Basis<'a> {
                         .references
                         .get(&k)
                         .context("missing prior receipt")?;
+                    r.conflicts.clone_from(&prior.conflicts);
                     r.lost = prior.lost;
                     r.ancestor = prior.ancestor;
                 }
@@ -448,7 +454,7 @@ impl<'a> Basis<'a> {
             })
             .collect();
         let at_reservation = self.reservations(&sources, &turns, &ends, &arguments, &keepers)?;
-        let at_retirement = self.retirements(&sources, &turns, &ends, &keepers)?;
+        let at_retirement = self.retirements(&sources, &turns, &ends, &keepers, &suspended)?;
         let carried = later
             .iter()
             .filter_map(|(&id, edge)| {

@@ -260,13 +260,28 @@ impl Geometry {
         use history::{Action, Input, Loss};
         let mut result = BTreeMap::<_, BTreeMap<_, _>>::new();
         let mut following = BTreeMap::new();
+        let mut inherited = BTreeSet::new();
         for (&id, r) in h.shared.references.iter().rev() {
             let s = r.slot;
             if omitted.contains(&s) {
                 continue;
             }
-            if id < h.first && r.lost.is_none_or(|l| l.before(h.first)) {
-                continue;
+            if id < h.first {
+                // Only the latest reaching name has a stroke here.
+                // An earlier loss starts at the arrival itself.
+                if !inherited.insert(s)
+                    || h.events[id + 1..h.first].iter().any(|e| {
+                        matches!(e.action,
+                        Action::Read{receipt,mode:history::Mode::Move,..} if receipt==id)
+                    })
+                {
+                    continue;
+                }
+                if r.lost.is_some_and(|l| l.before(h.first)) {
+                    let end = following.get(&s).map_or(Px::MAX, |&(_, n)| n);
+                    result.entry(s).or_default().insert(Px::MIN, end);
+                    continue;
+                }
             }
             let y = if id < h.first {
                 Px::MIN
@@ -523,8 +538,18 @@ impl Geometry {
     // Read the two ends of the restriction. A direct payment is
     // made by the last input. A restriction killed by storage death
     // reaches precisely the closing dot of its own pointer.
-    pub fn loan(&self, slot: Slot, index: Id, end: &history::LoanEnd) -> Result<(Px, Px)> {
-        let a = self.time(end.issue)?;
+    pub fn loan(
+        &self,
+        slot: Slot,
+        index: Id,
+        end: &history::LoanEnd,
+        first: Id,
+    ) -> Result<(Px, Px)> {
+        let a = if end.issue < first {
+            0
+        } else {
+            self.time(end.issue)?
+        };
         let stamp = self.releases[index];
         let after = stamp.0;
         let b = if let Some(history::Holder::Storage { slot: s, .. }) = end.last().map(|u| u.by) {

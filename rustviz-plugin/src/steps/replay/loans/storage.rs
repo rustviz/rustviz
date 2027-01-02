@@ -32,6 +32,14 @@ impl Walk<'_, '_> {
         // A reborrow through an incoming pointer can itself be
         // the first public issue. Otherwise every fresh borrow of
         // a whole place on this trail is a root of the result.
+        // A static borrow index can have been generated again
+        // since this pointer was filled. Only its actual suppliers
+        // can be the roots still owed by this retired pointer.
+        let actual = self
+            .carriers
+            .at(*pointer, i)
+            .map(|c| h.shared.obligations(c.origin))
+            .unwrap_or_default();
         let mut public = self
             .carriers
             .at(*pointer, i)
@@ -56,8 +64,9 @@ impl Walk<'_, '_> {
                     if self.killed.get(&(index, self.points[issue] - 1)) != Some(&(i + 1)) {
                         return Err(bad(i, "storage did not kill the reborrow"));
                     }
-                } else if first != Some(index)
-                    && !(remaining.contains(&index) && place.projection.is_empty())
+                } else if !actual.contains(&issue)
+                    || (first != Some(index)
+                        && !(remaining.contains(&index) && place.projection.is_empty()))
                 {
                     continue;
                 }
@@ -102,7 +111,10 @@ impl Walk<'_, '_> {
                 record.insert(issue, users.into_iter().collect());
             }
         }
-        if !record.is_empty() && h.shared.at_retirement.insert(at, record).is_some() {
+        if i >= self.paid
+            && !record.is_empty()
+            && h.shared.at_retirement.insert(at, record).is_some()
+        {
             return Err(bad(i, "repeated retirement"));
         }
         Ok(())

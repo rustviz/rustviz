@@ -1127,10 +1127,23 @@ impl<'tcx> Walk<'_, 'tcx> {
             let mut public = c
                 .trail
                 .iter()
-                .filter_map(|idx| self.issued.get(idx).copied());
+                .filter(|idx| self.issued.contains_key(idx))
+                .copied();
             match c.origin {
-                Origin::Result(_) => public.collect(),
-                Origin::Issue(k) if public.next_back() == Some(k) => vec![k],
+                Origin::Result(call) => {
+                    let ids = h
+                        .shared
+                        .results
+                        .get(&call)
+                        .ok_or(bad(i, "missing result obligations"))?;
+                    if !public.eq(ids.iter().map(|k| self.evidence.issues[k].index)) {
+                        return Err(bad(i, "different result inputs"));
+                    }
+                    ids.clone()
+                }
+                Origin::Issue(k) if public.next_back() == Some(self.evidence.issues[&k].index) => {
+                    vec![k]
+                }
                 Origin::Parameter(_) if public.next().is_none() => vec![],
                 _ => return Err(bad(i, "wrong reborrow base")),
             }
@@ -2495,10 +2508,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                             | Loss::Update(k) => self.points[k] <= lo,
                             Loss::Close(s) => {
                                 let r = &h.shared.references[&id];
-                                let Origin::Issue(head) = r.origin else {
-                                    return Err(bad(id, "closing a base without an issue"));
-                                };
-                                let issue = r.ancestor.unwrap_or(head);
+                                let issue = r
+                                    .obstacle()
+                                    .ok_or(bad(id, "closing a base without an issue"))?;
                                 self.death(self.outline.vars[s].local, self.points[issue])
                                     .ok_or(bad(issue, "no end of borrowed local"))?
                                     <= lo

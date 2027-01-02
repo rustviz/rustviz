@@ -82,6 +82,9 @@ impl Trail {
         let mut width = 0;
         for stage in &mut self.stages {
             if let Stage::Repeat(r) = stage {
+                if r.start.is_empty() {
+                    width = width.max(1);
+                }
                 for arm in r.parts_mut() {
                     width = width.max(arm.control(plan, slot, incoming));
                 }
@@ -180,8 +183,9 @@ pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
         ),
         Label::Skip => (
             Claim::Skip,
-            file.keyword(fork.extent.start, fork.test.start, "if")
-                .expect("if before test"),
+            file.keyword(fork.extent.start, fork.test.start, "while")
+                .or_else(|| file.keyword(fork.extent.start, fork.test.start, "if"))
+                .expect("keyword before test"),
         ),
     }
 }

@@ -96,30 +96,63 @@ impl Obstruction {
             Loss::Activation(call) => {
                 // The reservation still permits an immutable loan.
                 // The conflict is at the end of the argument list.
-                let (end, after, receiver, through) = h
-                    .shared
-                    .ends
-                    .iter()
-                    .enumerate()
-                    .find_map(|(id, e)| {
-                        let last = e.last()?;
-                        let Holder::Argument { call: c, .. } = last.by else {
-                            return None;
-                        };
-                        let Borrow {
-                            access,
-                            source: other,
-                            ..
-                        } = h.events[e.issue].action
-                        else {
-                            unreachable!()
-                        };
-                        (call == c
-                            && access.kind == BorrowKind::Reserved
-                            && other.slot == source.slot)
-                            .then_some((id, last.after, other.token.first, access.through))
-                    })
-                    .expect("a reservation has one end");
+                let (at, after, receiver, through) = if call < h.first() {
+                    // The activation is a cause carried into this
+                    // word. It has no new release in this table.
+                    let (at, via) = h
+                        .shared
+                        .arguments
+                        .iter()
+                        .find_map(|(&id, w)| {
+                            let Borrow {
+                                source: other,
+                                access,
+                                ..
+                            } = h.events[id].action
+                            else {
+                                return None;
+                            };
+                            (w.call == call
+                                && access.kind == BorrowKind::Reserved
+                                && other.slot == source.slot)
+                                .then_some((other.token.first, access.through))
+                        })
+                        .expect("reservation on an earlier visit");
+                    let complete = call - 1;
+                    debug_assert!(
+                        matches!(h.events[complete].action, Complete { call: c } if c == call)
+                    );
+                    (Fact::Event(call), complete, at, via)
+                } else {
+                    h.shared
+                        .ends
+                        .iter()
+                        .enumerate()
+                        .find_map(|(id, e)| {
+                            let last = e.last()?;
+                            let Holder::Argument { call: c, .. } = last.by else {
+                                return None;
+                            };
+                            let Borrow {
+                                access,
+                                source: other,
+                                ..
+                            } = h.events[e.issue].action
+                            else {
+                                unreachable!()
+                            };
+                            (call == c
+                                && access.kind == BorrowKind::Reserved
+                                && other.slot == source.slot)
+                                .then_some((
+                                    Fact::Release(id),
+                                    last.after,
+                                    other.token.first,
+                                    access.through,
+                                ))
+                        })
+                        .expect("a reservation has one end")
+                };
                 let Call { path: site, .. } = h.events[call].action else {
                     unreachable!()
                 };
@@ -132,13 +165,7 @@ impl Obstruction {
                     site.first
                 };
                 let name = (start < row).then(|| path(file, site, f));
-                (
-                    Fact::Release(end),
-                    through,
-                    Change::Activation(name),
-                    site,
-                    row,
-                )
+                (at, through, Change::Activation(name), site, row)
             }
         };
         Self {

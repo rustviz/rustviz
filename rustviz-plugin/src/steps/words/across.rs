@@ -17,7 +17,7 @@ impl Act {
 
     fn describe(&self, on: u64) -> String {
         let may = self.possible(on);
-        let past = self.order == Relative::Before;
+        let past = matches!(self.order, Relative::Before | Relative::Earlier);
         let line = self.line;
         if self.change == Change::Reservation {
             let verb = match (past, may) {
@@ -74,7 +74,10 @@ impl Act {
 impl Extension {
     fn explain(&self, name: &str) -> String {
         let mut text = String::new();
-        let first = self.issue.possible(self.arrivals);
+        if let Some(line) = self.loop_at {
+            text.push_str(&format!("Rust checks paths through the loop on L{line}. "));
+        }
+        let first = self.loop_at.is_none() && self.issue.possible(self.arrivals);
         if first {
             text.push_str(&self.issue.describe(self.arrivals));
             text.push_str(". ");
@@ -131,7 +134,7 @@ impl Extension {
             Change::Reservation => "reservation",
             Change::Borrow => "mutable borrow",
         };
-        let object = if second.possible(self.arrivals) {
+        let object = if self.loop_at.is_none() && second.possible(self.arrivals) {
             text.push_str(&second.describe(self.arrivals));
             text.push_str(". ");
             if first && matches!(second.change, Change::Borrow | Change::SharedBorrow) {

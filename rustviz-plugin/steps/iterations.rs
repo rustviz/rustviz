@@ -38,7 +38,34 @@ fn checked(r: &Value) -> Questions<'_> {
         assert_eq!(word["via"], proof["via"]);
         let h = &word["value"];
         let p = &proof["value"];
-        assert!(p.get("loans").is_none() && h.get("shared").is_none());
+        assert!(h.get("shared").is_none());
+        // These calls have no reference operands. Each application
+        // still has its own (empty) lifetime instantiation.
+        let calls = h["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter_map(|(k, e)| (e["op"] == "Call").then_some(k))
+            .collect::<Vec<_>>();
+        if calls.is_empty() {
+            assert!(p.get("loans").is_none());
+        } else {
+            let loans = &p["loans"];
+            let instances = loans["instances"].as_array().unwrap();
+            assert_eq!(
+                loans,
+                &json!({"issues":{}, "flows":{}, "instances":instances})
+            );
+            assert_eq!(instances.len(), calls.len());
+            for (instance, k) in instances.iter().zip(calls) {
+                assert_eq!(instance["call"], k);
+                assert_eq!(instance["result"], Value::Null);
+                assert_eq!(instance["early"], json!([]));
+                assert_eq!(instance["outlives"], json!([]));
+                assert_eq!(instance["at"].as_array().unwrap().len(), 2);
+            }
+        }
         assert_eq!(p["events"], h["events"].as_array().unwrap().len());
         let piece = &h["piece"];
         assert_eq!(piece["back"], i >= 3);
@@ -67,11 +94,19 @@ fn checked(r: &Value) -> Questions<'_> {
             let cut = cuts
                 .iter()
                 .find(|b| {
-                    b["gap"]["first"].as_u64().unwrap() <= first
-                        && last <= b["gap"]["last"].as_u64().unwrap()
+                    b["gap"]["cut"] == g["cut"]
+                        && if g["inline"].is_number() {
+                            b["gap"]["inline"] == g["inline"]
+                        } else {
+                            b["gap"]["first"].as_u64().unwrap() <= first
+                                && last <= b["gap"]["last"].as_u64().unwrap()
+                        }
                 })
                 .unwrap();
             assert_eq!(g["slots"], cut["gap"]["slots"]);
+            if g["inline"].is_number() {
+                continue;
+            }
             for row in first..=last {
                 let byte = cut["before"].as_u64().unwrap();
                 assert_eq!(*physical.entry(row as usize).or_insert(byte), byte);
@@ -432,6 +467,16 @@ fn a_line_break_between_each_pair_of_tokens() {
     for (r, (name, boundary)) in rows[2..].iter().zip(expected) {
         assert_eq!(r["name"], name);
         let h = checked(r);
+        // The same byte can be visited several times. Each
+        // inline cut is an additional question for both names.
+        let inline: BTreeSet<_> = r["values"]["Ok"]["words"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|w| w["value"]["gaps"].as_array().unwrap())
+            .filter_map(|g| g["inline"].as_u64())
+            .collect();
+        count += 2 * inline.len();
         let first = r["written"]["Ok"]["block"]["first"].as_u64().unwrap() as usize;
         let last = r["written"]["Ok"]["block"]["last"].as_u64().unwrap() as usize;
         assert_eq!(last - first, 3, "{name}");
@@ -480,7 +525,7 @@ fn read_the_move_and_assignment_on_the_same_line() {
     };
     for (kind, n) in [
         ("line", 44),
-        ("state", 15),
+        ("connector", 15),
         ("leave", 10),
         ("back", 10),
         ("summary", 0),
@@ -492,7 +537,7 @@ fn read_the_move_and_assignment_on_the_same_line() {
     }
     for segment in doc
         .descendants()
-        .filter(|m| m.attribute("data-rv-kind") == Some("state"))
+        .filter(|m| m.attribute("data-rv-kind") == Some("connector"))
     {
         assert_eq!(segment.attribute("opacity"), Some("0.32"));
         assert!(!segment.attribute("data-tooltip-text").unwrap().is_empty());
@@ -527,7 +572,7 @@ fn read_the_move_and_assignment_on_the_same_line() {
     assert!(svg.contains("only after zero iterations"));
     assert!(svg.contains("make moves a String into s."));
     assert!(svg.contains("s moves into take."));
-    assert_eq!(count("connector"), 0);
+    assert_eq!(count("state"), 0);
 }
 
 pub(super) fn family(values: &Value, proof: &Value) {

@@ -35,7 +35,7 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
     let arrivals = evidence.arrivals;
     for act in &evidence.acts {
         ensure!(
-            act.order == Relative::Before && act.visits & arrivals != 0,
+            matches!(act.order, Relative::Before | Relative::Earlier) && act.visits & arrivals != 0,
             "no past action"
         );
         let cause = match act.change {
@@ -240,7 +240,7 @@ impl Reader<'_> {
     fn action(&mut self, action: &Act, domain: u64) -> Result<()> {
         ensure!(domain & action.visits != 0, "unrelated action");
         let uncertain = conditional(domain, action.visits)?;
-        let past = action.order == Relative::Before;
+        let past = matches!(action.order, Relative::Before | Relative::Earlier);
         if action.change == Change::Reservation {
             self.take("Rust ")?;
             self.take(match (uncertain, past) {
@@ -336,7 +336,18 @@ impl Reader<'_> {
             Change::Borrow => "mutable",
             _ => bail!("cannot extend this action"),
         };
-        let first = self.qualify(issue, e.arrivals)?;
+        let first = if let Some(line) = e.loop_at {
+            ensure!(
+                e.other.is_none() && issue.order != Relative::Before,
+                "wrong explanation across a test"
+            );
+            self.take("Rust checks paths through the loop")?;
+            self.dates(&[line])?;
+            self.take(". ")?;
+            false
+        } else {
+            self.qualify(issue, e.arrivals)?
+        };
         if let Some(arm) = e.other {
             let act = e.conflict.as_ref().context("no obstacle in sibling")?;
             ensure!(
@@ -374,7 +385,7 @@ impl Reader<'_> {
             return self.action(act, arm.entrances);
         }
         let second = if let Some(c) = &e.conflict {
-            self.qualify(c, e.arrivals)?
+            e.loop_at.is_none() && self.qualify(c, e.arrivals)?
         } else {
             ensure!(
                 issue.change == Change::Borrow && issue.through && issue.owner == name,

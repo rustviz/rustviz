@@ -567,7 +567,8 @@ fn arrows(
             | Fact::StoreAt(_)
             | Fact::DirectAt(_)
             | Fact::ReleaseAt(..)
-            | Fact::ReleaseOn(..)) => *c.printed.get(&fact).context("unknown occurrence")?,
+            | Fact::ReleaseOn(..)
+            | Fact::ReleaseFrom(..)) => *c.printed.get(&fact).context("unknown occurrence")?,
             Fact::Release(k) => geo.release(k)?,
             _ => bail!("arrow without event"),
         };
@@ -584,7 +585,10 @@ fn arrows(
                 "init_ref_param"
             } else if matches!(
                 t.word.fact,
-                Fact::Release(_) | Fact::ReleaseAt(..) | Fact::ReleaseOn(..)
+                Fact::Release(_)
+                    | Fact::ReleaseAt(..)
+                    | Fact::ReleaseOn(..)
+                    | Fact::ReleaseFrom(..)
             ) {
                 "end_borrow"
             } else if matches!(

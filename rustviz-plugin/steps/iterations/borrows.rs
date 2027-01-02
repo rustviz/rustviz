@@ -33,6 +33,16 @@ fn predictions(r: &Value, original: &str) -> BTreeMap<(usize, String), bool> {
     for leaf in paths["words"].as_array().unwrap() {
         for gap in leaf["value"]["gaps"].as_array().unwrap() {
             let line = gap["first"].as_u64().unwrap() as usize;
+            let at = gap["inline"]
+                .as_u64()
+                .map(|n| n as usize)
+                .unwrap_or_else(|| {
+                    original
+                        .split_inclusive('\n')
+                        .take(line - 1)
+                        .map(str::len)
+                        .sum()
+                });
             for (n, a) in gap["slots"].as_array().unwrap().iter().enumerate() {
                 let index = gap["active"][n].as_u64().map_or(n, |i| i as usize);
                 let var = &names[index];
@@ -45,7 +55,7 @@ fn predictions(r: &Value, original: &str) -> BTreeMap<(usize, String), bool> {
                 let ty = &var["ty"];
                 let mut ask = |op: String, prediction: &Value| {
                     let read = prediction.as_bool().unwrap();
-                    assert_eq!(*questions.entry((line, op)).or_insert(read), read);
+                    assert_eq!(*questions.entry((at, op)).or_insert(read), read);
                 };
                 ask(format!("let paper = &{name};"), &a["read"]);
                 ask(format!("let paper = &mut {name};"), &a["exclusive"]);
@@ -133,13 +143,12 @@ fn fresh_mutable<T>() -> &'static mut T { unimplemented!() }
             examples += 1;
             let begin = original.find(&format!("fn {name}(")).unwrap() + 3 + name.len();
             let end = r["written"]["Ok"]["block"]["end"].as_u64().unwrap() as usize;
-            for ((row, op), expected) in predictions(r, &original) {
-                let at: usize = original
-                    .split_inclusive('\n')
-                    .take(row - 1)
-                    .map(str::len)
-                    .sum();
-                all.insert(copy.len(), (format!("{name} above L{row}, {op}"), expected));
+            for ((at, op), expected) in predictions(r, &original) {
+                let row = original[..at].bytes().filter(|&c| c == b'\n').count() + 1;
+                all.insert(
+                    copy.len(),
+                    (format!("{name} L{row}, byte {at}, {op}"), expected),
+                );
                 writeln!(
                     copy,
                     "fn {name}_above_{row}_{}{}{op}\n{}",

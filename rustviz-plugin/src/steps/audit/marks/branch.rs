@@ -856,7 +856,9 @@ pub(super) fn read(
     for (i, v) in family.visits.iter_mut().enumerate() {
         v.losses = v.geo.losses(&v.history, &v.c.omitted)?;
         for (&s, spans) in &v.losses {
-            for &y in spans.keys() {
+            // The entry stop already has the inherited loss.
+            // Only new losses split the stroke at a visible mark.
+            for &y in spans.keys().filter(|&&y| y != Px::MIN) {
                 *losses.entry((s, y)).or_default() |= 1 << i;
             }
         }

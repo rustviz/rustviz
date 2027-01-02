@@ -29,6 +29,9 @@ pub(super) enum Fact {
     /// The first paying issue, common anchor and first paying bit.
     /// One original list of links per paying visit, in bit order.
     ReleaseOn(usize, usize, u64),
+    /// Same source and end, even on a single visit. The last
+    /// coordinate is the issue in the first contributor's history.
+    ReleaseFrom(usize, usize, u64, Id),
     /// One returning call, followed by its two possible issue sites.
     OneEnd(usize, usize, usize),
     Prior(usize),
@@ -95,7 +98,8 @@ pub(super) struct Revision {
 
 pub(super) struct Loan {
     pub issue: Id,
-    pub end: Fact,
+    // None carries the restriction through this piece's outgoing edge.
+    pub end: Option<Fact>,
     pub word: Word,
     pub priority: bool,
 }

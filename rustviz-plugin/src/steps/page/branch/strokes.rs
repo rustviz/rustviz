@@ -81,7 +81,7 @@ fn combine(previous: &mut Claim, next: &Claim) -> bool {
                 access: mode,
                 until: end,
             },
-        ) if access == mode => (until, end[0]),
+        ) if access == mode && !until.is_empty() && !end.is_empty() => (until, end[0]),
         (Stretch::Conflict(here), Stretch::Conflict(more)) => {
             here.acts.extend_from_slice(&more.acts);
             return true;

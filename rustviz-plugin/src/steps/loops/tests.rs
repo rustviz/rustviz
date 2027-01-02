@@ -143,7 +143,7 @@ fn a_verified_page_needs_its_ink_and_its_links() {
                 .unwrap()
                 .range()
         };
-        for kind in ["leave", "back", "line", "state"] {
+        for kind in ["leave", "back", "line", "connector"] {
             bad(kind, &|s| s.replace_range(by_kind(s, kind, ""), ""));
         }
         bad("flipped arrowhead", &|s| {
@@ -409,22 +409,43 @@ fn a_lifetime_can_outlast_the_last_copy_of_an_address() {
         assert!(page.inventory.iter().all(|entry| entry.drawn));
         let doc = Document::parse(&page.timeline_panel).unwrap();
         let repeated = "Immutable borrows of y from different iterations end together here.";
-        let line = |k: &str, row: &str| {
+        let possible = "Immutable borrows of y from different iterations can end together here.";
+        let line = |k: &str, row: &str, what: &str| {
             doc.descendants()
                 .filter(|e| {
                     e.attribute("data-rv-kind") == Some(k)
                         && e.attribute("data-rv-line") == Some(row)
-                        && e.attribute("data-tooltip-text") == Some(repeated)
+                        && e.attribute("data-tooltip-text")
+                            .is_some_and(|s| s.ends_with(what))
                 })
                 .count()
         };
-        assert_eq!((line("dot", "10"), line("arrow", "10")), (1, 0));
-        assert_eq!((line("dot", "21"), line("arrow", "21")), (1, 0));
+        assert_eq!(
+            (line("dot", "10", repeated), line("arrow", "10", repeated)),
+            (1, 0)
+        );
+        assert_eq!(
+            (line("dot", "10", possible), line("arrow", "10", possible)),
+            (1, 0)
+        );
+        assert_eq!(
+            (line("dot", "21", repeated), line("arrow", "21", repeated)),
+            (1, 0)
+        );
+        assert_eq!(
+            (line("dot", "21", possible), line("arrow", "21", possible)),
+            (1, 0)
+        );
         // The final example reaches the exit with p either still
         // pointing to x or actually pointing to y. Only the latter
         // owes an arrow from p, while both can owe the joint end.
-        assert_eq!(line("arrow", "47"), 1);
-        assert_eq!(line("dot", "47"), 3);
+        assert_eq!(line("arrow", "47", repeated), 1);
+        assert_eq!(line("arrow", "47", possible), 0);
+        assert_eq!(line("dot", "47", repeated), 2);
+        assert_eq!(line("dot", "47", possible), 1);
+        let mut false_certainty = page::render(&file, &records);
+        false_certainty.timeline_panel = false_certainty.timeline_panel.replace(possible, repeated);
+        audit::publish(tcx, &file, &records, false_certainty).expect_err("only some visits");
         audit::publish(tcx, &file, &records, page).unwrap();
     });
 }

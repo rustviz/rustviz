@@ -808,6 +808,12 @@ impl Stretch {
                 } else {
                     "a mutable"
                 };
+                if until.is_empty() {
+                    return format!(
+                        "On some paths {kind} borrow of {} is still active here.",
+                        access.target(x)
+                    );
+                }
                 format!(
                     "On some paths {kind} borrow of {} ends {}.",
                     access.target(x),
@@ -863,6 +869,12 @@ impl Stretch {
                 } else {
                     "mutable"
                 };
+                if until.is_empty() {
+                    return format!(
+                        "This {kind} borrow of {} is still active here.",
+                        access.target(x)
+                    );
+                }
                 format!(
                     "This {kind} borrow of {} ends {}.",
                     access.target(x),
@@ -895,6 +907,8 @@ impl Stretch {
 /// arms have no relative order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Relative {
+    /// The visit received a loss or loan from an earlier word.
+    Earlier,
     Before,
     After,
     Apart,
@@ -945,6 +959,10 @@ pub struct Other {
 pub struct Extension {
     pub arrivals: u64,
     pub witnesses: u64,
+    /// The cited issue and edit are in different words, or
+    /// another turn can take the edit before that issue again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_at: Option<usize>,
     pub issue: Act,
     pub conflict: Option<Act>,
     pub other: Option<Other>,
@@ -1308,6 +1326,9 @@ pub enum Claim {
         owner: String,
         why: EndCause,
         still: Option<Remaining>,
+        /// A second visit to this same issue can owe a distinct
+        /// payment of its own at this use. Restrict to this mark.
+        together: Option<Coverage>,
         /// Distinguish several ends of the same kind at this place.
         issued: Vec<usize>,
     },
@@ -1969,7 +1990,8 @@ impl Line {
                 if !until.is_empty() {
                     text.push_str(&format!("{end} ends {}.", dates(until)));
                 } else {
-                    text.push('.');
+                    // The restriction already ends in a full stop.
+                    text.pop();
                 }
                 if hidden.is_none() {
                     if restrictions[0].access.through {
@@ -2329,8 +2351,16 @@ impl Claim {
                 }
                 text
             }
-            Release { access, owner, why, still, issued, arguments } =>
-                end_of_borrow(owner,*access,why,*still,issued,arguments),
+            Release { access, owner, why, still, issued, arguments, together } => {
+                let mut text = end_of_borrow(owner,*access,why,*still,issued,arguments);
+                if let Some(visits) = together {
+                    let kind = if access.kind == BorrowKind::Shared {"Immutable"} else {"Mutable"};
+                    let how = if visits.possible() {"can end"} else {"end"};
+                    let target = access.target(owner);
+                    text.push_str(&format!(" {kind} borrows of {target} from different iterations {how} together here."));
+                }
+                text
+            }
             ReferenceResult {
                 call,
                 brackets,
@@ -2899,6 +2929,7 @@ mod tests {
         assert_eq!(reserve(Some(Readers::Present { lifetime:false, holders: vec!["r".into(),"q".into()], loans: 2 })),"push reserves a mutable borrow of v. That’s allowed while r and q borrow v, because both immutable borrows end before push uses its mutable borrow.");
         assert_eq!(
             Release {
+                together: None,
                 arguments: None,
                 access: Borrowing::SHARED,
                 why: EndCause::Call("see".into()),
@@ -2955,6 +2986,7 @@ mod tests {
         );
         assert_eq!(
             Release {
+                together: None,
                 arguments: None,
                 why:EndCause::Last{next:NextValue::None,here:None,names:vec![r()],line:Some(7)},
                 issued:vec![],

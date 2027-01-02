@@ -200,7 +200,9 @@ impl Book<'_> {
                 Delivery::Through(self.pointed(write, p.slot))
             }
             Destination::Store(write, p) => match self.view.replacement(write) {
-                Some(_) if self.h.turns.is_empty() => Delivery::Replace(named(p.slot)),
+                Some(_) if self.h.turns.is_empty() && self.h.piece.is_none() => {
+                    Delivery::Replace(named(p.slot))
+                }
                 _ => Delivery::Named(named(p.slot)),
             },
             Destination::Saving(r) => {

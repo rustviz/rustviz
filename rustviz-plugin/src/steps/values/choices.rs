@@ -583,7 +583,12 @@ impl Active<'_> {
     /// At retirement a restriction on *p and a restriction on
     /// the object it denotes can have different carriers. A loan
     /// of the latter can even be live without a reborrow here.
-    fn retirements(&self, f: &Function, events: &[Event]) -> BTreeMap<Id, AcrossStorage> {
+    fn retirements(
+        &self,
+        f: &Function,
+        events: &[Event],
+        first: Id,
+    ) -> BTreeMap<Id, AcrossStorage> {
         let mut out = BTreeMap::new();
         let ends = self
             .shared
@@ -597,7 +602,7 @@ impl Active<'_> {
                 latest.insert(r.slot, r.origin);
             }
             let Retire { slot } = e.action else { continue };
-            if slot < f.parameters {
+            if id < first || slot < f.parameters {
                 continue;
             }
             let mut alive = BTreeSet::new();
@@ -606,7 +611,7 @@ impl Active<'_> {
             if let Some(origin) = latest.get(&slot) {
                 for &head in origin.issues(&self.shared.results) {
                     for root in self.shared.roots(head) {
-                        if ends[&root] >= (id, usize::MAX) {
+                        if ends.get(&root).is_some_and(|&d| d >= (id, usize::MAX)) {
                             alive.insert(root);
                         }
                     }
@@ -759,7 +764,7 @@ fn pay(
             }
         }
     }
-    h.shared.at_retirement = active.retirements(f, &h.events);
+    h.shared.at_retirement = active.retirements(f, &h.events, h.first());
     h.shared.at_reservation = earlier;
     Ok((schedule.intervals, supply))
 }

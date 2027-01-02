@@ -2,7 +2,7 @@
 //! arrivals owing the owner's dot. The two lists of witnesses
 //! project the same release on those two supports.
 use super::*;
-use crate::steps::words::Remaining;
+use crate::steps::words::{Coverage, Remaining};
 use collect::Parts;
 
 struct Caption {
@@ -11,10 +11,17 @@ struct Caption {
     sites: On<Vec<Site>>,
     later: On<Remaining>,
     identify: bool,
+    together: Ways,
 }
 
 impl Caption {
-    fn collect(owner: &On<Dot>, arrows: Ways, identify: bool) -> Result<Self> {
+    fn collect(
+        owner: &On<Dot>,
+        arrows: Ways,
+        identify: bool,
+        generation: Option<Id>,
+        together: Ways,
+    ) -> Result<Self> {
         let mut claims = On::default();
         let mut sites = On::default();
         let mut later = On::default();
@@ -49,7 +56,9 @@ impl Caption {
         // The contents always come from *all* contributing rows.
         let (first, part) = sites.iter().next().context("empty release")?;
         let issue = part[1].start;
-        let fact = if arrows != 0 && arrows != owner.ways || sites.iter().any(|(_, p)| p != part) {
+        let fact = if let Some(id) = generation {
+            Fact::ReleaseFrom(issue, anchor, first.bit(), id)
+        } else if arrows != 0 && arrows != owner.ways || sites.iter().any(|(_, p)| p != part) {
             Fact::ReleaseOn(issue, anchor, first.bit())
         } else {
             Fact::ReleaseAt(issue, anchor)
@@ -60,6 +69,7 @@ impl Caption {
             sites,
             later,
             identify,
+            together,
         })
     }
 
@@ -70,11 +80,20 @@ impl Caption {
         );
         let mut claim = self.claim.clone();
         let Claim::Release {
-            still, issued, why, ..
+            still,
+            issued,
+            why,
+            together,
+            ..
         } = &mut claim
         else {
             unreachable!()
         };
+        let on = self.together & support;
+        *together = (on != 0).then_some(Coverage {
+            on,
+            arrivals: support,
+        });
         *still = common::remaining(&self.later, support)?;
         let mut pieces = vec![];
         for (r, tokens) in self.sites.iter() {
@@ -84,7 +103,8 @@ impl Caption {
             if self.identify || matches!(why, EndCause::Reassigned(None)) {
                 issued.push(tokens[1].first);
             }
-            if pieces.is_empty() || matches!(self.fact, Fact::ReleaseOn(..)) {
+            if pieces.is_empty() || matches!(self.fact, Fact::ReleaseOn(..) | Fact::ReleaseFrom(..))
+            {
                 pieces.extend_from_slice(tokens);
             }
         }
@@ -110,7 +130,48 @@ impl Page<'_, '_> {
             owner.ways == e.debts.ways && p.arrows.ways == e.arrows,
             "wrong release contributions"
         );
-        let caption = Caption::collect(&owner, e.arrows, t.packing.identify.contains(&(at, n)))?;
+        // The same written use can end several generations
+        // of the same borrowing operation at once.
+        let generation = e
+            .debts
+            .iter()
+            .any(|(r, &id)| {
+                let h = t.history(r);
+                h.shared.ends[id].issue < h.first()
+            })
+            .then(|| {
+                let (r, &id) = e.debts.iter().next().unwrap();
+                t.history(r).shared.ends[id].issue
+            });
+        // Two obligations must overlap on a paid visit. Equal
+        // line numbers or an alternative on a different visit
+        // alone never make a simultaneous end.
+        let mut together = 0;
+        for (r, &id) in e.debts.iter() {
+            let h = t.history(r);
+            let source = |k: usize| {
+                let Action::Borrow { source, .. } = h.events[h.shared.ends[k].issue].action else {
+                    unreachable!()
+                };
+                source.token
+            };
+            if t.payments.ends[&at].iter().any(|other| {
+                other.owner == e.owner
+                    && other
+                        .debts
+                        .get(r)
+                        .is_some_and(|&k| k != id && source(k) == source(id))
+            }) {
+                together |= r.bit();
+            }
+        }
+        let caption = Caption::collect(
+            &owner,
+            e.arrows,
+            t.packing.identify.contains(&(at, n)),
+            generation,
+            together,
+        )?;
         let text = caption.word(owner.ways)?;
         let support = if e.arrows == 0 { owner.ways } else { e.arrows };
         let mut dots = vec![owner.finish(vec![text], support)?];
