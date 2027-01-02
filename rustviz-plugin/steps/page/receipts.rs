@@ -556,6 +556,33 @@ fn inspection_can_need_an_installation_at_the_close_without_a_later_written_use(
 }
 
 #[test]
+fn an_entrance_can_need_the_outer_choice() {
+    let page = draw("105/at_entry");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, keyword, local) in [
+        (8, [10, 14], "In this branch, "),
+        (22, [14, 18], "In this arm, "),
+        (39, [12, 13], "In this branch, "),
+        (48, [37, 41], ""),
+    ] {
+        let text =
+            format!("{local}q isn’t used any more, so this immutable borrow of e ends here.");
+        for (kind, label) in [("arrow", "q"), ("dot", "q"), ("dot", "e")] {
+            let mut ends = marks(&d, kind).filter(|&m| {
+                at(m, &line.to_string(), label) && m.attribute("data-rv-ways") == Some("2")
+            });
+            let end = ends.next().unwrap();
+            assert!(ends.next().is_none());
+            assert_eq!(end.attribute("data-tooltip-text"), Some(text.as_str()));
+            assert_eq!(
+                details(end)["pieces"][0],
+                json!([[line, keyword[0], keyword[1]]])
+            );
+        }
+    }
+}
+
+#[test]
 fn competing_uses_belong_to_the_choice_whose_sibling_has_the_later_read() {
     let page = draw("68/competing");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

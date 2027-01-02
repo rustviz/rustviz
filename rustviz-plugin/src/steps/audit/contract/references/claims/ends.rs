@@ -84,6 +84,53 @@ impl Application<'_> {
         Ok(())
     }
 
+    // Which alternative makes this claim local? A last use is an
+    // event. At entry the arm may contain no event, and another
+    // choice may even share the same event index. Use the enclosing
+    // source bodies in that case, including the selected arm itself.
+    fn alternative(
+        &self,
+        point: &history::End,
+        line: usize,
+        slots: impl Iterator<Item = Slot> + Clone,
+    ) -> Option<Alternative> {
+        let turns = &self.h.turns;
+        for (i, t) in turns.iter().enumerate().rev() {
+            let arm = &t.fork.arms[t.arm];
+            let inside = match point {
+                history::End::Use(u) => (t.start..t.end).contains(&u.after),
+                history::End::Entry { turn, .. } => {
+                    let inner = turns[*turn].fork.extent;
+                    i == *turn
+                        || arm
+                            .body
+                            .is_some_and(|b| b.start <= inner.start && inner.end <= b.end)
+                }
+            };
+            if !inside {
+                continue;
+            }
+            let competes = self
+                .peers
+                .iter()
+                .zip(self.reads_through)
+                .any(|(peer, reads)| {
+                    slots.clone().any(|s| reads[s] > line)
+                        && peer
+                            .turns
+                            .iter()
+                            .any(|p| p.fork.extent == t.fork.extent && p.arm != t.arm)
+                });
+            if competes {
+                return Some(match arm.label {
+                    history::Label::Case { .. } => Alternative::Arm,
+                    _ => Alternative::Branch,
+                });
+            }
+        }
+        None
+    }
+
     pub(super) fn ending(&self, i: usize, word: &Sentence) -> Result<()> {
         let h = self.h;
         let end = h.shared.ends.get(i).context("no such end")?;
@@ -96,27 +143,6 @@ impl Application<'_> {
             bail!("no borrow behind end")
         };
         let label = &self.columns[source.slot].label;
-        let qualifier = |t: &history::Turn| {
-            if matches!(t.fork.arms[t.arm].label, history::Label::Case { .. }) {
-                Alternative::Arm
-            } else {
-                Alternative::Branch
-            }
-        };
-        // A qualifier needs a competing arm with a later read
-        // of one of the same names on an actual visit.
-        let elsewhere = |turn: &history::Turn, slot: Slot, line: usize| {
-            self.peers
-                .iter()
-                .zip(self.reads_through)
-                .any(|(peer, reads)| {
-                    reads[slot] > line
-                        && peer
-                            .turns
-                            .iter()
-                            .any(|t| t.fork.extent == turn.fork.extent && t.arm != turn.arm)
-                })
-        };
         let mut detached = false;
         if let history::End::Entry { departed, .. } = &end.point {
             for name in departed {
@@ -222,20 +248,15 @@ impl Application<'_> {
                 },
             ) => {
                 self.successor(end, departed.iter().map(|r| r.slot), word, *next)?;
+                let t = &h.turns[*turn];
+                let line = t.fork.arms[t.arm]
+                    .body
+                    .map_or(t.fork.test.last, |b| b.first);
                 ensure!(
                     detached == !self.transfers.contains_key(&(h.events.len() + i))
                         && *access == kind
                         && *here
-                            == departed
-                                .iter()
-                                .any(|d| elsewhere(
-                                    &h.turns[*turn],
-                                    d.slot,
-                                    h.turns[*turn].fork.arms[h.turns[*turn].arm]
-                                        .body
-                                        .map_or(h.turns[*turn].fork.test.last, |b| b.first)
-                                ))
-                                .then(|| qualifier(&h.turns[*turn]))
+                            == self.alternative(&end.point, line, departed.iter().map(|r| r.slot))
                         && names
                             .iter()
                             .eq(departed.iter().map(|r| &self.f.bindings[r.slot].label)),
@@ -313,14 +334,7 @@ impl Application<'_> {
                                 })
                             )
                         && *access == kind
-                        && *here
-                            == h.turns
-                                .iter()
-                                .rev()
-                                .find(|t| t.start <= *after
-                                    && *after < t.end
-                                    && elsewhere(t, *slot, *line))
-                                .map(qualifier),
+                        && *here == self.alternative(&end.point, *line, std::iter::once(*slot)),
                     "wrong reference at last use"
                 );
                 (owner, still)
