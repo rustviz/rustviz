@@ -96,15 +96,21 @@ fn the_linked_read_needs_all_of_its_compiler_uses() {
 }
 
 #[test]
-fn the_real_order_is_part_of_the_label() {
+fn the_caption_names_only_the_written_arm() {
     reject_word_change(
         "141/ranges",
-        "both bounds, lower first",
-        "both bounds, upper first",
+        "Arm 1.",
+        "Arm 1. Rust checks both bounds, lower first.",
     );
     reject_word_change(
         "141/ranges",
-        "arms 1 and 3 together",
-        "arms 1 and 2 together",
+        "Arm 3.",
+        "Arm 3. Rust tests arms 1 and 3 together.",
     );
+    reject_word_change(
+        "141/ranges",
+        "The if block.",
+        "The if block. Rust checks both bounds, lower first.",
+    );
+    reject_word_change("141/ranges", "Arm 3.", "Arm 2.");
 }

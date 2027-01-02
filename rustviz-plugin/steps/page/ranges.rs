@@ -5,11 +5,11 @@ fn all_failures_share_the_leg_but_keep_their_incidence() {
     let page = draw("141/ranges");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     for (row, mask, text, width) in [
-        (7, "1", "Arm 1. Rust checks both bounds, lower first.", 5),
+        (7, "1", "Arm 1.", 5),
         (8, "6", "Arm 2.", 1),
-        (84, "1", "Arm 1. Rust tests arms 1 and 3 together.", 2),
-        (85, "2", "Arm 2. Rust checks both bounds, lower first.", 5),
-        (86, "4", "Arm 3. Rust tests arms 1 and 3 together.", 1),
+        (84, "1", "Arm 1.", 2),
+        (85, "2", "Arm 2.", 5),
+        (86, "4", "Arm 3.", 1),
         (87, "18", "Arm 4.", 3),
         (88, "60", "Arm 5.", 1),
     ] {

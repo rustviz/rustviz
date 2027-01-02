@@ -2363,27 +2363,6 @@ impl Reader<'_> {
                 ensure!(*index > 0, "zero arm number");
                 self.take(format!("Arm {index}"))?;
             }
-            BothBounds(index) => {
-                if let Some(i) = index {
-                    ensure!(*i > 0, "missing range arm");
-                    self.take(format!("Arm {i}"))?;
-                } else {
-                    self.take("The if block")?;
-                }
-                self.take(". Rust checks both bounds, lower first")?;
-            }
-            JointTest(index, members) => {
-                ensure!(
-                    members.len() >= 2
-                        && members.contains(index)
-                        && members[0] > 0
-                        && members.windows(2).all(|p| p[0] < p[1]),
-                    "wrong test group"
-                );
-                self.take(format!("Arm {index}. Rust tests arms "))?;
-                self.list(&members.iter().map(|i| i.to_string()).collect::<Vec<_>>())?;
-                self.take(" together")?;
-            }
             Provides { branch, call, ty } => {
                 self.take(match branch {
                     BranchName::IfBlock => "The if block supplies ",

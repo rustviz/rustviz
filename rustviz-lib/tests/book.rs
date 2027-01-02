@@ -131,7 +131,7 @@ fn book_corpus() {
                 "len borrows s.items immutably until it returns.",
             )),
             "m_16_match_range" => Some((
-                "Arm 1. Rust checks both bounds, lower first.",
+                "Arm 1.",
                 "Arm 2.",
             )),
             "m_01_shadow_type_change" => Some((

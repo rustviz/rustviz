@@ -348,33 +348,33 @@ happens on every entrance.
 ## F · Reading the page
 
 One leg stands for one written arm. Link it to the whole
-pattern. If both bounds are tested the label gives the
-order. A choice consisting solely of keys and a fallback
-keeps the earlier single-table convention. In a decision
-with comparisons, for keys in a shared table each participating
-label gives the ordered numbers of the arms tested
-together. The [first and third arms of
-`on_a_rail`](141/indexed.rs) are such a pair, joined also
-by arm five. For the remaining cases a single comparison,
-a single key (including a finite equal inclusive pair),
-or a fallback can be read directly. Read a conditional
-`let` with its implicit alternative.
+pattern and label it by its number or the corresponding block
+or skip. Recover the subject, every written arm and the
+fallback of a conditional `let` at those links.
 
-To invert, take the earliest remaining pattern, read its
-test or group and remove exactly these members. A leading
-range consumes just itself. A table lists even members
-separated by still untried ranges. This picks out the next
-test by A at every step. Expand two bounds in their given
-order. Each earlier failed pair doubles the entrances to
-the later test and the selected leg. Read the support of
-that leg as all the corresponding numbered arrivals,
-recursing into its body. For `1..=5` followed by `_`
-these are respectively `{0}` and `{1,2}`. A payment on
-the latter leg can be one triangle. The prior inverse for
-marks and their supports restores **both** payments.
-The parser checks the numbered groups and the words about
-the bounds independently of column placement. No new
-reading of a join or of “may” is needed.
+For F quotient the paths by their list of written choices.
+By A all successful inspections of one arm have the same
+public operations and definitions. By C there is no change of
+permission, public loss or editable gap between its possible
+reads of the subject. Thus no operation of the public flow
+distinguishes the two rejections of `1..=5` on the way to
+`_`. A triangle on that leg answers the question about the
+String left on precisely that arm. The proof just below
+shows that the same observation holds even in the presence
+of other choices, pins and print.
+
+The exact numbered paths still matter for certification.
+The linked patterns, resolved types and pinned decision rule
+of A determine every group and comparison. Expand a group
+by that rule, doubling the entrances at each earlier failed
+pair, and recurse into the selected body. In this example the
+ordinary supports are `{0}` and `{1,2}`. Require these actual
+sets in the panel, even for one triangle paying twice.
+The [independent count](../src/steps/audit/ranges.rs)
+and the check of the leg supports implement that reading.
+No additional order information is needed in the tooltip.
+In particular an instruction order chosen by this compiler
+would give no further answer about using a variable.
 
 ### Pinning every choice
 

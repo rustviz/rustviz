@@ -1432,8 +1432,6 @@ pub enum Claim {
     Else,
     Skip,
     Arm(usize),
-    BothBounds(Option<usize>),
-    JointTest(usize, Vec<usize>),
     Assigned(String, Kind),
     Provides {
         branch: BranchName,
@@ -2790,14 +2788,6 @@ impl Claim {
             Else => "The else branch.".into(),
             Skip => "Skip the block.".into(),
             Arm(index) => format!("Arm {index}."),
-            BothBounds(arm)=>{
-                let label=arm.map_or_else(||"The if block".to_owned(),|n|format!("Arm {n}"));
-                format!("{label}. Rust checks both bounds, lower first.")
-            }
-            JointTest(index,arms)=>{
-                let list=conjunction(&arms.iter().map(usize::to_string).collect::<Vec<_>>());
-                format!("Arm {index}. Rust tests arms {list} together.")
-            }
             Empty(x) => Stretch::Empty.say(x),
             Assigned(x, Kind::STR) => {
                 format!("{x} is assigned an immutable reference to a string literal.")
