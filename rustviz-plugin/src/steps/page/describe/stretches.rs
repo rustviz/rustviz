@@ -153,6 +153,7 @@ impl Book<'_> {
             let s = source.slot;
             let name = self.body.columns[s].label.clone();
             let (last, until, finish) = match end.requirement() {
+                history::Requirement::Caller => continue,
                 history::Requirement::Use(id) => {
                     let last = demand(f, h, id);
                     (last.site, last.end, last.finish(self.file))
@@ -211,7 +212,13 @@ impl Book<'_> {
             self.body.columns[s].inside.loans.push(Loan {
                 reserved,
                 issue,
-                end: Fact::End(s),
+                end: match h.shared.ends.iter().position(|e| {
+                    e.issue == issue
+                        && matches!(e.last().map(|u| u.by), Some(Holder::Replaced { .. }))
+                }) {
+                    Some(index) => Fact::Release(index),
+                    None => Fact::End(s),
+                },
                 priority: mutable,
                 word: Word::new(Fact::Between(s, issue), claim, source.token),
             });

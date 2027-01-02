@@ -879,6 +879,39 @@ impl<'a> Loans<'a> {
         }
         let mut path = origins.path;
         let mut spent = vec![];
+        let promised = sentence.contains("the lifetime of the result");
+        assert_eq!(
+            promised,
+            sentence.contains("active through the return"),
+            "{sentence}"
+        );
+        let output = promised.then(|| {
+            assert!(pointer && !active.is_empty(), "{sentence}");
+            let expected = dates::result_type(source, token);
+            let found = item
+                .pieces
+                .iter()
+                .filter(|&&n| {
+                    let span = &details.pieces[n - 1];
+                    source.bytes(span[0]).start == expected.start
+                        && source.bytes(*span.last().unwrap()).end == expected.end
+                })
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                found.len(),
+                1,
+                "missing or repeated result type in {sentence}"
+            );
+            assert!(
+                item.pieces.iter().any(|&n| {
+                    let site = details.pieces[n - 1][0];
+                    self.issues[slot].contains(&site)
+                }),
+                "a result lifetime needs a source loan"
+            );
+            found[0]
+        });
         // Use item indices so a second first conflict can name
         // the *same* issue again. The ranges themselves are unique.
         let links: Vec<_> = item
@@ -886,7 +919,10 @@ impl<'a> Loans<'a> {
             .iter()
             .filter_map(|&n| {
                 let pieces = &details.pieces[n - 1];
-                if pieces.len() > 1 && !self.returns.calls.contains_key(&pieces[0]) {
+                if pieces.len() > 1
+                    && output != Some(n)
+                    && !self.returns.calls.contains_key(&pieces[0])
+                {
                     if mark.parent_element().unwrap().children().any(|m| {
                         m.attribute("data-rv-kind") == Some("leg")
                             && caption(m, source).pieces.as_slice() == std::slice::from_ref(pieces)
@@ -1053,9 +1089,14 @@ impl<'a> Loans<'a> {
             let mut call_site = None;
             let mut other_inputs = BTreeSet::new();
             let old = !fixed && other.is_none();
+            // At a join one arm can supply a new address while a
+            // current borrow blocks use on the other. A link to
+            // that producer alone says nothing about a past loss.
+            let restricted = active_mut && !sentence.contains(", so you can’t use ");
             if let Some((&site, (call, kept))) = proof
                 .first()
                 .and_then(|site| self.returns.calls.get_key_value(site))
+                .filter(|(site, _)| !restricted || !origins.calls.contains(*site))
             {
                 assert!(
                     origins.calls.contains(&site),

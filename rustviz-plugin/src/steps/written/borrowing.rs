@@ -442,7 +442,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         receiver: Option<&hir::Expr<'tcx>>,
         rest: &[hir::Expr<'tcx>],
     ) -> Check<Form> {
-        let (output, interface) =
+        let (output, interface, _) =
             signature(self.cx, self.file, local, None).map_err(|(reason, _)| match reason {
                 TypeLimit(..) => (reason, at),
                 _ => (Call, at),

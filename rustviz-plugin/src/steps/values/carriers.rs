@@ -348,13 +348,21 @@ pub(super) fn predict(
                 input: Input::From(k),
             } if f.result.is_reference() => {
                 let origin = operands.get(k).ok_or(Error::Carrier)?;
-                for &issue in origin.issues(&shared.results) {
+                // A saved address retains the loans of earlier names.
+                // Check the head's permission and every chain to an input.
+                if f.result.is_mutable_reference()
+                    && matches!(*origin,
+                    Origin::Issue(i) if shared.weakens(i) ||
+                        !matches!(events[i].action, Borrow { access, .. } if access.kind != BorrowKind::Shared))
+                {
+                    return Err(Error::Carrier);
+                }
+                shared.returned = shared.obligations(*origin);
+                for &issue in &shared.returned {
                     if !matches!(events[issue].action, Borrow { source, receipt, access }
-                        if source.slot < f.parameters && access.through
-                        && (!f.result.is_mutable_reference() || matches!(origin, Origin::Result(_))
-                            || access.kind != BorrowKind::Shared && !shared.weakens(issue))
-                        && matches!(events[receipt].action, Enter {slot} if slot == source.slot))
-                        || !shared.returned.insert(issue)
+                        if access.through && shared.references.get(&receipt).is_some_and(|r|
+                            r.slot == source.slot && (!shared.loans[&issue].parents.is_empty()
+                            || matches!(r.origin, Origin::Parameter(s) if s < f.parameters))))
                     {
                         return Err(Error::Carrier);
                     }

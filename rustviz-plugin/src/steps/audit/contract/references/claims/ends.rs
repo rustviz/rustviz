@@ -177,7 +177,10 @@ impl Application<'_> {
                 ensure!(
                     *access == kind
                         && kind.through
-                        && *slot == source.slot
+                        && h.through_use
+                            .get(&(end.issue, Holder::Parameter { slot: *slot }))
+                            == Some(&(*after, usize::MAX))
+                        && h.shared.loans[&end.issue].owner == source.slot
                         && *slot < self.f.parameters
                         && matches!(h.events[*after].action, Action::Retire {slot: s} if s==*slot),
                     "wrong lifetime restriction"

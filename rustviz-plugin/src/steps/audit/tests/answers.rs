@@ -8,6 +8,7 @@ mod outgoing;
 mod required_inputs;
 mod reservations;
 mod returned;
+mod saved_result;
 mod sentences;
 
 fn reject(example: &str, name: &str, edit: fn(&mut History), reason: &str, sentence: Option<&str>) {

@@ -508,3 +508,93 @@ fn the_literal_is_a_required_argument_without_a_local_loan() {
         .downcast_ref::<String>()
         .is_some_and(|e| e.contains("wrong required positions in write_title")));
 }
+
+#[test]
+fn keeping_the_result() {
+    let files = [
+        (
+            "84/keeping_the_title".into(),
+            include_str!("../../../rustviz-plugin/steps/84/keeping_the_title.rs").to_owned(),
+            32usize,
+        ),
+        (
+            "84/finishing_a_borrow".into(),
+            include_str!("../../../rustviz-plugin/steps/84/finishing_a_borrow.rs").to_owned(),
+            12,
+        ),
+    ];
+    common::run(
+        "keeping the result",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!(r.bodies, count);
+            assert_eq!(r.drawn, count, "{path}");
+            assert!(rv.notes().is_empty());
+            if path.ends_with("finishing_a_borrow") {
+                let panel = rv.timeline_panel_string();
+                for subject in [
+                    "name mutably reborrows what p points to.",
+                    "Rust borrows through p for name.",
+                    "first immutably reborrows what p points to.",
+                ] {
+                    assert!(panel.contains(&format!(
+                        "{subject} This borrow stays active through the return."
+                    )));
+                }
+                assert!(!panel.contains(
+                    "last immutably reborrows what q points to. This borrow stays active"
+                ));
+            }
+        },
+    );
+}
+
+#[test]
+fn replacing_a_pointer() {
+    let files = [
+        (
+            "84/changing_a_saved_pointer".into(),
+            include_str!("../../../rustviz-plugin/steps/84/changing_a_saved_pointer.rs").to_owned(),
+            26usize,
+        ),
+        (
+            "84/two_ends".into(),
+            include_str!("../../../rustviz-plugin/steps/84/two_ends.rs").to_owned(),
+            19,
+        ),
+    ];
+    common::run(
+        "changing an address",
+        &files,
+        "RV_JOBS",
+        |path, &count, rv, r| {
+            assert_eq!(r.bodies, count);
+            assert_eq!(r.drawn, count, "{path}");
+            assert!(rv.notes().is_empty());
+        },
+    );
+}
+
+#[test]
+fn the_result_lifetime_needs_the_result_type_of_this_function() {
+    let source = include_str!("../../../rustviz-plugin/steps/84/keeping_the_title.rs");
+    let page = common::plugin::render(source).unwrap();
+    assert_eq!(page::verify(source, &page, false).drawn, 32);
+    let timeline = page.timeline_panel_string();
+    // Preserve the issue and all the dates and permissions. The
+    // omitted piece alone locates the lifetime required by saved.
+    let call = "[[15,18,22]],[[15,16,17]]";
+    let output = ",[[14,28,32]]";
+    let at = timeline.find(&format!("{call}{output}")).unwrap();
+    let shortened = timeline[at..]
+        .replacen(output, "", 1)
+        .replacen("[1,2,3,4,5]", "[1,2,3,4]", 1);
+    let changed = format!("{}{shortened}", &timeline[..at]);
+    let error = std::panic::catch_unwind(|| page::verify_timeline(source, &page, &changed, false))
+        .err()
+        .expect("accepted a missing return type");
+    assert!(error
+        .downcast_ref::<String>()
+        .is_some_and(|e| e.contains("missing or repeated result type")));
+}

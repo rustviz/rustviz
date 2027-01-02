@@ -137,24 +137,27 @@ pub(super) type Ancestors = Vec<BTreeSet<Id>>;
 pub(super) fn ancestors(
     f: &Function,
     peers: &[Basis<'_>],
-    s: &Sources,
+    s: &mut Sources,
 ) -> Result<(Ancestors, BTreeSet<Slot>)> {
+    let mut to_result = BTreeSet::new();
     let mut from = vec![BTreeSet::<Slot>::new(); s.changes.len()];
     for peer in peers {
         for (id, e) in peer.events.iter().enumerate() {
-            let Action::Write {
-                target,
-                input: Input::From(k),
-                ..
-            } = e.action
-            else {
-                continue;
+            let (target, k) = match e.action {
+                Action::Write {
+                    target,
+                    input: Input::From(k),
+                    ..
+                } if reference(&f.bindings[target.slot].ty)
+                    && elements::copy(peer.f, peer.events, id)?.is_none() =>
+                {
+                    (Some(target.slot), k)
+                }
+                Action::Return {
+                    input: Input::From(k),
+                } if reference(&f.result) => (None, k),
+                _ => continue,
             };
-            if !reference(&peer.f.bindings[target.slot].ty)
-                || elements::copy(peer.f, peer.events, id)?.is_some()
-            {
-                continue;
-            }
             // The statement account records the direct argument
             // positions. Walk them back to local reads, including
             // any intermediate, unnamed results.
@@ -199,7 +202,11 @@ pub(super) fn ancestors(
                     reference(&peer.f.bindings[place.slot].ty),
                     "address from non-reference"
                 );
-                from[target.slot].insert(place.slot);
+                if let Some(slot) = target {
+                    from[slot].insert(place.slot);
+                } else {
+                    to_result.insert(place.slot);
+                }
             }
         }
     }
@@ -220,8 +227,14 @@ pub(super) fn ancestors(
                 stack.extend(from[n].iter().copied());
             }
         }
-        if slot < f.parameters && matches!(f.bindings[slot].ty, Kind::Mutable(_)) {
-            caller_bound.extend(seen);
+        if to_result.contains(&slot) {
+            s.returned.extend(due.iter().copied());
+        }
+        if to_result.contains(&slot) || slot < f.parameters && reference(&f.bindings[slot].ty) {
+            caller_bound.extend(
+                seen.into_iter()
+                    .filter(|&n| matches!(f.bindings[n].ty, Kind::Mutable(_))),
+            );
         }
     }
     Ok((all, caller_bound))

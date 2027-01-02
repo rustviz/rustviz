@@ -13,6 +13,8 @@ use rustc_middle::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod boundary;
+
 type Accesses = BTreeSet<(Local, Location)>;
 
 #[derive(Default)]
@@ -640,50 +642,9 @@ pub(super) fn origins(
     };
     let all = &w.origins;
     let none = BTreeSet::new();
-    // The region promised to the caller receives the issues
-    // of *all* arms. On one visit the return place holds a
-    // selected address. Check both sets against local transfers.
-    let mut from_promise = vec![false; graph.num_sccs()];
-    // Even a visit copying a shared parameter has to account for a
-    // reborrow reaching the promised lifetime on another visit.
-    let returned = all.get(&mir::RETURN_PLACE).unwrap_or(&none);
-    let outgoing = if !returned.is_empty() || !shared.returned.is_empty() {
-        let output = w
-            .carriers
-            .first(mir::RETURN_PLACE)
-            .ok_or(bad(0, "missing return carrier"))?;
-        let [r, promise] = w.evidence.promise.ok_or(bad(0, "missing return promise"))?;
-        let every = returned;
-        if promise == 0
-            || output.region != r
-            || output
-                .origin
-                .is_none_or(|origin| shared.obligations(origin) != shared.returned)
-            || output
-                .trail
-                .iter()
-                .copied()
-                .collect::<BTreeSet<_>>()
-                .iter()
-                .ne(every.intersection(&w.reserved))
-        {
-            return Err(bad(0, "wrong loans at the return place"));
-        }
-        // The output lifetime can also flow into a different, shorter
-        // reborrow of the same parameter. Follow this direction only.
-        let group = component(promise)?;
-        from_promise[group.as_usize()] = true;
-        for node in graph.all_sccs().collect::<Vec<_>>().into_iter().rev() {
-            if from_promise[node.as_usize()] {
-                for &next in graph.successors(node) {
-                    from_promise[next.as_usize()] = true;
-                }
-            }
-        }
-        Some((promise, group, &output.trail, every))
-    } else {
-        None
-    };
+    let boundary = boundary::Boundary::read(w, h, raw, &reach)?;
+    w.universal = boundary.obligations;
+    let exposed = boundary.exposed;
     for (l, c) in w.carriers.all() {
         let actual = &reach[component(c.region)?.as_usize()];
         // The selected heads are the immediate requirements.
@@ -704,22 +665,6 @@ pub(super) fn origins(
         };
         let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
         let node = component(c.region)?;
-        if let Some((_, _, path, every)) = outgoing.filter(|&(_, group, _, _)| group == node) {
-            let generated = all
-                .get(&l)
-                .unwrap_or(&none)
-                .intersection(&w.reserved)
-                .copied();
-            if !supplied
-                || selected.len() != c.trail.len()
-                || selected.iter().copied().ne(generated)
-                || !selected.iter().all(|k| path.contains(k))
-                || actual != every
-            {
-                return Err(bad(c.first, "unrelated issue on return path"));
-            }
-            continue;
-        }
         // Deref can also relate an element of a borrowed list to
         // the outer address. Both input and output must already
         // carry each extra loan at an interior position.
@@ -728,13 +673,13 @@ pub(super) fn origins(
         if !supplied
             || selected.len() != c.trail.len()
             || !selected.is_subset(expected)
+            || !selected.is_subset(&w.reserved)
             || !expected.is_subset(actual)
             || !through.is_subset(actual)
             || !actual.difference(expected).all(|k| {
                 through.contains(k)
                     || redundant.get(&l).is_some_and(|set| set.contains(k))
-                    || from_promise[node.as_usize()]
-                        && outgoing.is_some_and(|(_, _, _, every)| every.contains(k))
+                    || exposed[node.as_usize()].contains(k)
             })
         {
             return Err(bad(c.first, "unrelated loan"));
@@ -750,53 +695,17 @@ pub(super) fn origins(
             let region = w.region(v.local, regions)?;
             let expected = all.get(&v.local).unwrap_or(&none);
             let through = opened.get(&v.local).unwrap_or(&none);
-            if reach[component(region)?.as_usize()] != expected.union(through).copied().collect() {
+            let node = component(region)?.as_usize();
+            let actual = &reach[node];
+            if !expected.is_subset(actual)
+                || !through.is_subset(actual)
+                || !actual
+                    .difference(expected)
+                    .all(|k| through.contains(k) || exposed[node].contains(k))
+            {
                 return Err(bad(0, "unsupported empty region"));
             }
         }
-    }
-
-    // Apart from the promised return, only a transfer into an
-    // input can require an issue everywhere. Match the loan indices
-    // reaching the compiler's universal regions, including private
-    // links. Distinct input lifetimes have no outlives edge here.
-    let mut inputs = BTreeSet::new();
-    for l in w.facts.body.args_iter() {
-        if let Some(indices) = all.get(&l) {
-            let slot = w.outline.named(l).ok_or(bad(0, "input local"))?;
-            let var = &w.outline.vars[slot];
-            if !var.mutable || !var.kind.is_mutable_reference() {
-                return Err(bad(0, "transfer to fixed lifetime"));
-            }
-            let region = w.carriers.first(l).ok_or(bad(0, "input lifetime"))?.region;
-            let node = component(region)?;
-            if !raw
-                .universal_region
-                .iter()
-                .any(|&r| component(r.as_usize()).ok() == Some(node))
-            {
-                return Err(bad(0, "input without universal tie"));
-            }
-            for &index in indices {
-                if !inputs.insert(index) || w.universal.insert(index, slot).is_some() {
-                    return Err(bad(0, "issue reaches two input lifetimes"));
-                }
-            }
-        }
-    }
-    let mut universal = BTreeSet::new();
-    for &r in &raw.universal_region {
-        let arrived = &reach[component(r.as_usize())?.as_usize()];
-        if let Some((_, _, _, every)) = outgoing.filter(|(u, _, _, _)| *u == r.as_usize()) {
-            if arrived != every {
-                return Err(bad(0, "missing returned loans"));
-            }
-        } else {
-            universal.extend(arrived.iter().copied());
-        }
-    }
-    if universal != inputs {
-        return Err(bad(0, "unexplained universal lifetime"));
     }
 
     // The offer of a replacement concerns the whole declaration.

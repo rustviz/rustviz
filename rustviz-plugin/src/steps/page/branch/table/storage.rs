@@ -74,6 +74,11 @@ impl Retirement {
             sources.insert(id, source.token);
             for &by in holders {
                 let (user, site, value) = match by {
+                    Holder::Result => (
+                        KeptBy::Result,
+                        f.return_type.context("no return type")?,
+                        false,
+                    ),
                     Holder::Named { slot, receipt } => (
                         KeptBy::Name(slot),
                         f.bindings[slot].token,
@@ -254,6 +259,7 @@ impl Retirement {
                     let actual = self.needed[&by].supporting(|_, n| n.value) & on == on;
                     lifetime |= !actual;
                     match by {
+                        KeptBy::Result => held.push("the result".into()),
                         KeptBy::Name(s) => held.push(f.bindings[s].label.clone()),
                         KeptBy::Construction(i) => waiting.push(t.labels.constructions[&i].clone()),
                         KeptBy::Call(i) if actual => waiting.push(t.labels.calls[&i].clone()),

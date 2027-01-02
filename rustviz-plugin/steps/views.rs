@@ -60,7 +60,7 @@ fn nested(p:&mut String)->&str { p[..1].trim() }
         [
             ("first", "Inside"),
             ("call", "Inside"),
-            ("saved", "Outside"),
+            ("saved", "Inside"),
             ("shorter", "Inside"),
             ("two", "Inside"),
             ("forward", "Inside"),
@@ -70,8 +70,11 @@ fn nested(p:&mut String)->&str { p[..1].trim() }
     let call = &rows[1]["values"]["Ok"];
     assert_eq!(call["events"][1]["access"]["kind"], "Mutable");
     assert_eq!(call["shared"]["results"]["3"], json!([1]));
+    let saved = &rows[2]["values"]["Ok"]["shared"];
+    assert_eq!(saved["returned"], 1);
+    assert!(saved.get("ends").is_none());
     let page = output("page", "from_mut", &path);
-    for i in [0, 1, 3, 4, 5, 6] {
+    for i in 0..7 {
         assert_eq!(page["inventory"][i]["drawn"], true);
     }
 }

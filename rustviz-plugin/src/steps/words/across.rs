@@ -416,7 +416,12 @@ impl Across {
         } else if !hidden && !missing && self.obstacles.is_empty() && !pointer && !allowed.read() {
             answer.push_str(&format!(", so you can’t use {name} here"));
         }
-        if !self.until.is_empty() {
+        if !self.restrictions.is_empty() {
+            let promised = self
+                .restrictions
+                .iter()
+                .flat_map(|r| &r.holders)
+                .any(|k| k.by == KeptBy::Result);
             let which = if self.several {
                 "The last of these borrows"
             } else if self.restrictions.len() > 1 {
@@ -424,7 +429,16 @@ impl Across {
             } else {
                 "This borrow"
             };
-            answer.push_str(&format!(". {which} ends {}", dates(&self.until)));
+            if self.until.is_empty() {
+                answer.push_str(&format!(". {which} stays active through the return"));
+            } else if promised {
+                let when = dates(&self.until);
+                answer.push_str(&format!(
+                    ". {which} can end {when} or stay active through the return"
+                ));
+            } else {
+                answer.push_str(&format!(". {which} ends {}", dates(&self.until)));
+            }
         }
         answer.push('.');
         if let Some(why) = &self.via {

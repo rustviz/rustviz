@@ -152,6 +152,23 @@ pub(in crate::common::page) fn read<'a, 'input>(
         let x = sender.attribute("data-rv-label").unwrap();
         let y = receiver.attribute("data-rv-label").unwrap();
         assert!(pointers.contains(to));
+        // The receiver can go out of scope while the loan of
+        // the caller's value persists. A move has no such promise.
+        let before = if let Some(action) =
+            before.strip_suffix(" This borrow stays active through the return.")
+        {
+            assert!(pointers.contains(from));
+            assert!(matches!(kind, Sent::Block(true)) || action.starts_with("This assignment "));
+            let ty = dates::result_type(source, key.0);
+            let mut result = syn::parse_str::<syn::Type>(&source.text[ty]).unwrap();
+            while let syn::Type::Paren(p) = result {
+                result = *p.elem;
+            }
+            assert!(matches!(result, syn::Type::Reference(_)));
+            action
+        } else {
+            before.as_str()
+        };
         let issue = match kind {
             Sent::Block(loan) => {
                 let heading = group

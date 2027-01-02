@@ -55,7 +55,12 @@ fn a_saved_copy_and_the_reassigned_input_return_different_values() {
     for (r, k, slot) in [(&rows[0], 3, 1), (&rows[1], 3, 0)] {
         let h = &r["values"]["Ok"];
         let events = h["events"].as_array().unwrap();
-        let read = &events[events.len() - 2];
+        let [.., read, result, close] = events.as_slice() else {
+            panic!("missing final transfer")
+        };
+        assert_eq!(close["op"], "Retire");
+        assert_eq!(close["slot"], 0);
+        assert_eq!(result["op"], "Return");
         assert_eq!(read["op"], "Read");
         assert_eq!(read["receipt"], k);
         assert_eq!(
@@ -127,10 +132,12 @@ fn a_reassignable_input_can_lend_its_reference_to_the_caller() {
         let h = &r["values"]["Ok"];
         assert!(h["shared"]["returned"].is_number());
         assert!(h["shared"].get("ends").is_none());
-        assert_eq!(
-            h["events"].as_array().unwrap().last().unwrap()["op"],
-            "Return"
-        );
+        let [.., result, close] = h["events"].as_array().unwrap().as_slice() else {
+            panic!("missing result or parameter boundary")
+        };
+        assert_eq!(result["op"], "Return");
+        assert_eq!(close["op"], "Retire");
+        assert_eq!(close["slot"], 0);
         assert!(r["proof"]["Ok"]["loans"].get("ends").is_none());
     }
     let page = output("page", "outgoing", &file);

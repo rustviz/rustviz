@@ -331,9 +331,11 @@ impl Basis<'_> {
         later: &family::Later,
         all: &family::Ancestors,
         positions: &BTreeMap<Id, history::Held>,
-        recipients: &BTreeMap<Id, Option<Id>>,
     ) -> Result<Coverage> {
         let mut reasons = Reasons::default();
+        for &issue in &s.returned {
+            reasons.charge(issue, Holder::Result, issue, operation(usize::MAX));
+        }
         reasons.names(self, s, later, all)?;
         reasons.inputs(self, s, turns, all)?;
         // Outer addresses and interior references can pass a
@@ -359,13 +361,7 @@ impl Basis<'_> {
             arguments,
             mut held,
         } = reasons;
-        ensure!(
-            per_issue.keys().eq(s
-                .loans
-                .keys()
-                .filter(|&&k| !s.returned.contains(&k) || arguments.contains_key(&k))),
-            "missing final demand"
-        );
+        ensure!(per_issue.keys().eq(s.loans.keys()), "missing final demand");
         let spans = edits::spans(&per_issue);
         let actual = self.descendant_uses(s, &arguments, later)?;
         let mut checked = Checked {
@@ -376,25 +372,14 @@ impl Basis<'_> {
         for (issue, needs) in per_issue {
             let slot = s.loans[&issue].owner;
             let (when, _, by) = checked.sweep(issue, needs)?;
-            if s.returned.contains(&issue) {
-                // The operand lasts through the operation. Its result
-                // then carries the loan out of this function.
-                let Holder::Argument { operand, call } = by else {
-                    bail!("returned loan without an argument")
-                };
-                ensure!(
-                    arguments
-                        .get(&operand)
-                        .is_some_and(|w| w.call == call && w.issues.contains(&issue))
-                        && when == operation(call - 1)
-                        && matches!(recipients.get(&call), Some(Some(id))
-                            if matches!(self.events[*id].action,
-                                Return { input: Input::From(k) } if k == call)),
-                    "wrong last local demand on a returned borrow"
-                );
-                continue;
-            }
-            let last = if when.1 == usize::MAX {
+            let promised = s.returned.contains(&issue);
+            ensure!(
+                promised == (by == Holder::Result) && promised == (when == operation(usize::MAX)),
+                "wrong return lifetime demand"
+            );
+            let last = if promised {
+                Requirement::Caller
+            } else if when.1 == usize::MAX {
                 Requirement::Use(when.0)
             } else {
                 let turn = turns
@@ -420,8 +405,14 @@ impl Basis<'_> {
                 });
             let end = if let Some(at) = next {
                 LoanEnd::used(issue, at, Holder::Replaced { slot, last })
-            } else if let Some(&at) = s.retired.get(&slot).filter(|&&at| operation(at) < when) {
+            } else if let Some(&at) = s
+                .retired
+                .get(&slot)
+                .filter(|&&at| slot >= self.f.parameters && operation(at) < when)
+            {
                 LoanEnd::used(issue, at, Holder::Storage { slot, last })
+            } else if promised {
+                continue;
             } else if let Requirement::Entrance { turn } = last {
                 let mut departed = vec![];
                 for n in checked
@@ -503,7 +494,10 @@ impl Basis<'_> {
                         .or_default()
                         .push((operand, token));
                 }
-            } else if !matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) {
+            } else if !matches!(
+                d.by,
+                Holder::Result | Holder::Lifetime { .. } | Holder::Parameter { .. }
+            ) {
                 let last = actual.get(&d.by).context("unknown actual keeper")?;
                 ensure!(
                     *last <= through[&(d.issue, d.by)],
@@ -518,12 +512,13 @@ impl Basis<'_> {
             .iter()
             .map(|e| (e.issue, e.at(turns)))
             .collect::<BTreeMap<_, _>>();
-        // A result sent back to the caller has no local end.
+        // A lifetime demand outlasting the pointer can still
+        // lose the restriction on this pointer at a primary kill.
         for n in &mut keepers {
-            if !s.returned.contains(&n.demand.issue) {
-                n.until = n
-                    .until
-                    .min(*stops.get(&n.demand.issue).context("missing local end")?);
+            if let Some(&stop) = stops.get(&n.demand.issue) {
+                n.until = n.until.min(stop);
+            } else {
+                ensure!(s.returned.contains(&n.demand.issue), "missing local end");
             }
         }
         keepers.retain(|n| operation(n.from) < n.until);

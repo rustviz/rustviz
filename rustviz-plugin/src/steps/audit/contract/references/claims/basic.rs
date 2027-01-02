@@ -70,6 +70,7 @@ impl Application<'_> {
             (
                 Fact::Event(k),
                 Claim::Borrow {
+                    through_return,
                     slice,
                     access,
                     weakened,
@@ -91,6 +92,7 @@ impl Application<'_> {
                 };
                 ensure!(
                     *access == kind
+                        && *through_return == h.shared.returned.contains(&k)
                         && *slice == h.shared.slices.contains(&k)
                         && *weakened == h.shared.weakens(k)
                         && *name == self.columns[slot].label

@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     answer::Permissions,
-    words::{Across, Act, Coverage, Extension, Join, Line, Movement, Need, WouldKeep},
+    words::{Across, Act, Coverage, Extension, Join, KeptBy, Line, Movement, Need, WouldKeep},
     written::Binding,
 };
 
@@ -146,10 +146,10 @@ pub(in crate::steps::audit) fn check_conclusion(
                 };
                 until.clone_from(date);
                 ensure!(
-                    date.len() == 1 && &expected == premise,
+                    date.len() <= 1 && &expected == premise,
                     "different loans at break"
                 );
-                dates.insert(date[0]);
+                dates.extend(date.iter().copied());
             }
             ensure!(
                 dates.into_iter().eq(until.iter().copied()),
@@ -377,8 +377,15 @@ impl JointEvidence {
                     owner,
                     ..
                 } => {
-                    ensure!(owner == &a.name && until.len() == 1, "wrong ongoing demand");
-                    last.insert(until[0]);
+                    let promised = restrictions
+                        .iter()
+                        .flat_map(|r| &r.holders)
+                        .any(|k| k.by == KeptBy::Result);
+                    ensure!(
+                        owner == &a.name && until.len() == usize::from(!promised),
+                        "wrong ongoing demand"
+                    );
+                    last.extend(until.iter().copied());
                     several |= *many;
                     restricted += 1;
                     for r in restrictions {

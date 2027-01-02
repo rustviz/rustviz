@@ -155,10 +155,14 @@ impl Contract {
                         let end = shared.ends.iter().find(|end| end.issue == k);
                         let (until, mark, finish) = if shared.returned.contains(&k) {
                             ensure!(
-                                end.is_none()
-                                    && matches!(to, Receipt::Caller | Receipt::Argument(_))
-                                    && access.through
-                                    && source.slot < f.parameters,
+                                end.is_none_or(|e| e.requirement() == history::Requirement::Caller)
+                                    && matches!(
+                                        to,
+                                        Receipt::Caller
+                                            | Receipt::Argument(_)
+                                            | Receipt::Binding(_)
+                                    )
+                                    && access.through,
                                 "unexpected returned loan"
                             );
                             (BorrowDate::Return, None, None)
@@ -250,7 +254,7 @@ impl Contract {
             let owners = h.result_owners(f, i)?;
             if matches!(to, Receipt::Caller) {
                 ensure!(
-                    owners.len() == issues.len() && issues == shared.returned,
+                    owners.len() == issues.len() && issues.is_subset(&shared.returned),
                     "local borrow escaped"
                 );
             }

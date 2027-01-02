@@ -363,8 +363,10 @@ impl Application<'_> {
             if h.shared.returned.contains(&k) {
                 links.extend(to);
                 ensure!(
-                    matches!(c.to, Receipt::Caller | Receipt::Argument(_))
-                        && !joined
+                    matches!(
+                        c.to,
+                        Receipt::Caller | Receipt::Argument(_) | Receipt::Binding(_)
+                    ) && !joined
                         && c.until == BorrowDate::Return
                         && word.sites == complete(links),
                     "wrong evidence of a returned loan"

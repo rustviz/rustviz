@@ -11,6 +11,7 @@ pub(super) use lists::check as chosen_list_inputs;
 #[derive(Default)]
 pub(super) struct Ends {
     arguments: arguments::Arguments,
+    outputs: Vec<(Bytes, Bytes)>,
     operations: BTreeMap<usize, usize>,
     subscripts: BTreeMap<usize, (Bytes, usize)>,
     index_of: BTreeMap<Extent, Extent>,
@@ -205,7 +206,26 @@ impl Ends {
     }
 }
 
+impl Ends {
+    fn result(&mut self, sig: &syn::Signature, body: &syn::Block) {
+        if let syn::ReturnType::Type(_, ty) = &sig.output {
+            let scope = sig.fn_token.span.byte_range().start..body.span().byte_range().end;
+            self.outputs.push((scope, ty.span().byte_range()));
+        }
+    }
+}
+
 impl<'a> Visit<'a> for Ends {
+    fn visit_item_fn(&mut self, f: &'a syn::ItemFn) {
+        self.result(&f.sig, &f.block);
+        syn::visit::visit_item_fn(self, f);
+    }
+
+    fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+        self.result(&f.sig, &f.block);
+        syn::visit::visit_impl_item_fn(self, f);
+    }
+
     fn visit_block(&mut self, block: &'a syn::Block) {
         let bytes = block.span().byte_range();
         self.blocks.insert(bytes.start, bytes.end);
@@ -502,6 +522,20 @@ fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
         ends.visit_file(&file);
         (file.shebang.as_deref().map_or(0, str::len), ends)
     })
+}
+
+// Read the whole result type of the function declaring this name.
+// A nested function can have a different promise on the same row.
+pub(super) fn result_type(source: &Source<'_>, declaration: [usize; 3]) -> Bytes {
+    let (offset, syntax) = index(source);
+    let at = source.bytes(declaration).start - offset;
+    let (_, ty) = syntax
+        .outputs
+        .iter()
+        .filter(|(body, _)| body.contains(&at))
+        .min_by_key(|(body, _)| body.len())
+        .expect("no result type for borrow");
+    ty.start + offset..ty.end + offset
 }
 
 // A copied element has no continuing reference in a destination.

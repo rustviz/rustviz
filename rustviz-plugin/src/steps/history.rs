@@ -770,8 +770,8 @@ fn returned<S: serde::Serializer>(issues: &BTreeSet<Id>, s: S) -> Result<S::Ok, 
 }
 
 /// Each installation starts a new receipt.
-/// Each loan either reaches the caller through the return value
-/// or has exactly one local end on the walk that issues it.
+/// An issued loan requires exactly one local end, unless the
+/// caller still needs it and its base has survived to return.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
     /// Mutable pointers whose lifetime must reach the caller.
@@ -785,8 +785,9 @@ pub(super) struct Shared {
     pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
-    /// The public issues still live through the return place on
-    /// this visit. No local release is owed or permitted for them.
+    /// Public issues on this visit required by the return lifetime.
+    /// Only retirement or replacement can still end the restriction
+    /// on an individual pointer inside the body.
     #[serde(
         skip_serializing_if = "BTreeSet::is_empty",
         serialize_with = "returned"
@@ -1212,6 +1213,7 @@ impl LoanEnd {
     /// the point where a restriction on a pointer to it ceases.
     pub fn demand(&self, turns: &[Turn]) -> (Id, usize) {
         match self.requirement() {
+            Requirement::Caller => (usize::MAX, usize::MAX),
             Requirement::Use(id) => (id, usize::MAX),
             Requirement::Entrance { turn } => (turns[turn].start, turns[turn].fork.test.end),
         }

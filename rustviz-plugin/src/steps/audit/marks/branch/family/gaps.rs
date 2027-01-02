@@ -305,8 +305,9 @@ impl Arrivals<'_> {
                     ..
                 } => {
                     related.extend_from_slice(&w.sites);
-                    ensure!(until.len() == 1, "missing last demand");
-                    last.insert(until[0]);
+                    let lifetime = a.demands.iter().any(|d| d.by == history::Holder::Result);
+                    ensure!(until.len() == usize::from(!lifetime), "missing last demand");
+                    last.extend(until.iter().copied());
                     several |= many;
                     for d in &a.demands {
                         let Action::Borrow { source, .. } = h.events[d.issue].action else {
@@ -432,7 +433,7 @@ impl Arrivals<'_> {
                 self.state == Access::None && b.ty.has_lifetimes(),
                 "access despite extension"
             );
-            actual = if b.mutable && last.is_empty() {
+            actual = if b.mutable && atoms.is_empty() {
                 Access::ReadWrite
             } else {
                 Access::Read
@@ -499,7 +500,7 @@ impl Arrivals<'_> {
         }
         let mut general =
             proof.extension.is_some() || !proof.targets.is_empty() || !obstacles.is_empty();
-        if !general && !last.is_empty() {
+        if !general && !atoms.is_empty() {
             if all_loans {
                 let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut output.claim else {
                     bail!("missing premise")

@@ -86,6 +86,17 @@ impl Loans<'_> {
     fn user(&self, c: &Contract, at: Id, holder: Holder) -> Result<(KeptBy, User)> {
         let h = self.h;
         let (slot, actual) = match holder {
+            Holder::Result => {
+                return Ok((
+                    KeptBy::Result,
+                    User {
+                        name: "the result".into(),
+                        at: self.f.return_type.context("missing result declaration")?,
+                        actual: false,
+                        evidence: BTreeSet::new(),
+                    },
+                ))
+            }
             Holder::Named { slot, receipt } => {
                 // The arm can install the destination before the
                 // close. Even with no written uses the initializer

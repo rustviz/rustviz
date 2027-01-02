@@ -803,9 +803,9 @@ impl Outline {
                 } else {
                     Destination::Value
                 };
-                if program.result.is_mutable_reference() {
-                    // Include the outer body's final reborrow. This
-                    // delivery precedes the close of its own scope.
+                if program.result.is_mutable_reference() && returned.is_none() {
+                    // The reborrow is at the closing brace, after
+                    // local retirements and before parameter drops.
                     let mut tail = receipt(file, types, &route, body.value, destination)?;
                     if tail.delay() != Some(outer) || tail.point != outer.end {
                         return Err(Error::Destination);

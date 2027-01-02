@@ -745,10 +745,21 @@ fn inputs(
     let h = &proof.observed;
     let d = &proof.loans.instructions;
     let mut terminal = h.events.len();
-    if !f.result.is_reference() {
+    if f.result.is_reference() {
+        for &issue in &required.returned {
+            held.push(Holding {
+                start: issue,
+                end: usize::MAX,
+                departure: None,
+                by: Holder::Result,
+                issues: vec![issue],
+            });
+        }
+    }
+    {
         for slot in 0..f.parameters {
             let b = &f.bindings[slot];
-            if !b.ty.is_mutable_reference() {
+            if !b.ty.is_reference() {
                 continue;
             }
             if !b.mutable {
@@ -986,9 +997,6 @@ fn connected<'a>(h: &History, held: &'a [Holding]) -> Result<BTreeMap<Id, &'a Ho
     let mut last = BTreeMap::<Id, &Holding>::new();
     for v in ordered {
         for &issue in &v.issues {
-            if h.shared.returned.contains(&issue) {
-                continue;
-            }
             let reached = last
                 .get(&issue)
                 .map_or((issue, usize::MAX), |old| old.until(h));
@@ -998,11 +1006,7 @@ fn connected<'a>(h: &History, held: &'a [Holding]) -> Result<BTreeMap<Id, &'a Ho
         }
     }
     ensure!(
-        last.keys().eq(h
-            .shared
-            .loans
-            .keys()
-            .filter(|&&k| !h.shared.returned.contains(&k))),
+        last.keys().eq(h.shared.loans.keys()),
         "loan without a holder"
     );
     Ok(last)
@@ -1023,6 +1027,7 @@ fn ends(
         let (mut point, mut by) = (v.until(h), v.by);
         let last = match v.departure {
             Some(turn) => history::Requirement::Entrance { turn },
+            None if by == Holder::Result => history::Requirement::Caller,
             None => history::Requirement::Use(point.0),
         };
         if let Some(&d) = replaced
@@ -1034,6 +1039,8 @@ fn ends(
         } else if let Some(&d) = retired.get(&slot).filter(|&&d| (d, usize::MAX) < point) {
             by = Holder::Storage { slot, last };
             point = (d, usize::MAX);
+        } else if by == Holder::Result {
+            continue;
         }
         expected.push((point, k, by, v.departure));
     }
@@ -1259,44 +1266,38 @@ pub(super) fn verify(
     } else {
         "wrong shared return"
     };
+    ensure!(
+        required.returned == h.shared.returned,
+        "{wrong}, wrong loans required by return place"
+    );
     if !h.shared.returned.is_empty() {
         let output = locals.get(&0).context("missing return place")?;
         let origin = output.origin.context("no returned address")?;
+        let selected = chain(h, issues(h, &origin)?)?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let evidence = raw
+            .returned_issues(origin)
+            .context("wrong returned supplier")?;
         ensure!(
             output.name.is_none()
                 && !output.slice
-                && issues(h, &origin)?.iter().eq(&h.shared.returned),
+                && selected.is_subset(&required.returned)
+                && evidence.keys().copied().eq(selected.iter().copied())
+                && (!f.result.is_mutable_reference() || !selected.is_empty()),
             "{wrong}, unexpected set of loans"
         );
-        for &k in &h.shared.returned {
-            let Borrow {
-                source,
-                receipt,
-                access,
-            } = h.events[k].action
-            else {
+        for &k in &required.returned {
+            let Borrow { source, access, .. } = h.events[k].action else {
                 bail!("not a borrow")
             };
             ensure!(
-                source.slot < f.parameters
+                access.through
                     && matches!(f.bindings[source.slot].ty, Kind::Mutable(_))
-                    && access.through
-                    && matches!(h.events[receipt].action, Enter {slot} if slot == source.slot)
-                    && h.shared.loans.contains_key(&k)
-                    && (!f.result.is_mutable_reference()
-                        || matches!(origin, Origin::Result(_))
-                        || access.kind != BorrowKind::Shared)
-                    && match origin {
-                        Origin::Issue(v) =>
-                            k == v
-                                && output.operand == Some(k)
-                                && raw.returned_parameter(source.slot, k),
-                        Origin::Result(call) =>
-                            k < call
-                                && output.operand == Some(call)
-                                && raw.returned_view(source.slot, k, call),
-                        _ => false,
-                    },
+                    && evidence.get(&k).is_none_or(|&s| s == source.slot)
+                    && (origin != Origin::Issue(k)
+                        || !f.result.is_mutable_reference()
+                        || access.kind != BorrowKind::Shared),
                 "wrong returned supplier"
             );
         }

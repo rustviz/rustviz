@@ -77,6 +77,7 @@ fn reason(h: &History, to: &[delivery::Use], e: &history::LoanEnd) -> Reason {
             Holder::Contribution { .. } => Reason::Assembly,
             Holder::Storage { slot, .. } => Reason::Storage(slot),
             Holder::Parameter { .. } => Reason::Input,
+            Holder::Result => unreachable!("a return lifetime has no local payment"),
             Holder::Replaced { .. } => {
                 Reason::Changed(h.events[e.issue + 1..u.after].iter().find_map(|event| {
                     match event.action {
@@ -129,6 +130,7 @@ impl Table<'_> {
                 Holder::Lifetime { .. }
                 | Holder::Storage { .. }
                 | Holder::Replaced { .. }
+                | Holder::Result
                 | Holder::Parameter { .. } => None,
             },
         })

@@ -131,8 +131,11 @@ impl Continuations {
     pub(super) fn check_inputs(&self, f: &Function, proof: &Proof) -> Result<()> {
         let d = &proof.loans.instructions;
         let mut pending = vec![];
+        if f.result.is_reference() {
+            pending.push(0);
+        }
         for s in 0..f.parameters {
-            if f.bindings[s].ty.is_mutable_reference() {
+            if f.bindings[s].ty.is_reference() {
                 pending.push(*d.named.get(&s).context("missing input pointer")?);
             }
         }
@@ -142,10 +145,9 @@ impl Continuations {
                 pending.extend(self.incoming.get(&l).into_iter().flatten().copied());
             }
         }
-        let names = d
-            .named
-            .iter()
-            .filter_map(|(&s, l)| bound.contains(l).then_some(s));
+        let names = d.named.iter().filter_map(|(&s, l)| {
+            (bound.contains(l) && f.bindings[s].ty.is_mutable_reference()).then_some(s)
+        });
         ensure!(
             proof.observed.shared.caller_bound.iter().copied().eq(names),
             "wrong caller lifetimes"
@@ -183,8 +185,9 @@ impl Continuations {
                 );
             }
         }
-        let mut required = BTreeMap::new();
-        for (&slot, &local) in &d.named {
+        // The return place has physical local zero. Use exactly the
+        // same dependency search as for a user declaration.
+        let reaching = |local| {
             let mut needs = BTreeSet::new();
             let mut seen = BTreeSet::new();
             let mut stack = vec![local];
@@ -199,9 +202,16 @@ impl Continuations {
                     stack.extend(earlier);
                 }
             }
-            required.insert(slot, needs);
-        }
-        Ok(Obligations(required))
+            needs
+        };
+        Ok(Obligations {
+            required: d
+                .named
+                .iter()
+                .map(|(&slot, &l)| (slot, reaching(l)))
+                .collect(),
+            returned: reaching(0),
+        })
     }
 
     pub(super) fn departure(
@@ -224,11 +234,14 @@ impl Continuations {
     }
 }
 
-pub(super) struct Obligations(BTreeMap<Slot, BTreeSet<Id>>);
+pub(super) struct Obligations {
+    required: BTreeMap<Slot, BTreeSet<Id>>,
+    pub(super) returned: BTreeSet<Id>,
+}
 
 impl Obligations {
     pub(super) fn for_slot(&self, slot: Slot) -> impl Iterator<Item = Id> + '_ {
-        self.0.get(&slot).into_iter().flatten().copied()
+        self.required.get(&slot).into_iter().flatten().copied()
     }
 
     // Before the destination gets its value only the actual operands

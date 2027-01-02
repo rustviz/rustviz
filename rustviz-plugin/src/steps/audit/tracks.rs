@@ -472,8 +472,21 @@ impl Geometry {
     // Read the two ends of the restriction. A direct payment is
     // made by the last input. A restriction killed by storage death
     // reaches precisely the closing dot of its own pointer.
-    pub fn loan(&self, slot: Slot, index: Id, end: &history::LoanEnd) -> Result<(Px, Px)> {
-        let a = self.time(end.issue)?;
+    pub fn loan(
+        &self,
+        slot: Slot,
+        issue: Id,
+        stop: Option<(Id, &history::LoanEnd)>,
+    ) -> Result<(Px, Px)> {
+        let a = self.time(issue)?;
+        let Some((index, end)) = stop else {
+            let b = *self
+                .closed
+                .get(&slot)
+                .context("missing end of name at return")?;
+            ensure!(a <= b, "loan running backwards");
+            return Ok((a, b));
+        };
         let stamp = self.releases[index];
         let after = stamp.0;
         let b = if let Some(history::Holder::Storage { slot: s, .. }) = end.last().map(|u| u.by) {

@@ -60,6 +60,8 @@ pub(super) struct Function {
     #[serde(skip)]
     pub in_comment: BTreeSet<usize>,
     pub result: Kind,
+    #[serde(skip)]
+    pub return_type: Option<Site>,
     pub parameters: usize,
     pub bindings: Vec<Binding>,
     pub busiest: Option<(usize, usize)>,
@@ -75,7 +77,7 @@ pub(super) struct Scope {
     pub statements: Vec<Statement>,
     pub tail: Option<Expr>,
     /// Reborrow the value of a block. A function's final adjustment
-    /// supplies the return place before its own outer scope closes.
+    /// fills the return place after local deaths, before input drops.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outgoing: Option<Outgoing>,
     #[serde(flatten)]
@@ -166,18 +168,18 @@ pub(super) struct Expr {
 impl Expr {
     // Walk only the actual suppliers of the returned address.
     // Prefix statements and unrelated operands have their own ends.
-    fn from_parameters(&self, parameters: &[Binding]) -> bool {
-        let supplies = |e: &Expr| e.from_parameters(parameters);
+    fn from_references(&self, bindings: &[Binding]) -> bool {
+        let supplies = |e: &Expr| e.from_references(bindings);
         match &self.form {
             Form::Block(b) => b.tail.as_ref().is_some_and(supplies),
             Form::Choose { arms, .. } => arms.iter().all(|a| a.body.as_ref().is_some_and(supplies)),
             Form::Borrow { source, access, .. } => {
                 access.through
-                    && parameters
+                    && bindings
                         .get(source.slot)
                         .is_some_and(|b| b.ty.is_mutable_reference())
             }
-            Form::Read(source) | Form::Share(source) => parameters
+            Form::Read(source) | Form::Share(source) => bindings
                 .get(source.slot)
                 .is_some_and(|b| matches!(b.ty, Kind::Shared(_))),
             Form::Slice(e) => supplies(e),
@@ -1092,7 +1094,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 && self.bindings[..self.parameters]
                     .iter()
                     .any(|b| b.ty.is_mutable_reference())
-                && !value.from_parameters(&self.bindings[..self.parameters])
+                && !value.from_references(&self.bindings)
             {
                 return Err((Type, operand.span));
             }
@@ -1605,7 +1607,7 @@ pub(super) fn at_positions(
     positions: &super::roles::Positions,
 ) -> Check<Function> {
     let mut bangs = BTreeSet::new();
-    let (result, interface) = signature(tcx, file, def, Some(&mut bangs))?;
+    let (result, interface, output) = signature(tcx, file, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
     if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_body(body) {
         return Err((Type, at));
@@ -1651,7 +1653,7 @@ pub(super) fn at_positions(
         && !scope
             .tail
             .as_ref()
-            .is_some_and(|x| x.from_parameters(&r.bindings[..body.params.len()]))
+            .is_some_and(|x| x.from_references(&r.bindings))
     {
         return Err((Type, block.span));
     }
@@ -1735,6 +1737,10 @@ pub(super) fn at_positions(
         body: scope,
         discards: r.discards,
         in_comment,
+        return_type: result
+            .is_reference()
+            .then(|| file.written(output))
+            .transpose()?,
         result,
         parameters: body.params.len(),
         bindings: r.bindings,

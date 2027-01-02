@@ -42,7 +42,6 @@ impl<'a> Inside<'a> {
         for (i, event) in h.events.iter().enumerate() {
             let owner = match event.action {
                 Action::Enter { slot } | Action::Empty { slot } => slot,
-                Action::Borrow { source, .. } if h.shared.returned.contains(&i) => source.slot,
                 Action::Read {
                     source,
                     mode: Mode::Move,
@@ -70,10 +69,20 @@ impl<'a> Inside<'a> {
             }
         }
         let mut loans = Vec::new();
-        for (i, end) in h.shared.ends.iter().enumerate() {
-            if h.shared.loans[&end.issue].owner == slot {
-                let (from, to) = geo.loan(slot, i, end)?;
-                loans.push((from, to, end.issue));
+        for (&issue, loan) in &h.shared.loans {
+            if loan.owner == slot {
+                let stop = h
+                    .shared
+                    .ends
+                    .iter()
+                    .enumerate()
+                    .find(|(_, e)| e.issue == issue);
+                ensure!(
+                    stop.is_some() || h.shared.returned.contains(&issue),
+                    "loan without a local end or return"
+                );
+                let (from, to) = geo.loan(slot, issue, stop)?;
+                loans.push((from, to, issue));
             }
         }
         let mut reservations = BTreeMap::new();
@@ -297,20 +306,6 @@ impl<'a> Inside<'a> {
                 word(id, Stretch::Parameter(binding.ty.clone()), token)
             }
             Action::Enter { .. } => word(id, full(), token),
-            Action::Borrow { source, access, .. } => {
-                let mutable = access.kind != BorrowKind::Shared;
-                ensure!(
-                    h.shared.returned.contains(&id) && access.through,
-                    "wrong reborrow for caller"
-                );
-                if let Some((at, w)) = self.reservations.get(&id) {
-                    if b <= *at {
-                        return Ok(w.clone());
-                    }
-                    ensure!(a >= *at, "activation during a returned borrow");
-                }
-                word(id, Stretch::ForCaller { mutable }, source.token)
-            }
             Action::Empty { .. } => word(id, Stretch::Empty, token),
             Action::Save { .. } => {
                 let next = col

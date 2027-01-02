@@ -94,6 +94,24 @@ pub(super) fn inspect(
             args: body.params,
             function: record.written.as_ref().ok().context("missing function")?,
         });
+    if let Some(returned) = &result {
+        let declaration = match tcx.hir_node_by_def_id(record.def) {
+            hir::Node::Item(item) => match item.kind {
+                hir::ItemKind::Fn { sig, .. } => sig.decl,
+                _ => bail!("not a function item"),
+            },
+            hir::Node::ImplItem(item) => match item.kind {
+                hir::ImplItemKind::Fn(sig, _) => sig.decl,
+                _ => bail!("not a function in an impl"),
+            },
+            _ => bail!("undeclared result"),
+        };
+        let site = locate(declaration.output.span()).context("no result extent")?;
+        ensure!(
+            returned.function.return_type == Some(site),
+            "wrong result extent"
+        );
+    }
     for path in proof.iter() {
         let h = &path.value.observed;
         ensure!(
@@ -370,7 +388,6 @@ fn returned(
                 } else {
                     history::BorrowKind::Shared
                 })
-            && slot < result.args.len()
             && proof.observed.shared.returned.contains(k) =>
         {
             (source, receipt)
@@ -386,7 +403,7 @@ fn returned(
     );
     let delivery = events.get(receipt).context("missing reference receipt")?;
     if let Action::Write { target, .. } = delivery.action {
-        ensure!(!mutable && target.slot == slot, "wrong binding at return");
+        ensure!(target.slot == slot, "wrong binding at return");
         return Ok(());
     }
     ensure!(

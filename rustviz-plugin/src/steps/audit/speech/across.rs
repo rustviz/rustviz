@@ -572,8 +572,22 @@ impl Reader<'_> {
             } else {
                 ". This borrow"
             })?;
-            self.take(" ends")?;
-            self.dates(&a.until)?;
+            let promised = a
+                .restrictions
+                .iter()
+                .flat_map(|r| &r.holders)
+                .any(|k| k.by == KeptBy::Result);
+            if a.until.is_empty() {
+                ensure!(promised, "missing end date");
+                self.take(" stays active through the return")?;
+            } else if promised {
+                self.take(" can end")?;
+                self.dates(&a.until)?;
+                self.take(" or stay active through the return")?;
+            } else {
+                self.take(" ends")?;
+                self.dates(&a.until)?;
+            }
         }
         if let Some(why) = &a.via {
             self.would_keep(why, x, allowed.offers_assignment())?;

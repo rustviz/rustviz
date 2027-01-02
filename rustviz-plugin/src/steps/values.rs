@@ -838,7 +838,10 @@ impl Frame<'_> {
                 let row = result
                     .arm_value
                     .map(|(_, row)| row)
-                    .or(result.row)
+                    .or_else(|| match result.input {
+                        Input::From(k) if ty.is_reference() => Some(self.events[k].row),
+                        _ => result.row,
+                    })
                     .ok_or(Error::MissingResult)?;
                 self.emit(
                     row,
@@ -1239,28 +1242,32 @@ impl Frame<'_> {
 
             self.deliver(result, inner, ty, body.tail.as_ref())?
         };
-        // The final adjustment of a function fills _0 before
-        // closing its body. Inner blocks adjust after closing.
-        if outer {
-            pending = self.resume(after_close.take(), pending, ty)?;
-        }
         if let Some(e) = &body.tail {
             self.finish_temporaries(owners, body.tail_extent().unwrap_or(e.site));
         }
         let slots = self.active.split_off(base);
-        for &slot in slots.iter().rev() {
+        let (inputs, locals) = slots.split_at(if outer { self.f.parameters } else { 0 });
+        for &slot in locals.iter().rev() {
             self.destroy(slot, end, Cause::Exit(slot));
-            if slot >= self.f.parameters && self.f.bindings[slot].ty.is_mutable_reference() {
+            if self.f.bindings[slot].ty.is_mutable_reference() {
                 self.emit(end, Retire { slot });
+            }
+        }
+        // A function body's final adjustment reborrows its private
+        // value into _0 after its locals die, before parameter drops.
+        if outer {
+            pending = self.resume(after_close.take(), pending, ty)?;
+            for &slot in inputs.iter().rev() {
+                self.destroy(slot, end, Cause::Exit(slot));
             }
         }
         // Input lifetimes run through Return. Its boundary is
         // after every local storage end and every parameter drop.
         // A direct reference result carries its loan into the caller.
-        if outer && !self.f.result.is_reference() {
+        if outer {
             for slot in (0..self.f.parameters).rev() {
                 let b = &self.f.bindings[slot];
-                if b.mutable && b.ty.is_mutable_reference() {
+                if b.mutable && b.ty.is_reference() {
                     self.emit(end, Retire { slot });
                 }
             }

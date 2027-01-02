@@ -616,6 +616,7 @@ impl Contract {
         let start = both(
             k,
             Claim::OutOfBlock {
+                through_return: h.shared.returned.contains(&k),
                 source: var.label.clone(),
                 name: dest.label.clone(),
                 loan,
@@ -879,6 +880,7 @@ impl Contract {
                                 "wrong reference permission"
                             );
                             Claim::Borrow {
+                                through_return: h.shared.returned.contains(&id),
                                 slice: h.shared.slices.contains(&id),
                                 access,
                                 weakened,
@@ -1042,13 +1044,7 @@ impl Contract {
                     id,
                     row,
                     word.clone(),
-                    if h.shared.returned.contains(&id) && matches!(e.action, Action::Borrow {access,..} if access.kind != BorrowKind::Mutable) {
-                        Access::Read
-                    } else if moves || h.shared.returned.contains(&id) {
-                        Access::None
-                    } else {
-                        col.full
-                    },
+                    if moves { Access::None } else { col.full },
                 );
             }
         }

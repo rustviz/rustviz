@@ -74,6 +74,7 @@ fn keeper(
     let mutable = access.kind == BorrowKind::Mutable;
     let (by, need) = match d.by {
         Holder::Parameter { slot } => (KeptBy::Name(slot), Need::Input),
+        Holder::Result => (KeptBy::Result, Need::Input),
         Holder::Lifetime {
             slot,
             argument: None,
@@ -215,6 +216,10 @@ impl<'h> Questions<'h> {
                     }
                     let mut reasons = BTreeMap::new();
                     let mut last = None;
+                    let owed = a
+                        .demands
+                        .iter()
+                        .any(|d| h.shared.returned.contains(&d.issue));
                     for &d in &a.demands {
                         let (access, by, need) = keeper(f, h, gaps.get(row).unwrap(), d)?;
                         let support = reasons.entry((access, by)).or_insert_with(|| Support {
@@ -227,6 +232,9 @@ impl<'h> Questions<'h> {
                             q.several |= row.bit();
                         }
                         // A storage end need not be the final demand.
+                        if owed {
+                            continue;
+                        }
                         let end = ends[row.0][&d.issue];
                         let when = h.shared.ends[end].demand(&h.turns);
                         if last.is_none_or(|(prior, _)| prior < when) {
@@ -236,6 +244,9 @@ impl<'h> Questions<'h> {
                     if let Some((_, id)) = last {
                         let local = match h.shared.ends[id].requirement() {
                             history::Requirement::Use(i) => Local::Event(i),
+                            history::Requirement::Caller => {
+                                bail!("local date on a return lifetime")
+                            }
                             history::Requirement::Entrance { turn } => Local::Entrance(turn),
                         };
                         q.last

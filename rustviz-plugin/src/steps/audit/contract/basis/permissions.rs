@@ -187,11 +187,13 @@ impl Basis<'_> {
                 .filter(|k| s.loans[k].parents.is_empty())
                 .collect::<BTreeSet<_>>();
             let mut on = history::AcrossStorage::new();
-            for end in ends {
-                let issue = end.issue;
+            for (&issue, loan) in &s.loans {
                 if issue < at
-                    && end.at(turns) >= family::operation(at)
-                    && (s.loans[&issue].owner == slot || bases.contains(&issue))
+                    && (loan.owner == slot || bases.contains(&issue))
+                    && ends
+                        .iter()
+                        .find(|e| e.issue == issue)
+                        .is_none_or(|e| e.at(turns) >= family::operation(at))
                 {
                     on.insert(issue, Vec::new());
                 }

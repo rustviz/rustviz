@@ -276,7 +276,16 @@ impl Scan<'_> {
             // A function's final reborrow is part of delivering
             // the operand, before Return. In an inner block the
             // adjustment follows its closing operations.
-            self.adjust(result, step, if outer { self.front } else { cut })?;
+            let place = if outer {
+                self.basis
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.action, Action::Return { .. }))
+                    .context("no result for outer adjustment")?
+            } else {
+                cut
+            };
+            self.adjust(result, step, place)?;
         }
         Ok(result)
     }

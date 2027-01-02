@@ -80,13 +80,17 @@ pub enum Loss {
     Update(Id),
 }
 
-/// The last requirement can be a use on this visit or a
-/// continuation that ceases to be possible at dispatch.
+/// A final use, a continuation lost at dispatch, or the lifetime
+/// the result must satisfy beyond the last operation in this body.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(untagged)]
 pub enum Requirement {
+    Caller,
+    #[serde(untagged)]
     Use(Id),
-    Entrance { turn: usize },
+    #[serde(untagged)]
+    Entrance {
+        turn: usize,
+    },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -125,6 +129,9 @@ pub enum Holder {
     Parameter {
         slot: Slot,
     },
+    /// The universal region of the declared return type. The
+    /// current value sent to the caller can have a different source.
+    Result,
     /// Overwriting a pointer ends the restriction on its previous
     /// dereference. A derived reference can still need the object.
     Replaced {

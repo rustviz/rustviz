@@ -32,14 +32,7 @@ impl Walk<'_, '_> {
         // A reborrow through an incoming pointer can itself be
         // the first public issue. Otherwise every fresh borrow of
         // a whole place on this trail is a root of the result.
-        let mut public = self
-            .carriers
-            .at(*pointer, i)
-            .into_iter()
-            .flat_map(|c| c.trail.iter().copied())
-            .filter(|k| self.issued.contains_key(k));
-        let first = public.next();
-        let remaining = public.collect::<BTreeSet<_>>();
+        let supplied = self.carriers.at(*pointer, i);
         let map = self.facts.borrow_set.location_map();
         let mut record = AcrossStorage::new();
         for &index in live {
@@ -55,14 +48,26 @@ impl Walk<'_, '_> {
                 if self.killed.get(&index) != Some(&(i + 1)) {
                     return Err(bad(i, "storage did not kill the reborrow"));
                 }
-            } else if first != Some(index)
-                && !(remaining.contains(&index) && place.projection.is_empty())
-            {
-                continue;
+            } else {
+                if !supplied.is_some_and(|c| c.trail.contains(&index)) {
+                    continue;
+                }
+                // A call can have several roots through different
+                // parameters. Inspect the base when *this* loan was
+                // issued. Its position in a combined trail is immaterial.
+                if !place.projection.is_empty() {
+                    let parent = self
+                        .carriers
+                        .at(place.local, self.points[issue] - 1)
+                        .ok_or(bad(i, "missing base of retiring loan"))?;
+                    if parent.trail.iter().any(|k| self.issued.contains_key(k)) {
+                        continue;
+                    }
+                }
             }
             let mut users = BTreeSet::new();
-            if let Some(&slot) = self.universal.get(&index) {
-                users.insert(Holder::Parameter { slot });
+            if let Some(names) = self.universal.get(&index) {
+                users.extend(names);
             }
             for (&local, origins) in &self.origins {
                 if !origins.contains(&index)

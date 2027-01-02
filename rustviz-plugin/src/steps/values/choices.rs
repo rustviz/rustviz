@@ -12,32 +12,50 @@ type Sites = BTreeMap<usize, super::super::Site>;
 /// This is independent of the actual object selected on one visit.
 /// Keep the edge even on a visit supplying a parameter or a literal.
 #[derive(Default)]
-struct Transfers(BTreeMap<Slot, BTreeSet<Slot>>);
+struct Transfers {
+    locals: BTreeMap<Slot, BTreeSet<Slot>>,
+    result: BTreeSet<Slot>,
+}
 
 impl Transfers {
-    fn collect(paths: &Paths<History>) -> Check<Self> {
+    fn collect(f: &Function, paths: &Paths<History>) -> Check<Self> {
         let mut graph = Self::default();
         for path in paths.iter() {
             let h = &path.value;
-            for (&receipt, r) in &h.shared.references {
-                let Write {
-                    input: Input::From(k),
-                    ..
-                } = h.events[receipt].action
-                else {
-                    continue;
+            for (id, event) in h.events.iter().enumerate() {
+                let (input, to) = match event.action {
+                    Write {
+                        input: Input::From(k),
+                        ..
+                    } => {
+                        let Some(r) = h.shared.references.get(&id) else {
+                            continue;
+                        };
+                        // Opening a stored address sheds the outer
+                        // index loan. Its inner edges are in enclosed.
+                        if r.origin == Origin::Element(k) {
+                            continue;
+                        }
+                        (k, Some(r.slot))
+                    }
+                    Return {
+                        input: Input::From(k),
+                    } if f.result.is_reference() => (k, None),
+                    _ => continue,
                 };
-                if r.origin == Origin::Element(k) {
-                    continue;
-                }
-                for operand in h.shared.contributors(k) {
+                for operand in h.shared.contributors(input) {
                     let from = match h.events[operand].action {
                         Read { source, .. } => source.slot,
                         Borrow { source, access, .. } if access.through => source.slot,
                         Borrow { .. } => continue,
+                        ref a if a.reference_element().is_some() => continue,
                         _ => return Err(Error::Carrier),
                     };
-                    graph.0.entry(from).or_default().insert(r.slot);
+                    if let Some(slot) = to {
+                        graph.locals.entry(from).or_default().insert(slot);
+                    } else {
+                        graph.result.insert(from);
+                    }
                 }
             }
         }
@@ -48,20 +66,22 @@ impl Transfers {
     // to the incoming lifetime. Follow the assignments back.
     fn caller_bound(&self, f: &Function) -> BTreeSet<Slot> {
         let mut from = BTreeMap::<_, Vec<_>>::new();
-        for (&src, next) in &self.0 {
+        for (&src, next) in &self.locals {
             for &dst in next {
                 from.entry(dst).or_default().push(src);
             }
         }
         let mut pending = (0..f.parameters)
-            .filter(|&s| f.bindings[s].ty.is_mutable_reference())
+            .filter(|&s| f.bindings[s].ty.is_reference())
             .collect::<Vec<_>>();
+        pending.extend(&self.result);
         let mut tied = BTreeSet::new();
         while let Some(s) = pending.pop() {
             if tied.insert(s) {
                 pending.extend(from.get(&s).into_iter().flatten().copied());
             }
         }
+        tied.retain(|&s| f.bindings[s].ty.is_mutable_reference());
         tied
     }
 
@@ -81,7 +101,7 @@ impl Transfers {
         let mut reached = BTreeMap::<Slot, BTreeSet<Id>>::new();
         while let Some((slot, i)) = pending.pop() {
             if reached.entry(slot).or_default().insert(i) {
-                if let Some(next) = self.0.get(&slot) {
+                if let Some(next) = self.locals.get(&slot) {
                     pending.extend(next.iter().map(|&dest| (dest, i)));
                 }
             }
@@ -110,6 +130,7 @@ fn entrance(turns: &[Turn], turn: usize) -> Date {
 
 fn date(turns: &[Turn], at: Requirement) -> Date {
     match at {
+        Requirement::Caller => event(usize::MAX),
         Requirement::Use(k) => event(k),
         Requirement::Entrance { turn } => entrance(turns, turn),
     }
@@ -388,6 +409,13 @@ impl Schedule {
                 }
             }
         }
+        for &issue in &h.shared.returned {
+            self.intervals.entry(issue).or_default().push(Stretch {
+                start: issue,
+                until: Requirement::Caller,
+                by: Holder::Result,
+            });
+        }
         for blocks in self.intervals.values_mut() {
             blocks.sort_by_key(|s| s.start);
         }
@@ -416,14 +444,14 @@ impl Schedule {
     // region does not start it again. Find the rightmost point of
     // the component touching the actual issue. Later arguments at
     // an equal end supersede earlier ones.
-    fn ends(&mut self, h: &History) -> Check<Vec<LoanEnd>> {
+    fn ends(&mut self, f: &Function, h: &History) -> Check<Vec<LoanEnd>> {
         let stops = h
             .events
             .iter()
             .enumerate()
             .filter_map(|(k, e)| {
                 if let Retire { slot } = e.action {
-                    Some((slot, k))
+                    (slot >= f.parameters).then_some((slot, k))
                 } else {
                     None
                 }
@@ -440,9 +468,6 @@ impl Schedule {
         }
         let mut ends = vec![];
         for (&issue, loan) in &h.shared.loans {
-            if h.shared.returned.contains(&issue) {
-                continue;
-            }
             let mut through = event(issue);
             let mut last = None;
             for s in self.intervals.get(&issue).ok_or(Error::Carrier)? {
@@ -477,6 +502,7 @@ impl Schedule {
                 ));
             } else {
                 match s.until {
+                    Requirement::Caller => continue,
                     Requirement::Use(k) => ends.push(LoanEnd::used(issue, k, s.by)),
                     Requirement::Entrance { turn } => ends.push(LoanEnd {
                         issue,
@@ -532,7 +558,7 @@ impl Active<'_> {
             if let Some(origin) = latest.get(&slot) {
                 for &head in origin.issues(&self.shared.results) {
                     for root in self.shared.roots(head) {
-                        if ends[&root] >= (id, usize::MAX) {
+                        if ends.get(&root).is_none_or(|&end| end >= (id, usize::MAX)) {
                             alive.insert(root);
                         }
                     }
@@ -568,9 +594,14 @@ impl Active<'_> {
     // flight has no break until its delivery.
     fn at(&self, cut: Date) -> Check<BTreeMap<Slot, Vec<Demand>>> {
         let mut seen = BTreeMap::<_, Vec<_>>::new();
-        for end in &self.shared.ends {
-            let issue = end.issue;
-            if event(issue) >= cut || (cut.0, cut.2) > end.at(self.turns) {
+        let end = self
+            .shared
+            .ends
+            .iter()
+            .map(|e| (e.issue, e.at(self.turns)))
+            .collect::<BTreeMap<_, _>>();
+        for &issue in self.shared.loans.keys() {
+            if event(issue) >= cut || end.get(&issue).is_some_and(|&at| (cut.0, cut.2) > at) {
                 continue;
             }
             let owner = self.shared.loans[&issue].owner;
@@ -597,7 +628,7 @@ pub(super) fn resolve(
     hits: Vec<carriers::ConflictsAt>,
 ) -> Check<()> {
     enclosed::requirements(f, paths)?;
-    let transfers = Transfers::collect(paths)?;
+    let transfers = Transfers::collect(f, paths)?;
     let caller_bound = transfers.caller_bound(f);
     let mut tests = Tests::new();
     let mut names = Vec::new();
@@ -608,10 +639,15 @@ pub(super) fn resolve(
     for ((h, names), obstacles) in paths.values_mut().zip(names).zip(hits) {
         h.shared.caller_bound.clone_from(&caller_bound);
         let supply = transfers.reaching(&h.shared);
+        for slot in &transfers.result {
+            if let Some(issues) = supply.get(slot) {
+                h.shared.returned.extend(issues);
+            }
+        }
         let mut schedule = Schedule::named(h, names, &tests, &supply);
         schedule.inputs(f, h, &supply)?;
         schedule.operands(h, &supply)?;
-        h.shared.ends = schedule.ends(h)?;
+        h.shared.ends = schedule.ends(f, h)?;
         h.shared.carried = schedule.later;
         enclosed::obstructions(
             f,
@@ -740,11 +776,14 @@ fn global_transfers_preserve_both_directions_even_when_only_one_value_has_a_loan
         },
     );
     shared.references.insert(7, Reference::new(3, later));
-    let arcs = Transfers(BTreeMap::from([
-        (2, BTreeSet::from([3, 8])),
-        (3, BTreeSet::from([2])),
-        (9, BTreeSet::from([2])),
-    ]));
+    let arcs = Transfers {
+        locals: BTreeMap::from([
+            (2, BTreeSet::from([3, 8])),
+            (3, BTreeSet::from([2])),
+            (9, BTreeSet::from([2])),
+        ]),
+        ..Transfers::default()
+    };
     let reaching = arcs.reaching(&shared);
     let both = BTreeSet::from([4, 6]);
     assert_eq!(reaching[&2], both);

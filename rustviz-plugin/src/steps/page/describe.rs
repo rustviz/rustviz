@@ -281,7 +281,7 @@ impl Book<'_> {
             }
             let mut receipt = match d.by {
                 Holder::Contribution { .. } => unreachable!("missing saved input"),
-                Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
+                Holder::Result | Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
                 Holder::Storage { .. }
                 | Holder::Tested { .. }
                 | Holder::Element { .. }
@@ -471,6 +471,10 @@ impl Book<'_> {
                     | Holder::Replaced { .. } => {
                         unreachable!("end is not a keeper")
                     }
+                    Holder::Result => links.extend([
+                        argument(h, d.issue),
+                        f.return_type.expect("return lifetime"),
+                    ]),
                     Holder::Parameter { slot: s }
                     | Holder::Lifetime {
                         slot: s,
@@ -510,22 +514,25 @@ impl Book<'_> {
                     }
                 }
             }
-            let last = &h.shared.ends[end];
-            let date = match last.requirement() {
-                history::Requirement::Use(k) => {
-                    let last = demand(f, h, k);
-                    links.push(last.site);
-                    links.extend(last.finish(self.file));
-                    last.end
-                }
-                history::Requirement::Entrance { turn } => {
-                    let t = &h.turns[turn];
-                    links.push(branch::entrance(self.file, &t.fork, t.arm).1);
-                    t.fork.arms[t.arm]
-                        .body
-                        .map_or(t.fork.test.last, |b| b.first)
-                }
-            };
+            let until = end
+                .map(|index| match h.shared.ends[index].requirement() {
+                    history::Requirement::Caller => unreachable!("caller has no local date"),
+                    history::Requirement::Use(k) => {
+                        let last = demand(f, h, k);
+                        links.push(last.site);
+                        links.extend(last.finish(self.file));
+                        last.end
+                    }
+                    history::Requirement::Entrance { turn } => {
+                        let t = &h.turns[turn];
+                        links.push(branch::entrance(self.file, &t.fork, t.arm).1);
+                        t.fork.arms[t.arm]
+                            .body
+                            .map_or(t.fork.test.last, |b| b.first)
+                    }
+                })
+                .into_iter()
+                .collect();
             self.suppliers(&answer.demands, &mut links);
             let elements = self.element_loans(&h.gaps[gap_id], slot, &answer.demands, &mut links);
             let via = lifetime::via(h, &answer.demands).map(|s| {
@@ -538,7 +545,7 @@ impl Book<'_> {
                 restrictions,
                 owner: name,
                 several,
-                until: vec![date],
+                until,
                 hidden,
             }
         } else if let Some((spelling, by)) = hidden {
@@ -1140,20 +1147,24 @@ impl Book<'_> {
             self.h.shared.ends[self.releases[r]].at(&self.h.turns)
         });
         let mut brush = held(self.f, s);
-        for (rank, &id) in self.releases.iter().enumerate() {
-            let end = &self.h.shared.ends[id];
-            if self.h.shared.loans[&end.issue].owner == s
-                && (end.issue, usize::MAX) <= point
-                && (point, at.1) < (end.at(&self.h.turns), Some(rank))
-            {
-                let Borrow { access, .. } = self.h.events[end.issue].action else {
-                    unreachable!()
-                };
-                if self.h.shared.at_cut(access, end.issue, point.0).kind == BorrowKind::Mutable {
-                    return Brush::Missing;
-                }
-                brush = Brush::Double;
+        for (&issue, loan) in self.h.shared.loans.range(..=point.0) {
+            if loan.owner != s || (issue, usize::MAX) > point {
+                continue;
             }
+            let end = self.releases.iter().enumerate().find_map(|(rank, &id)| {
+                let e = &self.h.shared.ends[id];
+                (e.issue == issue).then(|| (e.at(&self.h.turns), Some(rank)))
+            });
+            if end.is_some_and(|stop| (point, at.1) >= stop) {
+                continue;
+            }
+            let Borrow { access, .. } = self.h.events[issue].action else {
+                unreachable!()
+            };
+            if self.h.shared.at_cut(access, issue, point.0).kind == BorrowKind::Mutable {
+                return Brush::Missing;
+            }
+            brush = Brush::Double;
         }
         brush
     }
@@ -1317,7 +1328,7 @@ impl Book<'_> {
             line: Some(witness.end),
         };
         let (from, claim) = match end.by {
-            Holder::Storage { .. } => unreachable!("paid at the close"),
+            Holder::Result | Holder::Storage { .. } => unreachable!("no local release"),
             Holder::Element { call } => (
                 Port::Function(call),
                 release(if !self.view.sending(id) {
@@ -1778,6 +1789,7 @@ impl Book<'_> {
         let name = dest.label.clone();
         let claim = if id == k {
             Claim::OutOfBlock {
+                through_return: h.shared.returned.contains(&k),
                 source: self.f.bindings[source.slot].label.clone(),
                 name,
                 loan,
@@ -2011,11 +2023,7 @@ impl Book<'_> {
                         let name = f.bindings[source.slot].label.clone();
                         let word =
                             Word::new(fact, Claim::ReturnBorrow(name, *access), source.token);
-                        let after = if access.kind == BorrowKind::Shared {
-                            Brush::Double
-                        } else {
-                            Brush::Missing
-                        };
+                        let after = self.access(source.slot, (id, None));
                         let dot = self.named(source.slot, word.clone(), after);
                         self.transfer(
                             row,
@@ -2031,17 +2039,7 @@ impl Book<'_> {
                         self.to[id]
                     {
                         let word = self.sent(id, *source, call);
-                        // This view leaves no local end at which to
-                        // restore write access through the parameter.
-                        let after = if h.shared.returned.contains(&id) {
-                            if access.kind == BorrowKind::Mutable {
-                                Brush::Missing
-                            } else {
-                                Brush::Double
-                            }
-                        } else {
-                            self.access(source.slot, (id, None))
-                        };
+                        let after = self.access(source.slot, (id, None));
                         let dot = self.named(source.slot, word.clone(), after);
                         self.transfer(
                             row,
@@ -2059,9 +2057,10 @@ impl Book<'_> {
                     let separate = self.view.separate(id);
                     let owner = f.bindings[source.slot].label.clone();
                     let claim = if separate {
-                        Claim::BorrowForAssignment(owner, *access)
+                        Claim::BorrowForAssignment(owner, *access, h.shared.returned.contains(&id))
                     } else {
                         Claim::Borrow {
+                            through_return: h.shared.returned.contains(&id),
                             slice: h.shared.slices.contains(&id),
                             access: *access,
                             weakened: access.kind == BorrowKind::Mutable

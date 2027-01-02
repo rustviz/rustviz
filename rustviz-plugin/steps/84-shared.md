@@ -365,7 +365,7 @@ The obsolete file `audit/choices/reassign.rs` is removed.
 
 ## Shared with steps/118-branches
 
-These 204 files already existed at d3e2f4c71. Each differs
+These 205 files already existed at d3e2f4c71. Each differs
 in this branch. Source paths below are relative to
 `rustviz-plugin/src/steps/` unless they start with a crate name
 or `README`. Earlier sections trace the successive integrations.
@@ -393,5 +393,5 @@ The obsolete file `audit/choices/reassign.rs` is removed.
 | `rustviz-lib/tests/book.rs`, `rustviz-lib/tests/borrow.rs`, `rustviz-lib/tests/corpus.rs`, `rustviz-lib/tests/delivery.rs`, `rustviz-lib/tests/rv3_issues.rs` | Keep the installed examples and the expected counts up to date, including the book and the older regressions. |
 | `rustviz-lib/src/key/key.html` | Explain the two legs, the call-start sign and why a returned borrow can have no local end arrow. |
 | `rustviz-lib/src/lib.rs` | Recognise let-chain notices and preserve the older wire vocabulary. |
-| `rustviz-plugin/steps/branches.rs`, `rustviz-plugin/steps/check.rs`, `rustviz-plugin/steps/conditions.rs`, `rustviz-plugin/steps/exclusive.rs`, `rustviz-plugin/steps/joined.rs`, `rustviz-plugin/steps/page.rs`, `rustviz-plugin/steps/page/answers.rs`, `rustviz-plugin/steps/page/key.rs`, `rustviz-plugin/steps/page/notices.rs`, `rustviz-plugin/steps/receivers.rs`, `rustviz-plugin/steps/show.py`, `rustviz-plugin/steps/temporary.rs`, `rustviz-plugin/steps/tested.rs`, `rustviz-plugin/steps/vectors.rs`, `rustviz-plugin/steps/views.rs`, `rustviz-plugin/steps/wholes.rs` | Include the lessons in the driver and check coverage, release words and the dates and masks on published marks. |
+| `rustviz-plugin/steps/branches.rs`, `rustviz-plugin/steps/check.rs`, `rustviz-plugin/steps/conditions.rs`, `rustviz-plugin/steps/exclusive.rs`, `rustviz-plugin/steps/installations.rs`, `rustviz-plugin/steps/joined.rs`, `rustviz-plugin/steps/page.rs`, `rustviz-plugin/steps/page/answers.rs`, `rustviz-plugin/steps/page/key.rs`, `rustviz-plugin/steps/page/notices.rs`, `rustviz-plugin/steps/receivers.rs`, `rustviz-plugin/steps/show.py`, `rustviz-plugin/steps/temporary.rs`, `rustviz-plugin/steps/tested.rs`, `rustviz-plugin/steps/vectors.rs`, `rustviz-plugin/steps/views.rs`, `rustviz-plugin/steps/wholes.rs` | Include the lessons in the driver and check coverage, release words and the dates and masks on published marks. |
 | `README.md`, `rustviz-plugin/README.md`, `rustviz-plugin/docs/element-ids.md`, `rustviz-plugin/steps/12-formatting.md`, `rustviz-plugin/steps/15-printing.md`, `rustviz-plugin/steps/19-answers.md`, `rustviz-plugin/steps/75-roles.md`, `rustviz-plugin/tests/book/README.md` | Describe the admitted cases and the meanings of the affected signs and notices. |

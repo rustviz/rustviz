@@ -1842,8 +1842,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 T::Return if self.range.is_none() => {
                     for slot in (0..body.arg_count).rev() {
                         let v = &self.outline.vars[slot];
-                        if !body.return_ty().is_ref() && v.mutable && v.kind.is_mutable_reference()
-                        {
+                        if v.mutable && v.kind.is_reference() {
                             self.record(v.scope.end - 1, v.scope.last, Retire { slot });
                         }
                     }

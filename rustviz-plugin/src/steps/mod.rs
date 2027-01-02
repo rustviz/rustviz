@@ -556,6 +556,7 @@ mod tests {
             discards: vec![],
             in_comment: Default::default(),
             result: Kind::UNIT,
+            return_type: None,
             parameters: 1,
             bindings: vec![written::Binding {
                 name: "n".into(),

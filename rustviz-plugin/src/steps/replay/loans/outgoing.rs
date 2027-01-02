@@ -20,15 +20,15 @@ impl Evidence {
         Some((source, region, output))
     }
 
-    // The last component identifies the parameter whose pointee
-    // was reborrowed, if there is one. Stop at a call. Its own
-    // operands have to be matched to their formal occurrences.
+    // Stop at a public issue or a call. The last component
+    // identifies the base local of a public reborrow. Its region
+    // must meet the preceding installation in that local.
     fn supplier(
         &self,
         mut local: usize,
         expected: Option<usize>,
         before: usize,
-    ) -> Option<(Origin, usize, Option<Slot>)> {
+    ) -> Option<(Origin, usize, Option<usize>)> {
         // A choice may install its value before the final copy.
         // Check copies and implicit reborrows in actual instruction
         // order, including every unnamed intermediate region.
@@ -48,18 +48,13 @@ impl Evidence {
                     let step = through?;
                     let mut issues = self.issues.iter().filter(|(_, w)| w.reserve == step.at);
                     let (&issue, _) = issues.next()?;
-                    let &[input, place] = self.single_path(base)? else {
-                        return None;
-                    };
                     if step.field.is_some()
-                        || place != from
                         || issues.next().is_some()
                         || self.instructions.points.get(issue) != Some(&p.defined)
                     {
                         return None;
                     }
-                    let slot = base.checked_sub(1)?;
-                    return Some((Origin::Issue(issue), input, Some(slot)));
+                    return Some((Origin::Issue(issue), from, Some(base)));
                 }
                 (pointers::Source::Local(source), &[base, to])
                     if to == wanted && through.is_none() =>
@@ -135,57 +130,96 @@ impl Evidence {
         None
     }
 
-    // A signature can send an address straight into the next call.
-    // Trace one required input until it reaches the promised result.
-    // The call indices increase strictly, so a chain cannot cycle.
-    pub(in crate::steps) fn returned_view(&self, slot: Slot, issue: Id, call: Id) -> bool {
-        self.path_to_caller(slot, issue, Origin::Result(call))
-            .is_some()
+    // One selected installation, in contrast to the obligations
+    // collected from all transfers. The instruction bound falls on
+    // every step, including when a source local was assigned twice.
+    pub(in crate::steps) fn returned_issues(&self, expected: Origin) -> Option<BTreeMap<Id, Slot>> {
+        let [dest, promise] = self.promise?;
+        let head = self.supplier(0, Some(dest), usize::MAX)?;
+        if head.0 != expected {
+            return None;
+        }
+        let mut pending = vec![(head, usize::MAX)];
+        let mut issues = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        let d = &self.instructions;
+        while let Some(((origin, from, base), before)) = pending.pop() {
+            match origin {
+                Origin::Parameter(_) => {
+                    if !sources(&self.assumptions, promise).contains(&from)
+                        && !sources(&self.assumptions, 0).contains(&from)
+                    {
+                        return None;
+                    }
+                }
+                Origin::Literal | Origin::Element(_) => {}
+                Origin::Issue(k) => {
+                    let local = base?;
+                    let at = *d.points.get(k)?;
+                    let (&slot, _) = d.named.iter().find(|&(_, &l)| l == local)?;
+                    if at >= before || issues.insert(k, slot).is_some_and(|old| old != slot) {
+                        return None;
+                    }
+                    pending.push((self.supplier(local, Some(from), at)?, at));
+                }
+                Origin::Result(call) => {
+                    let at = *d.points.get(call)?;
+                    if at >= before {
+                        return None;
+                    }
+                    if !seen.insert(call) {
+                        continue;
+                    }
+                    let mut calls = self.instances.iter().filter(|a| a.call == call);
+                    let instance = calls.next()?;
+                    if calls.next().is_some()
+                        || instance.result != Some(from)
+                        || d.path.get(at.checked_sub(1)?) != Some(&instance.at)
+                    {
+                        return None;
+                    }
+                    let required = sources(&instance.outlives, from);
+                    let fixed = sources(&instance.outlives, 0);
+                    for formal in self.formals.iter().filter(|p| p.call == call) {
+                        if !required.contains(&formal.region) || fixed.contains(&formal.region) {
+                            continue;
+                        }
+                        let Some(local) = formal.local() else {
+                            continue;
+                        };
+                        if formal.at != instance.at {
+                            return None;
+                        }
+                        let source = self.supplier(local, None, at)?;
+                        // Every input has a formal. Only a public
+                        // loan needs an entry in the waiting set.
+                        let mut operands = self.arguments.iter().filter(|&(_, &l)| l == local);
+                        if let Some((&operand, _)) = operands.next() {
+                            if operands.next().is_some()
+                                || operand >= call
+                                || *d.points.get(operand)? >= at
+                            {
+                                return None;
+                            }
+                        } else if matches!(source.0, Origin::Issue(_)) {
+                            return None;
+                        }
+                        pending.push((source, at));
+                    }
+                }
+            }
+        }
+        Some(issues)
+    }
+
+    #[cfg(test)]
+    pub(super) fn returned_view(&self, slot: Slot, issue: Id, call: Id) -> bool {
+        self.returned_issues(Origin::Result(call))
+            .is_some_and(|v| v.get(&issue) == Some(&slot))
     }
 
     pub(in crate::steps) fn returned_parameter(&self, slot: Slot, issue: Id) -> bool {
-        self.path_to_caller(slot, issue, Origin::Issue(issue))
-            .is_some()
-    }
-
-    fn path_to_caller(&self, slot: Slot, issue: Id, result: Origin) -> Option<()> {
-        let [dest, promise] = self.promise?;
-        let supplied = self.supplier(0, Some(dest), usize::MAX)?;
-        if supplied.0 != result {
-            return None;
-        }
-        let &[parameter, _] = self.single_path(slot.checked_add(1)?)? else {
-            return None;
-        };
-        if !sources(&self.assumptions, promise).contains(&parameter) {
-            return None;
-        }
-        let mut source = (Origin::Issue(issue), parameter, Some(slot));
-        let mut input = issue;
-        while source.0 != result {
-            let &local = self.arguments.get(&input)?;
-            let mut formals = self.formals.iter().filter(|p| p.local() == Some(local));
-            let formal = formals.next()?;
-            let next = formal.call;
-            if next <= input || formals.next().is_some() {
-                return None;
-            }
-            let mut calls = self.instances.iter().filter(|a| a.call == next);
-            let instance = calls.next()?;
-            let at = *self.instructions.points.get(next)?;
-            let output = instance.result?;
-            if calls.next().is_some()
-                || instance.at != formal.at
-                || !sources(&instance.outlives, output).contains(&formal.region)
-                || sources(&instance.outlives, 0).contains(&formal.region)
-                || self.instructions.path.get(at.checked_sub(1)?) != Some(&formal.at)
-                || self.supplier(local, None, at)? != source
-            {
-                return None;
-            }
-            source = (Origin::Result(next), output, None);
-            input = next;
-        }
-        (source == supplied).then_some(())
+        self.returned_issues(Origin::Issue(issue))
+            .is_some_and(|v| v.get(&issue) == Some(&slot))
     }
 }

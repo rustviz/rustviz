@@ -254,6 +254,13 @@ impl Interval {
                         Ok(KeptBy::Call(path.start))
                     };
                     let (by, need) = match d.by {
+                        Holder::Result => {
+                            ensure!(
+                                h.shared.returned.contains(&d.issue),
+                                "unexpected return lifetime"
+                            );
+                            (KeptBy::Result, Need::Input)
+                        }
                         Holder::Contribution { operand, build } => {
                             let Action::Build { ref shape, .. } = h.events[build].action else {
                                 bail!("missing construction")
@@ -349,7 +356,8 @@ impl Interval {
                         "unwitnessed restriction"
                     );
                     for k in &r.holders {
-                        let name = match k.by {
+                        let name: &str = match k.by {
+                            KeptBy::Result => "the result",
                             KeptBy::Name(s) => &f.bindings.get(s).context("unknown keeper")?.label,
                             KeptBy::Construction(at) => {
                                 *builds.get(&at).context("missing construction")?
@@ -394,7 +402,11 @@ impl Interval {
                     && a.take != Some(true)
                     && a.invalid.is_none()
                     && *several == many
-                    && *until == [h.date(last)?.0]
+                    && if last == (usize::MAX, usize::MAX) {
+                        until.is_empty()
+                    } else {
+                        *until == [h.date(last)?.0]
+                    }
             }
         };
         ensure!(valid, "sentence contradicts the answer");

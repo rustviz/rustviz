@@ -19,16 +19,17 @@ impl<'a> View<'a> {
         &self.table.questions.0[&(date, slot)]
     }
 
-    pub fn needs(self, f: &Function, gap: usize, slot: Slot) -> (Vec<Restriction>, bool, Id) {
+    pub fn needs(
+        self,
+        f: &Function,
+        gap: usize,
+        slot: Slot,
+    ) -> (Vec<Restriction>, bool, Option<Id>) {
         let q = self.question(gap, slot);
         let bit = self.row.bit();
         let rules = self.table.restrictions(f, q, q.on(bit), None);
-        let last = q
-            .last
-            .values()
-            .find_map(|o| o.get(self.row))
-            .expect("last demand");
-        (rules, q.several & bit != 0, *last)
+        let last = q.last.values().find_map(|o| o.get(self.row)).copied();
+        (rules, q.several & bit != 0, last)
     }
 
     pub fn rights(self, gap: usize, slot: Slot) -> Permissions {
@@ -138,6 +139,7 @@ impl Table<'_> {
                     .map(|(by, need)| {
                         let name = match by {
                             KeptBy::Name(s) => f.bindings[s].label.clone(),
+                            KeptBy::Result => "the result".into(),
                             KeptBy::Construction(at) => self.labels.constructions[&at].clone(),
                             KeptBy::Call(at) => self.labels.calls[&at].clone(),
                         };

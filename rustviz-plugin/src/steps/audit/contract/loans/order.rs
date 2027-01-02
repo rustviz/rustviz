@@ -333,10 +333,12 @@ impl Contract {
             let due: BTreeMap<_, _> = ends.iter().enumerate().map(|(k, e)| (e.issue, k)).collect();
             ensure!(
                 due.len() == ends.len()
-                    && h.shared
-                        .loans
-                        .keys()
-                        .all(|&k| due.contains_key(&k) == (!h.shared.returned.contains(&k))),
+                    && h.shared.loans.keys().all(|&k| match due.get(&k) {
+                        None => h.shared.returned.contains(&k),
+                        Some(&id) =>
+                            h.shared.returned.contains(&k)
+                                == (ends[id].requirement() == history::Requirement::Caller),
+                    }),
                 "incomplete repayment"
             );
             for (k, e) in ends.iter().enumerate() {

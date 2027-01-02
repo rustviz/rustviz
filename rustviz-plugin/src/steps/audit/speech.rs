@@ -657,7 +657,7 @@ impl Reader<'_> {
             let mut name = String::new();
             if matches!(k.need, Need::Input) {
                 ensure!(
-                    matches!(k.by, KeptBy::Name(_)),
+                    matches!(k.by, KeptBy::Name(_) | KeptBy::Result),
                     "call has no input lifetime here"
                 );
                 name.push_str("the lifetime of ");
@@ -1764,8 +1764,10 @@ impl Reader<'_> {
         }
         if matches!(c.to, Receipt::Caller) || c.until == BorrowDate::Return {
             ensure!(
-                matches!(c.to, Receipt::Caller | Receipt::Argument(_))
-                    && c.until == BorrowDate::Return
+                matches!(
+                    c.to,
+                    Receipt::Caller | Receipt::Argument(_) | Receipt::Binding(_)
+                ) && c.until == BorrowDate::Return
                     && access.through
                     && !joined
                     && still.is_none()
@@ -2056,8 +2058,20 @@ impl Reader<'_> {
                 } else {
                     ". This borrow"
                 })?;
-                self.take(" ends")?;
-                self.dates(until)?;
+                let promised = restrictions
+                    .iter()
+                    .flat_map(|r| &r.holders)
+                    .any(|k| k.by == KeptBy::Result);
+                ensure!(
+                    promised == until.is_empty(),
+                    "wrong date for the return lifetime"
+                );
+                if promised {
+                    self.take(" stays active through the return")?;
+                } else {
+                    self.take(" ends")?;
+                    self.dates(until)?;
+                }
                 for item in elements {
                     ensure!(
                         item.owners.len() >= 2
@@ -2333,7 +2347,7 @@ impl Reader<'_> {
                 }
                 self.stored(p)?;
             }
-            BorrowForAssignment(x, access) => {
+            BorrowForAssignment(x, access, _) => {
                 self.take("This assignment ")?;
                 self.borrowing(x, *access)?;
             }
@@ -2537,7 +2551,9 @@ impl Reader<'_> {
                 self.take(r)?;
                 self.take(" point to the same value")?;
             }
-            OutOfBlock { source, name, loan } => {
+            OutOfBlock {
+                source, name, loan, ..
+            } => {
                 if let Some(access) = loan {
                     ensure!(access.kind == BorrowKind::Mutable, "block access");
                     self.take("Rust borrows ")?;
@@ -2663,6 +2679,7 @@ impl Reader<'_> {
                 self.receipt(call, *brackets, to, owners, alternatives, form)?;
             }
             Borrow {
+                through_return: _,
                 slice,
                 name,
                 owner,
@@ -2861,6 +2878,18 @@ impl Reader<'_> {
                 self.product(p)?;
             }
             Finish { number, ty, to } => self.delivered(*number, ty, to)?,
+        }
+        if matches!(
+            claim,
+            Borrow {
+                through_return: true,
+                ..
+            } | OutOfBlock {
+                through_return: true,
+                ..
+            } | BorrowForAssignment(_, _, true)
+        ) {
+            self.take(". This borrow stays active through the return")?;
         }
         self.take(".")
     }

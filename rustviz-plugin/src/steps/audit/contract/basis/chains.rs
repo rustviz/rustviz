@@ -376,17 +376,33 @@ impl Basis<'_> {
                         ),
                         _ => bail!("wrong origin at return"),
                     };
-                    for &k in heads(&results, &origin)? {
-                        ensure!(
-                            k <= v
-                                && matches!(self.events[k].action, Borrow {source, access, receipt}
-                            if source.slot < f.parameters && access.through
-                            && (access.kind != BorrowKind::Shared || matches!(origin, Origin::Result(_))
-                                    || matches!(f.result, Kind::Shared(_)))
-                            && matches!(self.events[receipt].action, Enter {slot} if slot == source.slot))
-                                && returned.insert(k),
-                            "wrong returned reborrow"
-                        );
+                    for &head in heads(&results, &origin)? {
+                        ensure!(head <= v, "forward loan at return");
+                        for &issue in paths.get(&head).context("missing return chain")? {
+                            let Borrow {
+                                source,
+                                access,
+                                receipt,
+                            } = self.events[issue].action
+                            else {
+                                bail!("missing loan at return");
+                            };
+                            ensure!(access.through, "returning a local address");
+                            if loans[&issue].parents.is_empty() {
+                                ensure!(references.get(&receipt).is_some_and(|r|
+                                    r.slot == source.slot && matches!(r.origin, Origin::Parameter(n) if n < f.parameters)),
+                                    "no input supplying returned borrow");
+                            }
+                            if origin == Origin::Issue(issue)
+                                && matches!(f.result, Kind::Mutable(_))
+                            {
+                                ensure!(
+                                    access.kind != BorrowKind::Shared,
+                                    "wrong return permission"
+                                );
+                            }
+                            returned.insert(issue);
+                        }
                     }
                     continue;
                 }
@@ -612,10 +628,7 @@ impl Basis<'_> {
             if c.outer {
                 for slot in 0..self.f.parameters {
                     let b = &self.f.bindings[slot];
-                    if !self.f.result.is_reference()
-                        && b.mutable
-                        && matches!(b.ty, Kind::Mutable(_))
-                    {
+                    if b.mutable && reference(&b.ty) {
                         next = next.checked_sub(1).context("missing input boundary")?;
                         ensure!(
                             self.events[next].action == Retire { slot }
@@ -627,7 +640,17 @@ impl Basis<'_> {
                     }
                 }
             }
-            for &slot in &c.slots {
+            // In reverse order the delivery from an adjusted body
+            // follows all parameters and precedes the local deaths.
+            for (index, &slot) in c.slots.iter().enumerate() {
+                if c.outer && index == self.f.parameters && self.f.body.outgoing.is_some() {
+                    next = next.checked_sub(1).context("missing adjusted delivery")?;
+                    ensure!(
+                        matches!(self.events[next].action, Return { .. })
+                            && self.positions[next] == c.block.end - 1,
+                        "wrong final adjustment"
+                    );
+                }
                 let b = &self.f.bindings[slot];
                 let action = match exit[slot] {
                     State::Full(value) if drops(&b.ty) => Drop {

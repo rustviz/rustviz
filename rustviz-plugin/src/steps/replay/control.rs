@@ -674,6 +674,7 @@ struct Held {
 
 #[derive(PartialEq, Eq, Clone)]
 enum Keeping {
+    Result,
     Named(Slot),
     Parameter(Slot),
     Waiting(Saved),
@@ -769,6 +770,8 @@ impl Witnesses {
                 .values()
                 .any(|held| held.by == d.by && held.issues.contains(&d.issue));
             let by = match d.by {
+                Holder::Result if h.shared.returned.contains(&d.issue) => Keeping::Result,
+                Holder::Result => return Err(Error::Ownership),
                 Holder::Storage { .. }
                 | Holder::Tested { .. }
                 | Holder::Element { .. }

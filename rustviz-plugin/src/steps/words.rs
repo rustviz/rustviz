@@ -532,6 +532,7 @@ pub enum KeptBy {
     Construction(usize),
     Name(usize),
     Call(usize),
+    Result,
 }
 
 /// Increasingly general descriptions. A lifetime requirement
@@ -1373,7 +1374,11 @@ pub enum Claim {
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
     ForAssignment(String, bool),
-    BorrowForAssignment(String, Borrowing),
+    BorrowForAssignment(
+        String,
+        Borrowing,
+        #[serde(skip_serializing_if = "std::ops::Not::not")] bool,
+    ),
     Received(String, String),
     SavedCopy {
         pointer: String,
@@ -1393,6 +1398,8 @@ pub enum Claim {
         to: Delivery,
     },
     Borrow {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        through_return: bool,
         slice: bool,
         access: Borrowing,
         weakened: bool,
@@ -1520,6 +1527,8 @@ pub enum Claim {
     },
     SameValue(String, String),
     OutOfBlock {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        through_return: bool,
         source: String,
         name: String,
         loan: Option<Borrowing>,
@@ -2123,7 +2132,11 @@ impl Line {
                 } else {
                     "This borrow"
                 };
-                text.push_str(&format!("{end} ends {}.", dates(until)));
+                if until.is_empty() {
+                    text.push_str(&format!("{end} stays active through the return."));
+                } else {
+                    text.push_str(&format!("{end} ends {}.", dates(until)));
+                }
                 for item in elements {
                     text.push_str(&format!(
                         " {} stay borrowed while {} is used.",
@@ -2228,6 +2241,13 @@ impl Line {
     }
 }
 
+fn duration(mut text: String, through_return: bool) -> String {
+    if through_return {
+        text.push_str(" This borrow stays active through the return.");
+    }
+    text
+}
+
 impl Claim {
     pub fn say(&self) -> String {
         use Claim::*;
@@ -2269,7 +2289,7 @@ impl Claim {
                 };
                 target.receive(&how, drop)
             }
-            BorrowForAssignment(x, access) => format!("This assignment {}.", access.action(x)),
+            BorrowForAssignment(x, access, through_return) => duration(format!("This assignment {}.", access.action(x)), *through_return),
             ForAssignment(x, true) => format!("{x} moves out for this assignment."),
             ForAssignment(x, false) => format!("{x} is copied for this assignment."),
             Received(from, name) => format!("The value from {from} goes into {name}."),
@@ -2387,15 +2407,16 @@ impl Claim {
                 access,
                 slice,
                 weakened,
+                through_return,
             } => {
                 let how = if *slice { " as a string slice" } else { "" };
-                if *weakened {
+                let text = if *weakened {
                     let from = subject(owner, access.through);
-                    return format!(
-                        "{from} is borrowed mutably, and {name} is an immutable reference to it."
-                    );
-                }
-                format!("{name} {}{how}.", access.action(owner))
+                    format!("{from} is borrowed mutably, and {name} is an immutable reference to it.")
+                } else {
+                    format!("{name} {}{how}.", access.action(owner))
+                };
+                duration(text, *through_return)
             }
             CallBorrow {
                 as_slice,
@@ -2757,11 +2778,11 @@ impl Claim {
                 format!("Rust copies {name} as the {part} of the range in {index}.")
             }
             SameValue(q, r) => format!("{q} and {r} point to the same value."),
-            OutOfBlock { source, name, loan } => match loan {
+            OutOfBlock { source, name, loan, through_return } => duration(match loan {
                 None => format!("{source} moves out of the block."),
                 Some(a) if a.through => format!("Rust borrows through {source} for {name}."),
                 Some(_) => format!("Rust borrows {source} mutably for {name}."),
-            },
+            }, *through_return),
             FromBlock { name, line } => format!("{name} gets the mutable reference from L{line}."),
             UnusedMove(x) => format!("{x} moves here. Its value isn’t kept."),
             UnusedResult(f, ty) => {
@@ -3057,6 +3078,7 @@ mod tests {
         );
         assert_eq!(
             Borrow {
+                through_return: false,
                 slice: false,
                 access: Borrowing::SHARED,
                 weakened: false,

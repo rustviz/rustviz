@@ -151,7 +151,11 @@ impl Contract {
                 let col = &mut self.columns[source.slot];
                 let sent = Sentence::event(
                     read,
-                    Claim::BorrowForAssignment(col.label.clone(), access),
+                    Claim::BorrowForAssignment(
+                        col.label.clone(),
+                        access,
+                        h.shared.returned.contains(&read),
+                    ),
                     source.token,
                 )
                 .to(Some(target.token));

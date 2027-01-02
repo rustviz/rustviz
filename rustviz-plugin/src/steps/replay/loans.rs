@@ -119,6 +119,7 @@ struct Installation<'a> {
     through: Option<&'a Reborrow>,
 }
 
+#[cfg(test)]
 fn sole<T>(entries: &[T]) -> Option<&T> {
     let [item] = entries else { return None };
     Some(item)
@@ -176,6 +177,7 @@ impl Evidence {
         path
     }
 
+    #[cfg(test)]
     fn single_path(&self, local: usize) -> Option<&[usize]> {
         sole(self.flows.get(&local)?).map(Vec::as_slice)
     }
@@ -423,7 +425,7 @@ struct Walk<'a, 'tcx> {
     carriers: definitions::Definitions,
     /// Compiler loans subject to a whole-body input lifetime.
     /// The map gives the corresponding parameter for each.
-    universal: BTreeMap<usize, Slot>,
+    universal: BTreeMap<usize, BTreeSet<Holder>>,
     // Whole-body requirements, including those with no installation
     // or no corresponding actual ancestor on this visit.
     origins: BTreeMap<Local, BTreeSet<usize>>,
@@ -629,18 +631,38 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(at, "wrong returned loan trail"));
         }
-        for &k in &public {
-            if !matches!(h.events[k].action, Borrow {source, receipt, access}
-            if access.through && source.slot < b.arg_count
-            && (mode != mir::Mutability::Mut || matches!(origin, Origin::Result(_))
-                || access.kind != BorrowKind::Shared && !h.shared.weakens(k))
-            && matches!(h.events[receipt].action, Enter {slot} if slot == source.slot)
-            && match origin {
-                Origin::Issue(v) => v == k && c.operand == Some(v) && c.root == Some(Object::Binding(source.slot)),
-                Origin::Result(v) => c.operand == Some(v),
-                _ => false,
-            }) {
-                return Err(bad(c.first, "returned parameter"));
+        if let Some(k) = c.operand {
+            let supplied = match h.events[k].action {
+                Borrow { access, .. } => {
+                    access.through
+                        && origin == Origin::Issue(k)
+                        && (mode != mir::Mutability::Mut
+                            || access.kind != BorrowKind::Shared && !h.shared.weakens(k))
+                }
+                Call { .. } => origin == Origin::Result(k),
+                Read {
+                    source, receipt, ..
+                } => h
+                    .shared
+                    .references
+                    .get(&receipt)
+                    .is_some_and(|r| r.slot == source.slot && r.origin == origin),
+                _ => public.is_empty(),
+            };
+            if !supplied {
+                return Err(bad(c.first, "wrong operand at return"));
+            }
+        }
+        for &issue in &public {
+            let loan = &h.shared.loans[&issue];
+            if !matches!(h.events[issue].action, Borrow { access, ..} if access.through)
+                || (loan.parents.is_empty()
+                    && !matches!(
+                        h.shared.references.get(&loan.receipt).map(|r|r.origin),
+                        Some(Origin::Parameter(slot)) if slot<b.arg_count
+                    ))
+            {
+                return Err(bad(c.first, "borrow unrelated to a parameter"));
             }
         }
         Ok(public)
@@ -1469,6 +1491,21 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         h.shared.returned = self.returned_loan(h)?;
         h.shared.caller_bound = relations::origins(self, input, &regions, h)?;
+        // The selected operand accounts for one address. The universal
+        // region can also owe a loan supplied by an earlier assignment.
+        let entire = self
+            .universal
+            .iter()
+            .filter_map(|(index, by)| {
+                by.contains(&Holder::Result)
+                    .then(|| self.issued.get(index).copied())
+                    .flatten()
+            })
+            .collect();
+        if !h.shared.returned.is_subset(&entire) {
+            return Err(bad(0, "return lifetime missing an input"));
+        }
+        h.shared.returned = entire;
         for (_, c) in self.carriers.all() {
             if let Some(Origin::Issue(k)) = c.origin {
                 // A saved second argument can be older than the first.
@@ -1835,7 +1872,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .get(&self.evidence.issues[&issue].index)
                     .filter(|&&step| step >= i)
                     .ok_or(bad(i, "primary kill without demand"))?;
-                let usage = self.reason(h, issue, step)?.requirement();
+                let usage = if h.shared.returned.contains(&issue) {
+                    Requirement::Caller
+                } else {
+                    self.reason(h, issue, step)?.requirement()
+                };
                 let by = match h.events[at].action {
                     Retire { .. } if step > i => Holder::Storage { slot, last: usage },
                     Write { .. } if step > i || usage == Requirement::Use(at) => {
@@ -1857,7 +1898,17 @@ impl<'tcx> Walk<'_, 'tcx> {
         // boundary is the Return we just checked. Never project a
         // disappearance at Return onto an earlier location.
         let (i, remaining) = previous.ok_or(bad(0, "missing Return"))?;
-        if !h.shared.returned.is_subset(&remaining) {
+        let still_owed = h
+            .shared
+            .returned
+            .difference(&ended)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if !still_owed.is_subset(&remaining)
+            || h.shared.ends.iter().any(|end| {
+                h.shared.returned.contains(&end.issue) && end.requirement() != Requirement::Caller
+            })
+        {
             return Err(bad(i, "return loan ended before Return"));
         }
         for issue in remaining {
@@ -1878,11 +1929,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 before: point,
             });
         }
-        if ended.iter().ne(h
-            .shared
-            .loans
-            .keys()
-            .filter(|&&k| !h.shared.returned.contains(&k)))
+        if ended
+            .iter()
+            .ne(h.shared.loans.keys().filter(|&&k| !still_owed.contains(&k)))
         {
             return Err(bad(0, "missing end"));
         }
@@ -2024,7 +2073,12 @@ impl<'tcx> Walk<'_, 'tcx> {
     }
 
     fn reason(&mut self, h: &History, issue: Id, i: usize) -> Check<LoanEnd> {
-        if let Some(&slot) = self.universal.get(&self.evidence.issues[&issue].index) {
+        // The parameters retire in reverse declaration order.
+        if let Some(&Holder::Parameter { slot }) = self
+            .universal
+            .get(&self.evidence.issues[&issue].index)
+            .and_then(BTreeSet::first)
+        {
             let at = self
                 .events(i)
                 .find(|&k| matches!(h.events[k].action,Retire{slot:s} if s==slot))
@@ -2354,13 +2408,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
             }
             for &index in &before {
-                if let Some(&slot) = self.universal.get(&index) {
+                if let Some(names) = self.universal.get(&index) {
                     let issue = self.issued[&index];
                     let owner = h.shared.loans[&issue].owner;
-                    holders.entry(owner).or_default().push(Demand {
-                        issue,
-                        by: Holder::Parameter { slot },
-                    });
+                    holders
+                        .entry(owner)
+                        .or_default()
+                        .extend(names.iter().map(|&by| Demand { issue, by }));
                     paid.insert(index);
                 }
             }

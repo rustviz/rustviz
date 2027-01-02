@@ -106,7 +106,7 @@ pub(super) fn signature(
     file: &File,
     d: LocalDefId,
     root: Option<&mut BTreeSet<BytePos>>,
-) -> Check<(Kind, Signature)> {
+) -> Check<(Kind, Signature, Span)> {
     let span = tcx.def_span(d);
     let mut lifetimes = Lifetimes::default();
     let mut receiver_type = None;
@@ -272,5 +272,6 @@ pub(super) fn signature(
             bounds,
             selected,
         },
+        sig.decl.output.span(),
     ))
 }

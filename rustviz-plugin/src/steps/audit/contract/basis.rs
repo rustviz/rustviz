@@ -461,7 +461,7 @@ impl<'a> Basis<'a> {
         let barriers = self.conflicts(&mut sources, &closes)?;
         let positions = requirements.positions(&sources, bindings)?;
         let later = self.later(&turns, peers, &sources, &positions)?;
-        let (all, caller_bound) = family::ancestors(self.f, peers, &sources)?;
+        let (all, caller_bound) = family::ancestors(self.f, peers, &mut sources)?;
         let chains::Coverage {
             arguments,
             held,
@@ -469,7 +469,7 @@ impl<'a> Basis<'a> {
             ends,
             keepers,
             spans,
-        } = self.coverage(&sources, &turns, &later, &all, &positions, &recipients)?;
+        } = self.coverage(&sources, &turns, &later, &all, &positions)?;
         let (enclosed, blocked) =
             self.obstructions(&sources, &turns, &ends, positions, &barriers, &closes)?;
         let gaps = self.gaps(
