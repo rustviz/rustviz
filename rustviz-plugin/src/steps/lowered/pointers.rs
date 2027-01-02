@@ -107,11 +107,19 @@ impl Program {
                         }
                         let (_, fill, take) =
                             storage.address(b, uses, owner, b.source_info(call).span)?;
-                        if take != set
-                            || !matches!(stmt(fill),Some(S::Assign(inner)) if inner.0.as_local()==Some(owner)
-                                && matches!(inner.1,Rvalue::Ref(..)|Rvalue::Use(Operand::Copy(_))))
-                            || result.saved.insert(set, owner).is_some()
-                        {
+                        let supplied = match stmt(fill) {
+                            Some(S::Assign(inner)) => {
+                                inner.0.as_local() == Some(owner)
+                                    && matches!(
+                                        inner.1,
+                                        Rvalue::Ref(..) | Rvalue::Use(Operand::Copy(_))
+                                    )
+                            }
+                            None => matches!(b[fill.block].terminator().kind,
+                                T::Call { destination, target:Some(_), .. } if destination.as_local()==Some(owner)),
+                            _ => false,
+                        };
+                        if take != set || !supplied || result.saved.insert(set, owner).is_some() {
                             return Err(bad);
                         }
                         break (Some(owner), View::SavedPointer);

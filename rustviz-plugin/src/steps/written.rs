@@ -660,6 +660,8 @@ enum Use {
     Argument,
     // The receiver checker already consumed the autoref.
     Receiver,
+    // The argument checker has taken off the last shared address.
+    SavedResult(Option<BorrowKind>),
     Arithmetic,
 }
 
@@ -1350,7 +1352,11 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         // A slice on a block still delays delivery until the
         // closing brace. Only its supplier moves to the tail.
-        let outgoing = if enclosing && slice {
+        let outgoing = if let Use::SavedResult(inner) = usage {
+            inner
+                .map(|kind| self.forward(e, kind).map(Outgoing::Reborrow))
+                .transpose()?
+        } else if enclosing && slice {
             Some(Outgoing::Shared)
         } else if result_here && !self.types.expr_adjustments(e).is_empty() {
             Some(Outgoing::Reborrow(self.adjusted_result(e)?))
@@ -1359,7 +1365,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             None
         };
-        let site = if slice || outgoing.is_some() || usage == Use::Receiver {
+        let site = if slice
+            || outgoing.is_some()
+            || matches!(usage, Use::Receiver | Use::SavedResult(_))
+        {
             source(self.cx, e.hir_id, e.span)?;
             self.file.written(e.span)?
         } else {

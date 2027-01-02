@@ -71,6 +71,7 @@ impl Scan<'_> {
                                 self.basis.events[id].action,
                                 Borrow { .. }
                                     | Lend { .. }
+                                    | Call { .. }
                                     | Read {
                                         mode: Mode::Share | Mode::Copy,
                                         ..

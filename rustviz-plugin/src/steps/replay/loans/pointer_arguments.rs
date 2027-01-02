@@ -126,57 +126,74 @@ pub(super) fn transfers<'tcx>(
 #[test]
 fn the_inner_lifetime_must_travel_at_the_address_and_at_the_call() {
     use crate::steps::{compiler_test::with_compiler, lowered};
-    with_compiler("20/comparing_titles", |tcx, file| {
-        for name in [
-            "same_title",
-            "compare_titles",
-            "returned",
-            "yellow_cover",
-            "two_addresses",
-        ] {
-            let def = tcx
-                .hir_body_owners()
-                .find(|&d| tcx.def_path_str(d) == name)
-                .unwrap();
-            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-            let make = || Machine::from_compiler(tcx, &file, def, &chain).unwrap();
-            let inspect = |input: &PoloniusInput| {
-                let mut machine = make();
-                let mut h = machine.trace().unwrap();
-                prove(&machine, input, &mut h)
-            };
-            let m = make();
-            let raw = m.facts.input_facts.as_deref().unwrap();
-            inspect(raw).unwrap();
-            let mut checked = 0;
-            for &local in chain.temporaries.addresses.locals.keys() {
-                let region = inner(m.body.local_decls[local].ty).unwrap();
-                for outgoing in [false, true] {
-                    let mut change = raw.clone();
-                    let before = change.subset_base.len();
-                    change.subset_base.retain(|(a, b, _)| {
-                        if outgoing {
-                            a.as_usize() != region
-                        } else {
-                            b.as_usize() != region
-                        }
-                    });
-                    assert!(before > change.subset_base.len());
-                    let result = inspect(&change);
-                    assert!(
-                        matches!(
-                            result,
-                            Err(Error::Loan {
-                                reason: "inner address edge" | "inner call edge",
-                                ..
-                            })
-                        ),
-                        "{name} {outgoing} {result:?}"
-                    );
-                    checked += 1;
+    for (file, names) in [
+        (
+            "20/comparing_titles",
+            &[
+                "same_title",
+                "compare_titles",
+                "returned",
+                "yellow_cover",
+                "two_addresses",
+            ][..],
+        ),
+        (
+            "84/comparing_book_titles",
+            &[
+                "longer",
+                "same_label",
+                "using_both",
+                "at_the_end",
+                "on_both_sides",
+            ][..],
+        ),
+    ] {
+        with_compiler(file, move |tcx, file| {
+            for &name in names {
+                let def = tcx
+                    .hir_body_owners()
+                    .find(|&d| tcx.def_path_str(d) == name)
+                    .unwrap();
+                let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let make = || Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+                let inspect = |input: &PoloniusInput| {
+                    let mut machine = make();
+                    let mut h = machine.trace().unwrap();
+                    prove(&machine, input, &mut h)
+                };
+                let m = make();
+                let raw = m.facts.input_facts.as_deref().unwrap();
+                inspect(raw).unwrap();
+                let mut checked = 0;
+                for &local in chain.temporaries.addresses.locals.keys() {
+                    let region = inner(m.body.local_decls[local].ty).unwrap();
+                    for outgoing in [false, true] {
+                        let mut change = raw.clone();
+                        let before = change.subset_base.len();
+                        change.subset_base.retain(|(a, b, _)| {
+                            if outgoing {
+                                a.as_usize() != region
+                            } else {
+                                b.as_usize() != region
+                            }
+                        });
+                        assert!(before > change.subset_base.len());
+                        let result = inspect(&change);
+                        assert!(
+                            matches!(
+                                result,
+                                Err(Error::Loan {
+                                    reason: "inner address edge" | "inner call edge",
+                                    ..
+                                })
+                            ),
+                            "{name} {outgoing} {result:?}"
+                        );
+                        checked += 1;
+                    }
                 }
+                assert_eq!(checked, 4);
             }
-            assert_eq!(checked, 4);
-        }
-    });
+        });
+    }
 }

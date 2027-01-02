@@ -108,6 +108,18 @@ impl<'tcx> Reader<'_, 'tcx> {
             views.insert(i, View::SavedPointer);
             return self.argument_address(x, m, target, reborrow.filter(|_| m.is_mut()), ty);
         }
+        if matches!(x.kind, E::Call(..) | E::MethodCall(..)) {
+            // A call can fill the private slot directly. The extra
+            // shared address belongs to this argument. Only an
+            // intervening reborrow of a mutable result needs a new loan.
+            let inner = reborrow.filter(|_| ty.is_mutable_reference());
+            let arg = self.expr_in(x, Some(Use::SavedResult(inner)))?;
+            if arg.ty != ty || !matches!(arg.form, Form::Call { .. }) {
+                return Err(bad);
+            }
+            views.insert(i, View::SavedPointer);
+            return Ok(arg);
+        }
         if let E::Block(block, None) = x.kind {
             if reborrow.is_some() {
                 return Err(bad);

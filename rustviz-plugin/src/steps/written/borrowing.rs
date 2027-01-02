@@ -144,7 +144,7 @@ impl<'tcx> Reader<'_, 'tcx> {
     // A Ref taken through a temporary can outlive that temporary.
     // Predict the end of its base's storage from the original
     // expression, including extended and edition-specific scopes.
-    fn forward(&self, e: &hir::Expr<'tcx>, kind: BorrowKind) -> Check<Forwarding> {
+    pub(super) fn forward(&self, e: &hir::Expr<'tcx>, kind: BorrowKind) -> Check<Forwarding> {
         let storage = if kind == BorrowKind::Reserved {
             None
         } else {

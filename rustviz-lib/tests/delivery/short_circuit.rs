@@ -675,3 +675,29 @@ fn a_result_must_name_the_address_inside_the_option() {
         .downcast_ref::<String>()
         .is_some_and(|s| s.contains("inputs at")));
 }
+
+#[test]
+fn comparing_results() {
+    let files = [(
+        "84/comparing_book_titles".into(),
+        include_str!("../../../rustviz-plugin/steps/84/comparing_book_titles.rs").to_owned(),
+        18usize,
+    )];
+    common::run(
+        "comparing returned references",
+        &files,
+        "RV_JOBS",
+        |_, &count, rv, r| {
+            assert_eq!((r.bodies, r.drawn), (count, count));
+            assert!(rv.notes().is_empty());
+            let panel = rv.timeline_panel_string();
+            for sentence in [
+                "The immutable reference that trim returns is passed to ==. Using it keeps s borrowed.",
+                "The immutable reference that hold returns is passed to ==. Using it keeps b and a borrowed.",
+                "The mutable reference that through returns is passed to ==. Using it keeps what b points to borrowed.",
+            ] {
+                assert!(panel.contains(sentence), "{sentence}");
+            }
+        },
+    );
+}

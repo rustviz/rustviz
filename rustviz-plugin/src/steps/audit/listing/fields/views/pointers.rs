@@ -128,6 +128,14 @@ pub(super) fn check<'tcx>(
                 );
                 View::SavedPointer
             }
+            E::Call(..) | E::MethodCall(..) => {
+                ensure!(
+                    matches!(action, Action::Call { path, result, .. }
+                    if extent.start <= path.start && path.end <= extent.end && result.is_reference()),
+                    "wrong call supplying a pointer"
+                );
+                View::SavedPointer
+            }
             E::Block(_, None) => View::SavedPointer,
             _ => bail!("unidentified pointer"),
         }
