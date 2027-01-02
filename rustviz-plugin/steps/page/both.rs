@@ -170,7 +170,7 @@ fn an_assignment_points_to_its_target_and_waits_for_its_value() {
             Some(if slot == "book" {
                 "The String that book owned is dropped here. a moves into book."
             } else {
-                "title moves a String into book through p. The old value of book is dropped first."
+                "The old value of book is dropped. Then the result of title moves into book through p."
             })
         );
         let y = center(dot);
@@ -280,14 +280,14 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
         "5",
         "r",
         true,
-        "y moves into x through r. The old value of x is dropped first.",
+        "The old value of x is dropped. Then the value from y moves into x through r.",
     );
     check(
         &doc,
         "11",
         "r",
         true,
-        "y moves into what r points to. The old value is dropped first.",
+        "The old value is dropped. Then the value from y moves into what r points to.",
     );
     check(&doc, "34", "r", false, "next moves into what r points to.");
 
@@ -298,7 +298,7 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
         "5",
         "place",
         true,
-        "◇1 moves into boxful through place. The old value of boxful is dropped first.",
+        "The old value of boxful is dropped. Then ◇1 moves into boxful through place.",
     );
     for row in ["10", "14"] {
         check(
@@ -306,7 +306,7 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
             row,
             "place",
             true,
-            "◇1 moves into what place points to. The old value is dropped first.",
+            "The old value is dropped. Then ◇1 moves into what place points to.",
         );
     }
     check(
@@ -314,7 +314,7 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
         "24",
         "r",
         true,
-        "give moves a String into s through r. The old value of s is dropped first.",
+        "The old value of s is dropped. Then the result of give moves into s through r.",
     );
 }
 

@@ -577,20 +577,13 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn replacement(&mut self, owner: Option<&str>, event: bool) -> Result<()> {
-        if event {
-            self.take(". ")?;
-        }
+    fn replacement(&mut self, owner: Option<&str>) -> Result<()> {
         self.take("The old value")?;
         if let Some(x) = owner {
             self.take(" of ")?;
             self.take(x)?;
         }
-        self.take(if event {
-            " is dropped first"
-        } else {
-            " is dropped. Then "
-        })
+        self.take(" is dropped. Then ")
     }
 
     fn stored(&mut self, p: &Pointee) -> Result<()> {
@@ -637,37 +630,28 @@ impl Reader<'_> {
         self.take(")")
     }
 
-    fn delivered(&mut self, n: usize, t: &Kind, to: &Delivery, event: bool) -> Result<()> {
-        let place = match to {
-            Delivery::Through(p) if drops(t) => Some(p.owner.as_deref()),
+    fn delivered(&mut self, n: usize, t: &Kind, to: &Delivery) -> Result<()> {
+        match to {
+            Delivery::Through(p) if drops(t) => self.replacement(p.owner.as_deref())?,
             Delivery::Replace(x) => {
                 ensure!(drops(t) && takes(t), "replacement without glue");
-                Some(Some(x.as_str()))
+                self.replacement(Some(x))?;
             }
-            _ => None,
-        };
-        if let Some(target) = place.filter(|_| !event) {
-            self.replacement(target, false)?;
+            _ => {}
         }
         self.take(format!("◇{n}"))?;
         match to {
             Delivery::Through(p) => {
                 self.take(" ")?;
                 self.take(verb(t))?;
-                self.stored(p)?;
+                return self.stored(p);
             }
-            Delivery::Replace(x) => self.take(format!(" moves into {x}"))?,
+            Delivery::Replace(x) => return self.take(format!(" moves into {x}")),
             Delivery::Unused => {
                 ensure!(!drops(t), "lost drop");
                 return self.take(" is complete and isn’t kept");
             }
             Delivery::Named(_) | Delivery::Call(_) | Delivery::Caller => {}
-        }
-        if matches!(to, Delivery::Through(_) | Delivery::Replace(_)) {
-            if let Some(target) = place.filter(|_| event) {
-                self.replacement(target, true)?;
-            }
-            return Ok(());
         }
         self.take(" is complete. It ")?;
         self.take(verb(t))?;
@@ -1046,7 +1030,7 @@ impl Reader<'_> {
         }
     }
 
-    fn sentence(&mut self, claim: &Claim, event: bool) -> Result<()> {
+    fn sentence(&mut self, claim: &Claim) -> Result<()> {
         use Claim::*;
         match claim {
             AtBreak(line, allowed) => self.line(line, *allowed)?,
@@ -1104,10 +1088,10 @@ impl Reader<'_> {
                 self.take(rest)?;
             }
             IndirectWrite(p, t, from) => {
-                let drop = drops(t) && !event;
+                let drop = drops(t);
                 if drop {
                     ensure!(takes(t), "copy with a destructor");
-                    self.replacement(p.owner.as_deref(), false)?;
+                    self.replacement(p.owner.as_deref())?;
                 }
                 match from {
                     WriteFrom::Binding(x) => {
@@ -1131,9 +1115,6 @@ impl Reader<'_> {
                     WriteFrom::Saved(r) => self.take(format!("The copy read through {r} goes"))?,
                 }
                 self.stored(p)?;
-                if event && drops(t) {
-                    self.replacement(p.owner.as_deref(), true)?;
-                }
             }
             SavedCopy { pointer, owner } => {
                 self.take(format!("The copy read through {pointer} goes into {owner}"))?;
@@ -1558,20 +1539,15 @@ impl Reader<'_> {
                 self.take(format!("◇{n} is "))?;
                 self.product(p)?;
             }
-            Finish { number, ty, to } => self.delivered(*number, ty, to, event)?,
+            Finish { number, ty, to } => self.delivered(*number, ty, to)?,
         }
         self.take(".")
     }
 }
 
-#[cfg(test)]
 pub(super) fn check(claim: &Claim, text: &str) -> Result<()> {
-    caption(claim, text, false)
-}
-
-pub(super) fn caption(claim: &Claim, text: &str, event: bool) -> Result<()> {
     let mut input = Reader(text);
-    let parsed = input.sentence(claim, event).and_then(|_| input.done());
+    let parsed = input.sentence(claim).and_then(|_| input.done());
     if matches!(claim, Claim::AtBreak(Line::Shadow { .. }, _)) {
         parsed.context("wrong hidden declaration or selected name")
     } else {

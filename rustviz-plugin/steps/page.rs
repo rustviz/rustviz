@@ -1559,7 +1559,7 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
 
     let page = draw("14/replace_whole");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let text = "◇1 moves into p. The old value of p is dropped first.";
+    let text = "The old value of p is dropped. Then ◇1 moves into p.";
     for (line, ty) in [("7", "(String, String)"), ("12", "Pair")] {
         let receipt = marks(&doc, "dot").find(|&n| at(n, line, "p")).unwrap();
         assert_eq!(receipt.attribute("data-rv-drop"), Some("true"));
@@ -1651,7 +1651,7 @@ fn an_empty_list_can_use_its_fresh_binding_directly() {
     assert!(marks(&doc, "fn").any(|n| line(&n, "11")));
     assert!(marks(&doc, "dot").filter(|n| line(n, "17")).any(|n| {
         let text = n.attribute("data-tooltip-text").unwrap();
-        text == "◇1 moves into bag. The old value of bag is dropped first."
+        text == "The old value of bag is dropped. Then ◇1 moves into bag."
     }));
     assert!(marks(&doc, "build").any(|n| line(&n, "17")
         && n.attribute("data-tooltip-text")

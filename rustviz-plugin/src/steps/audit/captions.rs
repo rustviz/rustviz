@@ -211,12 +211,8 @@ impl Caption {
                 ) == matches!(sentence.claim, Claim::Between(..) | Claim::Possible(..)),
                 "expression fact on the wrong mark"
             );
-            speech::caption(
-                &sentence.claim,
-                &item.text,
-                matches!(sentence.fact, Fact::Event(_)),
-            )
-            .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;
+            speech::check(&sentence.claim, &item.text)
+                .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;
             ensure!(item.pieces.len() == sentence.sites.len(), "link count");
             for (&n, &site) in item.pieces.iter().zip(&sentence.sites) {
                 let next = numbers.len() + 1;

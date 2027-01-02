@@ -472,7 +472,7 @@ impl Pointee {
             None => format!("What {r} points to{} is copied{dest}", self.options()),
         }
     }
-    fn receive(&self, verb: &str, drop: bool, event: bool) -> String {
+    fn receive(&self, verb: &str, drop: bool) -> String {
         let r = &self.pointer;
         let target = match &self.owner {
             Some(x) => format!("{x} through {r}"),
@@ -480,7 +480,7 @@ impl Pointee {
         };
         let transfer = format!("{verb} into {target}.");
         if drop {
-            replacement(self.owner.as_deref(), transfer, event)
+            replacement(self.owner.as_deref(), transfer)
         } else {
             transfer
         }
@@ -489,13 +489,9 @@ impl Pointee {
 
 // A combined claim orders the destruction and the installation.
 // Its supplier may already have moved out of the source binding.
-fn replacement(owner: Option<&str>, transfer: String, event: bool) -> String {
+fn replacement(owner: Option<&str>, transfer: String) -> String {
     let place = owner.map_or_else(String::new, |x| format!(" of {x}"));
-    if event {
-        format!("{transfer} The old value{place} is dropped first.")
-    } else {
-        format!("The old value{place} is dropped. Then {transfer}")
-    }
+    format!("The old value{place} is dropped. Then {transfer}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1479,16 +1475,6 @@ impl Line {
 
 impl Claim {
     pub fn say(&self) -> String {
-        self.sentence(false)
-    }
-
-    // Only a straight drawing uses a local event number. Here
-    // the transfer itself explains the dot and its replacement.
-    pub fn at_event(&self) -> String {
-        self.sentence(true)
-    }
-
-    fn sentence(&self, event: bool) -> String {
         use Claim::*;
         match self {
             AtBreak(line, allowed) => line.say(*allowed),
@@ -1506,10 +1492,10 @@ impl Claim {
             IndirectWrite(target, ty, from) => {
                 let drop = ty.needs_drop();
                 let how = match from {
-                    WriteFrom::Binding(y) if drop && !event => format!("the value from {y} moves"),
+                    WriteFrom::Binding(y) if drop => format!("the value from {y} moves"),
                     WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
                     WriteFrom::Binding(y) => format!("{y} is copied"),
-                    WriteFrom::Call(f) if drop && !event => format!("the result of {f} moves"),
+                    WriteFrom::Call(f) if drop => format!("the result of {f} moves"),
                     WriteFrom::Through(p) => p.copied(""),
                     WriteFrom::Call(f) if ty.moves() => format!("{f} moves {}", ty.noun()),
                     WriteFrom::Call(f) => format!("The result of {f} goes"),
@@ -1517,7 +1503,7 @@ impl Claim {
                     WriteFrom::Calculation => "The result of this calculation goes".into(),
                     WriteFrom::Saved(q) => format!("The copy read through {q} goes"),
                 };
-                target.receive(&how, drop, event)
+                target.receive(&how, drop)
             }
             SavedCopy { pointer, owner } => {
                 format!("The copy read through {pointer} goes into {owner}.")
@@ -1557,11 +1543,11 @@ impl Claim {
                 let verb = if ty.moves() { "moves" } else { "goes" };
                 match to {
                     Delivery::Through(p) => {
-                        p.receive(&format!("◇{number} {verb}"), ty.needs_drop(), event)
+                        p.receive(&format!("◇{number} {verb}"), ty.needs_drop())
                     }
                     Delivery::Named(x) => format!("{complete} It {verb} into {x}."),
                     Delivery::Replace(x) => {
-                        replacement(Some(x), format!("◇{number} moves into {x}."), event)
+                        replacement(Some(x), format!("◇{number} moves into {x}."))
                     }
                     Delivery::Call(f) => format!("{complete} It {verb} to {f}."),
                     Delivery::Caller => format!("{complete} It {verb} to the caller."),

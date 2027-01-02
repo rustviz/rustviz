@@ -165,9 +165,10 @@ the same original file, including its rows and owner numbers.
 
 ## Reading old and new drawings
 
-Keep the transfer wording of a local event. A replacement
-described across visits orders the destruction before the
+Apply [the order of a replacement](37-order.md) on both
+straight and joined paths. Keep the destruction before the
 installation, including the name of the supplier when known.
+The same claim can explain a local event or a joint receipt.
 Keep the direct links from a reservation to its named readers
 on straight walks. When different suppliers can meet at one
 break, require their uses, ends and routes back to the issues.

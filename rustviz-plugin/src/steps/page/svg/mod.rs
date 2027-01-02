@@ -175,10 +175,7 @@ impl Details {
                 })
                 .collect();
             details.items.push(Item {
-                text: match word.fact {
-                    Fact::Event(_) => word.claim.at_event(),
-                    _ => word.claim.say(),
-                },
+                text: word.claim.say(),
                 pieces,
                 fact: word.fact,
             });

@@ -112,3 +112,20 @@ links distinguish the two cases. See the [attempted
 alterations](../src/steps/audit/tests/paths.rs), the
 [public panel checks](page/receipts.rs) and the
 [installed examples](../../rustviz-lib/tests/delivery.rs).
+
+## Does one visit need its own sentence?
+
+At L8 of [through](18/store_tracks.rs) the call has already
+supplied a value. Its delivery through `p` replaces the old
+value of `book`. The [order of 37](37-order.md) follows from
+the destruction and installation at that destination.
+Neither their order nor the supplier depends on the number
+of visits. A local event number and a position in the table
+are two ways of identifying the evidence. The writer receives
+only the claim. The reader checks the evidence identity,
+then reads the same grammar in either case. For this store
+the required caption is “The old value of
+book is dropped. Then the result of title moves into book
+through p.” Leaving `book` out, reversing the clauses on
+both endpoints, or assigning the destruction to `p` fails
+the [caption check](../src/steps/audit/captions.rs).
