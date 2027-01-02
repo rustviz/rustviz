@@ -127,9 +127,8 @@ impl Walk<'_, '_> {
                     return Err(bad(step, "missing reservation"));
                 };
                 if data.assigned_place().as_local() != Some(local)
-                    || self.carriers[&local].trail.last() != Some(&index)
+                    || self.carriers.at(local, step).and_then(|c| c.trail.last()) != Some(&index)
                     || !self.alive(index, step)
-                    || self.carriers[&local].first > step
                     || expected.insert(index, activate).is_some()
                 {
                     return Err(bad(step, "activation operand"));

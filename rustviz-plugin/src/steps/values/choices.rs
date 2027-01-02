@@ -41,6 +41,27 @@ impl Transfers {
         Ok(graph)
     }
 
+    // Even a transfer without a public issue can tie a local
+    // to the incoming lifetime. Follow the assignments back.
+    fn caller_bound(&self, f: &Function) -> BTreeSet<Slot> {
+        let mut from = BTreeMap::<_, Vec<_>>::new();
+        for (&src, next) in &self.0 {
+            for &dst in next {
+                from.entry(dst).or_default().push(src);
+            }
+        }
+        let mut pending = (0..f.parameters)
+            .filter(|&s| f.bindings[s].ty.is_mutable_reference())
+            .collect::<Vec<_>>();
+        let mut tied = BTreeSet::new();
+        while let Some(s) = pending.pop() {
+            if tied.insert(s) {
+                pending.extend(from.get(&s).into_iter().flatten().copied());
+            }
+        }
+        tied
+    }
+
     // The IDs in this closure belong exclusively to h. Alternative
     // assignments can make cycles, even with no loop in the function.
     fn reaching(&self, shared: &Shared) -> BTreeMap<Slot, BTreeSet<Id>> {
@@ -352,6 +373,24 @@ impl Schedule {
         Ok(())
     }
 
+    fn inputs(&mut self, f: &Function, h: &History, supply: &Supplies) -> Check<()> {
+        for (&slot, issues) in supply.range(..f.parameters) {
+            let end = h
+                .events
+                .iter()
+                .rposition(|e| matches!(e.action,Retire { slot: s } if s==slot))
+                .ok_or(Error::Carrier)?;
+            for &issue in issues {
+                self.intervals.entry(issue).or_default().push(Stretch {
+                    start: issue,
+                    until: Requirement::Use(end),
+                    by: Holder::Parameter { slot },
+                });
+            }
+        }
+        Ok(())
+    }
+
     // A loan starts once. A disjoint later component of the same
     // region does not start it again. Find the rightmost point of
     // the component touching the actual issue. Later arguments at
@@ -369,6 +408,15 @@ impl Schedule {
                 }
             })
             .collect::<BTreeMap<_, _>>();
+        // Replacements cut the *restriction* rooted in this
+        // particular receipt. A prior move does not cut demand.
+        let mut previous = BTreeMap::new();
+        let mut reset = BTreeMap::new();
+        for (&k, r) in &h.shared.references {
+            if let Some(old) = previous.insert(r.slot, k) {
+                reset.insert(old, k);
+            }
+        }
         let mut ends = vec![];
         for (&issue, loan) in &h.shared.loans {
             if h.shared.returned == Some(issue) {
@@ -388,7 +436,16 @@ impl Schedule {
             }
             let s = last.ok_or(Error::Carrier)?;
             let slot = loan.owner;
-            if let Some(&at) = stops.get(&slot).filter(|&&k| event(k) < through) {
+            if let Some(&at) = reset.get(&loan.receipt).filter(|&&k| event(k) <= through) {
+                ends.push(LoanEnd::used(
+                    issue,
+                    at,
+                    Holder::Replaced {
+                        slot,
+                        last: s.until,
+                    },
+                ));
+            } else if let Some(&at) = stops.get(&slot).filter(|&&k| event(k) < through) {
                 ends.push(LoanEnd::used(
                     issue,
                     at,
@@ -457,6 +514,7 @@ pub(super) fn resolve(
     hits: Vec<carriers::Hits>,
 ) -> Check<()> {
     let transfers = Transfers::collect(paths)?;
+    let caller_bound = transfers.caller_bound(f);
     let mut tests = Tests::new();
     let mut names = Vec::new();
     for p in paths.iter() {
@@ -464,8 +522,10 @@ pub(super) fn resolve(
     }
     let mut checks = Vec::new();
     for ((h, names), obstacles) in paths.values_mut().zip(names).zip(hits) {
+        h.shared.caller_bound.clone_from(&caller_bound);
         let supply = transfers.reaching(&h.shared);
         let mut schedule = Schedule::named(h, names, &tests, &supply);
+        schedule.inputs(f, h, &supply)?;
         schedule.operands(h, &supply)?;
         h.shared.ends = schedule.ends(h)?;
         h.shared.carried = schedule.later;

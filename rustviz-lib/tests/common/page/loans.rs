@@ -8,17 +8,26 @@ mod edits;
 type Token = [usize; 3];
 type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
 
+pub(super) type Suppliers<'a> = BTreeMap<(&'a str, u32), BTreeMap<usize, Supply<'a>>>;
+
+#[derive(Clone, Copy)]
+pub(super) struct Supply<'a> {
+    pub at: usize,
+    pub from: &'a str,
+    pub issue: Option<Token>,
+}
+
 // A function symbol can give its result to another function. A
 // named reference can also be copied, without such a delivery.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Argument {
-    Name,
-    Loan(Token),
+    Name(usize),
+    Loan(Token, usize),
     Nested,
 }
 impl Argument {
     fn issue(self) -> Option<Token> {
-        if let Self::Loan(site) = self {
+        if let Self::Loan(site, _) = self {
             Some(site)
         } else {
             None
@@ -45,7 +54,7 @@ impl<'a> Results<'a> {
 
     // Follow just the inputs marked on this return. A nested result
     // must be given to this call on the same visit. Stop at names.
-    fn borrowed_inputs(&self, via: Token, visit: u32) -> BTreeSet<(&'a str, Token)> {
+    fn borrowed_inputs(&self, via: Token, visit: u32) -> BTreeSet<(&'a str, Token, usize)> {
         let mut pending = self
             .origins
             .iter()
@@ -62,11 +71,11 @@ impl<'a> Results<'a> {
                     continue;
                 }
                 match input {
-                    Argument::Loan(issue) => {
-                        loans.insert((from, issue));
+                    Argument::Loan(issue, at) => {
+                        loans.insert((from, issue, at));
                     }
                     Argument::Nested => pending.push(from),
-                    Argument::Name => {}
+                    Argument::Name(_) => {}
                 }
             }
         }
@@ -106,18 +115,18 @@ impl<'a> Results<'a> {
             }
             let d = caption(mark, source);
             let site = d.pieces[0][0];
-            let input = if nested {
-                Argument::Nested
-            } else if borrow {
-                Argument::Loan(site)
-            } else {
-                Argument::Name
-            };
             if nested
                 || mark
                     .attribute("data-rv-to")
                     .is_some_and(|to| to.starts_with('f'))
             {
+                let input = if nested {
+                    Argument::Nested
+                } else if borrow {
+                    Argument::Loan(site, supply_track(mark))
+                } else {
+                    Argument::Name(supply_track(mark))
+                };
                 let head = d.pieces[1][0];
                 for visit in visits(mark) {
                     given
@@ -186,7 +195,7 @@ pub(super) struct Loans<'a> {
     pub returns: Results<'a>,
     pub issues: BTreeMap<&'a str, Vec<Token>>,
     pub exclusive: BTreeSet<Token>,
-    pub suppliers: BTreeMap<(&'a str, u32), (&'a str, Option<Token>)>,
+    pub suppliers: Suppliers<'a>,
     pub types: BTreeMap<&'a str, String>,
 }
 
@@ -374,19 +383,38 @@ impl<'a> Loans<'a> {
         slot: &'a str,
         visits: impl Iterator<Item = u32>,
         headers: &Headers<'_>,
+        at: usize,
     ) -> Origins<'a> {
         let mut result = Origins::default();
         for visit in visits {
             let mut seen = BTreeSet::new();
             let mut holder = slot;
             let mut head = None;
-            while let Some(&(from, origin)) = self.suppliers.get(&(holder, visit)) {
-                assert!(seen.insert(holder), "cycle within one visit");
+            // A receipt can start a chain of transfers on the
+            // same track. A self-assignment must read the receipt
+            // strictly above it. No receipt can *finish* a chain
+            // with another installation in the same place.
+            let mut until = at;
+            while let Some((
+                &y,
+                &Supply {
+                    at,
+                    from,
+                    issue: origin,
+                },
+            )) = self
+                .suppliers
+                .get(&(holder, visit))
+                .and_then(|all| all.range(..=until).next_back())
+            {
+                assert!(seen.insert((holder, y)), "cycle within one visit");
+                assert!(at <= y);
+                until = if from == holder { at - 1 } else { at };
                 if !headers.contains_key(from) {
                     assert!(origin.is_none());
                     if let Some(&call) = self.returns.origins.get(from) {
                         result.calls.insert(call);
-                        self.predecessors(source, from, Some(visit), &mut result.path);
+                        self.predecessors(source, from, Some((visit, until)), &mut result.path);
                     }
                 }
                 if let Some(at) = origin {
@@ -408,37 +436,76 @@ impl<'a> Loans<'a> {
         result
     }
 
+    // For a concrete result follow the values actually supplied at
+    // the input tracks, including the earlier value in p = f(p).
+    // A hypothetical later use can also be constrained by *other*
+    // assignments and other visits, so it uses the entire graph.
     fn predecessors(
         &self,
         source: &Source<'_>,
         slot: &'a str,
-        visit: Option<u32>,
+        actual: Option<(u32, usize)>,
         path: &mut Vec<Bytes>,
     ) {
         let mut seen = BTreeSet::new();
-        let mut stack = vec![slot];
-        while let Some(destination) = stack.pop() {
-            if seen.insert(destination) {
-                let direct = self
-                    .suppliers
-                    .iter()
-                    .map(|(&(to, v), &(from, site))| (to, v, from, site));
-                let required = self
-                    .returns
-                    .required
-                    .iter()
-                    .map(|&(to, v, from, input)| (to, v, from, input.issue()));
-                for (to, v, from, issue) in direct.chain(required) {
-                    if to == destination && visit.is_none_or(|i| v == i) {
-                        stack.push(from);
-                        if let Some(at) = issue {
-                            let bytes = source.bytes(at);
-                            if !path.contains(&bytes) {
-                                path.push(bytes);
-                            }
-                        }
+        let mut stack = vec![(slot, actual)];
+        while let Some((destination, at)) = stack.pop() {
+            if !seen.insert((destination, at)) {
+                continue;
+            }
+            let mut follow = |from, issue, prior| {
+                if let Some(site) = issue {
+                    let bytes = source.bytes(site);
+                    if !path.contains(&bytes) {
+                        path.push(bytes);
                     }
                 }
+                stack.push((from, prior));
+            };
+            for (&(to, v), supplies) in &self.suppliers {
+                if to != destination {
+                    continue;
+                }
+                if let Some((visit, until)) = at {
+                    if visit != v {
+                        continue;
+                    }
+                    if let Some((_, s)) = supplies.range(..=until).next_back() {
+                        let y = if to == s.from { s.at - 1 } else { s.at };
+                        follow(s.from, s.issue, Some((visit, y)));
+                    }
+                } else {
+                    for s in supplies.values() {
+                        follow(s.from, s.issue, None);
+                    }
+                }
+            }
+            for &(to, v, from, input) in &self.returns.required {
+                if to != destination || at.is_some_and(|(visit, _)| visit != v) {
+                    continue;
+                }
+                let prior = at.map(|(visit, until)| {
+                    let y = match input {
+                        Argument::Loan(_, y) | Argument::Name(y) => {
+                            // If the function gives its result to the
+                            // same name on this track, its input was
+                            // evaluated before that installation.
+                            if self
+                                .suppliers
+                                .get(&(from, v))
+                                .and_then(|all| all.get(&y))
+                                .is_some_and(|s| s.from == to)
+                            {
+                                y - 1
+                            } else {
+                                y
+                            }
+                        }
+                        Argument::Nested => until,
+                    };
+                    (visit, y)
+                });
+                follow(from, input.issue(), prior);
             }
         }
     }
@@ -491,7 +558,7 @@ impl<'a> Loans<'a> {
                     .map(|loan| source.bytes(*loan))
                     .collect::<Vec<_>>();
                 let reaches = |v| {
-                    for (input, issue) in self.returns.borrowed_inputs(via, v) {
+                    for (input, issue, at) in self.returns.borrowed_inputs(via, v) {
                         if self.exclusive.contains(&issue)
                             || !self
                                 .issues
@@ -501,7 +568,7 @@ impl<'a> Loans<'a> {
                         {
                             continue;
                         }
-                        let origin = self.actual(source, input, std::iter::once(v), headers);
+                        let origin = self.actual(source, input, std::iter::once(v), headers, at);
                         if origin.path.iter().any(|site| protected.contains(site)) {
                             return true;
                         }
@@ -549,7 +616,8 @@ impl<'a> Loans<'a> {
             }
             assert!(!active.is_empty(), "{sentence}");
         }
-        let origins = self.actual(source, slot, visits.iter().copied(), headers);
+        let at = track(mark.first_element_child().unwrap()).next().unwrap();
+        let origins = self.actual(source, slot, visits.iter().copied(), headers, at);
         let mut path = origins.path;
         let may_be_empty = sentence.starts_with(&format!("{name} may have no value yet"));
         if may_be_empty {
@@ -592,7 +660,10 @@ impl<'a> Loans<'a> {
             })
         };
         if extension {
-            assert!(reference && !read && branching);
+            assert!(reference && !read);
+            if !branching {
+                assert!(self.suppliers.values().any(|s| s.len() > 1));
+            }
             let [owner, site, rest @ ..] = premises else {
                 panic!("missing extension links")
             };

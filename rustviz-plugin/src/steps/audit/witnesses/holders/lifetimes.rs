@@ -40,7 +40,7 @@ impl Continuations {
                         if !d
                             .pointers
                             .iter()
-                            .any(|p| p.local == local && first < p.defined && p.defined <= use_at)
+                            .any(|p| p.local == local && first < p.defined && p.defined < use_at)
                         {
                             all.future.insert((d.path[first - 1], local));
                         }
@@ -84,11 +84,38 @@ impl Continuations {
         Ok(all)
     }
 
+    // Work back through the compiler transfer graph from mutable
+    // inputs, including copies of parameters without a local issue.
+    pub(super) fn check_inputs(&self, f: &Function, proof: &Proof) -> Result<()> {
+        let d = &proof.loans.instructions;
+        let mut pending = vec![];
+        for s in 0..f.parameters {
+            if f.bindings[s].ty.is_mutable_reference() {
+                pending.push(*d.named.get(&s).context("missing input pointer")?);
+            }
+        }
+        let mut bound = BTreeSet::new();
+        while let Some(l) = pending.pop() {
+            if bound.insert(l) {
+                pending.extend(self.incoming.get(&l).into_iter().flatten().copied());
+            }
+        }
+        let names = d
+            .named
+            .iter()
+            .filter_map(|(&s, l)| bound.contains(l).then_some(s));
+        ensure!(
+            proof.observed.shared.caller_bound.iter().copied().eq(names),
+            "wrong caller lifetimes"
+        );
+        Ok(())
+    }
+
     // Start at each name and walk back to the issues that can reach
     // its region. Never follow a definition to an issue on another visit.
     pub(super) fn obligations(&self, proof: &Proof) -> Result<Obligations> {
         let d = &proof.loans.instructions;
-        let mut seeds = BTreeMap::new();
+        let mut seeds = BTreeMap::<usize, BTreeSet<Id>>::new();
         for p in &d.pointers {
             if let Source::Borrow(base) = p.from {
                 let k = event(proof, p.defined, |a| matches!(a, Borrow { .. }))?;
@@ -101,8 +128,8 @@ impl Continuations {
                     "wrong source local of a borrow"
                 );
                 ensure!(
-                    seeds.insert(p.local, k).is_none(),
-                    "two issues in one local"
+                    seeds.entry(p.local).or_default().insert(k),
+                    "repeated issue at one installation"
                 );
             }
         }
@@ -115,8 +142,8 @@ impl Continuations {
                 if !seen.insert(l) {
                     continue;
                 }
-                if let Some(&i) = seeds.get(&l) {
-                    needs.insert(i);
+                if let Some(issues) = seeds.get(&l) {
+                    needs.extend(issues.iter().copied());
                 }
                 if let Some(earlier) = self.incoming.get(&l) {
                     stack.extend(earlier);

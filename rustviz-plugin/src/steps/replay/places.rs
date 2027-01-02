@@ -278,6 +278,20 @@ impl<'tcx> Census<'tcx> {
             }
             add(Cut::before(loc));
         }
+        // There is no successor point of Return in the place
+        // analysis. All and only the terminal parameter retirements
+        // must remain. These neither take nor install a value.
+        for slot in (0..b.arg_count).rev() {
+            let var = &m.outline.vars[slot];
+            if !b.return_ty().is_ref() && var.mutable && var.kind.is_mutable_reference() {
+                let (id, e) = events.next().ok_or(Error::Ownership)?;
+                if !matches!(e.action, Retire { slot: s } if s == slot)
+                    || m.points[id] != m.path.len()
+                {
+                    return Err(Error::Ownership);
+                }
+            }
+        }
         if !takes.is_empty() || !installs.is_empty() || events.next().is_some() {
             return Err(Error::Ownership);
         }

@@ -43,11 +43,33 @@ pub(super) fn altered(
             }
             assert!(found, "missing fact {selected:?} in {name} of {example}");
             let err = c
-                .check_sentences(&file, m.f, h, &m.reads_through)
+                .check_sentences(&file, m.f, h, &m.reads_through, &m.visits)
                 .unwrap_err();
             assert!(format!("{err:#}").contains(why), "{err:#}");
         }
     });
+}
+
+#[test]
+fn a_later_print_does_not_prolong_the_restriction_on_the_pointer() {
+    use crate::steps::words::BorrowDate;
+    altered(
+        "68/new_pen",
+        "remember",
+        Fact::Event(5),
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            assert_eq!(c.until, BorrowDate::Reassigned { assignment: 6 });
+            c.until = BorrowDate::Reassigned { assignment: 7 };
+        },
+        "From the assignment on L7, this borrow no longer restricts pen.",
+        "wrong adjustment or date through result",
+    );
 }
 
 #[test]

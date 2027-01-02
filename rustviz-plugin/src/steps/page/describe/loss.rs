@@ -116,21 +116,16 @@ impl Obstruction {
     }
 }
 
-pub(super) fn losses(file: &File, f: &Function, h: &History) -> Vec<Option<Obstruction>> {
-    // The membership rule permits only one installation per reference.
-    let mut slots = vec![None; f.bindings.len()];
-    for r in h.shared.references.values() {
-        if let Some(loss) = r.lost {
-            slots[r.slot] = Some(Obstruction::new(
-                file,
-                f,
-                h,
-                r.obstacle().expect("a conflict on a local loan"),
-                loss,
-            ));
-        }
-    }
-    slots
+pub(super) fn losses(file: &File, f: &Function, h: &History) -> BTreeMap<Id, Obstruction> {
+    h.shared
+        .references
+        .iter()
+        .filter_map(|(&receipt, r)| {
+            let loss = r.lost?;
+            let issue = r.obstacle().expect("a conflict on a local loan");
+            Some((receipt, Obstruction::new(file, f, h, issue, loss)))
+        })
+        .collect()
 }
 
 pub(in crate::steps::page) fn extension(

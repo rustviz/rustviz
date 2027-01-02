@@ -183,12 +183,29 @@ impl Reader<'_> {
             self.extension(x, e)?;
         }
         ensure!(!first, "no reason");
-        if !allowed.read() && !a.opposite && (!hidden || !a.obstacles.is_empty()) {
+        let lost = a.empty || !a.moves.is_empty() || !a.obstacles.is_empty();
+        if a.extension.is_some() {
+            ensure!(
+                !lost && !hidden && !allowed.read(),
+                "extension at a lost or readable name"
+            );
+            self.take(format!(", so you can’t use {x} here"))?;
+            if self.offer(". You can reassign ", allowed)? {
+                self.take(x)?;
+            }
+        } else if !allowed.read()
+            && !a.opposite
+            && (!hidden || !a.obstacles.is_empty())
+            && (lost || allowed.through().is_none())
+        {
             self.take(format!(", so you can’t use {x}"))?;
             if a.via.is_some() {
+                ensure!(lost, "a restriction alone does not require a new value");
                 self.offer("’s old value", allowed)?;
             } else {
-                self.offer(" until you assign it a new value", allowed)?;
+                if self.offer(" until you assign it a new value", allowed)? {
+                    ensure!(lost, "a restriction alone does not require a new value");
+                }
             }
         }
         if !a.keepers.is_empty() {
@@ -203,24 +220,26 @@ impl Reader<'_> {
         if let Some(why) = &a.via {
             self.would_keep(why, x, allowed.offers_assignment())?;
         }
-        if allowed.read() {
-            if let Some(t) = allowed.through() {
-                ensure!(t.read, "unreadable through");
+        if let Some(t) = allowed.through() {
+            if !lost && !hidden && a.extension.is_none() {
+                ensure!(t.read == allowed.read(), "wrong access through pointer");
                 if t.write {
+                    ensure!(t.read, "writable but unreadable");
                     self.take(format!(". You can read or write through {x}"))?;
                 } else {
-                    self.permission(
-                        x,
-                        &Restriction {
-                            through: true,
-                            ..Restriction::default()
-                        },
-                        allowed,
-                    )?;
+                    let exclusive = a
+                        .keepers
+                        .iter()
+                        .find(|k| k.access.kind == BorrowKind::Mutable);
+                    ensure!(
+                        exclusive.is_some() != t.read && !a.keepers.is_empty(),
+                        "missing through restriction"
+                    );
+                    self.through_permission(x, exclusive.is_some(), allowed)?;
                 }
-            } else if !a.keepers.is_empty() {
-                self.permission(x, &Restriction::default(), allowed)?;
             }
+        } else if allowed.read() && !a.keepers.is_empty() {
+            self.permission(x, &Restriction::default(), allowed)?;
         }
         Ok(())
     }

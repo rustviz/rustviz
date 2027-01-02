@@ -51,6 +51,20 @@ impl Reasons {
             if all[slot].is_empty() {
                 continue;
             }
+            if slot < b.f.parameters {
+                let &boundary = s
+                    .retired
+                    .get(&slot)
+                    .context("loan into input without return")?;
+                for &issue in &all[slot] {
+                    self.charge(
+                        issue,
+                        Holder::Parameter { slot },
+                        issue,
+                        operation(boundary),
+                    );
+                }
+            }
             for &(id, state) in changes {
                 if matches!(state, State::Moved(_)) {
                     continue;
@@ -356,7 +370,24 @@ impl Basis<'_> {
                     .context("missing dispatch")?;
                 Requirement::Entrance { turn }
             };
-            let end = if let Some(&at) = s.retired.get(&slot).filter(|&&at| operation(at) < when) {
+            // Find the next definition on this word, even when
+            // the old value was moved through another name.
+            // A borrowed temporary has an owner number but no binding.
+            let next = s
+                .changes
+                .get(slot)
+                .into_iter()
+                .flatten()
+                .find_map(|&(id, state)| {
+                    (s.references.contains_key(&id)
+                        && matches!(state, State::Full(_))
+                        && issue < id
+                        && operation(id) <= when)
+                        .then_some(id)
+                });
+            let end = if let Some(at) = next {
+                LoanEnd::used(issue, at, Holder::Replaced { slot, last })
+            } else if let Some(&at) = s.retired.get(&slot).filter(|&&at| operation(at) < when) {
                 LoanEnd::used(issue, at, Holder::Storage { slot, last })
             } else if let Requirement::Entrance { turn } = last {
                 let mut departed = vec![];
@@ -403,7 +434,7 @@ impl Basis<'_> {
         // outrun this date. Additional obligations can extend it.
         for n in &keepers {
             let d = n.demand;
-            if !matches!(d.by, Holder::Lifetime { .. }) {
+            if !matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) {
                 let last = actual.get(&d.by).context("unknown actual keeper")?;
                 ensure!(
                     *last <= through[&(d.issue, d.by)],
@@ -411,6 +442,22 @@ impl Basis<'_> {
                 );
             }
         }
+        // Further lifetime requirements must not restrict another
+        // installation of the pointer. Keep their unclipped dates
+        // for the object, its ancestors and the extra-use test.
+        let stops = ends
+            .iter()
+            .map(|e| (e.issue, e.at(turns)))
+            .collect::<BTreeMap<_, _>>();
+        // A result sent back to the caller has no local end.
+        for n in &mut keepers {
+            if Some(n.demand.issue) != s.returned {
+                n.until = n
+                    .until
+                    .min(*stops.get(&n.demand.issue).context("missing local end")?);
+            }
+        }
+        keepers.retain(|n| operation(n.from) < n.until);
         ends.sort_by_key(|e| (e.at(turns), e.issue));
         keepers.sort_by_key(|n| (n.demand.by, std::cmp::Reverse(n.demand.issue)));
         Ok(Coverage {

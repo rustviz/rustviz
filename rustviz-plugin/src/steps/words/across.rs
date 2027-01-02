@@ -143,7 +143,22 @@ impl Across {
             facts.push(e.explain(name));
         }
         let mut answer = facts.join(". ");
-        if !self.opposite && !allowed.read() && (!hidden || !self.obstacles.is_empty()) {
+        let pointer = allowed.through().is_some()
+            && !hidden
+            && !self.empty
+            && self.moves.is_empty()
+            && self.obstacles.is_empty()
+            && self.extension.is_none();
+        if self.extension.is_some() {
+            answer.push_str(&format!(", so you can’t use {name} here"));
+            if allowed.offers_assignment() {
+                answer.push_str(&format!(". You can reassign {name}"));
+            }
+        } else if !pointer
+            && !self.opposite
+            && !allowed.read()
+            && (!hidden || !self.obstacles.is_empty())
+        {
             if self.via.is_some() && allowed.offers_assignment() {
                 answer.push_str(&format!(", so you can’t use {name}’s old value"));
             } else {
@@ -162,19 +177,12 @@ impl Across {
         if let Some(why) = &self.via {
             answer.push_str(&why.sentence(name, allowed.offers_assignment()));
         }
-        if allowed.read() {
-            if let Some(t) = allowed.through() {
-                if t.write {
-                    answer.push_str(&format!(" You can read or write through {name}."));
-                } else if allowed.offers_assignment() {
-                    answer.push_str(&format!(" You can reassign {name} or read through it, but you can’t write through it or move it here."));
-                } else {
-                    answer.push_str(&format!(" You can read through {name}, but you can’t write through it or move it here."));
-                }
-            } else if !self.keepers.is_empty() {
-                answer.push(' ');
-                answer.push_str(&while_borrowed(name));
-            }
+        if pointer {
+            answer.push(' ');
+            answer.push_str(&through_permission(name, allowed));
+        } else if allowed.read() && !self.keepers.is_empty() {
+            answer.push(' ');
+            answer.push_str(&while_borrowed(name));
         }
         answer
     }

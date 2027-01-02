@@ -116,6 +116,12 @@ impl Edges {
         edges
     }
 
+    pub(super) fn contains(&self, from: usize, to: usize, point: usize) -> bool {
+        self.outgoing
+            .get(&from)
+            .is_some_and(|es| es.contains(&(to, point)))
+    }
+
     /// A String dereference instantiates one fresh lifetime for
     /// both its receiver and its result. Attribute both edges to
     /// this instruction, including the one to the actual result.
@@ -276,11 +282,7 @@ impl Edges {
             .iter()
             .flat_map(|&pair| (0..self.points).map(move |point| (pair, point)));
         for ([a, b], point) in singles.chain(uniform) {
-            if !self
-                .outgoing
-                .get(&a)
-                .is_some_and(|es| es.contains(&(b, point)))
-            {
+            if !self.contains(a, b, point) {
                 return Err(bad(i, "missing call constraint"));
             }
             incoming.entry(b).or_default().insert((a, point));
@@ -387,7 +389,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     {
                         let c = self
                             .carriers
-                            .get(&p.local)
+                            .at(p.local, i)
                             .filter(|c| c.live(i))
                             .ok_or(bad(i, "formal argument"))?;
                         seeds.entry(i).or_default().push(p.local);
@@ -520,7 +522,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Operand::Move(p) | Operand::Copy(p) => {
                     let c = self
                         .carriers
-                        .get(&p.local)
+                        .at(p.local, i)
                         .ok_or(bad(i, "argument carrier"))?;
                     if !p.projection.is_empty()
                         || self.outline.named(p.local).is_some()
@@ -638,7 +640,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                         // Two operands can keep the same earlier loan alive.
                         // Preserve the order along each chain, once per issue.
                         trail.extend(
-                            self.carriers[&l]
+                            self.carriers
+                                .at(l, i)
+                                .ok_or(bad(i, "missing saved operand"))?
                                 .trail
                                 .iter()
                                 .copied()
@@ -792,7 +796,7 @@ fn a_join_requires_both_input_edges_and_the_output_edge_on_this_call() {
             let Actual::Local(local) = evidence.formals[i].from else {
                 unreachable!()
             };
-            *evidence.flows[&local].last().unwrap()
+            *evidence.single_path(local).unwrap().last().unwrap()
         };
         for source in [from(0), from(1), join] {
             assert!(check(&|input, _| {

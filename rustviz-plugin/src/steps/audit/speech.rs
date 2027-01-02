@@ -5,8 +5,8 @@ use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, Change, Continuation,
-    Delivery, Exit, Ground, Hidden, Join, Line, Pointee, Product, ReadFor, Receipt, Referent,
-    Remaining, Restriction, ResultForm, Supply, To, WriteFrom,
+    Delivery, Exit, Ground, Hidden, Join, Line, NextValue, Pointee, Product, ReadFor, Receipt,
+    Referent, Remaining, Restriction, ResultForm, Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -261,6 +261,42 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn last_use(
+        &mut self,
+        names: &[String],
+        here: Option<Alternative>,
+        next: NextValue,
+        date: Option<usize>,
+    ) -> Result<()> {
+        self.qualifier(here)?;
+        if next == NextValue::Varies {
+            self.take(if here.is_some() { "th" } else { "Th" })?;
+            self.take(if names.len() == 1 {
+                "is value of "
+            } else {
+                "ese values of "
+            })?;
+        }
+        self.list(names)?;
+        self.take(if names.len() == 1 {
+            " isn’t used "
+        } else {
+            " aren’t used "
+        })?;
+        match next {
+            NextValue::Varies => self.take("again")?,
+            NextValue::On(n) => {
+                ensure!(names.len() == 1, "one replacement for several names");
+                self.take(format!("again before it gets a new value on L{n}"))?;
+            }
+            NextValue::None => match date {
+                Some(n) => self.take(format!("after L{n}"))?,
+                None => self.take("any more")?,
+            },
+        }
+        self.take(", so ")
+    }
+
     fn qualifier(&mut self, here: Option<Alternative>) -> Result<()> {
         match here {
             Some(Alternative::Branch) => self.take("In this branch, "),
@@ -397,22 +433,27 @@ impl Reader<'_> {
                 ))?;
             }
         } else {
-            let assign = self.offer(". You can reassign ", allowed)?;
-            if exclusive {
-                if assign {
-                    self.take(format!("{x}, but you can’t move it"))?;
-                } else {
-                    self.take(format!(". You can’t move {x}"))?;
-                }
-                self.take(" or read or write through it here")?;
+            self.through_permission(x, exclusive, allowed)?;
+        }
+        Ok(())
+    }
+
+    fn through_permission(&mut self, x: &str, exclusive: bool, allowed: Permissions) -> Result<()> {
+        let assign = self.offer(". You can reassign ", allowed)?;
+        if exclusive {
+            if assign {
+                self.take(format!("{x}, but you can’t move it"))?;
             } else {
-                if assign {
-                    self.take(format!("{x} or read through it"))?;
-                } else {
-                    self.take(format!(". You can read through {x}"))?;
-                }
-                self.take(", but you can’t write through it or move it here")?;
+                self.take(format!(". You can’t move {x}"))?;
             }
+            self.take(" or read or write through it here")?;
+        } else {
+            if assign {
+                self.take(format!("{x} or read through it"))?;
+            } else {
+                self.take(format!(". You can read through {x}"))?;
+            }
+            self.take(", but you can’t write through it or move it here")?;
         }
         Ok(())
     }
@@ -973,6 +1014,7 @@ impl Reader<'_> {
                 self.take(". The borrow is still active at the test on L")?;
                 line
             }
+            BorrowDate::Reassigned { .. } => bail!("unexpected replacement"),
             BorrowDate::Return => bail!("unexpected return date"),
         };
         self.take(line.to_string())
@@ -1036,6 +1078,10 @@ impl Reader<'_> {
             }
             return match c.until {
                 BorrowDate::End(n) => self.take(format!(". This borrow ends on L{n}")),
+                BorrowDate::Reassigned { assignment } => {
+                    ensure!(access.through, "replacement of a direct owner");
+                    self.take(format!(". From the assignment on L{assignment}, this borrow no longer restricts {owner}"))
+                }
                 BorrowDate::AtChoice { line } => self.take(format!(
                     ". The borrow is still active at the test on L{line}"
                 )),
@@ -1074,6 +1120,10 @@ impl Reader<'_> {
                     " is passed to "
                 })?;
                 self.take(x)?;
+                if let BorrowDate::Reassigned { assignment } = c.until {
+                    ensure!(access.through, "replacement of a direct owner");
+                    return self.take(format!(". From the assignment on L{assignment}, this borrow no longer restricts {owner}"));
+                }
                 self.borrow_date(c.until)?;
                 self.take(". While it’s borrowed, you can only read ")?;
                 self.target(owner, access.through)?;
@@ -1765,28 +1815,36 @@ impl Reader<'_> {
                 self.take(format!("This immutable borrow of {owner} ends here"))?
             }
             Ends {
+                reset,
                 access,
                 owner,
                 still,
             } => {
-                self.take("This ")?;
-                self.borrow_end(owner, *access, *still)?;
+                if *reset {
+                    ensure!(access.through && still.is_none(), "unrelated reassignment");
+                    self.take(owner)?;
+                    self.take(" is reassigned. This ")?;
+                    self.take(match access.kind {
+                        BorrowKind::Mutable => "mutable",
+                        BorrowKind::Shared => "immutable",
+                        BorrowKind::Reserved => bail!("reservation at replacement"),
+                    })?;
+                    self.take(" borrow no longer restricts ")?;
+                    self.take(owner)?;
+                } else {
+                    self.take("This ")?;
+                    self.borrow_end(owner, *access, *still)?;
+                }
             }
             Away {
+                next,
                 here,
                 access,
                 names,
                 owner,
                 still,
             } => {
-                self.qualifier(*here)?;
-                self.list(names)?;
-                self.take(if names.len() == 1 {
-                    " isn’t"
-                } else {
-                    " aren’t"
-                })?;
-                self.take(" used any more, so ")?;
+                self.last_use(names, *here, *next, None)?;
                 self.end(owner, *access, *still)?;
             }
             Survives {
@@ -1837,6 +1895,7 @@ impl Reader<'_> {
             }
             Read(x) => self.take(format!("{x} is read here"))?,
             Release {
+                next,
                 last,
                 line,
                 owner,
@@ -1844,8 +1903,7 @@ impl Reader<'_> {
                 here,
                 access,
             } => {
-                self.qualifier(*here)?;
-                self.take(format!("{last} isn’t used after L{line}, so "))?;
+                self.last_use(std::slice::from_ref(last), *here, *next, Some(*line))?;
                 self.end(owner, *access, *still)?;
             }
             Contribute {
@@ -1940,9 +1998,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::IfWithReference => "an `if` supplies an argument to a call that takes a reference",
         Notice::MatchWithReference => {
             "a `match` supplies an argument to a call that takes a reference"
-        }
-        Notice::SecondReference => {
-            "a variable initialized with a reference gets another assignment"
         }
         Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
         Notice::PatternFields => {

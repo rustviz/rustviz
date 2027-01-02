@@ -51,6 +51,7 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
             .as_object()
             .unwrap()
             .values()
+            .map(one_definition)
             .filter(|e| e.get("field").is_some())
             .collect::<Vec<_>>();
         assert_eq!(projections.len(), 1);
@@ -60,11 +61,14 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
             assert_eq!(h["shared"]["slices"], json!([k]));
             let call = &proof["slices"][k.to_string()];
             let output = call["output"].as_u64().unwrap().to_string();
-            let conversion = proof["flows"][output].as_array().unwrap();
+            let conversion = one_definition(&proof["flows"][output]).as_array().unwrap();
             assert_eq!(conversion.len(), 3);
             let input = call["input"].as_u64().unwrap().to_string();
             assert_eq!(
-                proof["flows"][input].as_array().unwrap().last(),
+                one_definition(&proof["flows"][input])
+                    .as_array()
+                    .unwrap()
+                    .last(),
                 conversion.first()
             );
         } else {
@@ -72,7 +76,11 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
         }
         assert_eq!(
             proof["promise"][0],
-            *proof["flows"]["0"].as_array().unwrap().last().unwrap()
+            *one_definition(&proof["flows"]["0"])
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
         );
     }
 }

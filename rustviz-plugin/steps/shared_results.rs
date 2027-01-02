@@ -23,8 +23,8 @@ fn two_equal_inputs_do_not_make_two_returns() {
     assert_eq!(body["events"][2]["source"]["slot"], 0);
     assert_eq!(body["events"][3]["input"], json!({"From":2}));
     let loans = &rows[0]["proof"]["Ok"]["loans"];
-    assert_eq!(loans["promise"][1], loans["flows"]["1"][0]);
-    assert_eq!(loans["promise"][1], loans["flows"]["2"][0]);
+    assert_eq!(loans["promise"][1], one_definition(&loans["flows"]["1"])[0]);
+    assert_eq!(loans["promise"][1], one_definition(&loans["flows"]["2"])[0]);
     assert!(
         rows[2]["lowered"]["Ok"]["size"]["witnesses"]
             .as_u64()

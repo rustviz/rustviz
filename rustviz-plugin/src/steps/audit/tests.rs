@@ -3231,11 +3231,11 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
         ("29/in_an_argument", 0, Reason::MatchWithReference),
         ("29/in_an_argument", 0, Reason::IfArgument),
         ("29/in_an_argument", 2, Reason::MatchArgument),
-        ("29/in_an_argument", 2, Reason::SecondReference),
-        ("29/two_places", 2, Reason::IfArgument),
+        ("29/in_an_argument", 2, Reason::IfWithReference),
+        ("29/in_an_argument", 2, Reason::IfArgument),
         ("30/which_calls", 4, Reason::MatchArgument),
         ("30/which_calls", 5, Reason::IfWithReference),
-        ("29/with_a_field", 3, Reason::SecondReference),
+        ("29/with_a_field", 3, Reason::MatchArgument),
     ] {
         with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
@@ -5197,15 +5197,21 @@ fn a_true_obstacle_belongs_to_one_occurrence() {
 }
 
 #[test]
-fn the_same_destination_is_not_evidence_of_a_second_installation() {
+fn a_reinstallation_is_not_evidence_of_an_obstacle() {
     use crate::steps::Obstacle;
     with_compiler("31/previous_address", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
         let valid = records[1].heading.end;
-        let other = records[0].obstacle.unwrap();
-        assert_eq!(other.kind, Notice::SecondReference);
+        assert!(records
+            .iter()
+            .all(|r| r.obstacle.is_none() && r.decision == Decision::Inside));
+        let first = file.text.find("r = if c").unwrap();
+        let other = Obstacle {
+            kind: Notice::IfArgument,
+            site: file.range(first, first + 1).unwrap(),
+        };
         let start = file.text[valid..].find("r = if c").unwrap() + valid;
         let site = file
             .range(start, start + other.site.end - other.site.start)
@@ -5214,7 +5220,7 @@ fn the_same_destination_is_not_evidence_of_a_second_installation() {
         for bad in [
             Obstacle { site, ..other },
             Obstacle {
-                kind: Notice::IfArgument,
+                kind: Notice::MatchArgument,
                 ..other
             },
             Obstacle {

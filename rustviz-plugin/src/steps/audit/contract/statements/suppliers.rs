@@ -215,7 +215,7 @@ impl Wording<'_> {
             };
             ensure!(rule.through == access.through, "wrong borrowed place");
             let exclusive = access.kind == BorrowKind::Mutable;
-            let expected = match d.by {
+            let mut expected = match d.by {
                 Holder::Named { slot, receipt } => {
                     let r = &h.shared.references[&receipt];
                     indirect |= exclusive
@@ -262,10 +262,37 @@ impl Wording<'_> {
                         f.bindings[slot].label.clone()
                     }
                 }
-                Holder::Element { .. } | Holder::Storage { .. } => {
+                Holder::Parameter { slot } => {
+                    ensure!(
+                        slot < f.parameters
+                            && f.bindings[slot].mutable
+                            && matches!(f.bindings[slot].ty, Kind::Mutable(_)),
+                        "wrong parameter lifetime"
+                    );
+                    if !by_name.insert(slot) {
+                        continue;
+                    }
+                    f.bindings[slot].label.clone()
+                }
+                Holder::Replaced { .. } | Holder::Element { .. } | Holder::Storage { .. } => {
                     bail!("no such holder at a break")
                 }
             };
+            if let Holder::Named { slot, .. }
+            | Holder::Lifetime {
+                slot,
+                argument: None,
+                ..
+            }
+            | Holder::Parameter { slot } = d.by
+            {
+                if a.demands
+                    .iter()
+                    .any(|x| x.issue == d.issue && x.by == Holder::Parameter { slot })
+                {
+                    expected = format!("the lifetime of {}", f.bindings[slot].label);
+                }
+            }
             let actual = if access.kind == BorrowKind::Shared {
                 readers.next()
             } else {

@@ -25,16 +25,19 @@ fn returns_parameter(body: &Value, forwards: usize) {
     let mut place = "0".to_owned();
     let mut region = &p["promise"][0];
     for loan in chain.iter().rev().chain([first]) {
-        let r = &p["reborrows"][&place];
+        let r = one_definition(&p["reborrows"][&place]);
         assert_eq!(r["at"], loan["reserve"]);
-        let edge = p["flows"][&place].as_array().unwrap();
+        let edge = one_definition(&p["flows"][&place]).as_array().unwrap();
         assert_eq!(edge.len(), 3);
         assert_eq!(&edge[2], region);
         region = &edge[0];
         place = r["source"].as_u64().unwrap().to_string();
     }
     assert_eq!(place, "1");
-    assert_eq!(p["flows"][&place], json!([p["promise"][1], region]));
+    assert_eq!(
+        *one_definition(&p["flows"][&place]),
+        json!([p["promise"][1], region])
+    );
 }
 
 #[test]

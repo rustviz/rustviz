@@ -448,10 +448,15 @@ fn prefix(slots: &[Slot]) -> bool {
     slots.iter().copied().eq(0..slots.len())
 }
 
+/// Each installation starts a new receipt.
 /// Each loan either reaches the caller through the return value
 /// or has exactly one local end on the walk that issues it.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
+    /// Mutable pointers whose lifetime must reach the caller.
+    /// A fresh local is insufficient for a replacement here.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub caller_bound: std::collections::BTreeSet<Slot>,
     /// Supplier events whose &String operand is used as a slice.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub slices: std::collections::BTreeSet<Id>,
@@ -502,6 +507,22 @@ pub(super) struct Shared {
     pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
 }
 
+/// Two results installed at the same name can still both be read.
+/// Keep their histories separate even though they share a column.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Object {
+    Binding(Slot),
+    Result { call: Id, first: Slot },
+}
+
+impl Object {
+    pub fn slot(self) -> Slot {
+        match self {
+            Self::Binding(s) | Self::Result { first: s, .. } => s,
+        }
+    }
+}
+
 /// A local object, an incoming pointer's referent, or an unknown
 /// place reached through a result. Its first receiving slot names
 /// this last history across copies and moves. Two such results can
@@ -532,11 +553,15 @@ impl Shared {
     /// Follow moves even when the first public loan is through a
     /// local pointer. Its address can still be an incoming parameter.
     /// A string literal has no slot of its own.
-    pub fn referent(&self, mut receipt: Id) -> Option<Slot> {
+    pub fn referent(&self, receipt: Id) -> Option<Slot> {
+        self.object(receipt).map(Object::slot)
+    }
+
+    pub fn object(&self, mut receipt: Id) -> Option<Object> {
         loop {
             let r = self.references.get(&receipt)?;
             match r.origin {
-                Origin::Parameter(s) => return Some(s),
+                Origin::Parameter(s) => return Some(Object::Binding(s)),
                 // The first name receiving this call's result
                 // supplies its history of contents across copies.
                 Origin::Result(call) => {
@@ -544,13 +569,16 @@ impl Shared {
                         .references
                         .range(..=receipt)
                         .find(|(_, p)| p.origin == Origin::Result(call))
-                        .map(|(_, p)| p.slot);
+                        .map(|(_, p)| Object::Result {
+                            call,
+                            first: p.slot,
+                        });
                 }
                 Origin::Literal => return None,
                 Origin::Issue(k) => {
                     let loan = self.loans.get(&k)?;
                     if !self.references.contains_key(&loan.receipt) {
-                        return Some(loan.owner);
+                        return Some(Object::Binding(loan.owner));
                     }
                     if loan.receipt >= receipt {
                         return None;
@@ -590,7 +618,8 @@ impl Shared {
     }
 
     fn empty(&self) -> bool {
-        self.slices.is_empty()
+        self.caller_bound.is_empty()
+            && self.slices.is_empty()
             && self.references.is_empty()
             && self.loans.is_empty()
             && self.returned.is_none()
@@ -770,7 +799,7 @@ impl LoanEnd {
     pub fn requirement(&self) -> Requirement {
         match self.point {
             End::Use(LastUse {
-                by: Holder::Storage { last, .. },
+                by: Holder::Storage { last, .. } | Holder::Replaced { last, .. },
                 ..
             }) => last,
             End::Use(LastUse { after, .. }) => Requirement::Use(after),

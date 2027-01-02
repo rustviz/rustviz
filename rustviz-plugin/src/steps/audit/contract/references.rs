@@ -162,14 +162,24 @@ impl Contract {
                                 at.0 < i || !matches!(to, Receipt::Unused),
                                 "discard prolonged a borrow"
                             );
-                            if let Some(t) = h.turns.iter().find(|t| t.start > i && t.start <= at.0)
+                            if let Some(t) = h
+                                .turns
+                                .iter()
+                                .find(|t| t.start > i && (t.start, t.fork.test.end) <= at)
                             {
                                 let test = t.fork.test;
                                 (BorrowDate::AtChoice { line: test.first }, Some(test))
                             } else {
-                                let last = end.last().context("missing intervening test")?.after;
+                                let usage = end.last().context("missing intervening test")?;
+                                let last = usage.after;
                                 (
-                                    BorrowDate::End(h.events[last].row),
+                                    if matches!(usage.by, Holder::Replaced { .. }) {
+                                        BorrowDate::Reassigned {
+                                            assignment: h.events[last].row,
+                                        }
+                                    } else {
+                                        BorrowDate::End(h.events[last].row)
+                                    },
                                     Some(Self::last_token(file, f, h, last)?),
                                 )
                             }

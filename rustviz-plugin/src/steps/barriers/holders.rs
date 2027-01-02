@@ -1,13 +1,5 @@
 use super::*;
-use hir::HirId;
 use Notice::*;
-
-pub(super) fn binding(p: &hir::Pat<'_>) -> Option<HirId> {
-    match p.kind {
-        P::Binding(_, id, _, None) => Some(id),
-        _ => None,
-    }
-}
 
 fn branch(e: &hir::Expr<'_>) -> bool {
     !e.span.from_expansion()
@@ -18,37 +10,8 @@ fn branch(e: &hir::Expr<'_>) -> bool {
 }
 
 impl<'tcx> Search<'_, 'tcx> {
-    fn local(&self, e: &hir::Expr<'_>) -> Option<HirId> {
-        if let E::Path(p) = e.kind {
-            if let Res::Local(id) = self.types.qpath_res(&p, e.hir_id) {
-                return Some(id);
-            }
-        }
-        None
-    }
-
-    pub(super) fn binding(&mut self, l: &hir::LetStmt<'_>) {
-        if !matches!(l.source, hir::LocalSource::Normal) || l.pat.span.from_expansion() {
-            return;
-        }
-        let P::Binding(_, id, _, None) = l.pat.kind else {
-            return;
-        };
-        if l.init.is_some() {
-            self.initialized.insert(id);
-        }
-    }
-
     pub(super) fn address(&mut self, e: &hir::Expr<'_>) {
         match e.kind {
-            E::Assign(lhs, _, _)
-                if self.types.expr_ty(lhs).is_ref()
-                    && self
-                        .local(lhs)
-                        .is_some_and(|id| self.initialized.contains(&id)) =>
-            {
-                self.record(lhs.span, SecondReference)
-            }
             E::If(..) if self.part => self.record(e.span, IfArgument),
             E::Match(..) if self.part && branch(e) => self.record(e.span, MatchArgument),
             _ => {}

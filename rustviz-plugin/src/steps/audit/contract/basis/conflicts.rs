@@ -103,6 +103,11 @@ impl Basis<'_> {
                     implicit: true,
                     ..
                 } => next[source.slot].read(i, Loss::Update(i + 2)),
+                Write { target, .. } if reference(&self.f.bindings[target.slot].ty) => {
+                    // No conflict through this pointer after the
+                    // store can concern its previous value.
+                    next[target.slot] = Next::default();
+                }
                 Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => {
                     next[target.slot].write(i, Loss::Replace(i))
                 }
@@ -147,10 +152,13 @@ impl Basis<'_> {
             .map(|(&i, &(at, _, cause))| (i, (at, cause)))
             .collect();
         for (&id, r) in &mut s.references {
-            if s.exit[r.slot] != State::Full(id) {
-                continue;
-            }
-            let stop = end[r.slot].context("no close for reference")?;
+            let changes = &s.changes[r.slot];
+            let cutoff = match changes.get(changes.partition_point(|&(at, _)| at <= id)) {
+                Some((_, State::Moved(_))) => continue,
+                Some(&(at, State::Full(_))) => family::operation(at),
+                Some((_, State::Empty)) => bail!("second declaration"),
+                None => end[r.slot].context("no close for reference")?,
+            };
             let needed: &[Id] = match &r.origin {
                 Origin::Issue(k) => std::slice::from_ref(k),
                 Origin::Result(call) => &s.results[call],
@@ -163,7 +171,7 @@ impl Basis<'_> {
                     let Some(&(at, issue, why)) = first.get(&k) else {
                         continue;
                     };
-                    if at >= stop {
+                    if at >= cutoff {
                         continue;
                     }
                     losses.insert(issue, why);

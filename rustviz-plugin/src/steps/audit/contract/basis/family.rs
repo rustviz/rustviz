@@ -124,7 +124,11 @@ impl Edge {
 // the lifetime, regardless of the value carried on that arm.
 pub(super) type Ancestors = Vec<BTreeSet<Id>>;
 
-pub(super) fn ancestors(peers: &[Basis<'_>], s: &Sources) -> Result<Ancestors> {
+pub(super) fn ancestors(
+    f: &Function,
+    peers: &[Basis<'_>],
+    s: &Sources,
+) -> Result<(Ancestors, BTreeSet<Slot>)> {
     let mut from = vec![BTreeSet::<Slot>::new(); s.changes.len()];
     for peer in peers {
         for e in peer.events {
@@ -177,25 +181,28 @@ pub(super) fn ancestors(peers: &[Basis<'_>], s: &Sources) -> Result<Ancestors> {
             }
         }
     }
-    let installed = s
-        .references
-        .values()
-        .map(|r| (r.slot, s.obligations(r)))
-        .collect::<BTreeMap<_, _>>();
+    // Replacing a value does not retract its contribution to
+    // the declaration's lifetime constraints.
+    let mut installed = vec![BTreeSet::<Id>::new(); from.len()];
+    for r in s.references.values() {
+        installed[r.slot].extend(s.obligations(r));
+    }
     let mut all = vec![BTreeSet::new(); from.len()];
+    let mut caller_bound = BTreeSet::new();
     for (slot, due) in all.iter_mut().enumerate() {
         let mut stack = vec![slot];
         let mut seen = BTreeSet::new();
         while let Some(n) = stack.pop() {
             if seen.insert(n) {
-                if let Some(path) = installed.get(&n) {
-                    due.extend(path.iter().copied());
-                }
+                due.extend(&installed[n]);
                 stack.extend(from[n].iter().copied());
             }
         }
+        if slot < f.parameters && matches!(f.bindings[slot].ty, Kind::Mutable(_)) {
+            caller_bound.extend(seen);
+        }
     }
-    Ok(all)
+    Ok((all, caller_bound))
 }
 
 pub(super) fn intersect(facts: &mut [Facts<'_>]) -> Result<()> {

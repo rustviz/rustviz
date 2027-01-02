@@ -20,7 +20,7 @@ pub(in crate::steps) struct Instructions {
     pub switches: Vec<[usize; 2]>,
     /// Named mutable pointers with a StorageDead on this path.
     pub storage: BTreeMap<Slot, (usize, rustc_span::Span)>,
-    /// Single definitions in execution order. Dates count instructions
+    /// Pointer definitions in execution order. Dates count instructions
     /// including the defining or using instruction. Zero is entry.
     pub pointers: Vec<Pointer>,
     /// Empty declarations have a compiler local, too. Keep their
@@ -101,7 +101,7 @@ impl Walk<'_, '_> {
                 slot: self.outline.named(l),
                 defined,
                 from,
-                used: uses.get(&l.index()).and_then(|v| v.last().copied()),
+                used: None,
             })
         };
         for l in b.args_iter().filter(|&l| b.local_decls[l].ty.is_ref()) {
@@ -195,6 +195,16 @@ impl Walk<'_, '_> {
                     Source::Call
                 };
                 keep(destination.local, i + 1, from);
+            }
+        }
+        // In an assignment to p, any use of p on the right belongs
+        // to the previous value. Dates include the instruction itself.
+        let mut next = BTreeMap::new();
+        for p in pointers.iter_mut().rev() {
+            let until = next.insert(p.local, p.defined).unwrap_or(self.path.len());
+            if let Some(dates) = uses.get(&p.local) {
+                let stop = dates.partition_point(|&d| d <= until);
+                p.used = dates[..stop].last().copied().filter(|&d| p.defined < d);
             }
         }
         let intervals = self

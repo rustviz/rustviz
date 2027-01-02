@@ -35,6 +35,23 @@ fn number(el: Node<'_, '_>, key: &str) -> usize {
         .unwrap()
 }
 
+fn supply_track(arrow: Node<'_, '_>) -> usize {
+    let shaft = arrow
+        .children()
+        .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+        .unwrap();
+    let y = track(shaft).next().unwrap();
+    assert!(track(shaft).all(|v| v == y));
+    y
+}
+
+fn track<'a>(el: Node<'a, '_>) -> impl Iterator<Item = usize> + 'a {
+    el.attribute("points")
+        .unwrap()
+        .split_whitespace()
+        .map(|xy| xy.split_once(',').unwrap().1.parse().unwrap())
+}
+
 fn panel<'a>(s: &'a str, kind: &str, height: i32) -> Document<'a> {
     let tree = Document::parse(s).unwrap_or_else(|e| panic!("{kind} is not XML: {e}"));
     let svg = tree.root_element();
@@ -502,7 +519,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
-    let mut suppliers = BTreeMap::new();
+    let mut suppliers = loans::Suppliers::new();
     let pointers: BTreeSet<_> = group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("header"))
@@ -544,22 +561,40 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to").unwrap();
         let evidence = caption(mark, source);
         let site = evidence.pieces[0][0];
+        let shaft = mark
+            .children()
+            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+            .unwrap();
         if pointers.contains(to)
             && !occurrence(&evidence).is_some_and(|id| stars.contains(&(to, id)))
         {
+            let at = if from == to {
+                // Read the centre of the loop.
+                let top = track(shaft).min().unwrap();
+                let bottom = track(shaft).max().unwrap();
+                assert!(top < bottom);
+                (top + bottom) / 2
+            } else {
+                let at = track(shaft).next().unwrap();
+                assert!(track(shaft).all(|y| y == at));
+                at
+            };
+            let supply = loans::Supply {
+                at,
+                from,
+                issue: (event == "borrow").then_some(site),
+            };
             for visit in visits(mark) {
                 assert!(suppliers
-                    .insert((to, visit), (from, (event == "borrow").then_some(site)))
+                    .entry((to, visit))
+                    .or_default()
+                    .insert(at, supply)
                     .is_none());
             }
         }
         if event != "borrow" {
             continue;
         }
-        let shaft = mark
-            .children()
-            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
-            .unwrap();
         match shaft.attribute("stroke-width") {
             Some("4") => {
                 exclusive_issues.insert(site);
@@ -698,9 +733,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert_eq!(input.pieces.get(1), Some(origin));
                 assert!(arg.start <= used.start && used.end <= arg.end);
                 assert!(visits(mark).eq(visits(arrow)));
+                let at = supply_track(arrow);
                 for visit in visits(mark) {
                     assert!(suppliers
-                        .insert((function, visit), (base, Some(site)))
+                        .entry((function, visit))
+                        .or_default()
+                        .insert(
+                            at,
+                            loans::Supply {
+                                at,
+                                from: base,
+                                issue: Some(site)
+                            }
+                        )
                         .is_none());
                 }
                 returns.link(function, origin[0], call, Some(owner.to_owned()));
@@ -825,6 +870,23 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
     {
         let text = dot.attribute("data-tooltip-text").unwrap();
+        if text.contains(" is assigned an immutable reference to a string literal.") {
+            let to = dot.attribute("data-rv-var").unwrap();
+            let at = number(dot.first_element_child().unwrap(), "cy");
+            assert!(pointers.contains(to));
+            for visit in visits(dot) {
+                let supply = loans::Supply {
+                    at,
+                    from: "literal",
+                    issue: None,
+                };
+                assert!(suppliers
+                    .entry((to, visit))
+                    .or_default()
+                    .insert(at, supply)
+                    .is_none());
+            }
+        }
         // A shared borrow for a slice also starts with “Rust borrows”.
         // A block receipt names the source and its mutable access.
         let loan = dot.attribute("data-rv-label").is_some_and(|x| {
@@ -884,9 +946,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             format!("{y} gets the mutable reference from L{}.", key[0][0])
         );
         assert!(visits(sender).eq(visits(receiver)));
+        let y = number(receiver.first_element_child().unwrap(), "cy");
+        let at = number(sender.first_element_child().unwrap(), "cy");
+        assert!(at < y);
         for visit in visits(receiver) {
+            let supply = loans::Supply {
+                at,
+                from,
+                issue: loan.then_some(key[0]),
+            };
             assert!(suppliers
-                .insert((to, visit), (from, loan.then_some(key[0])))
+                .entry((to, visit))
+                .or_default()
+                .insert(y, supply)
                 .is_none());
         }
         if loan {
@@ -1532,11 +1604,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[f.heading.end..site.start].contains(['(', '[']));
                     Some(kind)
                 }
-                Some(Notice::SecondReference) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains('=') || tail.contains("if") || tail.contains("match"));
-                    Some(Notice::SecondReference)
-                }
                 Some(Notice::PatternBinding) => {
                     let tail = &normalized[f.heading.end..];
                     assert!(
@@ -1665,9 +1732,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             }
             Notice::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
-            }
-            Notice::SecondReference => {
-                "a variable initialized with a reference gets another assignment"
             }
             Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
             Notice::PatternFields => {

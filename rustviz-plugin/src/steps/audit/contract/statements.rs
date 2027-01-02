@@ -30,8 +30,9 @@ impl Contract {
                 interval
                     .assertions(&Wording { file, f, h }, s, gap.cut, a)
                     .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
-                if f.ways == 1 {
-                    ensure!(a.interference.is_none(), "edit conflict without a choice");
+                // Additional demands, even on a single visit, owe
+                // the joint conclusion in marks::branch::family::gaps.
+                if f.ways == 1 && a.interference.is_none() {
                     let claim = &interval.word.claim;
                     conclusion(b, claim, &[claim])?;
                 }
@@ -54,7 +55,7 @@ impl Interval {
         let b = &f.bindings[s];
         // Do not use Answer::permissions here. Even a genuine grant
         // could have been borrowed from a different slot or break.
-        let offer = a.assign && !(s < f.parameters && matches!(b.ty, Kind::Mutable(_)));
+        let offer = a.assign && !h.shared.caller_bound.contains(&s);
         ensure!(
             rights.offers_assignment() == offer && rights.refuses_assignment() == !a.assign,
             "wrong offer of reassignment"
@@ -182,7 +183,7 @@ impl Interval {
                 let many = a.demands.iter().any(|d| d.issue != a.demands[0].issue);
                 words.holders(a, restriction, holders)?;
                 let lifetime = a.demands.iter().any(|d| {
-                    if matches!(d.by, Holder::Lifetime { .. }) { return true; }
+                    if matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) { return true; }
                     let Holder::Named { receipt, .. } = d.by else { return false };
                     h.events[receipt+1..cut].iter().any(|e|
                         matches!(e.action, Action::Read {receipt:r,mode:Mode::Move,..} if r==receipt))

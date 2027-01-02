@@ -1,7 +1,7 @@
 //! Check the sentence on each end after grouping, including ends
 //! folded into an argument. Simultaneous ends all leave together.
 use super::*;
-use crate::steps::words::{Alternative, BorrowedPlace, Remaining};
+use crate::steps::words::{Alternative, BorrowedPlace, NextValue, Remaining};
 
 impl Application<'_> {
     fn remaining(&self, end: &history::LoanEnd, slot: Slot) -> Result<Option<BorrowedPlace>> {
@@ -30,6 +30,56 @@ impl Application<'_> {
             );
         }
         Ok(remaining)
+    }
+
+    // A last use on this walk can precede a different assignment on
+    // another continuation. Check the printed promise against writes
+    // themselves, including a continuation with no later assignment.
+    fn successor(
+        &self,
+        end: &history::LoanEnd,
+        slots: impl Iterator<Item = Slot> + Clone,
+        word: &Sentence,
+        next: NextValue,
+    ) -> Result<()> {
+        let point = completion(self.h, end);
+        let cut = point.0 + usize::from(matches!(end.point, history::End::Use(_)));
+        let mut answer = None;
+        let mut varies = false;
+        for peer in self.peers {
+            let same = self
+                .h
+                .turns
+                .iter()
+                .take_while(|turn| (turn.start, turn.fork.test.end) <= point)
+                .enumerate()
+                .all(|(n, turn)| {
+                    peer.turns
+                        .get(n)
+                        .is_some_and(|t| t.fork.test == turn.fork.test && t.arm == turn.arm)
+                });
+            if !same {
+                continue;
+            }
+            let later = peer.events.get(cut..).context("no shared prefix")?;
+            for s in slots.clone() {
+                let site = later.iter().find_map(|e| match e.action {
+                    Action::Write { target, .. } if target.slot == s => Some(target.token),
+                    _ => None,
+                });
+                varies |= *answer.get_or_insert(site) != site;
+            }
+        }
+        let expected = match answer.context("no continuation at last use")? {
+            _ if varies => NextValue::Varies,
+            None => NextValue::None,
+            Some(site) => {
+                ensure!(word.sites.contains(&site), "missing link to assignment");
+                NextValue::On(site.first)
+            }
+        };
+        ensure!(next == expected, "wrong next assignment");
+        Ok(())
     }
 
     pub(super) fn ending(&self, i: usize, word: &Sentence) -> Result<()> {
@@ -68,6 +118,7 @@ impl Application<'_> {
             (
                 history::End::Entry { .. },
                 Claim::Ends {
+                    reset: false,
                     access,
                     owner,
                     still,
@@ -78,10 +129,11 @@ impl Application<'_> {
             }
             (
                 history::End::Use(history::LastUse {
-                    by: Holder::Lifetime { .. },
+                    by: Holder::Lifetime { .. } | Holder::Parameter { .. },
                     ..
                 }),
                 Claim::Ends {
+                    reset: false,
                     access,
                     owner,
                     still,
@@ -91,8 +143,30 @@ impl Application<'_> {
                 (owner, still)
             }
             (
+                history::End::Use(history::LastUse {
+                    by: Holder::Replaced { slot, .. },
+                    after,
+                }),
+                Claim::Ends {
+                    access,
+                    owner,
+                    still,
+                    reset: true,
+                },
+            ) => {
+                ensure!(
+                    *access == kind
+                        && kind.through
+                        && *slot == source.slot
+                        && matches!(h.events[*after].action,Action::Write{target,..} if target.slot==*slot),
+                    "wrong pointer at reassignment"
+                );
+                (owner, still)
+            }
+            (
                 history::End::Entry { departed, turn },
                 Claim::Away {
+                    next,
                     access,
                     names,
                     here,
@@ -100,6 +174,7 @@ impl Application<'_> {
                     still,
                 },
             ) => {
+                self.successor(end, departed.iter().map(|r| r.slot), word, *next)?;
                 ensure!(
                     !detached
                         && *access == kind
@@ -124,6 +199,7 @@ impl Application<'_> {
                     after,
                 }),
                 Claim::Release {
+                    next,
                     last,
                     line,
                     here,
@@ -132,6 +208,7 @@ impl Application<'_> {
                     still,
                 },
             ) => {
+                self.successor(end, std::iter::once(*slot), word, *next)?;
                 ensure!(*line == h.events[*after].row, "wrong last use line");
                 ensure!(
                     *last == self.f.bindings[*slot].label

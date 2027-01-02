@@ -148,7 +148,7 @@ impl Request {
             }
         }
         for (s, col) in b.columns.iter().enumerate() {
-            if let Some(loss) = col.invalid {
+            for &loss in col.invalid.values() {
                 self.join(s, self.fact(h, loss));
             }
             for w in col

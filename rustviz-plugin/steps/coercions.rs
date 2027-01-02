@@ -14,8 +14,10 @@ fn conversions(row: &Value, suppliers: &[usize]) {
     let mut locations = std::collections::BTreeSet::new();
     for k in suppliers {
         let s = &slices[&k.to_string()];
-        let input = &p["flows"][s["input"].to_string()];
-        let output = p["flows"][s["output"].to_string()].as_array().unwrap();
+        let input = one_definition(&p["flows"][s["input"].to_string()]);
+        let output = one_definition(&p["flows"][s["output"].to_string()])
+            .as_array()
+            .unwrap();
         assert_eq!(output.len(), 3);
         assert_eq!(input.as_array().unwrap().last().unwrap(), &output[0]);
         let lifetime = output[1].as_u64().unwrap();
@@ -155,7 +157,7 @@ fn the_return_promise_and_forwarded_obligations_survive_conversion() {
         let p = &r["proof"]["Ok"]["loans"];
         assert_eq!(p["promise"][1], 1);
         assert_eq!(
-            p["flows"]["0"].as_array().unwrap().last(),
+            one_definition(&p["flows"]["0"]).as_array().unwrap().last(),
             Some(&p["promise"][0])
         );
     }

@@ -146,9 +146,9 @@ impl Book<'_> {
                 continue;
             }
             let mut receipt = match d.by {
-                Holder::Lifetime { .. } => continue,
-                Holder::Storage { .. } | Holder::Element { .. } => {
-                    unreachable!("no named holder at gap")
+                Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
+                Holder::Element { .. } | Holder::Storage { .. } | Holder::Replaced { .. } => {
+                    unreachable!("storage cannot carry a demand")
                 }
                 Holder::Named { receipt, .. } => receipt,
                 Holder::Argument { operand, .. } if operand == d.issue => continue,
@@ -257,7 +257,10 @@ impl Book<'_> {
             (var.spelling.clone(), selected.label.clone())
         });
         let line = if answer.invalid.is_some() {
-            let loss = self.losses[slot].as_ref().expect("loss on a local issue");
+            let State::Full(receipt) = answer.state else {
+                unreachable!("no receipt for a loss")
+            };
+            let loss = &self.losses[&receipt];
             let owner = &f.bindings[loss.source.slot];
             let State::Full(receipt) = answer.state else {
                 unreachable!()
@@ -304,9 +307,17 @@ impl Book<'_> {
                     unreachable!()
                 };
                 restriction.through = access.through;
-                let label = match d.by {
-                    Holder::Element { .. } | Holder::Storage { .. } => {
+                let mut label = match d.by {
+                    Holder::Element { .. } | Holder::Storage { .. } | Holder::Replaced { .. } => {
                         unreachable!("storage ends are not keepers")
+                    }
+                    Holder::Parameter { slot: s } => {
+                        restriction.lifetime = true;
+                        links.extend([argument(h, d.issue), f.bindings[s].token]);
+                        if !named.insert(s) {
+                            continue;
+                        }
+                        f.bindings[s].label.clone()
                     }
                     Holder::Lifetime {
                         slot: s,
@@ -377,6 +388,22 @@ impl Book<'_> {
                         name.clone()
                     }
                 };
+                if let Holder::Parameter { slot: s }
+                | Holder::Named { slot: s, .. }
+                | Holder::Lifetime {
+                    slot: s,
+                    argument: None,
+                    ..
+                } = d.by
+                {
+                    if answer
+                        .demands
+                        .iter()
+                        .any(|x| x.issue == d.issue && x.by == Holder::Parameter { slot: s })
+                    {
+                        label = format!("the lifetime of {label}");
+                    }
+                }
                 if access.kind == BorrowKind::Shared {
                     holders.push(label);
                 } else {
@@ -491,7 +518,10 @@ impl Book<'_> {
                 },
             }
         };
-        let claim = Claim::AtBreak(line, answer.permissions(slot, f.parameters));
+        let claim = Claim::AtBreak(
+            line,
+            answer.permissions(h.shared.caller_bound.contains(&slot)),
+        );
         links.into_iter().fold(
             Word::new(Fact::Gap(gap_id, slot), claim, var.token),
             Word::also,
@@ -524,7 +554,7 @@ struct Book<'a> {
     builds: BTreeMap<Id, construction::Mount>,
     until: BTreeMap<Id, Id>,
     unused: BTreeMap<Id, Fact>,
-    losses: Vec<Option<loss::Obstruction>>,
+    losses: BTreeMap<Id, loss::Obstruction>,
     releases: &'a [Id],
 }
 
@@ -576,7 +606,7 @@ fn unsettled(
     file: &File,
     f: &Function,
     h: &History,
-    losses: &[Option<loss::Obstruction>],
+    losses: &BTreeMap<Id, loss::Obstruction>,
 ) -> Vec<Vec<(usize, usize)>> {
     let mut rows = vec![vec![]; f.bindings.len()];
     if let Some(end) = f.body.return_end() {
@@ -633,8 +663,8 @@ fn unsettled(
             rows[owner].push((h.events[last.after].row, finish(token)));
         }
     }
-    for (slot, loss) in losses.iter().enumerate() {
-        let Some(loss) = loss else { continue };
+    for (&receipt, loss) in losses {
+        let slot = h.shared.references[&receipt].slot;
         match (loss.dot, &loss.cause) {
             (Fact::Event(k), Change::Assignment | Change::Update) => {
                 rows[slot].push((h.events[k].row, finish(loss.site)));
@@ -701,6 +731,10 @@ pub(super) fn body(
     };
     let losses = loss::losses(file, f, h);
     let mut unsettled = unsettled(file, f, h, &losses);
+    let mut stops = vec![BTreeMap::new(); f.bindings.len()];
+    for (&id, loss) in &losses {
+        stops[h.shared.references[&id].slot].insert(id, loss.dot);
+    }
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();
         let mut heading = vec![Word::new(
@@ -742,7 +776,7 @@ pub(super) fn body(
             label,
             heading,
             scope,
-            invalid: losses[slot].as_ref().map(|loss| loss.dot),
+            invalid: std::mem::take(&mut stops[slot]),
             hidden: vec![],
             unsettled: std::mem::take(&mut unsettled[slot]),
         });
@@ -755,7 +789,7 @@ pub(super) fn body(
             heading: vec![result.heading.clone()],
             scope: None,
             unsettled: vec![],
-            invalid: None,
+            invalid: BTreeMap::new(),
             hidden: vec![],
         });
         b.intervals.push(vec![]);
@@ -779,7 +813,7 @@ pub(super) fn body(
             label: temporary(kind, i + 1),
             heading: vec![],
             scope: None,
-            invalid: None,
+            invalid: BTreeMap::new(),
             hidden: vec![],
             // No program can name it.
             unsettled: vec![(0, usize::MAX)],
@@ -951,6 +985,20 @@ pub(super) fn body(
         }
     }
     book.events(&dropped);
+    // In p = &mut a the transfer itself can prevent another use
+    // of the old p. If its receiving dot also bears that very
+    // conflict, there is no stroke of the old value below it.
+    // Keep the history and the explanation, only omit the cut.
+    for dot in book.body.moments.iter().flat_map(|m| &m.dots) {
+        if let Some(k) = dot.install {
+            let cuts = &mut book.body.columns[dot.slot].invalid;
+            if let Some((&old, &at)) = cuts.range(..k).next_back() {
+                if at == dot.payment() {
+                    cuts.remove(&old);
+                }
+            }
+        }
+    }
     book.group_results();
     book.body
 }
@@ -1027,7 +1075,10 @@ impl Book<'_> {
             dot.drop = self.replaced(write);
             return dot;
         }
-        let mut dot = self.named(slot, word, held(self.f, slot));
+        // A write can itself discharge loans through the old
+        // pointer. Keep their ink to the payment on this very
+        // operation, just as for an end on a call.
+        let mut dot = self.named(slot, word, self.access(slot, (write, None)));
         dot.install = Some(write);
         if let Some(prev) = self.replaced(write) {
             // The construction arrow already names both the old
@@ -1465,14 +1516,20 @@ impl Book<'_> {
                         .contains(&issue)
                 })
             });
+            let (next, write) = self
+                .plan
+                .after
+                .next(self.h, end, departed.iter().map(|r| r.slot));
             let claim = if detached {
                 Claim::Ends {
+                    reset: false,
                     access,
                     owner: label,
                     still,
                 }
             } else {
                 Claim::Away {
+                    next,
                     here: self.qualifier(t, end.row(self.h), departed.iter().map(|r| r.slot)),
                     access,
                     names,
@@ -1493,6 +1550,9 @@ impl Book<'_> {
                     .moments
                     .push(Moment::dots(end.row(self.h), vec![dot]));
                 return;
+            }
+            if let Some(token) = write {
+                word = word.also(token);
             }
             let moved = self.h.events[..t.start].iter().any(|e|
                 matches!(e.action,Read { receipt, mode: Mode::Move, .. } if Some(receipt) == keeper.receipt));
@@ -1515,6 +1575,10 @@ impl Book<'_> {
             );
             return;
         }
+        let (next, write) = match end.last().unwrap().by {
+            Holder::Named { slot, .. } => self.plan.after.next(self.h, end, std::iter::once(slot)),
+            _ => (crate::steps::words::NextValue::None, None),
+        };
         let end = end.last().unwrap();
         let (from, claim) = match end.by {
             Holder::Storage { .. } => return, // paid on the pointer's closing dot
@@ -1526,6 +1590,26 @@ impl Book<'_> {
                     still,
                 },
             ),
+            Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
+                let reset = matches!(end.by, Holder::Replaced { .. });
+                let word = Word::new(
+                    Fact::Release(id),
+                    Claim::Ends {
+                        access,
+                        owner: label,
+                        still,
+                        reset,
+                    },
+                    last_use(self.f, self.h, end.after),
+                )
+                .also(source.token)
+                .also(self.f.bindings[slot].token);
+                let dot = self.named(owner, word, after);
+                self.body
+                    .moments
+                    .push(Moment::dots(self.h.events[end.after].row, vec![dot]));
+                return;
+            }
             Holder::Lifetime {
                 slot,
                 argument: input,
@@ -1534,6 +1618,7 @@ impl Book<'_> {
                 let mut word = Word::new(
                     Fact::Release(id),
                     Claim::Ends {
+                        reset: false,
                         access,
                         owner: label,
                         still,
@@ -1554,6 +1639,7 @@ impl Book<'_> {
             Holder::Named { slot: s, .. } => (
                 Port::Column(s),
                 Claim::Release {
+                    next,
                     access,
                     here: self
                         .h
@@ -1587,6 +1673,9 @@ impl Book<'_> {
             last_use(self.f, self.h, end.after),
         )
         .also(source.token);
+        if let Some(token) = write {
+            word = word.also(token);
+        }
         if let Holder::Argument { call, .. } = end.by {
             for (&arg, w) in &self.h.shared.arguments {
                 if w.call == call && self.h.shared.kept(w).any(|k| k == issue) {
@@ -2097,14 +2186,18 @@ impl Book<'_> {
                         owner: f.bindings[source.slot].label.clone(),
                     };
                     let word = Word::new(fact, claim, source.token).also(p.token);
-                    let dots = vec![
-                        self.named(
+                    // As for any self-transfer, the outgoing
+                    // arrow and the one receiving dot have
+                    // different jobs even in a single column.
+                    let mut dots = vec![];
+                    if p.slot != source.slot {
+                        dots.push(self.named(
                             source.slot,
                             word.clone(),
                             self.access(source.slot, (id, None)),
-                        ),
-                        self.receipt(write, p, word.clone()),
-                    ];
+                        ));
+                    }
+                    dots.push(self.receipt(write, p, word.clone()));
                     self.transfer(
                         row,
                         Port::Column(source.slot),

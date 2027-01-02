@@ -1,4 +1,3 @@
-//! A second definition in another arm need not be a replacement.
 //! Preserve every installation, including into an anonymous local.
 //! Their order and multiplicities are checked again at replay, using
 //! the actual operand chains and reserve locations on each walk.
@@ -30,8 +29,12 @@ pub(super) fn read(
 ) -> Check<Paths<Vec<Definition>>> {
     paths.try_map(|p| {
         let mut written = b.args_iter().collect::<BTreeSet<_>>();
+        let mut visited = BTreeSet::new();
         let mut word = Vec::new();
         for &n in &p.value {
+            if !visited.insert(n) {
+                return Err((Cycle, b.span));
+            }
             let block = mir::BasicBlock::from_usize(n);
             for (statement_index, stmt) in b[block].statements.iter().enumerate() {
                 let S::Assign(a) = &stmt.kind else { continue };
@@ -77,8 +80,10 @@ pub(super) fn read(
                     }
                     _ => {}
                 }
-                if !written.insert(target) {
-                    return Err((SecondReference, span));
+                // Reassignment is legal for a binding. The return place
+                // still has exactly one supplier on the chosen walk.
+                if !written.insert(target) && target == mir::RETURN_PLACE {
+                    return Err((ChangedOperand, span));
                 }
                 word.push(Definition { at, target, value });
             }
@@ -88,8 +93,8 @@ pub(super) fn read(
                     .as_local()
                     .filter(|&t| b.local_decls[t].ty.is_ref() && !forms.private.contains_key(&t))
                 {
-                    if !written.insert(target) {
-                        return Err((SecondReference, term.source_info.span));
+                    if !written.insert(target) && target == mir::RETURN_PLACE {
+                        return Err((ChangedOperand, term.source_info.span));
                     }
                     word.push(Definition {
                         at: b.terminator_loc(block),

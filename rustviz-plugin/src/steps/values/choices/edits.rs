@@ -3,13 +3,40 @@
 //! on a different arm. A reborrow can also reach its own base.
 use super::*;
 
-#[derive(Clone, Copy)]
+// To reach the first conflicting operation, the proposed use
+// must fill *every* gap between the components of old demand.
+// Both kinds of intervals exclude the left endpoint.
 struct Obstacle {
-    // The added interval (definition, use] must cover the first
-    // missing point after 'left' through the last one at 'right'.
-    left: Date,
-    right: Date,
+    missing: Vec<(Date, Date)>,
     cause: (Loss, usize),
+}
+
+#[derive(Default)]
+struct Added {
+    // Each reaching definition contributes one prefix. The same
+    // written insertion can need two or more such prefixes here.
+    until: BTreeMap<Id, Date>,
+    here: Option<Id>,
+}
+
+impl Added {
+    fn reaches(&self, obstacle: &Obstacle) -> bool {
+        let holes = &obstacle.missing;
+        let mut next = 0;
+        for (&birth, &end) in &self.until {
+            // The next old hole starts too early for this prefix.
+            // A later definition cannot help. Otherwise skip all
+            // holes covered through the right end of this prefix.
+            if event(birth) > holes[next].0 {
+                return false;
+            }
+            next += holes[next..].partition_point(|&(_, at)| at <= end);
+            if next == holes.len() {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 pub(super) struct Checks {
@@ -37,7 +64,7 @@ pub(super) fn required(
         if owner >= f.bindings.len() {
             continue;
         }
-        let (mut right, cause) = if let Some(&(k, loss)) = hits.get(&i) {
+        let (right, cause) = if let Some(&(k, loss)) = hits.get(&i) {
             let dot = if let Loss::Update(d) = loss { d } else { k };
             (event(k), (loss, h.events[dot].row))
         } else if !f.bindings[owner].ty.is_reference() {
@@ -51,18 +78,28 @@ pub(super) fn required(
             // its dereference. It does not invalidate the object.
             continue;
         };
-        // The last connected run ending at the obstacle may have
-        // many holders. Its open left endpoint is the last hole.
-        for span in intervals[&i].iter().rev() {
-            if event(span.start) < right && right <= date(&h.turns, span.until) {
-                right = event(span.start);
-            }
-        }
-        let left = date(&h.turns, end.requirement());
-        if right <= left {
+        let mut covered = date(&h.turns, end.requirement());
+        if right <= covered {
             return Err(Error::Carrier);
         }
-        against.insert(i, Obstacle { left, right, cause });
+        let mut missing = vec![];
+        for span in &intervals[&i] {
+            let start = event(span.start);
+            if start >= right || covered >= right {
+                break;
+            }
+            if start > covered {
+                missing.push((covered, start));
+            }
+            covered = covered.max(date(&h.turns, span.until));
+        }
+        if covered < right {
+            missing.push((covered, right));
+        }
+        if missing.is_empty() {
+            return Err(Error::Carrier);
+        }
+        against.insert(i, Obstacle { missing, cause });
     }
     Ok(Checks { against, supply })
 }
@@ -75,28 +112,33 @@ impl Checks {
         h: &History,
         visit: usize,
         slot: Slot,
-        birth: Id,
-        until: Date,
-        here: bool,
+        added: &Added,
     ) -> Check<Option<Interference>> {
         for &issue in self.supply.get(&slot).into_iter().flatten() {
-            let Borrow { source, access, .. } = h.events[issue].action else {
+            let Borrow {
+                source,
+                access,
+                receipt,
+            } = h.events[issue].action
+            else {
                 return Err(Error::Carrier);
             };
             let conflict = self
                 .against
                 .get(&issue)
-                .filter(|x| event(birth) <= x.left && x.right <= until)
+                .filter(|x| added.reaches(x))
                 .map(|x| x.cause);
             if conflict.is_none() {
-                // The new statement itself accesses the slot. If
-                // the issue flows back into the lifetime of its
-                // own base, the new demand covers that issue up
-                // to and including this access.
-                if !here || source.slot != slot || event(issue) >= until {
+                // Only this installation can meet a returning
+                // loan of its own base. Writing the binding kills
+                // the restriction on its previous dereference.
+                if added.here != Some(receipt)
+                    || source.slot != slot
+                    || event(issue) >= added.until[&receipt]
+                {
                     continue;
                 }
-                if !access.through || access.kind != BorrowKind::Mutable || birth >= issue {
+                if !access.through || access.kind != BorrowKind::Mutable || receipt >= issue {
                     return Err(Error::Carrier);
                 }
             }
@@ -150,11 +192,15 @@ pub(super) fn check(paths: &mut Paths<History>, checks: &[Checks]) -> Check<()> 
         if facts.supply.is_empty() {
             continue;
         }
-        let mut dates = BTreeMap::new();
+        let mut dates = BTreeMap::<Key, Added>::new();
         let mut prefix = vec![];
         for (turn, t) in h.turns.iter().enumerate() {
             for &(key, birth) in &edges[&prefix] {
-                dates.insert(key, (birth, entrance(&h.turns, turn), false));
+                dates
+                    .entry(key)
+                    .or_default()
+                    .until
+                    .insert(birth, entrance(&h.turns, turn));
             }
             prefix.push(t.arm);
         }
@@ -162,16 +208,28 @@ pub(super) fn check(paths: &mut Paths<History>, checks: &[Checks]) -> Check<()> 
             for (&slot, a) in g.active.iter().zip(&g.slots) {
                 if let State::Full(k) = a.state {
                     if a.read && h.shared.references.contains_key(&k) {
-                        dates.insert((g.first, slot), (k, (g.cut, g.first, 0), true));
+                        let d = dates.entry((g.first, slot)).or_default();
+                        d.until.insert(k, (g.cut, g.first, 0));
+                        d.here = Some(k);
                     }
                 }
             }
         }
-        for (key, (birth, until, here)) in dates {
+        for (key, added) in dates {
+            // At a later definition the earlier prefix has ended.
+            // This also establishes that a hole crossing the gap
+            // between two prefixes cannot be supplied piecemeal.
+            let mut previous = None;
+            for (&d, &e) in &added.until {
+                if event(d) >= e || previous.is_some_and(|x| x >= event(d)) {
+                    return Err(Error::Carrier);
+                }
+                previous = Some(e);
+            }
             if refused.contains_key(&key) {
                 continue;
             }
-            if let Some(hit) = facts.obstruction(h, visit, key.1, birth, until, here)? {
+            if let Some(hit) = facts.obstruction(h, visit, key.1, &added)? {
                 refused.insert(key, hit);
             }
         }

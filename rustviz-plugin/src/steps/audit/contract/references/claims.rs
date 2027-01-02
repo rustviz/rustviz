@@ -14,6 +14,7 @@ struct Application<'a> {
     columns: &'a [Column],
     transfers: &'a BTreeMap<Id, Transfer>,
     reads_through: &'a [usize],
+    peers: &'a [Facts<'a>],
     stores: BTreeMap<Id, Id>,
     finish: BTreeMap<Id, (Id, usize)>,
 }
@@ -207,12 +208,34 @@ impl Application<'_> {
                 call: saved.call,
                 operand: k,
             };
-            let end = *h
+            let mut end = *h
                 .through_use
                 .get(&(k, holder))
                 .context("missing end through result")?;
             // Check the first test for which this operand is still
             // required, from the independently dated uses of the result.
+            // A reassignment can end the restriction through a name
+            // before the final use of the result itself.
+            let mut reset = false;
+            if kind.through {
+                for (i, e) in h.events.iter().enumerate().skip(k + 1) {
+                    if (i, usize::MAX) > end {
+                        break;
+                    }
+                    match e.action {
+                        Action::Write { target, .. } if target.slot == source.slot => {
+                            end = (i, usize::MAX);
+                            reset = true;
+                            break;
+                        }
+                        Action::Retire { slot } if slot == source.slot => {
+                            end = (i, usize::MAX);
+                            break;
+                        }
+                        _ => (),
+                    }
+                }
+            }
             let test = h
                 .turns
                 .iter()
@@ -223,7 +246,13 @@ impl Application<'_> {
                 None => {
                     ensure!(end.1 == usize::MAX, "result borrow lost on entry");
                     (
-                        BorrowDate::End(h.date(end)?.0),
+                        if reset {
+                            BorrowDate::Reassigned {
+                                assignment: h.date(end)?.0,
+                            }
+                        } else {
+                            BorrowDate::End(h.date(end)?.0)
+                        },
                         Contract::last_token(self.file, self.f, h, end.0)?,
                     )
                 }
@@ -302,6 +331,7 @@ impl Contract {
         f: &Function,
         h: &Facts<'_>,
         reads_through: &[usize],
+        peers: &[Facts<'_>],
     ) -> Result<()> {
         let check = Application {
             file,
@@ -310,6 +340,7 @@ impl Contract {
             columns: &self.columns,
             transfers: &self.transfers,
             reads_through,
+            peers,
             stores: h
                 .events
                 .iter()

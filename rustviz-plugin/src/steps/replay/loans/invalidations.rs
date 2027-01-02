@@ -26,7 +26,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         // ancestors, private adjustments and borrowed parameters.
         // Several receipts can share one index.
         let mut watched = BTreeMap::<usize, BTreeMap<usize, usize>>::new();
-        for c in self.carriers.values().filter(|c| c.receipt.is_some()) {
+        for (_, c) in self.carriers.all().filter(|(_, c)| c.receipt.is_some()) {
             for &index in &c.trail {
                 watched.entry(index).or_default();
             }
@@ -65,7 +65,13 @@ impl<'tcx> Walk<'_, 'tcx> {
             let start = *steps
                 .get(&table.start_index(*reserve))
                 .ok_or(bad(0, "issue off path"))?;
-            let mut after = points.range(start + 1..);
+            // Polonius lists conflicts independently of the
+            // definition through which the address was taken.
+            // A later definition kills this restriction. Uses of
+            // the pointer after its replacement are unrelated.
+            let mut after = points
+                .range(start + 1..)
+                .take_while(|&(&step, _)| self.alive(index, step));
             let Some(&issue) = self.issued.get(&index) else {
                 // A private base used in a coercion is never accessed
                 // again. Its shallow storage end cannot reach *temp.

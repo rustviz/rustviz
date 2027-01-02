@@ -24,7 +24,7 @@ fn returning_a_view_preserves_the_loan_of_the_parameter() {
         assert!(shared.get("ends").is_none());
         let proof = &row["proof"]["Ok"]["loans"];
         assert_eq!(
-            proof["flows"][(slot + 1).to_string()][0],
+            one_definition(&proof["flows"][(slot + 1).to_string()])[0],
             proof["promise"][1]
         );
         assert_eq!(

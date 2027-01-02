@@ -5,7 +5,7 @@ mod conflicts;
 pub(in crate::steps::audit) use conflicts::extension;
 mod order;
 use super::*;
-use crate::steps::words::{Alternative, BorrowedPlace, Line, Readers, Remaining};
+use crate::steps::words::{Alternative, BorrowedPlace, Line, NextValue, Readers, Remaining};
 
 struct Loans<'a> {
     h: &'a Facts<'a>,
@@ -13,6 +13,7 @@ struct Loans<'a> {
     file: &'a File,
     grid: &'a Grid,
     reads_through: &'a [usize],
+    peers: &'a [Facts<'a>],
     end_order: &'a BTreeMap<usize, usize>,
 }
 
@@ -30,6 +31,7 @@ impl Contract {
             file,
             grid,
             reads_through: &member.reads_through,
+            peers: &member.visits,
             end_order: &member.end_order,
         };
         loans.releases(self)?;
@@ -47,6 +49,59 @@ impl Loans<'_> {
             }
             _ => origin,
         }
+    }
+
+    // Check a promise about the next assignment on every
+    // continuation of this prefix. On entry include that decision
+    // and start the search before the first event in its arm.
+    fn next_write(
+        &self,
+        point: (Id, usize),
+        slots: impl Iterator<Item = Slot> + Clone,
+    ) -> Result<(NextValue, Option<Site>)> {
+        let cut = point.0 + usize::from(point.1 == usize::MAX);
+        let prefix = self
+            .h
+            .turns
+            .partition_point(|t| (t.start, t.fork.test.end) <= point);
+        let mut possible = BTreeSet::new();
+        let mut site = None;
+        for peer in self.peers {
+            if peer.turns.len() < prefix
+                || self.h.turns[..prefix]
+                    .iter()
+                    .zip(&peer.turns)
+                    .any(|(a, b)| a.arm != b.arm)
+            {
+                continue;
+            }
+            ensure!(
+                peer.events.get(..cut) == Some(&self.h.events[..cut]),
+                "different prefix at a last use"
+            );
+            for s in slots.clone() {
+                let found = peer
+                    .shared
+                    .references
+                    .range(cut..)
+                    .find(|(_, r)| r.slot == s);
+                if let Some((&k, _)) = found {
+                    let Action::Write { target, .. } = peer.events[k].action else {
+                        bail!("not an assignment after the last use")
+                    };
+                    possible.insert(Some((s, target.token.start, target.token.end)));
+                    site = Some(target.token);
+                } else {
+                    possible.insert(None);
+                }
+            }
+        }
+        ensure!(!possible.is_empty(), "no visit for an end");
+        Ok(match site {
+            None => (NextValue::None, None),
+            Some(t) if possible.len() == 1 => (NextValue::On(t.first), Some(t)),
+            Some(_) => (NextValue::Varies, None),
+        })
     }
 
     fn alternative(t: &history::Turn) -> Alternative {
@@ -159,8 +214,10 @@ impl Loans<'_> {
             }
             let id = match d.by {
                 Holder::Element { .. } => bail!("gap at an element copy"),
-                Holder::Lifetime { .. } => continue,
-                Holder::Storage { .. } => bail!("no carrier at storage end"),
+                Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
+                Holder::Storage { .. } | Holder::Replaced { .. } => {
+                    bail!("no carrier at primary kill")
+                }
                 Holder::Named { receipt, .. } => receipt,
                 Holder::Argument { operand, .. } => match h.events[operand].action {
                     Action::Borrow { .. } if operand == d.issue => continue,
@@ -535,9 +592,29 @@ impl Loans<'_> {
                             );
                             blocked = access.kind == BorrowKind::Mutable;
                         }
-                        let label = match d.by {
-                            Holder::Element { .. } => bail!("gap at an element copy"),
-                            Holder::Storage { .. } => bail!("storage cannot keep a loan alive"),
+                        let mut label = match d.by {
+                            Holder::Element { .. }
+                            | Holder::Storage { .. }
+                            | Holder::Replaced { .. } => {
+                                bail!("end cannot keep a loan alive")
+                            }
+                            Holder::Parameter { slot: s } => {
+                                ensure!(
+                                    s < f.parameters
+                                        && f.bindings[s].mutable
+                                        && matches!(f.bindings[s].ty, Kind::Mutable(_)),
+                                    "missing input lifetime"
+                                );
+                                let Action::Borrow { source, .. } = h.events[d.issue].action else {
+                                    bail!("missing universal issue")
+                                };
+                                restriction.lifetime = true;
+                                links.extend([source.token, f.bindings[s].token]);
+                                if !named.insert(s) {
+                                    continue;
+                                }
+                                f.bindings[s].label.clone()
+                            }
                             Holder::Lifetime {
                                 slot: s,
                                 receipt,
@@ -686,6 +763,24 @@ impl Loans<'_> {
                                 name.clone()
                             }
                         };
+                        let current = match d.by {
+                            Holder::Named { slot, .. }
+                            | Holder::Lifetime {
+                                slot,
+                                argument: None,
+                                ..
+                            }
+                            | Holder::Parameter { slot } => Some(slot),
+                            _ => None,
+                        };
+                        if let Some(s) = current {
+                            if answer.demands.iter().any(|x| {
+                                x.issue == d.issue
+                                    && matches!(x.by,Holder::Parameter{slot} if slot==s)
+                            }) {
+                                label = format!("the lifetime of {}", f.bindings[s].label);
+                            }
+                        }
                         if access.kind == BorrowKind::Shared {
                             holders.push(label);
                         } else {
@@ -700,16 +795,14 @@ impl Loans<'_> {
                     for (issue, &date) in &dates {
                         let end = until[issue];
                         let usage = match end.last().map(|u| u.by) {
-                            Some(Holder::Storage {
-                                last: history::Requirement::Use(op),
-                                ..
-                            }) => (op, usize::MAX),
-                            Some(Holder::Storage {
-                                last: history::Requirement::Entrance { turn },
-                                ..
-                            }) => {
-                                let t = &h.turns[turn];
-                                (t.start, t.fork.test.end)
+                            Some(Holder::Storage { last, .. } | Holder::Replaced { last, .. }) => {
+                                match last {
+                                    history::Requirement::Use(op) => (op, usize::MAX),
+                                    history::Requirement::Entrance { turn } => {
+                                        let t = &h.turns[turn];
+                                        (t.start, t.fork.test.end)
+                                    }
+                                }
                             }
                             _ => completion(h, end),
                         };
@@ -756,7 +849,10 @@ impl Loans<'_> {
                         State::Full(_) => Line::Full(name, b.ty.clone()),
                     }
                 };
-                let claim = Claim::AtBreak(line, answer.permissions(slot, f.parameters));
+                let claim = Claim::AtBreak(
+                    line,
+                    answer.permissions(h.shared.caller_bound.contains(&slot)),
+                );
                 let mut word =
                     Sentence::at(Fact::Gap(i, slot), claim, b.token).to(other.map(|v| v.token));
                 for site in links {
@@ -920,14 +1016,17 @@ impl Loans<'_> {
                         related.push(var.token);
                         related.extend_from_slice(&r.uses);
                     }
+                    let (next, write) = self.next_write(point, departed.iter().map(|r| r.slot))?;
                     let claim = if detached {
                         Claim::Ends {
+                            reset: false,
                             access,
                             owner: label,
                             still,
                         }
                     } else {
                         Claim::Away {
+                            next,
                             here: departed
                                 .iter()
                                 .any(|r| self.reads_through[r.slot] > row)
@@ -946,9 +1045,10 @@ impl Loans<'_> {
                     if detached {
                         (row, word, None)
                     } else {
+                        word = word.to(write);
                         let sender = &mut c.columns[from];
                         let after = if h.events[..t.start].iter().any(|e| {
-                        matches!(e.action, Action::Read {source,mode:Mode::Move,..} if source.slot == from)
+                        matches!(e.action, Action::Read {receipt,mode:Mode::Move,..} if Some(receipt)==departed[0].receipt)
                     }) { Access::None } else { sender.full };
                         sender.add(t.start, row, word.clone(), after);
                         (row, word, Some(Subject::Slot(from)))
@@ -978,10 +1078,53 @@ impl Loans<'_> {
                                 None,
                             )
                         }
+                        Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
+                            let reset = matches!(l.by, Holder::Replaced { .. });
+                            if let Holder::Replaced { last: needed, .. } = l.by {
+                                let valid = match needed {
+                                    history::Requirement::Use(k) => k >= l.after,
+                                    history::Requirement::Entrance { turn } => {
+                                        h.turns[turn].start > l.after
+                                    }
+                                };
+                                ensure!(
+                                    slot == owner
+                                        && valid
+                                        && access.through
+                                        && still.is_none()
+                                        && matches!(h.events[l.after].action,Action::Write{target,..} if target.slot==slot)
+                                        && h.shared.references.contains_key(&l.after),
+                                    "wrong primary end"
+                                );
+                            } else {
+                                ensure!(
+                                    slot < f.parameters
+                                        && access.through
+                                        && matches!(h.events[l.after].action,Action::Retire{slot:s} if s==slot),
+                                    "wrong input end"
+                                );
+                            }
+                            (
+                                Sentence::at(
+                                    Fact::Release(id),
+                                    Claim::Ends {
+                                        reset,
+                                        access,
+                                        owner: label,
+                                        still,
+                                    },
+                                    last,
+                                )
+                                .to(Some(source.token))
+                                .to(Some(f.bindings[slot].token)),
+                                None,
+                            )
+                        }
                         Holder::Lifetime { slot, argument, .. } => {
                             let mut word = Sentence::at(
                                 Fact::Release(id),
                                 Claim::Ends {
+                                    reset: false,
                                     access,
                                     owner: label,
                                     still,
@@ -1039,7 +1182,9 @@ impl Loans<'_> {
                                 })
                                 .map(Self::alternative)
                                 .next_back();
+                            let (next, write) = self.next_write(point, std::iter::once(s))?;
                             let claim = Claim::Release {
+                                next,
                                 here,
                                 access,
                                 still,
@@ -1047,8 +1192,9 @@ impl Loans<'_> {
                                 line: row,
                                 owner: label,
                             };
-                            let word =
-                                Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));
+                            let word = Sentence::at(Fact::Release(id), claim, last)
+                                .to(Some(source.token))
+                                .to(write);
                             let sender = &mut c.columns[s];
                             let after = if matches!(h.events[l.after].action,Action::Read{source,mode:Mode::Move,..} | Action::Mention{source,receipt:None,..} if source.slot==s)
                             {

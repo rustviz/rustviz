@@ -152,7 +152,8 @@ impl<'a> Member<'a> {
             witnesses::verify(file, f, &p.value, &future)
                 .with_context(|| format!("reference evidence of {}", r.name))?;
         }
-        witnesses::candidates(tcx, r.def, histories)?;
+        witnesses::compiler_edges(tcx, r.def, histories)
+            .with_context(|| format!("compiler edges of {}", r.name))?;
         // Nothing computed there is an input to the page reader.
         let visits = Facts::check(tcx, r.def, file, f, histories)?;
         let mut reads_through = vec![0; f.bindings.len()];

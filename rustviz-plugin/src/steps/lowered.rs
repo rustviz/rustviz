@@ -1005,7 +1005,7 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 transfers::read(b, &twice, &program.formats),
-                Err((SecondReference, _))
+                Err((Cycle, _))
             ));
             let mut missing = program
                 .normal

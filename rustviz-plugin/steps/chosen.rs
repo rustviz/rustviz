@@ -27,8 +27,11 @@ fn copies(body: &Value, expected: &[(usize, u64)]) {
         assert_eq!(enter["slot"], slot);
         let proof = &p["value"]["loans"];
         assert_eq!(proof["issues"], json!({}));
-        let flow = proof["flows"]["0"].as_array().unwrap();
-        assert_eq!(flow[0], proof["flows"][(slot + 1).to_string()][1]);
+        let flow = one_definition(&proof["flows"]["0"]).as_array().unwrap();
+        assert_eq!(
+            flow[0],
+            one_definition(&proof["flows"][(slot + 1).to_string()])[1]
+        );
         assert_eq!(flow.last().unwrap(), &proof["promise"][0]);
     }
 }

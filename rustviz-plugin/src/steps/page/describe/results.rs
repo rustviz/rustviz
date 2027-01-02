@@ -143,9 +143,15 @@ impl Book<'_> {
                         line: turn.fork.test.first,
                     }
                 } else {
-                    let after = end.expect("no intervening dispatch").after;
+                    let use_at = end.expect("no intervening dispatch");
+                    let after = use_at.after;
                     links.push(last_use(self.f, self.h, after));
-                    BorrowDate::End(self.h.events[after].row)
+                    let date = self.h.events[after].row;
+                    if matches!(use_at.by, Holder::Replaced { .. }) {
+                        BorrowDate::Reassigned { assignment: date }
+                    } else {
+                        BorrowDate::End(date)
+                    }
                 };
                 Continuation {
                     slice_result: self.h.shared.slices.contains(&call),

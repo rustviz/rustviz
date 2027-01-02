@@ -144,6 +144,78 @@ fn the_last_load_precedes_the_entrance_even_with_two_call_inputs() {
 }
 
 #[test]
+fn each_call_has_its_own_instruction_even_at_the_same_destination() {
+    with_compiler("68/two_calls", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "scores").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(tcx, &file, &grid, r).unwrap();
+        let histories = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let p = histories.single_mut();
+        let local = p.loans.instructions.named[&3];
+        let paths = p.loans.flows.get_mut(&local).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_ne!(paths[0].first(), paths[1].first());
+        assert_eq!(paths[0].last(), paths[1].last());
+        paths.swap(0, 1);
+        let err = Member::derive(tcx, &file, &grid, r)
+            .err()
+            .expect("the first installation took the second path");
+        assert!(
+            format!("{err:#}").contains("wrong path to a reference"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn keeping_the_column_does_not_preserve_the_older_contents() {
+    refused(
+        "68/two_calls",
+        "scores",
+        |_, h| {
+            let old = h.shared.contents[&17];
+            let new = h.shared.contents[&19];
+            assert_eq!(old.root, new.root);
+            assert_ne!(old.since, new.since);
+            h.shared.contents.insert(17, new);
+            None
+        },
+        "wrong current contents",
+    );
+}
+
+#[test]
+fn each_name_has_one_last_read_per_installation() {
+    with_compiler("68/old_title", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "announce").unwrap();
+        let paths = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let future = witnesses::Continuations::collect(paths.iter().map(|p| &p.value)).unwrap();
+        let p = paths.values_mut().next().unwrap();
+        let Ok(f) = &r.written else { panic!() };
+        witnesses::verify(&file, f, p, &future).unwrap();
+        let mut values = p
+            .loans
+            .instructions
+            .pointers
+            .iter_mut()
+            .filter(|p| p.slot == Some(4));
+        let first = values.next().unwrap();
+        let second = values.next().unwrap();
+        assert!(first.used.unwrap() <= second.defined && second.defined < second.used.unwrap());
+        first.used = second.used;
+        let e = witnesses::verify(&file, f, p, &future).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("wrong last use of a pointer"),
+            "{e:#}"
+        );
+    });
+}
+
+#[test]
 fn the_public_order_cannot_replace_the_order_of_the_compiler_edges() {
     with_compiler("68/at_the_switch", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -1068,4 +1140,71 @@ fn the_uninstalled_slot_can_require_a_lifetime_but_cannot_have_the_address() {
         },
         "wrong last demand",
     );
+}
+
+#[test]
+fn the_old_receipt_and_the_demand_past_its_end_are_both_checked() {
+    use history::{Holder, Loss, Requirement};
+    refused(
+        "68/repeated_borrow",
+        "second",
+        |_, h| {
+            let r = h.shared.references.values_mut().next().unwrap();
+            assert!(matches!(r.lost.take(), Some(Loss::Borrow(_))));
+            None
+        },
+        "wrong reference or first obstacle",
+    );
+    refused(
+        "68/changed_base",
+        "new_address",
+        |_, h| {
+            let end = h.shared.ends[0].last_mut();
+            let Holder::Replaced { last, .. } = &mut end.by else {
+                panic!()
+            };
+            assert!(matches!(*last, Requirement::Use(k) if k > end.after));
+            *last = Requirement::Use(end.after);
+            None
+        },
+        "wrong last demand",
+    );
+    refused(
+        "68/caller_lifetime",
+        "another_arm",
+        |v, h| {
+            if v == 1 {
+                assert!(h.shared.caller_bound.remove(&3));
+            }
+            None
+        },
+        "wrong lifetime bound on a replacement",
+    );
+}
+
+#[test]
+fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
+    for name in ["two", "one"] {
+        refused(
+            "68/two_intervals",
+            name,
+            |_, h| {
+                let a = h
+                    .gaps
+                    .iter_mut()
+                    .find_map(|g| match g.first {
+                        16 => Some(&mut g.slots[5]),
+                        25 => Some(&mut g.slots[2]),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(a.interference.take().is_some());
+                assert!(a.invalid.is_none() && !a.read && a.assign);
+                a.read = true;
+                a.exclusive = true;
+                None
+            },
+            "wrong permissions at break",
+        );
+    }
 }

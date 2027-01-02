@@ -126,6 +126,7 @@ pub(super) fn offer<'a>(
                                 &branch::Plan::new(file, f, h),
                                 products.pop().unwrap(),
                             );
+                            branch::extensions(file, f, path, &mut b);
                             if let Some(mut request) = project::Request::new(file, f, &b) {
                                 request.observe(path, &b);
                                 request.apply(&mut b);

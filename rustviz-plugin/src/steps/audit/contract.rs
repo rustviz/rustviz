@@ -1920,7 +1920,7 @@ impl Contract {
         }
         c.settle(file, f, h)?;
         c.statements(file, f, h)?;
-        c.check_sentences(file, f, h, &member.reads_through)?;
+        c.check_sentences(file, f, h, &member.reads_through, &member.visits)?;
         Ok(c)
     }
 }

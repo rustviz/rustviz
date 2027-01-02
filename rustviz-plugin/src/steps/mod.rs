@@ -77,7 +77,6 @@ pub(super) enum Reason {
     UnsupportedStatement,
     Expression,
     ChangedOperand,
-    SecondReference,
     Adjustment,
     Call,
     Projection,

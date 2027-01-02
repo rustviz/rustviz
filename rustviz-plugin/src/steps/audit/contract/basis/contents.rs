@@ -11,28 +11,36 @@ pub(super) struct Objects {
     pub targets: BTreeMap<Id, Slot>,
 }
 
+// For an unknown result the first *receipt* distinguishes successive
+// deliveries to one name. A move preserves that receipt.
+type Address = (Slot, Option<Id>);
+
 impl Sources {
     // The lifetime relation identifies obligations, never the
     // actual place behind a returned pointer. Give the result its
     // own contents starting at the first installation, and follow
     // that identity across copies, moves and later reborrows.
-    fn address(&self, receipt: Id, places: &BTreeMap<Id, Slot>) -> Result<Slot> {
+    fn address(&self, receipt: Id, places: &BTreeMap<Id, Address>) -> Result<Address> {
         let r = self
             .references
             .get(&receipt)
             .context("untraceable pointer")?;
         match r.origin {
-            Origin::Parameter(slot) => Ok(slot),
+            Origin::Parameter(slot) => Ok((slot, None)),
             Origin::Literal => bail!("no object for a literal"),
             Origin::Result(call) => places.get(&call).copied().context("no result place"),
             Origin::Issue(head) => {
-                if let Some(call) = self.returned_by.get(&head) {
+                if let Some(call) = self.paths[&head]
+                    .iter()
+                    .rev()
+                    .find_map(|k| self.returned_by.get(k))
+                {
                     return places.get(call).copied().context("no reborrowed place");
                 }
                 let root = &self.loans[&self.paths[&head][0]];
                 match self.references.get(&root.receipt).map(|r| r.origin) {
-                    None => Ok(root.owner),
-                    Some(Origin::Parameter(slot)) => Ok(slot),
+                    None => Ok((root.owner, None)),
+                    Some(Origin::Parameter(slot)) => Ok((slot, None)),
                     _ => bail!("missing root of pointer"),
                 }
             }
@@ -48,7 +56,7 @@ impl Basis<'_> {
     ) -> Result<Objects> {
         let f = self.f;
         use Action::*;
-        let mut latest = vec![None; f.bindings.len()];
+        let mut latest = BTreeMap::new();
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
         // The object named beside a reference and the one reached
@@ -57,7 +65,7 @@ impl Basis<'_> {
         let mut places = BTreeMap::new();
         for (&receipt, r) in &sources.references {
             if let Origin::Result(call) = r.origin {
-                places.entry(call).or_insert(r.slot);
+                places.entry(call).or_insert((r.slot, Some(receipt)));
             }
             if r.origin != Origin::Literal {
                 targets.insert(receipt, sources.address(receipt, &places)?);
@@ -65,15 +73,26 @@ impl Basis<'_> {
         }
         let address = |receipt| targets.get(&receipt).copied().context("missing object");
         for (id, e) in self.events.iter().enumerate() {
-            let current = |root: Slot| -> Result<Contents> {
-                let since = latest[root].context("no current contents")?;
-                Ok(Contents { root, since })
+            let current = |place: Address| -> Result<Contents> {
+                let since = *latest.get(&place).context("no current contents")?;
+                Ok(Contents {
+                    root: place.0,
+                    since,
+                })
             };
             let mut need = None;
             match &e.action {
-                Enter { slot } => latest[*slot] = Some(id),
+                Enter { slot } => {
+                    latest.insert((*slot, None), id);
+                }
                 Write { target, .. } => {
-                    latest[target.slot] = Some(id);
+                    if !reference(&f.bindings[target.slot].ty) {
+                        latest.insert((target.slot, None), id);
+                    } else if let Some(&place @ (_, Some(first))) = targets.get(&id) {
+                        if first == id {
+                            latest.insert(place, id);
+                        }
+                    }
                 }
                 Read { source, .. } if reference(&f.bindings[source.slot].ty) => {}
                 Load {
@@ -89,7 +108,8 @@ impl Basis<'_> {
                     receipt,
                 } => {
                     let v = &f.bindings[source.slot];
-                    let root = address(*receipt)?;
+                    let place = address(*receipt)?;
+                    let root = place.0;
                     let owner = &f.bindings[root];
                     let ty = match &v.ty {
                         Kind::Mutable(t) => Kind::Value(t.clone()),
@@ -102,7 +122,7 @@ impl Basis<'_> {
                         ensure!(ty == owner.ty, "different referent types");
                     } else {
                         ensure!(
-                            root < f.parameters || places.values().any(|&s| s == root),
+                            root < f.parameters || places.values().any(|&v| v == place),
                             "unidentified external input"
                         );
                     }
@@ -131,9 +151,9 @@ impl Basis<'_> {
                         DropThrough { .. } => ensure!(drops(&ty), "unnecessary indirect drop"),
                         _ => {}
                     }
-                    need = Some(current(root)?);
+                    need = Some(current(place)?);
                     if matches!(e.action, Store { .. }) {
-                        latest[root] = Some(id)
+                        latest.insert(place, id);
                     }
                 }
                 Read {
@@ -145,7 +165,7 @@ impl Basis<'_> {
                     value: receipt,
                     cause: Cause::Exit(slot) | Cause::Replace(slot),
                 } => {
-                    let from = current(*slot)?;
+                    let from = current((*slot, None))?;
                     if from.since != *receipt {
                         need = Some(from)
                     }
@@ -156,7 +176,7 @@ impl Basis<'_> {
                             ..
                         }
                     ) {
-                        latest[*slot] = None
+                        latest.remove(&(*slot, None));
                     }
                 }
                 Call { args, .. } => {
@@ -179,7 +199,7 @@ impl Basis<'_> {
                                 if access.through {
                                     address(receipt)?
                                 } else {
-                                    source.slot
+                                    (source.slot, None)
                                 }
                             }
                             Read {
@@ -191,16 +211,16 @@ impl Basis<'_> {
                             }
                             _ => continue,
                         };
-                        grants.push(current(root)?);
+                        grants.push((root, current(root)?));
                     }
                     if !grants.is_empty() {
-                        for old in &grants {
+                        for &(place, old) in &grants {
                             ensure!(
-                                latest[old.root].replace(id) == Some(old.since),
+                                latest.insert(place, id) == Some(old.since),
                                 "two mutable arguments overlap"
                             )
                         }
-                        writable.insert(id, grants);
+                        writable.insert(id, grants.into_iter().map(|(_, c)| c).collect());
                     }
                 }
                 _ => {}
@@ -212,7 +232,7 @@ impl Basis<'_> {
         Ok(Objects {
             contents,
             writable,
-            targets,
+            targets: targets.into_iter().map(|(k, (s, _))| (k, s)).collect(),
         })
     }
 }

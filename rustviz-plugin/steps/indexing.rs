@@ -265,7 +265,7 @@ fn a_shared_slice_receiver_brings_a_lifetime_without_a_local_loan() {
     assert_eq!(h["shared"]["results"], json!({"5": []}));
     let loans = &prefix["proof"]["Ok"]["loans"];
     assert_eq!(loans["issues"], json!({}));
-    assert!(loans["reborrows"]["0"].is_object());
+    assert!(one_definition(&loans["reborrows"]["0"]).is_object());
 
     let main = &bodies[1]["values"]["Ok"];
     assert_eq!(main["shared"]["results"], json!({"4": [2]}));
