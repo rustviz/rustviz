@@ -58,6 +58,30 @@ pub(super) fn altered(
 }
 
 #[test]
+fn a_lifetime_already_required_when_a_new_loan_begins() {
+    use crate::steps::words::BorrowDate;
+    altered(
+        "112/at_generation",
+        "later",
+        Fact::Event(12),
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            // The last use through the new address alone misses
+            // the obligation for q, which was installed earlier.
+            assert_eq!(c.until, BorrowDate::End(17));
+            c.until = BorrowDate::End(16);
+        },
+        "so this borrow ends on L16.",
+        "wrong adjustment or date through result",
+    );
+}
+
+#[test]
 fn a_later_print_does_not_prolong_the_restriction_on_the_pointer() {
     use crate::steps::words::BorrowDate;
     altered(

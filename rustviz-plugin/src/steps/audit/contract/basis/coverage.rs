@@ -324,6 +324,13 @@ impl Checked {
             }
             ensure!(n.until <= run.right.0, "partial lifetime overlap");
             n.from = n.from.max(issue);
+            // At generation all the requirements already in force
+            // meet. Even the issuing operand can continue through
+            // a lifetime whose current receipt is older than the
+            // issue. The reverse sweep saw those starts last.
+            if n.from == issue {
+                self.through.insert((issue, n.demand.by), run.right.0);
+            }
             self.keepers.push(n);
         }
         Ok(run.right)

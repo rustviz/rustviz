@@ -4445,6 +4445,11 @@ fn moves_and_omissions_reach_the_library() {
             (7, 0, 0),
         ),
         (
+            "at_generation",
+            include_str!("../../rustviz-plugin/steps/112/at_generation.rs"),
+            (5, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

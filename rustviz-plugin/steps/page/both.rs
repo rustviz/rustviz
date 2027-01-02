@@ -4,6 +4,47 @@ use super::super::{check_compiler, check_edit, checked, gap};
 use super::*;
 
 #[test]
+fn the_requirement_on_q_can_predate_the_loan_on_a() {
+    let src = include_str!("../112/at_generation.rs");
+    let rows = checked("112/at_generation");
+    let take = "let moved = a;";
+    let later = &rows[1]["values"]["Ok"];
+    check_edit(src, later, 17, 0, "take", take, &[("E0505", 17, 16)]);
+    check_edit(src, later, 18, 0, "take", take, &[]);
+    // In other, q has the same value and the same use as in later.
+    // This time its lifetime has no connection with p.
+    let other = &rows[3]["values"]["Ok"];
+    check_edit(src, other, 31, 0, "take", take, &[]);
+
+    let page = draw("112/at_generation");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut borrows = marks(&d, "arrow").filter(|m| {
+        m.attribute("data-rv-label") == Some("a") && m.attribute("data-rv-to-label") == Some("trim")
+    });
+    for (row, phrase, site) in [
+        ("9", "ends on L10.", json!([[10, 4, 12]])),
+        ("16", "ends on L17.", json!([[17, 4, 12]])),
+        ("24", "ends on L24.", json!([[24, 4, 5]])),
+        ("30", "ends on L30.", json!([[30, 4, 5]])),
+        (
+            "37",
+            "still active at the test on L38.",
+            json!([[38, 7, 8]]),
+        ),
+    ] {
+        let arrow = borrows.next().unwrap();
+        assert!(at(arrow, row, "a"));
+        assert!(arrow
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(phrase));
+        let info = details(arrow);
+        assert!(info["pieces"].as_array().unwrap().contains(&site));
+    }
+    assert!(borrows.next().is_none());
+}
+
+#[test]
 fn naming_a_pointer_does_not_take_its_value() {
     let src = include_str!("../36/only_a_place.rs");
     let rows = checked("36/only_a_place");

@@ -406,6 +406,29 @@ or the answer about the insertion.
    immediately before the use of `r`. Only `shorter` permits
    it. A value of sufficient lifetime works in all three.
 
+**At generation.** In [later](112/at_generation.rs),
+`q` receives a slice of `b` through `p`. Then `p` receives
+a slice of `a`. Nothing copies that new address to `q`.
+Yet the use of `q` on line 17 requires the lifetime of
+`p`. Rust rejects moving `a` before the print and accepts
+it immediately afterwards. In `other`, `q` takes its
+slice from `b` directly. The same move before the print
+works there.
+
+A sweep by decreasing start reaches the interval for the
+argument of `a.trim()` before the older interval for `q`.
+Dating the issuing operand at that point would lose the
+print. Every interval already open at generation overlaps
+that operand. All such intervals start at generation for
+this issue, so give each the right end of that whole
+component, including any subsequent continuations. The
+overlap proves reachability in one direction. In the
+other, a demand beyond the first gap cannot contribute.
+In `before` the print precedes the borrow. The earlier
+interval ends too soon and adds nothing. The same rule
+dates the first test crossed in `again` and the selected
+borrow after a join in `earlier`.
+
 A phrase with “until you assign it a new value” makes an
 additional assertion. A move, missing initialization or
 irreversible first conflict on an arrival stays an objection
