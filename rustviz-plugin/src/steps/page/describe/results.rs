@@ -164,16 +164,6 @@ impl Book<'_> {
         )
     }
 
-    pub(super) fn unused_result(&self, call: Id, issue: Id) -> bool {
-        matches!(self.to[call], Destination::Unused)
-            && self
-                .h
-                .shared
-                .results
-                .get(&call)
-                .is_some_and(|loans| loans.contains(&issue))
-    }
-
     // A later slot can be a copy of the result, and only some of the
     // original arguments need have anything to do with this owner.
     pub(super) fn via(&self, origin: Origin, links: &mut Vec<Site>) -> Option<String> {

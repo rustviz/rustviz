@@ -284,6 +284,63 @@ impl Application<'_> {
         Ok(())
     }
 
+    // Being kept until a call returns does not by itself make a
+    // loan a supplier of its result. Check the required inputs
+    // and the type also when the end is part of the borrow sign.
+    fn discarded(&self, call: Id, issue: Id) -> Result<bool> {
+        let h = self.h;
+        if h.recipients.get(&call) != Some(&None) {
+            return Ok(false);
+        }
+        let Action::Call {
+            ref result,
+            ref args,
+            ref requires,
+            ..
+        } = h.events[call].action
+        else {
+            bail!("no returning call")
+        };
+        let supplies = requires.iter().any(|r| {
+            let Input::From(k) = *args[r.position].address(h.events) else {
+                return false;
+            };
+            h.shared
+                .arguments
+                .get(&k)
+                .is_some_and(|a| a.call == call && a.issues.contains(&issue))
+        });
+        ensure!(
+            supplies
+                == h.shared
+                    .results
+                    .get(&call)
+                    .context("missing discarded result")?
+                    .contains(&issue),
+            "wrong supplier of discarded result"
+        );
+        if supplies {
+            let Action::Borrow { source, access, .. } = h.events[issue].action else {
+                bail!("missing input loan")
+            };
+            ensure!(
+                match result {
+                    Kind::Shared(_) =>
+                        access.kind == BorrowKind::Shared
+                            && (!access.through
+                                || self.f.bindings[source.slot].ty.is_mutable_reference()),
+                    Kind::Mutable(_) =>
+                        access.kind == BorrowKind::Mutable
+                            && !access.through
+                            && !h.shared.weakens(issue),
+                    _ => false,
+                },
+                "wrong borrow for discarded reference"
+            );
+        }
+        Ok(supplies)
+    }
+
     fn release(&self, i: usize, claim: &Claim) -> Result<()> {
         let h = self.h;
         let end = h.shared.ends.get(i).context("no such release")?;
@@ -325,12 +382,10 @@ impl Application<'_> {
                 && *access == kind,
             "wrong release by call"
         );
-        let discarded = h.recipients.get(&call) == Some(&None)
-            && h.shared
-                .results
-                .get(&call)
-                .is_some_and(|v| v.contains(&end.issue));
-        ensure!(unused == discarded, "wrong reason for release");
+        ensure!(
+            unused == self.discarded(call, end.issue)?,
+            "wrong reason for release"
+        );
         Ok(())
     }
 }

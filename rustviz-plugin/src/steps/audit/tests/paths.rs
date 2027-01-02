@@ -1444,6 +1444,101 @@ fn a_direct_end_follows_its_argument_even_when_the_other_owner_varies() {
 }
 
 #[test]
+fn only_a_required_input_ends_because_a_result_is_unused() {
+    refused(
+        "98/first_input",
+        "read",
+        |visit, h| {
+            if visit == 1 {
+                // Both saved inputs keep a borrowed until return. Only
+                // the one selected for x can supply the returned address.
+                let issues = h.shared.results.get_mut(&15).unwrap();
+                assert_eq!(&issues[..], &[5]);
+                issues[0] = 2;
+            }
+            None
+        },
+        "wrong issues required by a result",
+    );
+    refused(
+        "98/first_input",
+        "read",
+        |visit, h| {
+            if visit == 0 {
+                // Changing the required position leaves the issue set
+                // unchanged on this visit. The signature still rules it out.
+                let Action::Call { requires, .. } = &mut h.events[15].action else {
+                    unreachable!()
+                };
+                assert_eq!(requires[0].position, 0);
+                requires[0].position = 1;
+            }
+            None
+        },
+        "wrong required input, occurrence",
+    );
+    refused(
+        "98/unused_view",
+        "part",
+        |_, h| {
+            // A parent of an indirect input is kept until return too.
+            let issues = h.shared.results.get_mut(&6).unwrap();
+            assert_eq!(&issues[..], &[4]);
+            issues[0] = 1;
+            None
+        },
+        "wrong issues required by a result",
+    );
+    refused(
+        "98/unused_view",
+        "whole",
+        |_, h| {
+            let Action::Call { result, .. } = &mut h.events[3].action else {
+                unreachable!()
+            };
+            assert!(result.is_mutable_reference());
+            *result = Kind::Shared(crate::steps::words::Ground::String);
+            None
+        },
+        "wrong contents delivered by call",
+    );
+    refuse_phrases(
+        "98/first_input",
+        &[
+            (
+                "first has returned, so",
+                "The result of first isn’t used, so",
+            ),
+            (
+                "The result of first isn’t used, so",
+                "first has returned, so",
+            ),
+            ("used for argument 2", "used for argument 1"),
+            ("[[11,10,11]]", "[[11,13,14]]"),
+        ],
+    );
+    refuse_phrases(
+        "98/unused_view",
+        &[
+            ("The result of trim isn’t used, so", "trim has returned, so"),
+            ("trim has returned, so", "The result of trim isn’t used, so"),
+            (
+                "immutable borrow of what p points to ends",
+                "immutable borrow of p ends",
+            ),
+            (
+                "this mutable borrow of a ends",
+                "this immutable borrow of a ends",
+            ),
+            (
+                "The mutable reference that identity",
+                "The immutable reference that identity",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn the_argument_number_belongs_to_the_address() {
     refuse_phrases(
         "69/same_return",

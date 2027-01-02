@@ -57,9 +57,17 @@ impl<'a> View<'a> {
         &self.table.payments.until[self.row.0]
     }
 
-    pub fn sending(self, id: Id) -> bool {
+    fn expiry(self, id: Id) -> &'a payments::Expiry {
         let (at, n) = self.table.payments.placement[self.row.0][&id];
-        self.table.payments.ends[&at][n].arrows & self.row.bit() != 0
+        &self.table.payments.ends[&at][n]
+    }
+
+    pub fn sending(self, id: Id) -> bool {
+        self.expiry(id).arrows & self.row.bit() != 0
+    }
+
+    pub fn discarded_result(self, id: Id) -> bool {
+        matches!(self.expiry(id).reason, payments::Reason::Unused)
     }
 
     pub fn number(self, issue: Id) -> Option<usize> {

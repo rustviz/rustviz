@@ -143,9 +143,10 @@ impl<'h> Table<'h> {
             labels: Labels::default(),
         };
         table.structure = Structure::collect(&table)?;
-        table.collect_payments()?;
+        let deliveries = Deliveries::trace(&table)?;
+        table.collect_payments(&deliveries)?;
         table.questions = Questions::collect(f, &table)?;
-        table.delivery = Deliveries::collect(file, f, &table)?;
+        table.delivery = deliveries.place(file, f, &table)?;
         table.marks = Marks::collect(f, &table)?;
         table.consequences = Consequences::collect(f, &table)?;
         table.packing = Packing::select(&table, f)?;

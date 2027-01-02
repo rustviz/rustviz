@@ -1235,7 +1235,7 @@ impl Book<'_> {
             Holder::Named { slot: s, .. } => (Port::Column(s), release(last(s))),
             Holder::Argument { call, .. } => (
                 Port::Function(call),
-                release(if self.unused_result(call, issue) {
+                release(if self.view.discarded_result(id) {
                     EndCause::Unused(self.body.calls[&call].0.clone())
                 } else {
                     EndCause::Call(self.body.calls[&call].0.clone())

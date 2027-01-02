@@ -17,7 +17,7 @@ fn visits(m: Node<'_, '_>) -> u64 {
     set
 }
 
-fn split(mark: Node<'_, '_>, d: &Details) -> Links {
+pub(super) fn split(mark: Node<'_, '_>, d: &Details) -> Links {
     let [item] = d.items.as_slice() else {
         panic!("combined release")
     };

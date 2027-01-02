@@ -33,6 +33,7 @@ pub(super) struct Expiry {
 pub(super) enum Reason {
     Last(Vec<Slot>),
     Call,
+    Unused,
     Element,
     Storage(Slot),
     Changed(Option<Slot>),
@@ -43,7 +44,7 @@ pub(super) enum Reason {
 // Distinguish facts which could still require different words.
 // A continued restriction has a separate support, determined
 // after *all* of these payments.
-fn reason(h: &History, e: &history::LoanEnd) -> Reason {
+fn reason(h: &History, to: &[delivery::Use], e: &history::LoanEnd) -> Reason {
     let owner = h.shared.loans[&e.issue].owner;
     match &e.point {
         End::Entry { departed, .. } => Reason::Last(departed.iter().map(|d| d.slot).collect()),
@@ -54,6 +55,15 @@ fn reason(h: &History, e: &history::LoanEnd) -> Reason {
                 argument: None,
                 ..
             } => Reason::Last(vec![slot]),
+            Holder::Argument { call, .. }
+                if matches!(to[call], delivery::Use::Unused)
+                    && h.shared
+                        .results
+                        .get(&call)
+                        .is_some_and(|loans| loans.contains(&e.issue)) =>
+            {
+                Reason::Unused
+            }
             Holder::Argument { .. }
             | Holder::Lifetime {
                 argument: Some(_), ..
@@ -160,7 +170,7 @@ impl Table<'_> {
         self.date(row, Local::Event(id)).map(Some)
     }
 
-    pub(super) fn collect_payments(&mut self) -> Result<()> {
+    pub(super) fn collect_payments(&mut self, deliveries: &Deliveries) -> Result<()> {
         let sheets = order::sheets_for(
             self.arrivals.iter().map(|a| (a.history, a.first)),
             |i, _, e| {
@@ -242,9 +252,10 @@ impl Table<'_> {
                 .chunk_by(|&i, &j| sheet.class(i).date == sheet.class(j).date)
             {
                 let date = sheet.class(group[0]).date;
+                let to = &deliveries.consumers[i];
                 let ordered = group
                     .iter()
-                    .map(|&id| ((sheet.class(id), reason(h, &h.shared.ends[id])), id))
+                    .map(|&id| ((sheet.class(id), reason(h, to, &h.shared.ends[id])), id))
                     .collect();
                 batches.entry(date).or_default().push((row, ordered));
             }

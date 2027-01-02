@@ -522,11 +522,11 @@ fn sign_endpoint(arrow: Node<'_, '_>, enter: bool) -> (usize, usize) {
     (u.parse().unwrap(), v.parse().unwrap())
 }
 
-// A choice gives the receiving function one sign for each
-// selected input. An unused result then stands on its own
-// track, after all those supplies. Match the other signs by
-// their endpoints and by the visits printed on each mark.
-fn after_selection<'a>(
+// On a branching page a result after a selected input has
+// a separate sign. An ordinary call can instead have several
+// returns on disjoint visits. Pair every other sign with one
+// endpoint using both its coordinates and its visit set.
+fn projected_signs<'a>(
     group: Node<'a, 'a>,
     result: Node<'a, 'a>,
     source: &Source<'_>,
@@ -537,7 +537,9 @@ fn after_selection<'a>(
     let d = caption(result, source);
     let path = &d.pieces[0];
     let start = source.bytes(path[0]).start as u64;
-    assert_eq!(d.items[0].fact["At"].as_u64(), Some(start));
+    let separate = d.items[0].fact["At"].is_number();
+    let role = if separate { "At" } else { "Function" };
+    assert_eq!(d.items[0].fact[role].as_u64(), Some(start));
     let position = |n: Node<'_, '_>| {
         let hit = n.first_element_child().unwrap();
         (number(hit, "x") + 10, number(hit, "y") + 13)
@@ -547,7 +549,7 @@ fn after_selection<'a>(
         .filter(|n| {
             n.attribute("data-rv-kind") == Some("fn")
                 && n.attribute("data-rv-var") == Some(key)
-                && n != &result
+                && (!separate || n != &result)
         })
         .collect();
     let mut visits = 0;
@@ -556,7 +558,7 @@ fn after_selection<'a>(
         assert_eq!(bits & support, bits);
         let input = caption(sign, source);
         assert!(input.pieces.contains(path));
-        if bits != support && input.pieces.get(1) == Some(path) {
+        if separate && bits != support && input.pieces.get(1) == Some(path) {
             assert!(position(sign).1 < position(result).1);
             visits |= bits;
         }
@@ -576,6 +578,10 @@ fn after_selection<'a>(
             })
             .expect("own sign for the argument or return");
         signs.swap_remove(endpoint);
+    }
+    if !separate {
+        assert!(signs.is_empty(), "extra attached function sign");
+        return;
     }
     for sign in signs {
         assert!(sign
@@ -633,31 +639,73 @@ fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a st
         let x = number(hit, "x") + 10;
         let y = number(hit, "y") + 13;
         let d = caption(sign, source);
-        if d.items[0].fact["At"].is_number() {
-            after_selection(
-                group,
-                sign,
-                source,
-                &endpoints.remove(id).unwrap_or_default(),
-            );
-            continue;
+        let projected = sign.has_attribute("data-rv-ways");
+        let at_call = endpoints.remove(id).unwrap_or_default();
+        if projected {
+            projected_signs(group, sign, source, &at_call);
+            if d.items[0].fact["At"].is_number() {
+                continue;
+            }
         }
         let mut incoming = BTreeMap::new();
         let mut ends = BTreeMap::new();
-        for (input, arrow) in endpoints.remove(id).unwrap_or_default() {
+        let mut paid = BTreeMap::new();
+        for (input, arrow) in at_call {
             let at = sign_endpoint(arrow, input);
             // Disjoint arrows can share a height. Order the
             // operands by their own facts and check both axes.
-            let fact = &caption(arrow, source).items[0].fact;
+            let details = caption(arrow, source);
+            let fact = &details.items[0].fact;
             if input {
-                let k = fact["Event"]
-                    .as_u64()
-                    .or_else(|| fact["Direct"][0].as_u64())
-                    .unwrap();
+                let k = if projected {
+                    // Projected inputs are ordered by written occurrence.
+                    // A save on one arm would need a separate sign above.
+                    let start = source.bytes(details.pieces[0][0]).start as u64;
+                    assert_eq!(mask(sign, "data-rv-ways"), mask(arrow, "data-rv-ways"));
+                    assert_eq!(
+                        fact["At"].as_u64().or_else(|| fact["DirectAt"].as_u64()),
+                        Some(start)
+                    );
+                    start
+                } else {
+                    fact["Event"]
+                        .as_u64()
+                        .or_else(|| fact["Direct"][0].as_u64())
+                        .unwrap()
+                };
                 assert!(incoming.insert(k, (at, arrow)).is_none());
             } else {
                 assert_eq!(arrow.attribute("data-rv-event"), Some("end_borrow"));
-                assert!(ends.insert(fact["Release"].as_u64().unwrap(), at).is_none());
+                let key = if projected {
+                    // One issue can end at one call for two reasons.
+                    // Each visit must pay for it at most once.
+                    let return_at = fact
+                        .get("ReleaseAt")
+                        .or_else(|| fact.get("ReleaseOn"))
+                        .unwrap();
+                    let issue = return_at[0].as_u64().unwrap();
+                    assert_eq!(return_at[1], d.items[0].fact["Function"]);
+                    assert_eq!(details.pieces[0], d.pieces[0]);
+                    let bits = mask(arrow, "data-rv-ways");
+                    let mut record = |issue, visits| {
+                        let seen = paid.entry(issue).or_insert(0u64);
+                        assert_eq!(*seen & visits, 0);
+                        *seen |= visits;
+                    };
+                    if fact.get("ReleaseOn").is_some() {
+                        for (bit, links) in releases::split(arrow, &details) {
+                            assert_eq!(links[0], d.pieces[0]);
+                            record(source.bytes(links[1][0]).start as u64, bit);
+                        }
+                    } else {
+                        assert_eq!(source.bytes(details.pieces[1][0]).start as u64, issue);
+                        record(issue, bits);
+                    }
+                    (issue, bits)
+                } else {
+                    (fact["Release"].as_u64().unwrap(), 0)
+                };
+                assert!(ends.insert(key, at).is_none());
             }
         }
         assert_eq!(counts[id], (incoming.len() + ends.len()).max(1));

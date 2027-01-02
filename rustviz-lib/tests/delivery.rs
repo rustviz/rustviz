@@ -4312,6 +4312,16 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "first_input",
+            include_str!("../../rustviz-plugin/steps/98/first_input.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "unused_view",
+            include_str!("../../rustviz-plugin/steps/98/unused_view.rs"),
+            (3, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

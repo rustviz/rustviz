@@ -278,7 +278,8 @@ impl Reader<'_> {
             EndCause::AfterCopy => self.take("Rust has copied the element, so ")?,
             EndCause::Unused(call) => {
                 ensure!(
-                    access.direct_shared() || access.kind == BorrowKind::Mutable && !access.through,
+                    access.kind == BorrowKind::Shared
+                        || access.kind == BorrowKind::Mutable && !access.through,
                     "wrong discarded result"
                 );
                 self.take("The result of ")?;

@@ -360,6 +360,7 @@ impl Application<'_> {
                     owner,
                     still,
                     joined: true,
+                    result,
                     ..
                 },
             ) => {
@@ -368,6 +369,14 @@ impl Application<'_> {
                         && h.shared.arguments[operand].call == *call
                         && matches!(h.events[*after].action, Action::Complete {call:k} if k==*call),
                     "wrong end joined with argument"
+                );
+                let unused = self.discarded(*call, end.issue)?;
+                ensure!(
+                    match result {
+                        Some(c) => unused && matches!(c.to, Receipt::Unused),
+                        None => !unused,
+                    },
+                    "wrong result at joined end"
                 );
                 (owner, still)
             }
