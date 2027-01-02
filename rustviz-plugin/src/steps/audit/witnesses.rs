@@ -278,6 +278,25 @@ fn projected_addresses(file: &File, f: &Function, proof: &Proof) -> Result<()> {
             "wrong projected field"
         );
         let outer = file.site(span).context("missing address span")?;
+        if source.receiver.is_some() {
+            let Some(Write {
+                target,
+                input: Input::From(id),
+                ..
+            }) = events.get(i + 1).map(|e| &e.action)
+            else {
+                bail!("projected pattern without a receiver")
+            };
+            ensure!(
+                *id == i
+                    && target.token == field.token
+                    && outer.start <= field.token.start
+                    && outer.end == field.token.end
+                    && e.row == source.token.first,
+                "wrong projected pattern instruction"
+            );
+            continue;
+        }
         let mut pos = outer.start;
         let mut tokens = vec![];
         for t in crate::steps::file::selector_tokens(file.snippet(outer), FrontmatterAllowed::No) {

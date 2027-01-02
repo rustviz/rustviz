@@ -107,7 +107,7 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     // Reborrowing through a shared pointer preserves the grant.
     // Its object can have a longer path than the grant's subject.
-    fn loan(
+    pub(super) fn loan(
         &mut self,
         source: Place,
         field: Option<Selection>,

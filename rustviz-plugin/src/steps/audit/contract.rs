@@ -2078,9 +2078,11 @@ impl Contract {
                 } => {
                     ensure!(
                         source.token.first == row
-                            && source.token.end <= pattern.start
-                            && file.snippet(*pattern) == "_",
-                        "missing wildcard"
+                            && ((source.token.end <= pattern.start
+                                && file.snippet(*pattern) == "_")
+                                || pattern.end <= source.token.start
+                                    && pattern.start < pattern.end),
+                        "wrong subject of a mention"
                     );
                     let col = &mut c.columns[source.slot];
                     let claim = Claim::Mention {

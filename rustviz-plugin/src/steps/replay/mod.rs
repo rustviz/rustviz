@@ -287,7 +287,50 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok((base, self.field_at(p, base, token, span)?))
     }
 
+    fn pattern_place(
+        &self,
+        p: mir::Place<'tcx>,
+        binding: outline::Binding,
+        at: Span,
+    ) -> Check<(Place, Option<Selection>)> {
+        let source = binding.base;
+        if self.outline.named(p.local) != Some(source.slot) {
+            return Err(Error::Binding);
+        }
+        if matches!(p.projection.as_ref(), [] | [mir::PlaceElem::Deref]) {
+            return Ok((source, None));
+        }
+        let (path, def, t) = lowered::member(self.tcx, self.body, p).ok_or(Error::Operand)?;
+        let family = &self.outline.vars[source.slot].members;
+        let index = family.index_of(&path).ok_or(Error::Binding)?;
+        let f = &family[index];
+        let definition = def.map(|d| d.index.as_u32());
+        if !f.visible || definition != f.definition {
+            return Err(Error::Binding);
+        }
+        Ok((
+            source,
+            Some(Selection {
+                path,
+                index,
+                definition,
+                prefix: vec![],
+                token: binding.dest.token,
+                spelling: f.name.clone(),
+                ty: lowered::classify(self.tcx, self.file, t, at).map_err(|_| Error::Operand)?,
+            }),
+        ))
+    }
+
     fn operand(&mut self, operand: &Operand<'tcx>, span: Span) -> Check<Value> {
+        self.operand_at(operand, span, None)
+    }
+    fn operand_at(
+        &mut self,
+        operand: &Operand<'tcx>,
+        span: Span,
+        binding: Option<outline::Binding>,
+    ) -> Check<Value> {
         let p = match operand {
             Operand::Copy(p) | Operand::Move(p) => *p,
             Operand::Constant(c) => {
@@ -318,31 +361,39 @@ impl<'tcx> Machine<'_, 'tcx> {
             let ty = lowered::place_type(self.tcx, self.body, p, false).ok_or(Error::Operand)?;
             let result =
                 lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
-            let (source, field, part, base_end, row) =
-                if lowered::member(self.tcx, self.body, p).is_some() {
-                    let (token, f) = self.projection(p, span, None)?;
-                    let slot = self.outline.named(local).ok_or(Error::Binding)?;
-                    (
-                        Place { slot, token },
-                        Some(f.clone()),
-                        f.token.end,
-                        f.token.end,
-                        f.token.last,
-                    )
-                } else {
-                    let outer = site(self.file, span)?;
-                    let mut reads = self.outline.loads.range(outer.start..outer.end);
-                    let (&at, &(source, base)) = reads.next().ok_or(Error::Operand)?;
-                    if reads.next().is_some()
-                        || source.token.end > outer.end
-                        || self.outline.named(local) != Some(source.slot)
-                        || result.moves()
-                    {
-                        return Err(Error::Operand);
-                    }
-                    self.outline.loads.remove(&at);
-                    (source, None, source.token.end, base.end, base.last)
-                };
+            let (source, field, part, base_end, row) = if let Some(b) = binding {
+                let (source, f) = self.pattern_place(p, b, span)?;
+                (
+                    source,
+                    f,
+                    source.token.end,
+                    source.token.end,
+                    source.token.last,
+                )
+            } else if lowered::member(self.tcx, self.body, p).is_some() {
+                let (token, f) = self.projection(p, span, None)?;
+                let slot = self.outline.named(local).ok_or(Error::Binding)?;
+                (
+                    Place::named(slot, token),
+                    Some(f.clone()),
+                    f.token.end,
+                    f.token.end,
+                    f.token.last,
+                )
+            } else {
+                let outer = site(self.file, span)?;
+                let mut reads = self.outline.loads.range(outer.start..outer.end);
+                let (&at, &(source, base)) = reads.next().ok_or(Error::Operand)?;
+                if reads.next().is_some()
+                    || source.token.end > outer.end
+                    || self.outline.named(local) != Some(source.slot)
+                    || result.moves()
+                {
+                    return Err(Error::Operand);
+                }
+                self.outline.loads.remove(&at);
+                (source, None, source.token.end, base.end, base.last)
+            };
             if result.moves() {
                 return Err(Error::Operand);
             }
@@ -372,13 +423,19 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             return self.scratch[local.index()].take().ok_or(Error::Operand);
         };
-        let (token, field) = if p.projection.is_empty() {
-            (token(self.file, span, false)?, None)
+        let (source, field) = if let Some(b) = binding {
+            self.pattern_place(p, b, span)?
+        } else if p.projection.is_empty() {
+            (Place::named(slot, token(self.file, span, false)?), None)
         } else {
             let (base, f) = self.projection(p, span, None)?;
-            (base, Some(f))
+            (Place::named(slot, base), Some(f))
         };
-        let part = field.as_ref().map_or(token.end, |f| f.token.end);
+        let token = source.token;
+        let part = field
+            .as_ref()
+            .filter(|_| source.receiver.is_none())
+            .map_or(token.end, |f| f.token.end);
         let receipt = self.available(slot, field.as_ref())?;
         // A move from anonymous storage can carry a copy. Only this
         // first read of the *named* place decides how it left the name.
@@ -400,7 +457,6 @@ impl<'tcx> Machine<'_, 'tcx> {
         } else {
             Mode::Copy
         };
-        let source = Place { slot, token };
         let id = self.record(
             part,
             token.first,
@@ -892,6 +948,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         kind: mir::BorrowKind,
         place: mir::Place<'tcx>,
         span: Span,
+        binding: Option<outline::Binding>,
     ) -> Check<Value> {
         let access = lowered::access(kind, place, span).map_err(|_| Error::Operand)?;
         let outer = site(self.file, span)?;
@@ -914,7 +971,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 // A bare shared path may have a type-directed
                 // reborrow. Distinguish a written borrow / method
                 // receiver by the token contained in this Ref.
-                if place.projection.len() == 1
+                if binding.is_none()
+                    && place.projection.len() == 1
                     && !self
                         .outline
                         .borrows
@@ -953,7 +1011,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 outer.end,
                 row,
                 Borrow {
-                    source: Place { slot, token: outer },
+                    source: Place::named(slot, outer),
                     field: None,
                     receipt,
                     access,
@@ -965,27 +1023,35 @@ impl<'tcx> Machine<'_, 'tcx> {
                 row: Some(row),
             });
         }
-        let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
-        if self.outline.named(place.local) != Some(source.slot)
-            || source.token.start < outer.start
-            || source.token.end > outer.end
-        {
-            return Err(Error::Binding);
-        }
-        let field = if lowered::member(self.tcx, self.body, place).is_some() {
-            let (base, selected) = self.projection(place, span, Some(access.kind))?;
-            if source.token != base
-                || (!access.through
-                    && access.kind != BorrowKind::Shared
-                    && !self.outline.vars[source.slot].mutable)
+        let (source, field) = if let Some(b) = binding {
+            self.pattern_place(place, b, span)?
+        } else {
+            let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
+            if self.outline.named(place.local) != Some(source.slot)
+                || source.token.start < outer.start
+                || source.token.end > outer.end
             {
                 return Err(Error::Binding);
             }
-            Some(selected)
-        } else {
-            None
+            let field = if lowered::member(self.tcx, self.body, place).is_some() {
+                let (base, selected) = self.projection(place, span, Some(access.kind))?;
+                if source.token != base
+                    || (!access.through
+                        && access.kind != BorrowKind::Shared
+                        && !self.outline.vars[source.slot].mutable)
+                {
+                    return Err(Error::Binding);
+                }
+                Some(selected)
+            } else {
+                None
+            };
+            (source, field)
         };
-        let part = field.as_ref().map_or(source.token.end, |f| f.token.end);
+        let part = field
+            .as_ref()
+            .filter(|_| source.receiver.is_none())
+            .map_or(source.token.end, |f| f.token.end);
         let receipt = self.available(source.slot, field.as_ref())?;
         let row = source.token.first;
         let action = if share {
@@ -1015,6 +1081,20 @@ impl<'tcx> Machine<'_, 'tcx> {
         let span = s.source_info.span;
         match &s.kind {
             S::Assign(a) => {
+                let binding = self.outline.patterns.remove(&a.0.local);
+                if let Some(b) = binding {
+                    if site(self.file, span)? != b.at
+                        || !matches!(
+                            a.1,
+                            Rvalue::Use(Operand::Move(_) | Operand::Copy(_)) | Rvalue::Ref(..)
+                        )
+                        || !a.0.projection.is_empty()
+                        || self.outline.subjects.contains_key(&b.rhs.start)
+                    {
+                        return Err(Error::Binding);
+                    }
+                    self.outline.stores.push_front(b.store());
+                }
                 let value = match &a.1 {
                     Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
                         self.unit_constructor(a.0.local, c)?
@@ -1045,8 +1125,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                         }
                         value
                     }
-                    Rvalue::Use(arg) => self.operand(arg, span)?,
-                    Rvalue::Ref(_, kind, p) => self.borrow(*kind, *p, span)?,
+                    Rvalue::Use(arg) => self.operand_at(arg, span, binding)?,
+                    Rvalue::Ref(_, kind, p) => self.borrow(*kind, *p, span, binding)?,
                     Rvalue::Aggregate(_, args)
                         if lowered::indexing::bounds(
                             self.tcx,
@@ -1108,6 +1188,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                 }
             }
             S::PlaceMention(p) => {
+                let subject = site(self.file, span)?;
+                if let Some((rhs, local)) = self.outline.subjects.remove(&subject.start) {
+                    if subject != rhs || p.as_local() != Some(local) {
+                        return Err(Error::Binding);
+                    }
+                    return Ok(());
+                }
                 let m = self.outline.mentions.pop_front().ok_or(Error::Choices)?;
                 if site(self.file, span)? != m.subject
                     || p.as_local() != Some(self.outline.vars[m.slot].local)
@@ -1115,10 +1202,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     return Err(Error::Choices);
                 }
                 let token = token(self.file, span, false)?;
-                let source = Place {
-                    slot: m.slot,
-                    token,
-                };
+                let source = Place::named(m.slot, token);
                 let receipt = self.named[m.slot];
                 let former =
                     if receipt.is_none() && self.outline.vars[m.slot].kind.is_mutable_reference() {
@@ -1315,10 +1399,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             Role::Address(i) => {
                 let input = &op.addresses[i];
                 let event = if let Some(slot) = self.outline.named(input.source) {
-                    let source = Place {
-                        slot,
-                        token: input.token,
-                    };
+                    let source = Place::named(slot, input.token);
                     let receipt =
                         if input.field.is_some() && self.outline.vars[slot].members.is_empty() {
                             // A packed operand of a final address in step 60.
@@ -1761,6 +1842,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::RuntimeDrop);
         }
         if !self.outline.tests.is_empty()
+            || !self.outline.patterns.is_empty()
+            || !self.outline.subjects.is_empty()
             || !self.outline.mentions.is_empty()
             || !self.open.is_empty()
         {

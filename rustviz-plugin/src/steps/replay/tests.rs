@@ -10,7 +10,7 @@ fn discarded() -> History {
         start: 26,
         end: 27,
     };
-    let source = Place { slot: 0, token };
+    let source = Place::named(0, token);
     History {
         turns: vec![],
         parts: Default::default(),

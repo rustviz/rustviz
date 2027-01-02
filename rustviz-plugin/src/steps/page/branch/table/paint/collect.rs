@@ -218,7 +218,7 @@ impl Drafts {
                         Action::Compute { site, .. } if *site == w.pieces[0] => {
                             Fact::Calculated(at, site.end)
                         }
-                        _ => Fact::At(at),
+                        _ => Fact::At(source.receiver().map_or(at, |name| name.start)),
                     }
                 }
                 Fact::Direct(..) => Fact::DirectAt(at),
@@ -228,7 +228,7 @@ impl Drafts {
                     else {
                         unreachable!("end without a borrow")
                     };
-                    Fact::ReleaseAt(source.token.start, at)
+                    Fact::ReleaseAt(source.occurrence().start, at)
                 }
                 Fact::Storage(i, n) => {
                     Fact::StorageAt(h.shared.loans[&h.shared.ends[i].issue].owner, n)

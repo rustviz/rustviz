@@ -72,7 +72,7 @@ impl Losses {
                     "wrong loss source"
                 );
                 self.moved |= bit;
-                self.sites.insert(source.token.start, source.token);
+                self.sites.insert(source.occurrence().start, source.token);
             }
             State::Full(_) | State::Partial(_) => {}
         }
@@ -91,8 +91,8 @@ impl Losses {
         }
         let mut actual = 0;
         let mut lines = BTreeSet::new();
-        for site in self.sites.values() {
-            actual |= occurrences.moved(site.start, n, forks)?;
+        for (&operation, site) in &self.sites {
+            actual |= occurrences.moved(operation, n, forks)?;
             lines.insert(site.first);
         }
         let on = actual & arrivals;

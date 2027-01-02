@@ -604,14 +604,14 @@ fn a_borrow_cannot_reinitialize_the_receipt() {
         };
         check(&h).unwrap();
         let Borrow {
-            source: Place { slot, token },
+            source: Place { slot, token, .. },
             ..
         } = h.events[2].action
         else {
             panic!()
         };
         h.events[2].action = Write {
-            target: Place { slot, token },
+            target: Place::named(slot, token),
             rhs: token,
             input: super::Input::Constant,
         };

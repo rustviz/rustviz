@@ -1656,6 +1656,11 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "catalogue",
+            include_str!("../../rustviz-plugin/steps/110/catalogue.rs"),
+            (12, 0, 0),
+        ),
+        (
             "return_a_book",
             include_str!("../../rustviz-plugin/steps/90/return_a_book.rs"),
             (2, 0, 0),
@@ -3193,7 +3198,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "notices",
             include_str!("../../rustviz-plugin/steps/15/notices.rs"),
-            (4, 0, 5),
+            (5, 0, 5),
         ),
         (
             "last_pointer",
@@ -3578,7 +3583,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "field_limits",
             include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
-            (13, 0, 5),
+            (14, 0, 4),
         ),
         (
             "through_account",

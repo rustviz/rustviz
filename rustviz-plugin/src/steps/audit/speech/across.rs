@@ -622,7 +622,10 @@ impl Reader<'_> {
                     self.take(x)?;
                     self.take(
                         if parts.readable.is_empty()
-                            && parts.missing.is_empty()
+                            && parts
+                                .missing
+                                .iter()
+                                .all(|(part, _)| !part.starts_with(&format!("{x}.")))
                             && parts.refill.is_empty()
                         {
                             " here"

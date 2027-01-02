@@ -243,7 +243,8 @@ impl Book<'_> {
                     ),
                     b.token,
                 );
-                let word = sites.into_iter().fold(word, Word::also);
+                let mut word = word;
+                word.pieces.extend(sites);
                 for col in groups.family(s) {
                     self.body.columns[col]
                         .inside

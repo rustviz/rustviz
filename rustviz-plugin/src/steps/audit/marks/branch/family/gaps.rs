@@ -216,7 +216,12 @@ impl Arrivals<'_> {
         if let Some((p, part)) = visits[0].1.places.first(s) {
             question.extend([p.token, part.token]);
         }
-        question.extend(self.selector.map(|i| f.bindings[i].token));
+        if let Some(i) = self.selector {
+            let by = f.bindings[i].token;
+            if !question.contains(&by) {
+                question.push(by)
+            }
+        }
         let mut related = vec![];
         let mut atoms = vec![];
         let mut supplier = None;

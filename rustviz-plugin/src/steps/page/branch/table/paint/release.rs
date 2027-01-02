@@ -14,8 +14,15 @@ struct Caption {
 }
 
 impl Caption {
-    fn collect(owner: &On<Dot>, arrows: Ways, identify: bool) -> Result<Self> {
+    fn collect(
+        owner: &On<Dot>,
+        arrows: Ways,
+        identify: bool,
+        t: &Table<'_>,
+        debts: &On<Id>,
+    ) -> Result<Self> {
         let mut claims = On::default();
+        let mut initial = None;
         let mut sites = On::default();
         let mut later = On::default();
         for (r, d) in owner.iter() {
@@ -34,8 +41,17 @@ impl Caption {
             let Fact::ReleaseAt(issue, anchor) = w.fact else {
                 bail!("no release links")
             };
+            let h = t.history(r);
+            let i = *debts.get(r).context("unpaid return")?;
+            let Action::Borrow { source, .. } = h.events[h.shared.ends[i].issue].action else {
+                bail!("missing issue")
+            };
+            initial.get_or_insert(issue);
             ensure!(
-                w.pieces.len() >= 2 && w.pieces[0].start == anchor && w.pieces[1].start == issue,
+                w.pieces.len() >= 2
+                    && w.pieces[0].start == anchor
+                    && w.pieces[1] == source.token
+                    && source.occurrence().start == issue,
                 "wrong release links"
             );
             sites.put(r, w.pieces.clone())?;
@@ -47,7 +63,7 @@ impl Caption {
         // The first bit gives the public name of the list.
         // The contents always come from *all* contributing rows.
         let (first, part) = sites.iter().next().context("empty release")?;
-        let issue = part[1].start;
+        let issue = initial.context("absent issue")?;
         let fact = if arrows != 0 && arrows != owner.ways || sites.iter().any(|(_, p)| p != part) {
             Fact::ReleaseOn(issue, anchor, first.bit())
         } else {
@@ -109,7 +125,13 @@ impl Page<'_, '_> {
             owner.ways == e.debts.ways && p.arrows.ways == e.arrows,
             "wrong release contributions"
         );
-        let caption = Caption::collect(&owner, e.arrows, t.packing.identify.contains(&(at, n)))?;
+        let caption = Caption::collect(
+            &owner,
+            e.arrows,
+            t.packing.identify.contains(&(at, n)),
+            t,
+            &e.debts,
+        )?;
         let text = caption.word(owner.ways)?;
         let support = if e.arrows == 0 { owner.ways } else { e.arrows };
         let mut dots = vec![owner.finish(vec![text], support)?];

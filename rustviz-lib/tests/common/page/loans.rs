@@ -533,7 +533,7 @@ impl<'a> Loans<'a> {
                     }
                 }
                 if let Some(issue) = origin {
-                    let site = source.bytes(issue);
+                    let site = source.issue_span(issue);
                     if through_result {
                         // A mutable result has a supplying edge back to
                         // its input too. The result walk above must have
@@ -599,7 +599,7 @@ impl<'a> Loans<'a> {
             }
             let mut follow = |from, issue, prior| {
                 if let Some((site, track)) = issue {
-                    record(source.bytes(site), track);
+                    record(source.issue_span(site), track);
                 }
                 // A ground value has no earlier reference whose lifetime can reach here.
                 if headers.get(from).is_none_or(|h| h.3) {
@@ -816,7 +816,7 @@ impl<'a> Loans<'a> {
             }
             for &p in &self.issues[slot] {
                 if !conditional || details.pieces.contains(&vec![p]) {
-                    active.push((source.bytes(p), self.exclusive.contains(&p)));
+                    active.push((source.issue_span(p), self.exclusive.contains(&p)));
                 }
             }
             assert!(!active.is_empty(), "{sentence}");
@@ -854,7 +854,8 @@ impl<'a> Loans<'a> {
             })
             .collect();
         assert_eq!(links[0], token);
-        let premises = &links[prefix + usize::from(other.is_some())..];
+        let premises =
+            &links[prefix + usize::from(other.is_some_and(|s| !links[..prefix].contains(&s)))..];
         let extension = [
             "would make ",
             "would conflict with ",
@@ -881,10 +882,11 @@ impl<'a> Loans<'a> {
             let [owner, site, rest @ ..] = premises else {
                 panic!("missing extension links")
             };
+            let site = &source.occurrence(*site, rest.first().copied());
             let place = issuer(*owner, *site).expect("extension without a loan");
             let mutable = self.exclusive.contains(site);
             self.possible(source, root, headers, &mut path);
-            let issued = source.bytes(*site);
+            let issued = source.issue_span(*site);
             assert!(path.contains(&issued), "unrelated issue: {sentence}");
             if let Some((action, line)) = self
                 .arms
@@ -964,18 +966,19 @@ impl<'a> Loans<'a> {
             let mut charged = false;
             let mut tail = proof;
             while let [owner, site, _, ..] = tail {
+                let site = &source.occurrence(*site, tail.get(2).copied());
                 let Some(label) = issuer(*owner, *site) else {
                     break;
                 };
                 let mutable = self.exclusive.contains(site);
                 let mut claims = Conflict::default();
                 let issued = places.leg(source, &tail[1..]);
-                let first = 2 + usize::from(issued.is_some());
+                let first = 2 + usize::from(issued.is_some() || *site != tail[1]);
                 let act = &tail[first..];
                 let lost = places.leg(source, act);
                 let mut count = 1;
                 let mut obstacle = source.bytes(act[0]);
-                let obstruction = &act[0];
+                let obstruction = &source.occurrence(act[0], act.get(1).copied());
                 if let Some((range, target)) = lost {
                     count += 1;
                     assert!(target.starts_with(&format!("{label}.")));
@@ -1006,6 +1009,10 @@ impl<'a> Loans<'a> {
                         }
                     }
                 } else {
+                    if *obstruction != act[0] {
+                        count += 1;
+                        obstacle = source.issue_span(*obstruction);
+                    }
                     claims.past(sentence, label, mutable);
                 }
                 if claims.actions.is_empty() {
@@ -1043,7 +1050,7 @@ impl<'a> Loans<'a> {
                         )));
                     }
                 }
-                let issued = source.bytes(*site);
+                let issued = source.issue_span(*site);
                 assert!(path.contains(&issued), "unrelated issue: {sentence}");
                 let c = invalid.entry(*owner).or_default();
                 c.actions.extend(claims.actions);
@@ -1091,7 +1098,12 @@ impl<'a> Loans<'a> {
                 let mut latest = 0;
                 let mut claims = vec![];
                 for &site in premises.iter().rev() {
-                    if self.issues.get(slot).is_some_and(|all| all.contains(&site))
+                    // A field's receiving name can shadow the
+                    // subject, including on a different line. The
+                    // selector belongs to that address, even if the
+                    // two identifiers have the same spelling.
+                    if places.selected.contains_key(&site)
+                        || self.issues.get(slot).is_some_and(|all| all.contains(&site))
                         || source.token(site).trim_start_matches("r#")
                             != spelling.trim_start_matches("r#")
                     {
@@ -1110,7 +1122,7 @@ impl<'a> Loans<'a> {
                     assert!(site[0] >= latest && site[0] <= number(mark, "data-rv-line"));
                     latest = site[0];
                     if may_be_empty || (!reference && !active.is_empty()) {
-                        spent.push(source.bytes(site));
+                        spent.push(source.issue_span(site));
                     }
                 }
                 assert!(sentence.contains(&format!("L{latest}")));
@@ -1158,9 +1170,9 @@ impl<'a> Loans<'a> {
                 let call = self.returns.calls[origin].0;
                 let expected = if reborrow {
                     let issue = self.returns.mutable[origin];
-                    assert!(path.len() >= 2 && path.contains(&source.bytes(issue)));
+                    assert!(path.len() >= 2 && path.contains(&source.issue_span(issue)));
                     if !branching {
-                        assert_eq!(path.last(), Some(&source.bytes(issue)));
+                        assert_eq!(path.last(), Some(&source.issue_span(issue)));
                     }
                     if pointer {
                         format!("{name} holds a mutable reborrow of the reference returned by {call}. You can read or write through {name}.")
@@ -1168,9 +1180,9 @@ impl<'a> Loans<'a> {
                         format!("{name} holds an immutable reborrow of the reference returned by {call}.")
                     }
                 } else if let Some(&issue) = self.returns.mutable.get(origin) {
-                    assert!(pointer && path.contains(&source.bytes(issue)));
+                    assert!(pointer && path.contains(&source.issue_span(issue)));
                     if !branching {
-                        assert_eq!(path, [source.bytes(issue)]);
+                        assert_eq!(path, [source.issue_span(issue)]);
                     }
                     format!("{name} holds the mutable reference returned by {call}. You can read or write through {name}.")
                 } else if self.returns.slices.contains(slot)
@@ -1195,7 +1207,7 @@ impl<'a> Loans<'a> {
                     .iter()
                     .any(|(_, steps)| steps.iter().any(|s| places.selected.contains_key(s)))
             {
-                places.referent(details, sentence, &origins.addresses);
+                places.referent(source, details, sentence, &origins.addresses);
             }
             for site in origins.calls {
                 let call = self.returns.calls[&site].0;
@@ -1292,7 +1304,7 @@ impl<'a> Loans<'a> {
                 .find(|(s, h)| h.2 == *declaration && !places.fields.contains_key(*s))
                 .unwrap();
             for &site in &self.issues[id] {
-                let input = source.bytes(site);
+                let input = source.issue_span(site);
                 if origins.actual.contains_key(&input.start) && !conflict.inputs.contains(&input) {
                     if self.exclusive.contains(&site) {
                         conflict.exclusive_inputs.insert(input.start);

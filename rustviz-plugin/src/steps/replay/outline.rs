@@ -117,7 +117,47 @@ pub(super) struct Mention {
     pub pattern: Site,
 }
 
+// A pattern span on an instruction identifies the new name. The
+// mention identifies the source. Neither says which fields were read.
+#[derive(Clone, Copy)]
+pub(super) struct Binding {
+    pub at: Site,
+    pub dest: Place,
+    pub rhs: Site,
+    pub base: Place,
+}
+
+impl Binding {
+    pub fn store(self) -> Store {
+        Store {
+            target: Target::direct(self.dest),
+            rhs: self.rhs,
+            transfers: vec![],
+            receipt: Receipt {
+                // Each implicit projection precedes any enclosing
+                // parentheses, even the first of many installations.
+                point: self.base.token.end,
+                brace: None,
+                arm_value: None,
+            },
+        }
+    }
+}
+
+#[derive(Default)]
+struct Names<'tcx>(Vec<&'tcx hir::Pat<'tcx>>);
+impl<'tcx> Visitor<'tcx> for Names<'tcx> {
+    fn visit_pat(&mut self, p: &'tcx hir::Pat<'tcx>) {
+        if matches!(p.kind, hir::PatKind::Binding(..)) {
+            self.0.push(p)
+        }
+        intravisit::walk_pat(self, p)
+    }
+}
+
 pub(super) struct Outline {
+    pub patterns: HashMap<Local, Binding>,
+    pub subjects: BTreeMap<usize, (Site, Local)>,
     pub tests: VecDeque<(Choice, Fork)>,
     pub mentions: VecDeque<Mention>,
     pub block: Site,
@@ -722,7 +762,7 @@ impl Outline {
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
         let formats = &program.formats;
-        let route = Route::read(file, types, &mut syntax, via, program)?;
+        let mut route = Route::read(file, types, &mut syntax, via, program)?;
         let last = block.expr.or_else(|| match block.stmts.last()?.kind {
             S::Semi(e) => Some(e),
             _ => None,
@@ -757,6 +797,7 @@ impl Outline {
         let mut detached = BTreeMap::new();
         let mut unit_tails = HashMap::new();
         let mut declarations = BTreeMap::new();
+        let mut implicit = HashSet::new();
         for param in body.params {
             let hir::PatKind::Binding(_, _, ident, None) = param.pat.kind else {
                 return Err(Error::Binding);
@@ -837,8 +878,44 @@ impl Outline {
                 (start, row) = (completed.end, completed.last);
                 match s.kind {
                     S::Let(l) => {
-                        let name = token(file, l.pat.span, false)?;
-                        declarations.insert(name.start, (l.pat, next, scope, l.init));
+                        let simple = matches!(
+                            l.pat.kind,
+                            hir::PatKind::Binding(hir::BindingMode(hir::ByRef::No, _), _, _, None)
+                        );
+                        let mut names = Names::default();
+                        names.visit_pat(l.pat);
+                        if entered && names.0.is_empty() {
+                            let rhs = l.init.ok_or(Error::Binding)?;
+                            let E::Path(q) = rhs.kind else {
+                                return Err(Error::Binding);
+                            };
+                            let Res::Local(id) = types.qpath_res(&q, rhs.hir_id) else {
+                                return Err(Error::Binding);
+                            };
+                            if !types.expr_adjustments(rhs).is_empty() {
+                                return Err(Error::Binding);
+                            }
+                            route.mentions.push((
+                                id,
+                                site(file, rhs.span)?,
+                                site(file, l.pat.span)?,
+                            ));
+                        }
+                        for p in names.0 {
+                            let hir::PatKind::Binding(_, _, ident, _) = p.kind else {
+                                return Err(Error::Binding);
+                            };
+                            let name = site(file, ident.span)?;
+                            if !simple {
+                                implicit.insert(name.start);
+                            }
+                            if declarations
+                                .insert(name.start, (p, next, scope, l.init))
+                                .is_some()
+                            {
+                                return Err(Error::Binding);
+                            }
+                        }
                     }
                     S::Semi(e) if entered && types.expr_ty(e).is_unit() => {
                         // Date the disposal from the enclosing statement.
@@ -919,7 +996,9 @@ impl Outline {
             roots.push((name, debug.name, p.local));
         }
         roots.sort_by_key(|(s, _, _)| s.start);
-        let mut vars = vec![];
+        let mut patterns = HashMap::new();
+        let mut subjects = BTreeMap::new();
+        let mut vars: Vec<Var> = vec![];
         let mut slot = vec![None; b.local_decls.len()];
         let mut stores = Vec::new();
         let mut ids = HashMap::new();
@@ -929,7 +1008,7 @@ impl Outline {
                 .map_err(|_| Error::Binding)?;
             let (pat, declared, scope, init) =
                 declarations.remove(&token.start).ok_or(Error::Binding)?;
-            let hir::PatKind::Binding(_, id, ident, None) = pat.kind else {
+            let hir::PatKind::Binding(_, id, ident, _) = pat.kind else {
                 return Err(Error::Binding);
             };
             if site(file, ident.span)? != token
@@ -943,17 +1022,51 @@ impl Outline {
             }
             let entered = route.entered(pat.span);
             if let Some(rhs) = init.filter(|_| entered) {
-                let target = Target::direct(Place { slot: index, token });
-                stores.push(if kind.is_reference() {
-                    address(file, types, &route, target, rhs, None)?
-                } else {
-                    Store {
-                        target,
-                        rhs: site(file, rhs.span.source_callsite())?,
-                        transfers: vec![],
-                        receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
+                let target = Target::direct(Place::named(index, token));
+                if implicit.contains(&token.start) {
+                    let E::Path(hir::QPath::Resolved(_, p)) = rhs.kind else {
+                        return Err(Error::Binding);
+                    };
+                    let Res::Local(old) = p.res else {
+                        return Err(Error::Binding);
+                    };
+                    let slot = *ids.get(&old).ok_or(Error::Binding)?;
+                    let source = vars.get(slot).ok_or(Error::Binding)?;
+                    let base = Place::named(
+                        slot,
+                        site(file, p.segments.last().ok_or(Error::Binding)?.ident.span)?,
+                    )
+                    .supplying(token);
+                    let rhs = site(file, rhs.span)?;
+                    let at = site(file, pat.span.with_hi(ident.span.hi()))?;
+                    let input = (rhs, source.local);
+                    if *subjects.entry(rhs.start).or_insert(input) != input
+                        || patterns
+                            .insert(
+                                local,
+                                Binding {
+                                    at,
+                                    dest: target.place,
+                                    rhs,
+                                    base,
+                                },
+                            )
+                            .is_some()
+                    {
+                        return Err(Error::Binding);
                     }
-                });
+                } else {
+                    stores.push(if kind.is_reference() {
+                        address(file, types, &route, target, rhs, None)?
+                    } else {
+                        Store {
+                            target,
+                            rhs: site(file, rhs.span.source_callsite())?,
+                            transfers: vec![],
+                            receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
+                        }
+                    });
+                }
             }
             let uninitialized = index >= b.arg_count && init.is_none();
             let root = program.roots.get(index).ok_or(Error::Binding)?;
@@ -1064,7 +1177,7 @@ impl Outline {
             let slot = *ids.get(&id).ok_or(Error::Binding)?;
             let token = token(file, expression.span, false)?;
             Ok(Target {
-                place: Place { slot, token },
+                place: Place::named(slot, token),
                 path,
             })
         };
@@ -1378,6 +1491,7 @@ impl Outline {
             return Err(Error::Destination);
         }
         builds.sort_by_key(|b| (b.site.end, Reverse(b.site.start)));
+        route.mentions.sort_by_key(|m| m.1.start);
         let mentions = route
             .mentions
             .into_iter()
@@ -1394,6 +1508,8 @@ impl Outline {
             })
             .collect::<Check<_>>()?;
         Ok(Self {
+            subjects,
+            patterns,
             tests: route.tests,
             mentions,
             builds: builds.into(),

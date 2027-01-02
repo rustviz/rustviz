@@ -438,7 +438,7 @@ fn scope(b: &Scope, position: Position) -> Result<Cost, (crate::steps::Reason, S
     for s in &b.statements {
         let n = match &s.action {
             Action::Let { value: Some(e), .. } => expression(e, within(Position::Result))?,
-            Action::Let { value: None, .. } => Cost::ONE,
+            Action::Let { value: None, .. } | Action::Unpack(_) => Cost::ONE,
             Action::Evaluate(e) => expression(e, within(Position::Unit))?,
         };
         cost.then(n);

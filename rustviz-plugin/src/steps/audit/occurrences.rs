@@ -79,6 +79,7 @@ impl Occurrences {
                     }
                     _ => continue,
                 };
+                let site = event.action.receiver().unwrap_or(site);
                 result
                     .actions
                     .entry((site.start, what))

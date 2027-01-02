@@ -130,7 +130,14 @@ fn every_exclusion_here_has_its_own_written_witness() {
                 assert_eq!(operand["field"]["spelling"], "y");
                 continue;
             }
-            "unpack" => "Pattern",
+            "unpack" => {
+                assert_eq!(r["decision"], "Inside");
+                let operand = &r["values"]["Ok"]["events"][1];
+                assert_eq!(operand["mode"], "Copy");
+                assert_eq!(operand["field"]["spelling"], "x");
+                assert_eq!(operand["source"]["receiver"], operand["field"]["token"]);
+                continue;
+            }
             "update" => "Update",
             "holds" => "Reference",
             "temporary" => "Temporary",
@@ -153,7 +160,7 @@ fn every_exclusion_here_has_its_own_written_witness() {
             .iter()
             .filter(|r| r["drawn"] == true)
             .count(),
-        13
+        14
     );
 }
 

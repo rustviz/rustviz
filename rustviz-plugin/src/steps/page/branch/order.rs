@@ -27,7 +27,7 @@ impl Row<'_> {
         let Action::Borrow { source, .. } = self.h.events[i].action else {
             unreachable!()
         };
-        Issue::Here(source.token.start)
+        Issue::Here(source.occurrence().start)
     }
 
     fn pays(&self, e: &history::LoanEnd) -> bool {

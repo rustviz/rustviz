@@ -1,6 +1,7 @@
 //! A producer and its consumer can agree on a truncated source
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
+mod patterns;
 use super::*;
 use crate::steps::history::{Action, Constructor, Field, Input, Label, Mode, SliceRange};
 use rustc_hir::{
@@ -69,12 +70,24 @@ pub(in crate::steps::audit) fn expressions<'tcx>(
 // their own body owners.
 #[derive(Default)]
 struct Selections<'tcx> {
+    patterns: Vec<&'tcx hir::LetStmt<'tcx>>,
     uses: Vec<&'tcx hir::Expr<'tcx>>,
     declarations: Vec<(&'tcx hir::Pat<'tcx>, Span)>,
     operands: std::collections::HashMap<hir::HirId, (Span, usize)>,
 }
 
 impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
+    fn visit_local(&mut self, local: &'tcx hir::LetStmt<'tcx>) {
+        if !local.pat.span.from_expansion()
+            && !matches!(
+                local.pat.kind,
+                hir::PatKind::Binding(hir::BindingMode(hir::ByRef::No, _), _, _, None)
+            )
+        {
+            self.patterns.push(local)
+        }
+        intravisit::walk_local(self, local)
+    }
     fn visit_pat(&mut self, pat: &'tcx hir::Pat<'tcx>) {
         if let hir::PatKind::Binding(_, _, ident, _) = pat.kind {
             if !ident.span.from_expansion() {
@@ -245,11 +258,17 @@ fn selections(
     record: &Record,
     events: &[crate::steps::history::Event],
     outside: &[Site],
+    unstarred: &[usize],
     locate: &impl Fn(Span) -> Option<Site>,
 ) -> Result<()> {
     let mut observed = Selections::default();
     observed.visit_body(tcx.hir_body_owned_by(record.def));
     families(tcx, record, &observed, locate)?;
+    let implicit = patterns::verify(tcx, file, record, events, &observed, outside, locate)?;
+    ensure!(
+        unstarred.iter().all(|id| implicit.contains(id)),
+        "missing copy through a pointer"
+    );
     // A prefix has exactly one consumer, its immediate containing
     // selection. The outermost expression pays for all these tokens.
     observed.uses.retain(|e| {
@@ -289,6 +308,13 @@ fn selections(
                 }
             }
         }
+        if implicit.contains(&issue) {
+            continue;
+        }
+        ensure!(
+            event.action.receiver().is_none(),
+            "unexplained implicit selection"
+        );
         let (source, field, role) = match &event.action {
             Action::Borrow {
                 source,
@@ -640,7 +666,7 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        let outside = visit(
+        let (outside, unstarred) = visit(
             tcx,
             file,
             types,
@@ -649,7 +675,7 @@ pub(super) fn inspect(
             result.as_ref(),
             &locate,
         )?;
-        selections(tcx, file, record, &h.events, &outside, &locate)?;
+        selections(tcx, file, record, &h.events, &outside, &unstarred, &locate)?;
     }
     Ok(())
 }
@@ -1095,7 +1121,7 @@ fn visit<'tcx>(
     proof: &crate::steps::replay::Proof,
     result: Option<&ReferenceReturn<'_, 'tcx>>,
     locate: &dyn Fn(Span) -> Option<Site>,
-) -> Result<Vec<Site>> {
+) -> Result<(Vec<Site>, Vec<usize>)> {
     let h = &proof.observed;
     let (events, turns) = (h.events.as_slice(), h.turns.as_slice());
     // Visit the HIR in preorder, suppressing exactly the bodies
@@ -1105,7 +1131,7 @@ fn visit<'tcx>(
     let mut mentions = events.iter().filter_map(|e| match e.action {
         Action::Mention {
             source, pattern, ..
-        } => Some((source.token, pattern)),
+        } if source.token.end <= pattern.start => Some((source.token, pattern)),
         _ => None,
     });
     let mut suppliers = BTreeMap::new();
@@ -1132,7 +1158,7 @@ fn visit<'tcx>(
             } => {
                 ensure!(
                     loads
-                        .insert(source.token.start, (source.token, event.row))
+                        .insert(source.token.start, (source.token, event.row, index))
                         .is_none(),
                     "two reads through one star"
                 );
@@ -1177,7 +1203,7 @@ fn visit<'tcx>(
         };
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {
             if let Some(ptr) = locate(base.span) {
-                if let Some((_, &(name, row))) = loads.range(ptr.start..ptr.end).next() {
+                if let Some((_, &(name, row, _))) = loads.range(ptr.start..ptr.end).next() {
                     let (head, op) = leading(file, at)?;
                     ensure!(
                         op == "*" && name.end <= ptr.end && end_row(file, at, head)? == row,
@@ -1341,10 +1367,10 @@ fn visit<'tcx>(
     ensure!(choices.next().is_none(), "extra choice");
     ensure!(mentions.next().is_none(), "extra mention");
     ensure!(suppliers.is_empty(), "extra arm value");
-    ensure!(loads.is_empty(), "missing copy through a pointer");
+    let unstarred = loads.into_values().map(|(_, _, k)| k).collect();
     ensure!(returns.is_empty(), "missing returning call");
     ensure!(wanted.is_empty(), "missing full expression");
-    Ok(outside)
+    Ok((outside, unstarred))
 }
 
 // The notice reports the first excess in declaration preorder.

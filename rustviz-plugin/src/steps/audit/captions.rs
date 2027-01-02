@@ -108,7 +108,12 @@ impl Sentence {
                 {
                     Fact::StoreAt(target.token.start)
                 }
-                _ => Fact::At(self.sites[0].start),
+                _ => Fact::At(
+                    h.events[id]
+                        .action
+                        .receiver()
+                        .map_or(self.sites[0].start, |name| name.start),
+                ),
             },
             Fact::Remaining(k) => Fact::RemainingAt(
                 h.events[k]
@@ -120,9 +125,13 @@ impl Sentence {
                     .start,
             ),
             Fact::Direct(..) => Fact::DirectAt(self.sites[0].start),
-            // The first link is the return. The next one identifies
-            // which issue it ends, including repeated call inputs.
-            Fact::Release(_) => Fact::ReleaseAt(self.sites[1].start, self.sites[0].start),
+            // The second link names the owner. One pattern can
+            // have several issues at this same subject.
+            Fact::Release(i) => {
+                let issue = &h.events[h.shared.ends[i].issue].action;
+                let token = issue.receiver().unwrap_or(self.sites[1]);
+                Fact::ReleaseAt(token.start, self.sites[0].start)
+            }
             Fact::Storage(i, n) => {
                 let history::End::Use(u) = &h.shared.ends[i].point else {
                     unreachable!()
@@ -230,7 +239,13 @@ impl Caption {
             );
             speech::check(&sentence.claim, &item.text)
                 .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;
-            ensure!(item.pieces.len() == sentence.sites.len(), "link count");
+            ensure!(
+                item.pieces.len() == sentence.sites.len(),
+                "link count for {:?}, found {:?}, expected {:?}",
+                sentence.fact,
+                item.pieces,
+                sentence.sites
+            );
             for (&n, &site) in item.pieces.iter().zip(&sentence.sites) {
                 let next = numbers.len() + 1;
                 let known = numbers.entry((site.start, site.end)).or_insert(next);

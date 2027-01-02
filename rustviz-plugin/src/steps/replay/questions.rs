@@ -578,6 +578,16 @@ pub(super) fn finish(
         }
         frame.slots.push(slot);
     }
+    // The first creation of storage or receipt determines the
+    // destruction order. A pattern can reverse lexical order.
+    for c in by_end.values_mut() {
+        for &s in &c.slots {
+            if revisions[s].is_empty() {
+                return Err(Error::Scope);
+            }
+        }
+        c.slots.sort_by_key(|&s| revisions[s][0].at);
+    }
     let closes: Vec<_> = by_end.into_values().collect();
     silent_reads(outline, &events, &revisions)?;
     let mut exit = vec![];

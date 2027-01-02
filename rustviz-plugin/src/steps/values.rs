@@ -126,18 +126,21 @@ impl Frame<'_> {
     }
 
     fn observe(&mut self, first: usize, last: usize, inline: Option<usize>) {
+        // Lookup and edit answers use lexical numbers. An outer
+        // @ name can be installed after a higher-numbered name.
+        let mut active = self.active.clone();
+        active.sort_unstable();
         self.cuts.push(Cut {
             inline,
             first,
             last,
             at: self.events.len(),
-            active: self.active.clone(),
-            states: self.active.iter().map(|&slot| self.slots[slot]).collect(),
-            fields: self
-                .active
+            states: active.iter().map(|&slot| self.slots[slot]).collect(),
+            fields: active
                 .iter()
                 .map(|&slot| self.fields[slot].clone())
                 .collect(),
+            active,
         });
     }
 
@@ -647,10 +650,7 @@ impl Frame<'_> {
                 let id = self.emit(
                     row,
                     Borrow {
-                        source: Place {
-                            slot: self.next_temporary,
-                            token: e.site,
-                        },
+                        source: Place::named(self.next_temporary, e.site),
                         receipt,
                         field: None,
                         access: Access::SHARED,
@@ -921,6 +921,36 @@ impl Frame<'_> {
         self.deliver(value, dest, ty, None)
     }
 
+    fn mention(&mut self, source: Place, pattern: Site) -> Check<()> {
+        let slot = source.slot;
+        let (receipt, former) = match self.slots[slot] {
+            State::Full(id) | State::Partial(id) => (Some(id), None),
+            State::Moved(k) if self.f.bindings[slot].ty.is_mutable_reference() => {
+                let Read {
+                    receipt,
+                    mode: Mode::Move,
+                    ..
+                } = self.events[k].action
+                else {
+                    return Err(Error::Carrier);
+                };
+                (None, Some(receipt))
+            }
+            State::Empty | State::Moved(_) => (None, None),
+        };
+        self.emit(
+            source.token.first,
+            Mention {
+                source,
+                pattern,
+                receipt,
+                former,
+            },
+        );
+
+        Ok(())
+    }
+
     /// Evaluate an arm or a block tail in the caller's destination.
     /// A lone wildcard enters its body on this very path. Even a
     /// place with no current receipt is a valid subject.
@@ -933,31 +963,7 @@ impl Frame<'_> {
                 pattern,
                 body,
             } => {
-                let slot = source.slot;
-                let (receipt, former) = match self.slots[slot] {
-                    State::Full(id) | State::Partial(id) => (Some(id), None),
-                    State::Moved(k) if self.f.bindings[slot].ty.is_mutable_reference() => {
-                        let Read {
-                            receipt,
-                            mode: Mode::Move,
-                            ..
-                        } = self.events[k].action
-                        else {
-                            return Err(Error::Carrier);
-                        };
-                        (None, Some(receipt))
-                    }
-                    State::Empty | State::Moved(_) => (None, None),
-                };
-                self.emit(
-                    source.token.first,
-                    Mention {
-                        source: *source,
-                        pattern: *pattern,
-                        receipt,
-                        former,
-                    },
-                );
+                self.mention(*source, *pattern)?;
                 self.arm(body, dest)
             }
             _ => {
@@ -1075,10 +1081,22 @@ impl Frame<'_> {
 
     fn statement(&mut self, statement: &Statement, completed: Site) -> Check<()> {
         match statement {
+            Statement::Unpack(plan) => {
+                if let Some(pattern) = plan.mention {
+                    self.mention(plan.subject, pattern)?;
+                }
+                for binding in &plan.bindings {
+                    let slot = binding.slot;
+                    let target = Place::named(slot, self.f.bindings[slot].token);
+                    let value = self.eval(&binding.input)?;
+                    self.install(&Target::direct(target), value, binding.input.site)?;
+                    self.active.push(slot);
+                }
+            }
             Statement::Let { slot, value } => {
                 let slot = *slot;
                 let token = self.f.bindings[slot].token;
-                let target = Place { slot, token };
+                let target = Place::named(slot, token);
                 match value {
                     Some(Expr {
                         form: Form::Block(inner),

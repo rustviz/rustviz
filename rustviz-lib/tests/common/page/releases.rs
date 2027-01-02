@@ -104,6 +104,8 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
         let (&witness, evidence) = owner.first_key_value().unwrap();
         assert_eq!(first, witness);
         assert_eq!(source.bytes(evidence[0][0]).start, anchor as usize);
-        assert_eq!(source.bytes(evidence[1][0]).start, issue as usize);
+        let root = evidence[1][0];
+        let id = source.release_origin(root, evidence.iter().map(|p| p[0]));
+        assert_eq!(source.bytes(id).start, issue as usize);
     }
 }

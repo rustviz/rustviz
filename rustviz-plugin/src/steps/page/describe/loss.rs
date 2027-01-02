@@ -13,6 +13,7 @@ pub(in crate::steps::page) struct Obstruction {
     pub cause: Change,
     pub site: Site,
     pub line: usize,
+    occurrence: Site,
     issued_part: Option<Site>,
     receiver: Option<Site>,
     field: Option<Site>,
@@ -45,7 +46,7 @@ impl Obstruction {
             declaration: owner.token.start,
             through: self.through,
             change: self.cause.clone(),
-            site: self.site.start,
+            site: self.occurrence.start,
             line: self.line,
             visits,
             order,
@@ -64,9 +65,11 @@ impl Obstruction {
         };
         let mut field = None;
         let mut base = None;
+        let mut binding = None;
         let mut mark = |i: Id, verb: fn(Option<String>) -> Change| {
             let selected = h.events[i].action.selection().map(|(_, s)| s);
-            field = selected.map(|s| s.token);
+            binding = h.events[i].action.receiver();
+            field = selected.map(|s| s.token).or(binding);
             let cause = verb(selected.map(|s| s.spelling.clone()));
             let site = argument(h, i);
             let through = match h.events[i].action {
@@ -184,7 +187,12 @@ impl Obstruction {
             }
         };
         Self {
-            issued_part: h.events[issue].action.selection().map(|(_, s)| s.token),
+            occurrence: binding.unwrap_or(site),
+            issued_part: h.events[issue]
+                .action
+                .selection()
+                .map(|(_, s)| s.token)
+                .or(source.receiver),
             receiver: base,
             dot,
             field,

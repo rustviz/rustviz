@@ -1098,7 +1098,12 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             }
             mir::LocalInfo::User(form) if named => match form {
                 mir::BindingForm::Var(mir::VarBindingForm {
-                    binding_mode: rustc_hir::BindingMode(rustc_hir::ByRef::No, _),
+                    binding_mode:
+                        rustc_hir::BindingMode(
+                            rustc_hir::ByRef::No
+                            | rustc_hir::ByRef::Yes(rustc_hir::Pinnedness::Not, _),
+                            _,
+                        ),
                     ..
                 }) => {}
                 _ => return Err((Pattern, at)),

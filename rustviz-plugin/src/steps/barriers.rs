@@ -202,6 +202,7 @@ impl Search<'_, '_> {
 impl<'tcx> Visitor<'tcx> for Search<'_, 'tcx> {
     fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
         if matches!(l.source, hir::LocalSource::Normal)
+            && (matches!(l.pat.kind,P::Slice(..)) || !l.init.is_some_and(|e|matches!(e.kind,E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res,Res::Local(_)))))
             && matches!(
                 l.pat.kind,
                 P::Tuple(..) | P::Struct(..) | P::TupleStruct(..) | P::Slice(..)

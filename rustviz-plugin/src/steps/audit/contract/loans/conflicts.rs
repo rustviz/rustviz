@@ -98,7 +98,7 @@ fn obstacle(
                 .overlaps(h.shared.loans[&issue].place(), &owner.members),
             "loss on another field"
         );
-        extra.extend(field.map(|s| s.token));
+        extra.extend(field.map(|s| s.token).or(p.receiver));
         Ok(field.map(|s| s.spelling.clone()))
     };
     let (cut, cause, through, token, line) = match lost {
@@ -329,10 +329,23 @@ fn obstacle(
         slot,
         owner: x,
         through,
-        site: token,
+        site: match lost {
+            Loss::Borrow(k)
+            | Loss::SharedBorrow(k)
+            | Loss::Reservation(k)
+            | Loss::Read(k)
+            | Loss::Move(k) => h.events[k].action.receiver().unwrap_or(token),
+            _ => token,
+        },
         links: [owner.token, source.token]
             .into_iter()
-            .chain(h.events[issue].action.selection().map(|(_, s)| s.token))
+            .chain(
+                h.events[issue]
+                    .action
+                    .selection()
+                    .map(|(_, s)| s.token)
+                    .or(source.receiver),
+            )
             .chain([receiver.unwrap_or(token)])
             .chain(extra)
             .chain(receiver.map(|_| token))
@@ -372,7 +385,7 @@ pub(in crate::steps::audit) fn extension(
             BorrowKind::Shared => Why::SharedBorrow(field),
             BorrowKind::Reserved => bail!("reserved receiver in an extension"),
         },
-        source.token,
+        source.occurrence(),
         x.from,
         Some(gap),
     )?;
@@ -394,7 +407,7 @@ pub(in crate::steps::audit) fn extension(
             "wrong self-conflict"
         );
         let mut links = vec![f.bindings[slot].token, source.token];
-        links.extend(selected.map(|s| s.token));
+        links.extend(selected.map(|s| s.token).or(source.receiver));
         (None, links)
     };
     Ok((

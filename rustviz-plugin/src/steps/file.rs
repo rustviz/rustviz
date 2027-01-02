@@ -465,7 +465,12 @@ impl File {
     // and any written lifetime. A comment can also contain "self".
     pub fn binding(&self, span: Span, name: rustc_span::Symbol) -> Check<Site> {
         if name != rustc_span::kw::SelfLower {
-            return self.token(span, false);
+            let first = self.token(span, false)?;
+            if self.original_text(first) == Some("ref") {
+                let rest = span.with_lo(self.original.start_pos + BytePos(first.end as u32));
+                return self.token(rest, false);
+            }
+            return Ok(first);
         }
         let range = self.written(span)?;
         self.keyword(range.start, range.end, "self")

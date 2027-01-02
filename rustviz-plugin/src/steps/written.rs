@@ -8,7 +8,9 @@ mod construction;
 mod format;
 mod indexing;
 mod interface;
+mod patterns;
 use interface::signature;
+pub(super) use patterns::Unpack;
 mod vector;
 
 use super::expansion::Invocation;
@@ -161,6 +163,7 @@ pub(super) struct Statement {
 #[derive(Serialize)]
 pub(super) enum Action {
     Let { slot: Slot, value: Option<Expr> },
+    Unpack(Unpack),
     Evaluate(Expr),
 }
 
@@ -215,6 +218,29 @@ impl Expr {
 pub(super) struct Place {
     pub slot: Slot,
     pub token: Site,
+    /// In a pattern the same subject can supply several operations,
+    /// even two shared borrows of the whole. The receiving identifier
+    /// identifies this one. The spelling and date stay with the subject.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiver: Option<Site>,
+}
+impl Place {
+    pub fn named(slot: Slot, token: Site) -> Self {
+        Self {
+            slot,
+            token,
+            receiver: None,
+        }
+    }
+    pub fn supplying(self, receiver: Site) -> Self {
+        Self {
+            receiver: Some(receiver),
+            ..self
+        }
+    }
+    pub fn occurrence(self) -> Site {
+        self.receiver.unwrap_or(self.token)
+    }
 }
 
 /// The source reader resolves a field. The instruction reader gets
@@ -870,12 +896,24 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     fn bind(&mut self, p: &hir::Pat<'tcx>, declared: Span, scope: Site) -> Check<Slot> {
         source(self.cx, p.hir_id, p.span)?;
-        let P::Binding(hir::BindingMode(hir::ByRef::No, mode), id, ident, None) = p.kind else {
+        let P::Binding(hir::BindingMode(hir::ByRef::No, _), _, _, None) = p.kind else {
             if matches!(p.kind, P::Struct(..)) {
                 return Err((FieldUse(FieldLimit::Pattern), p.span));
             }
             return Err((Pattern, p.span));
         };
+        self.declare(p, declared, scope)
+    }
+
+    fn declare(&mut self, p: &hir::Pat<'tcx>, declared: Span, scope: Site) -> Check<Slot> {
+        let P::Binding(_, id, ident, _) = p.kind else {
+            return Err((Pattern, p.span));
+        };
+        let hir::BindingMode(_, mode) = *self
+            .types
+            .pat_binding_modes()
+            .get(p.hir_id)
+            .ok_or((Pattern, p.span))?;
         let slot = self.bindings.len();
         let name = ident.name.to_string();
         if self.locals.insert(id, slot).is_some() {
@@ -1215,10 +1253,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Name, e.span));
         }
         let token = ident.span;
-        Ok(Place {
-            slot,
-            token: self.file.written(token)?,
-        })
+        Ok(Place::named(slot, self.file.written(token)?))
     }
 
     fn generated_call(
@@ -1454,6 +1489,17 @@ impl<'tcx> Reader<'_, 'tcx> {
                 S::Let(l)
                     if l.els.is_none()
                         && l.super_.is_none()
+                        && matches!(l.source, hir::LocalSource::Normal)
+                        && !matches!(
+                            l.pat.kind,
+                            P::Binding(hir::BindingMode(hir::ByRef::No, _), _, _, None)
+                        ) =>
+                {
+                    Action::Unpack(self.unpack(l, stmt.span, site)?)
+                }
+                S::Let(l)
+                    if l.els.is_none()
+                        && l.super_.is_none()
                         && matches!(l.source, hir::LocalSource::Normal) =>
                 {
                     // Reserve the lexical number now. Only a completed let
@@ -1591,11 +1637,20 @@ impl<'tcx> Reader<'_, 'tcx> {
             (None, None)
         };
         for s in statements.iter().rev() {
-            if let Action::Let { slot, .. } = s.action {
+            let mut leave = |slot: Slot| {
                 self.visible
                     .get_mut(&self.bindings[slot].name)
                     .unwrap()
                     .pop();
+            };
+            match &s.action {
+                Action::Let { slot, .. } => leave(*slot),
+                Action::Unpack(plan) => {
+                    for b in &plan.bindings {
+                        leave(b.slot)
+                    }
+                }
+                Action::Evaluate(_) => {}
             }
         }
         let scope = Scope {

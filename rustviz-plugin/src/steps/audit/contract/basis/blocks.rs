@@ -153,19 +153,55 @@ impl Scan<'_> {
             statements.push(s.site);
             from = s.complete.end;
             match &s.action {
+                written::Action::Unpack(plan) => {
+                    ensure!(
+                        plan.mention.is_some() == plan.bindings.is_empty()
+                            && s.site.start <= plan.subject.token.start
+                            && plan.subject.token.end <= s.site.end,
+                        "missing pattern or subject outside declaration"
+                    );
+                    if let Some(pattern) = plan.mention {
+                        self.need(At::Mention(plan.subject, pattern))?;
+                    }
+                    for part in &plan.bindings {
+                        let slot = part.slot;
+                        let b = &f.bindings[slot];
+                        ensure!(
+                            b.declared == s.site
+                                && part.input.ty == b.ty
+                                && b.token.end <= plan.subject.token.start
+                                && part.input.ungrouped == plan.subject.token
+                                && matches!(part.input.form,
+                                    Form::Read{source,..}|Form::Load{source,..}|Form::Share{source,..}
+                                    |Form::Borrow{source,forward:None,..} if source==plan.subject.supplying(b.token)),
+                            "wrong pattern declaration"
+                        );
+                        slots.push(slot);
+                        let supply = self
+                            .expression(&part.input)?
+                            .context("absent pattern supply")?;
+                        let id = self.need(At::Write(
+                            written::Place::named(slot, b.token),
+                            part.input.site,
+                        ))?;
+                        ensure!(
+                            matches!(self.basis.events[id].action,Action::Write{input:Input::From(k),..} if k==supply)
+                                && self.basis.events[id].row == self.basis.events[supply].row,
+                            "wrong pattern delivery"
+                        );
+                        if reference(&b.ty) {
+                            self.deliver(Some(supply), id)?;
+                        }
+                    }
+                }
                 written::Action::Let { slot, value } => {
                     let b = &f.bindings[*slot];
                     ensure!(b.declared == s.site, "different declaration extent");
                     slots.push(*slot);
                     if let Some(e) = value {
                         let supplied = self.expression(e)?;
-                        let installed = self.need(At::Write(
-                            written::Place {
-                                slot: *slot,
-                                token: b.token,
-                            },
-                            e.site,
-                        ))?;
+                        let installed =
+                            self.need(At::Write(written::Place::named(*slot, b.token), e.site))?;
                         // A simple let receives the value directly. A
                         // surrounding group can still delay inspection.
                         if matches!(
@@ -346,10 +382,7 @@ impl Scan<'_> {
                     self.temporary.replace(k).is_none() && value.ty == Kind::STRING,
                     "extra temporary owner"
                 );
-                let place = written::Place {
-                    slot: self.next_temporary,
-                    token: e.site,
-                };
+                let place = written::Place::named(self.next_temporary, e.site);
                 let id = self.address(
                     place,
                     None,

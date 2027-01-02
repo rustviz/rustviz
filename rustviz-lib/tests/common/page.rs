@@ -5,6 +5,7 @@ mod dates;
 mod positions;
 
 mod fields;
+mod patterns;
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
 use rustviz_lib::{Decision, FieldLimit, Function, Notice, Rustviz};
@@ -788,7 +789,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let from = mark.attribute("data-rv-var").unwrap();
         let to = mark.attribute("data-rv-to").unwrap();
         let evidence = caption(mark, source);
-        let site = evidence.pieces[0][0];
+        let site = source.occurrence(evidence.pieces[0][0], evidence.pieces.get(1).map(|v| v[0]));
         let shaft = mark
             .children()
             .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
@@ -1665,9 +1666,25 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let other = if (sentence.contains(" here ") || sentence.contains("Here "))
                     && sentence.contains(" means ")
                 {
-                    let [by] = details.pieces[prefix][..] else {
-                        panic!("long shadow link")
-                    };
+                    // A shadowing name can already have been cited
+                    // as the source of a field heading.
+                    let shadow = field
+                        .and_then(|f| {
+                            (f.member.len() == 1
+                                && source.occurrence(f.base, Some(f.member[0])) != f.base)
+                                .then_some(f.member[0])
+                        })
+                        .filter(|&by| {
+                            headers.values().any(|h| {
+                                h.2 == by && sentence.contains(&format!(" means {}.", h.1))
+                            })
+                        });
+                    let by = shadow.unwrap_or_else(|| {
+                        let [by] = details.pieces[prefix][..] else {
+                            panic!("long shadow link")
+                        };
+                        by
+                    });
                     assert!(token < by);
                     Some(by)
                 } else {

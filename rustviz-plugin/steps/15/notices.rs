@@ -29,6 +29,11 @@ fn pattern(pair: (bool, bool)) {
     if b {}
 }
 
+fn array() {
+    let [b, c] = [true, false];
+    if b {}
+}
+
 fn repeat(b: bool) {
     while b {}
 }

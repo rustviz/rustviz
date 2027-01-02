@@ -24,8 +24,64 @@ fn facts(tcx: rustc_middle::ty::TyCtxt<'_>, file: &File, r: &Record) -> Result<(
 }
 
 #[test]
+fn even_two_agreeing_readers_must_identify_the_pattern_receiver() {
+    with_compiler("110/catalogue", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let i = records.iter().position(|r| r.name == "keep").unwrap();
+        for change in [
+            (|h: &mut History| {
+                let history::Action::Borrow { source, .. } = &mut h.events[1].action else {
+                    panic!()
+                };
+                source.receiver = None;
+            }) as fn(&mut History),
+            |h| {
+                let history::Action::Borrow {
+                    field: Some(second),
+                    ..
+                } = &h.events[3].action
+                else {
+                    panic!()
+                };
+                let destination = second.token;
+                let history::Action::Borrow {
+                    source,
+                    field: Some(first),
+                    ..
+                } = &mut h.events[1].action
+                else {
+                    panic!()
+                };
+                first.token = destination;
+                source.receiver = Some(destination);
+            },
+        ] {
+            let first = records[i].written.as_ref().ok().unwrap().bindings[2].token;
+            both(&mut records[i], change);
+            assert!(listing::inspect(tcx, &file, &records).is_err());
+            both(&mut records[i], |h| {
+                let history::Action::Borrow {
+                    source,
+                    field: Some(selection),
+                    ..
+                } = &mut h.events[1].action
+                else {
+                    panic!()
+                };
+                selection.token = first;
+                source.receiver = Some(first);
+            });
+            listing::inspect(tcx, &file, &records).unwrap();
+        }
+    });
+}
+
+#[test]
 fn record_answers_from_operations_and_definitions_alone() {
     for lesson in [
+        "110/catalogue",
         "71/mail",
         "71/destinations",
         "71/birthday",
@@ -414,13 +470,13 @@ fn two_receipts_on_one_row_are_not_interchangeable_triangles() {
 
 #[test]
 fn identical_routes_from_both_readers_must_still_follow_each_selection() {
-    let reject = |lesson, name: &str, damage: fn(&mut History)| {
+    let reject = |lesson, name: &str, alter: fn(&mut History)| {
         with_compiler(lesson, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
             let r = records.iter_mut().find(|r| r.name == name).unwrap();
             facts(tcx, &file, r).unwrap();
-            both(r, damage);
+            both(r, alter);
             assert!(
                 facts(tcx, &file, r).is_err(),
                 "accepted a false account of {name}"
@@ -586,7 +642,7 @@ fn the_last_definition_alone_cannot_identify_a_field_path() {
             listing::inspect(tcx, &file, &records).unwrap();
             for edit in 0..3 {
                 let r = records.iter_mut().find(|r| r.name == name).unwrap();
-                let damage = |h: &mut History| {
+                let alter = |h: &mut History| {
                     let (a, b) = h.events.split_at_mut(2);
                     let history::Action::Read {
                         field: Some(left), ..
@@ -609,13 +665,13 @@ fn the_last_definition_alone_cannot_identify_a_field_path() {
                         _ => std::mem::swap(&mut left.index, &mut right.index),
                     }
                 };
-                both(r, damage);
+                both(r, alter);
                 let err = listing::inspect(tcx, &file, &records).unwrap_err();
                 assert!(
                     format!("{err:#}").contains("wrong field identity"),
                     "{err:#}"
                 );
-                both(records.iter_mut().find(|r| r.name == name).unwrap(), damage);
+                both(records.iter_mut().find(|r| r.name == name).unwrap(), alter);
             }
             listing::inspect(tcx, &file, &records).unwrap();
         })

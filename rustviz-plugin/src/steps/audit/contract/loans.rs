@@ -698,8 +698,9 @@ impl Loans<'_> {
                     }),
                 ),
                 name.token,
-            )
-            .with_sites(&loss.links);
+            );
+            let mut word = word;
+            word.sites.extend_from_slice(&loss.links);
             c.conflicts.insert(receipt, word);
         }
         let mut until = BTreeMap::new();
@@ -1090,8 +1091,12 @@ impl Loans<'_> {
                 );
                 let mut word =
                     Sentence::at(Fact::Gap(i, slot), claim, b.token).to(other.map(|v| v.token));
-                for site in links {
-                    word = word.to(Some(site));
+                if matches!(word.claim, Claim::AtBreak(Line::Invalid { .. }, _)) {
+                    word.sites.extend(links);
+                } else {
+                    for site in links {
+                        word = word.to(Some(site));
+                    }
                 }
                 if let Some(end) = gap.inline {
                     let token = file
@@ -1280,7 +1285,7 @@ impl Loans<'_> {
                     let claim = payment(why);
                     let mut word = Sentence::at(Fact::Release(id), claim, site)
                         .to(Some(source.token))
-                        .to(selection.map(|s| s.token));
+                        .to(selection.map(|s| s.token).or(source.receiver));
                     for link in related {
                         word = word.to(Some(link));
                     }
@@ -1301,7 +1306,7 @@ impl Loans<'_> {
                     let release = |claim| {
                         Sentence::at(Fact::Release(id), claim, last)
                             .to(Some(source.token))
-                            .to(selection.map(|s| s.token))
+                            .to(selection.map(|s| s.token).or(source.receiver))
                             .to(finish)
                     };
                     let row = h.events[l.after].row;

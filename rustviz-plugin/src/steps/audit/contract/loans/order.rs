@@ -7,7 +7,7 @@ fn occurrence(h: &Facts<'_>, k: Id) -> Result<usize> {
     let Action::Borrow { source, .. } = h.events[k].action else {
         bail!("no public issue")
     };
-    Ok(source.token.start)
+    Ok(source.occurrence().start)
 }
 
 impl Contract {
@@ -87,8 +87,14 @@ impl Point {
         let at =
             |p: &written::Place, kind: fn(usize, usize) -> Point| kind(p.token.start, p.token.end);
         Some(match a {
-            Read { source, .. } => at(source, Self::Read),
-            Load { source, .. } => at(source, Self::Load),
+            Read { source, .. } => {
+                let site = source.occurrence();
+                Self::Read(site.start, site.end)
+            }
+            Load { source, .. } => {
+                let site = source.occurrence();
+                Self::Load(site.start, site.end)
+            }
             Write { target, .. } => at(target, Self::Write),
             Store { target, .. } => at(target, Self::Store),
             DropThrough { target, .. } => at(target, Self::Drop),
@@ -204,7 +210,7 @@ impl Charge {
         Ok(Self {
             visit: v,
             end,
-            site: source.token.start,
+            site: occurrence(h, k)?,
             owner: source.slot,
             access,
             sender,

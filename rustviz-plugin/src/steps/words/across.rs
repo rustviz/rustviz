@@ -343,7 +343,10 @@ impl FieldReasons {
             if !allowed.read() {
                 let deref = if allowed.through().is_some() { "*" } else { "" };
                 let whole = if !self.readable.is_empty()
-                    || !self.missing.is_empty()
+                    || self.missing.iter().any(|(part, _)| {
+                        part.strip_prefix(name)
+                            .is_some_and(|tail| tail.starts_with('.'))
+                    })
                     || !self.refill.is_empty()
                 {
                     " as a whole"

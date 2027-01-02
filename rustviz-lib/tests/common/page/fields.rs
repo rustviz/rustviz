@@ -18,6 +18,7 @@ pub(super) struct Places<'a> {
     pointees: BTreeMap<Token, String>,
     pub pointers: BTreeSet<&'a str>,
     pub selected: BTreeMap<Token, (Vec<Token>, String)>,
+    bases: BTreeMap<Token, Token>,
 }
 
 impl<'a> Places<'a> {
@@ -97,6 +98,7 @@ impl<'a> Places<'a> {
         }
         assert_eq!(frames, groups);
         let mut selected = BTreeMap::new();
+        let mut bases: BTreeMap<Token, Token> = BTreeMap::new();
         // Shafts precede the dots. An arrival can repeat the transfer
         // sentence, but it need not repeat its numbering. An earlier
         // drop at that dot can have claimed the first two numbers.
@@ -150,12 +152,16 @@ impl<'a> Places<'a> {
                     assert!(
                         item.text.contains(&format!("borrow of {label} ends here"))
                             || selected.iter().any(|(site, (key, name))| name == label
-                                && evidence.pieces.contains(&vec![*site])
+                                && evidence.pieces.contains(&vec![bases[site]])
                                 && evidence.pieces.contains(key)
-                                && item.text.contains(&format!(
-                                    "borrow of {label} on L{} ends here",
-                                    site[0]
-                                )))
+                                && {
+                                    let issue = format!("borrow of {label} on L{}", bases[site][0]);
+                                    item.text.contains(&format!("{issue} ends here"))
+                                        || (item
+                                            .text
+                                            .contains(&format!("{issue} used for argument"))
+                                            && item.text.contains(" ends here"))
+                                })
                             || (item
                                 .text
                                 .contains(&format!("borrow of {label} used for argument"))
@@ -170,7 +176,7 @@ impl<'a> Places<'a> {
                         item.text
                     );
                     assert!(selected.iter().any(|(token, (field, place))| place == label
-                        && evidence.pieces.contains(&vec![*token])
+                        && evidence.pieces.contains(&vec![bases[token]])
                         && evidence.pieces.contains(field)));
                 }
                 continue;
@@ -274,7 +280,9 @@ impl<'a> Places<'a> {
                             .contains(&format!(" borrows {written} immutably until it returns.")));
                     }
                 }
-                if let Some(old) = selected.insert(base, (field.clone(), subject.to_owned())) {
+                let at = source.occurrence(base, field.first().copied());
+                assert_eq!(*bases.entry(at).or_insert(base), base);
+                if let Some(old) = selected.insert(at, (field.clone(), subject.to_owned())) {
                     assert_eq!(old, (field, subject.to_owned()));
                 }
             }
@@ -284,14 +292,19 @@ impl<'a> Places<'a> {
         Self {
             fields,
             selected,
+            bases,
             declarations,
             pointers,
             pointees,
         }
     }
 
+    pub fn origin(&self, key: &Token) -> Token {
+        self.bases.get(key).copied().unwrap_or(*key)
+    }
     pub fn referent(
         &self,
+        source: &Source<'_>,
         details: &Details,
         sentence: &str,
         addresses: &BTreeSet<(Token, Vec<Token>)>,
@@ -320,7 +333,7 @@ impl<'a> Places<'a> {
                     continue;
                 };
                 assert!(
-                    links.contains(&vec![*step]) && links.contains(key),
+                    links.contains(&vec![self.origin(step)]) && links.contains(key),
                     "{sentence}"
                 );
                 selected.insert((*step, key));
@@ -335,7 +348,15 @@ impl<'a> Places<'a> {
                 } else {
                     root.to_owned()
                 }
-            } else if external && first != Some(root) {
+            } else if external
+                && (first != Some(root) || {
+                    let (offset, dates) = dates::index(source);
+                    dates
+                        .patterns
+                        .mutable
+                        .contains(&(source.bytes(*base).start - offset))
+                })
+            {
                 // A pointer supplied by the caller can have moved
                 // before the selection. Its type survives the move.
                 let ty = &self.pointees[&links[0][0]];
@@ -354,6 +375,14 @@ impl<'a> Places<'a> {
         }
         for (i, link) in links.iter().enumerate() {
             if let Some((key, _)) = self.selected.get(&link[0]) {
+                if self.origin(&link[0]) != link[0] {
+                    assert!(
+                        selected.contains(&(link[0], key))
+                            && links.contains(&vec![self.origin(&link[0])]),
+                        "unrelated pattern in {sentence}"
+                    );
+                    continue;
+                }
                 assert!(
                     selected.contains(&(link[0], key)) && &links[i + 1] == key,
                     "unrelated selector in {sentence}"
@@ -394,16 +423,17 @@ impl<'a> Places<'a> {
         result
     }
 
-    // A source occurrence has at most one chain of selectors.
+    // Each operation has a base and an optional selection.
     // When two addresses occur in a conflict their links follow
     // each operand separately, including a reserved receiver.
     pub fn leg(&self, source: &Source<'_>, links: &[Token]) -> Option<(Bytes, String)> {
-        let (field, subject) = self.selected.get(&links[0])?;
+        let key = source.occurrence(links[0], links.get(1).copied());
+        let (field, subject) = self.selected.get(&key)?;
         assert_eq!(links[1], field[0]);
         let (name, suffix) = subject.split_once('.').unwrap();
         let place = format!("{name}.{}", source.selectors(links[0], field, suffix));
         Some((
-            source.bytes(links[0]).start..source.bytes(*field.last().unwrap()).end,
+            source.bytes(key).start..source.bytes(*field.last().unwrap()).end,
             place,
         ))
     }
@@ -419,10 +449,14 @@ impl<'a> Places<'a> {
         let mut missing = Vec::new();
         let mut blocked = false;
         for (site, (part, subject)) in &self.selected {
-            if !links.contains(&vec![*site]) || !subject.starts_with(&format!("{name}.")) {
+            let original = self.origin(site);
+            if !links.contains(&vec![original])
+                || (site != &original && !links.contains(part))
+                || !subject.starts_with(&format!("{name}."))
+            {
                 continue;
             }
-            if moved_on(sentence, subject, site[0]) {
+            if moved_on(sentence, subject, original[0]) {
                 assert!(links.contains(part));
                 missing.push(source.bytes(*site).start..source.bytes(*part.last().unwrap()).end);
             }
@@ -446,20 +480,25 @@ impl<'a> Places<'a> {
         rest: &[Token],
         sentence: &str,
     ) {
-        if let [by] = rest {
-            assert!(moved_on(sentence, &self.declarations[&token], by[0]));
-            same(&source.token(*by), &source.token(token));
-            return;
-        }
-        let pairs = rest.chunks_exact(2);
-        assert!(
-            pairs.remainder().is_empty(),
-            "unexplained field links {sentence}"
-        );
-        for pair in pairs {
-            let [site, key] = pair else { unreachable!() };
-            let (selected, place) = &self.selected[site];
-            assert_eq!(*key, selected[0]);
+        // A parent and one or more of its parts can all go
+        // missing on different arrivals. Read the actual address
+        // of each one. A field has a selector even when the next
+        // base or that selector has the same spelling.
+        let mut unpaid = rest;
+        while let Some((site, tail)) = unpaid.split_first() {
+            same(&source.token(*site), &source.token(token));
+            let at = source.occurrence(*site, tail.first().copied());
+            let Some((selected, place)) = self.selected.get(&at) else {
+                assert!(
+                    moved_on(sentence, self.declarations[&token], site[0]),
+                    "{sentence}"
+                );
+                unpaid = tail;
+                continue;
+            };
+            assert_eq!(self.origin(&at), *site);
+            assert_eq!(tail.first(), Some(&selected[0]));
+            unpaid = &tail[1..];
             let prior = place.split_once('.').unwrap().1;
             source.selectors(*site, selected, prior);
             assert!(
@@ -468,7 +507,6 @@ impl<'a> Places<'a> {
                 // whole parent absent on a different visit.
                 prior.starts_with(&format!("{}.",part.name))
             );
-            same(&source.token(*site), &source.token(token));
             assert!(moved_on(sentence, place, site[0]), "{sentence}");
         }
     }
@@ -519,6 +557,9 @@ fn labels<'a>(mark: Node<'a, '_>, same_column: bool) -> [Option<&'a str>; 2] {
 
 impl Source<'_> {
     pub(super) fn selectors(&self, base: Token, chain: &[Token], suffix: &str) -> String {
+        if self.implicit(base, chain, suffix) {
+            return suffix.to_owned();
+        }
         let mut last = self.bytes(base);
         let mut expected = suffix.split('.');
         let mut names = Vec::new();

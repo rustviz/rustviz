@@ -5,6 +5,7 @@ use syn::{spanned::Spanned, visit::Visit, Expr};
 
 #[derive(Default)]
 pub(super) struct Ends {
+    pub(super) patterns: patterns::Patterns,
     operations: BTreeMap<usize, usize>,
     selectors: BTreeSet<usize>,
     entries: BTreeMap<usize, usize>,
@@ -316,13 +317,32 @@ impl<'a> Visit<'a> for Ends {
             .push((m.span().byte_range(), m.span().end().line));
     }
 
+    fn visit_pat_ident(&mut self, id: &'a syn::PatIdent) {
+        if id.mutability.is_some() && id.by_ref.is_none() {
+            self.patterns
+                .mutable
+                .insert(id.ident.span().byte_range().start);
+        }
+        syn::visit::visit_pat_ident(self, id)
+    }
     fn visit_local(&mut self, l: &'a syn::Local) {
         syn::visit::visit_local(self, l);
+        if let Some(init) = &l.init {
+            self.patterns.local(&l.pat, &init.expr);
+        }
         let pat = match &l.pat {
             syn::Pat::Type(t) => &*t.pat,
             other => other,
         };
-        if let (syn::Pat::Ident(id), Some(init)) = (pat, &l.init) {
+        let Some(init) = &l.init else { return };
+        if let syn::Pat::Ident(
+            id @ syn::PatIdent {
+                by_ref: None,
+                subpat: None,
+                ..
+            },
+        ) = pat
+        {
             // A copied element ends the receiver loan at the closing
             // bracket. A reference inspection includes outer parentheses.
             let value = match ungroup(&init.expr) {
@@ -333,11 +353,29 @@ impl<'a> Visit<'a> for Ends {
             let start = id.ident.span().byte_range().start;
             self.bindings.insert(start, supplied(&init.expr));
             self.initializers.insert(start, value.span().byte_range());
+            return;
         }
+        // Each name of the pattern receives its value at the subject,
+        // even if that name is also the last use of a reference.
+        struct Applied<'v> {
+            ends: &'v mut Ends,
+            subject: &'v Expr,
+        }
+        impl<'tree> Visit<'tree> for Applied<'_> {
+            fn visit_pat_ident(&mut self, id: &'tree syn::PatIdent) {
+                self.ends.add(&id.ident, self.subject);
+                syn::visit::visit_pat_ident(self, id);
+            }
+        }
+        Applied {
+            ends: self,
+            subject: ungroup(&init.expr),
+        }
+        .visit_pat(pat);
     }
 }
 
-fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
+pub(super) fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
     source.ends.get_or_init(|| {
         let file = syn::parse_file(source.text).unwrap();
         let mut ends = Ends::default();
@@ -474,8 +512,9 @@ impl Transfers {
                     .extend(parts.iter().map(|&i| d.pieces[i - 1][0]));
             }
             if mark.attribute("data-rv-event") == Some("borrow") {
+                let origin = source.occurrence(pair.0, Some(pair.1));
                 self.recipients.insert(
-                    pair.0,
+                    origin,
                     mark.attribute("data-rv-to-label").unwrap().to_owned(),
                 );
                 if let Some(id) = item.fact["Event"].as_u64() {
@@ -487,7 +526,7 @@ impl Transfers {
                         .unwrap();
                     assert!(self
                         .borrowed
-                        .insert(pair.0, (id, name.to_owned()))
+                        .insert(origin, (id, name.to_owned()))
                         .is_none());
                 }
             }
@@ -504,8 +543,10 @@ impl Transfers {
             }
             if item.fact["Release"].is_number() && mark.attribute("data-rv-kind") == Some("dot") {
                 let date = (pair.0, number(mark, "data-rv-line"));
+                let origin =
+                    source.release_origin(pair.1, parts.iter().map(|&i| d.pieces[i - 1][0]));
                 assert_eq!(
-                    *self.ends.entry(pair.1).or_insert(date),
+                    *self.ends.entry(origin).or_insert(date),
                     date,
                     "two ends of one loan"
                 );
@@ -586,7 +627,12 @@ impl Transfers {
                 let &last = item.pieces.last().unwrap();
                 let selector = &d.pieces[last - 1];
                 assert_eq!(source.bytes(*selector.last().unwrap()).start, id as usize);
-                assert!(selector.iter().all(|&s| ends.selectors.contains(&key(s))));
+                assert!(selector
+                    .iter()
+                    .all(|&s| ends.selectors.contains(&key(s)) || {
+                        let root = d.pieces[item.pieces[item.pieces.len() - 2] - 1][0];
+                        source.occurrence(root, Some(s)) == s && root != s
+                    }));
                 let pairs = item.pieces.chunks_exact(2);
                 assert!(pairs.remainder().is_empty());
                 for pair in pairs {
@@ -715,14 +761,17 @@ fn moved(mark: Node<'_, '_>, source: &Source<'_>, line: usize) -> Bytes {
             for item in d.items {
                 // A wildcard can mention an already moved value.
                 if item.fact.get("Event").is_some() && !item.text.starts_with("This pattern ") {
-                    last = last.max(Some((height, d.pieces[item.pieces[0] - 1][0])));
+                    let base = d.pieces[item.pieces[0] - 1][0];
+                    let selected =
+                        source.occurrence(base, item.pieces.get(1).map(|&k| d.pieces[k - 1][0]));
+                    last = last.max(Some((height, base, selected)));
                 }
             }
         }
     }
-    let (_, at) = last.expect("missing move");
+    let (_, at, selected) = last.expect("missing move");
     assert_eq!(at[0], line, "move of {slot:?}");
-    source.bytes(at)
+    source.issue_span(selected)
 }
 
 // A same-row answer underlines the semicolon where an edit
@@ -816,7 +865,15 @@ fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
             .collect::<Vec<_>>();
         assert_eq!(plural, printed.len() > 1);
         for links in parts[1..].split(|p| *p == parts[0]) {
-            let operands = if links.len() == 1 { links } else { &links[1..] };
+            let origin = d.pieces[links[0] - 1][0];
+            let projection = links
+                .get(1)
+                .is_some_and(|&i| source.occurrence(origin, Some(d.pieces[i - 1][0])) != origin);
+            let operands = if links.len() == 1 {
+                links
+            } else {
+                &links[1 + usize::from(projection)..]
+            };
             let actual = operands
                 .iter()
                 .map(|&p| position(parts[0], p))
@@ -948,7 +1005,10 @@ pub(super) fn inspect(
                     assert!(
                         links.iter().any(|base| {
                             places.selected.get(base).is_some_and(|(suffix, place)| {
-                                subject == place && base[0] == row && d.pieces.contains(suffix)
+                                subject == place
+                                    && places.origin(base)[0] == row
+                                    && d.pieces.contains(suffix)
+                                    && d.pieces.contains(&vec![places.origin(base)])
                             })
                         }),
                         "no move of {subject} on {row} in {text}"
@@ -1067,6 +1127,7 @@ pub(super) fn braced(
     inserted: &Bytes,
     original: &[serde_json::Value],
 ) {
+    let site = source.move_operand(site);
     assert!(site.end <= offset);
     let mut code = source.text.to_owned();
     let mut fresh = "__rv_moved".to_owned();

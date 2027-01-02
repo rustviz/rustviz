@@ -190,8 +190,18 @@ impl Demand {
         self.operand.map(|rhs| file.final_token(rhs))
     }
 
-    fn release(&self, file: &File, id: Id, claim: Claim, issue: Site) -> Word {
-        let word = Word::new(Fact::Release(id), claim, self.site).also(issue);
+    fn release(
+        &self,
+        file: &File,
+        id: Id,
+        claim: Claim,
+        issue: Place,
+        field: Option<&history::Selection>,
+    ) -> Word {
+        let mut word = Word::new(Fact::Release(id), claim, self.site).also(issue.token);
+        if let Some(name) = issue.receiver.or_else(|| field.map(|f| f.token)) {
+            word = word.also(name);
+        }
         self.finish(file).into_iter().fold(word, Word::also)
     }
 }
@@ -594,10 +604,15 @@ impl Book<'_> {
             }
         };
         let claim = Claim::AtBreak(line, self.view.rights(gap_id, slot));
-        links.into_iter().fold(
-            Word::new(Fact::Gap(gap_id, slot), claim, var.token),
-            Word::also,
-        )
+        let mut word = Word::new(Fact::Gap(gap_id, slot), claim, var.token);
+        // Conflict evidence is positional. A name in a pattern
+        // can be both the question and the selector of its loan.
+        if matches!(word.claim, Claim::AtBreak(Line::Invalid { .. }, _)) {
+            word.pieces.extend(links);
+            word
+        } else {
+            links.into_iter().fold(word, Word::also)
+        }
     }
 }
 
@@ -895,7 +910,9 @@ pub(super) fn body(
                 });
                 if !capture && source.slot < f.bindings.len() {
                     b.tokens.push((source.token, Port::Column(source.slot)));
-                    if let Some((p, field)) = e.action.selection() {
+                    if let Some((p, field)) =
+                        e.action.selection().filter(|(p, _)| p.receiver.is_none())
+                    {
                         let s = b.groups.column(p.subject(Some(field)));
                         b.tokens
                             .extend(field.tokens().map(|token| (token, Port::Column(s))));
@@ -1215,7 +1232,13 @@ impl Book<'_> {
             return;
         }
         let label = self.operand_name(issue, owner);
-        let Borrow { source, access, .. } = self.h.events[issue].action else {
+        let Borrow {
+            source,
+            access,
+            ref field,
+            ..
+        } = self.h.events[issue].action
+        else {
             unreachable!()
         };
         let access = access.named(loan.field.is_some());
@@ -1252,10 +1275,10 @@ impl Book<'_> {
                     .view
                     .qualifier(id, end.row(self.h), departed.iter().map(|r| r.slot)),
             });
-            let mut word = self.link_field(
-                issue,
-                Word::new(Fact::Release(id), claim, token).also(source.token),
-            );
+            let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
+            if let Some(part) = field.as_ref().map(|s| s.token).or(source.receiver) {
+                word = word.also(part)
+            }
             for r in departed {
                 word = word.also(self.f.bindings[r.slot].token);
                 for &site in &r.uses {
@@ -1333,7 +1356,7 @@ impl Book<'_> {
                     EndCause::Lifetime
                 };
                 let mut word = witness
-                    .release(self.file, id, release(why), source.token)
+                    .release(self.file, id, release(why), source, field.as_ref())
                     .also(self.f.bindings[slot].token);
                 if let Some(target) = receiver {
                     word = word.also(target.token);
@@ -1354,7 +1377,7 @@ impl Book<'_> {
                     |(_, call)| EndCause::Call(self.body.calls[&call].0.clone()),
                 );
                 let mut word = witness
-                    .release(self.file, id, release(why), source.token)
+                    .release(self.file, id, release(why), source, field.as_ref())
                     .also(self.f.bindings[slot].token);
                 if let Some((operand, _)) = input {
                     word = word.also(argument(self.h, operand));
@@ -1377,7 +1400,7 @@ impl Book<'_> {
                 }),
             ),
         };
-        let mut word = self.link_field(issue, witness.release(self.file, id, claim, source.token));
+        let mut word = witness.release(self.file, id, claim, source, field.as_ref());
         word = write.into_iter().fold(word, Word::also);
         if let Holder::Argument { call, .. } = end.by {
             for (&arg, w) in &self.h.shared.arguments {

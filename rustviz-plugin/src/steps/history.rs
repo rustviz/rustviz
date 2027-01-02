@@ -120,7 +120,7 @@ impl History {
         let Borrow { source, .. } = self.events[x.issue].action else {
             return None;
         };
-        let issue = source.token.start;
+        let issue = source.occurrence().start;
         let conflict = if let Some((cause, _)) = x.conflict {
             let at = match cause {
                 Loss::Close(s) => s,
@@ -143,7 +143,7 @@ impl History {
                 | Loss::Borrow(k)
                 | Loss::Reservation(k) => match self.events[k].action {
                     Read { source, .. } | Load { source, .. } | Borrow { source, .. } => {
-                        source.token.start
+                        source.occurrence().start
                     }
                     _ => return None,
                 },
@@ -378,6 +378,16 @@ impl Action {
             | Self::Store {
                 field: Some(field), ..
             } => Some(field),
+            _ => None,
+        }
+    }
+
+    /// Distinguish the implicit operations on one pattern subject.
+    pub fn receiver(&self) -> Option<Site> {
+        match self {
+            Self::Read { source, .. } | Self::Borrow { source, .. } | Self::Load { source, .. } => {
+                source.receiver
+            }
             _ => None,
         }
     }

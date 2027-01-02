@@ -424,7 +424,10 @@ impl Basis<'_> {
 // objects up to the point where their evidence has been checked.
 pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
     use Action::*;
-    let key = |p: Place| (p.token.start, p.token.end, p.slot);
+    let key = |p: Place| {
+        let site = p.occurrence();
+        (site.start, site.end, p.slot)
+    };
     let mut owners = BTreeMap::<_, BTreeSet<_>>::new();
     let mut intervening = BTreeSet::new();
     let mut separate = BTreeSet::new();

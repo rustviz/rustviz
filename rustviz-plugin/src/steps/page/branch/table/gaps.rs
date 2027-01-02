@@ -96,7 +96,7 @@ impl Table<'_> {
                 BorrowKind::Shared => Change::SharedBorrow(field),
                 BorrowKind::Reserved => bail!("cannot extend a reservation"),
             },
-            site: source.token.start,
+            site: source.occurrence().start,
             line: x.from,
             visits: self.crossing(date),
             order: order(date),
@@ -116,7 +116,7 @@ impl Table<'_> {
             Some(why.act(f, self.crossing(d), order(d)))
         } else {
             links.extend([owner.token, source.token]);
-            links.extend(selected.map(|s| s.token));
+            links.extend(selected.map(|s| s.token).or(source.receiver));
             None
         };
         Ok(Extension {
@@ -260,7 +260,12 @@ impl Table<'_> {
             .context("different breaks")?;
         let rights = q.rights;
         let hidden = q.hidden;
-        let header = 1 + 2 * usize::from(subject.field.is_some()) + usize::from(hidden.is_some());
+        let first = self.groups.first(s);
+        // A receiver can itself be the name that takes over the
+        // spelling. Count its one link just as Word::also does.
+        let extra = hidden
+            .is_some_and(|t| first.is_none_or(|(_, field)| field.token != f.bindings[t].token));
+        let header = 1 + 2 * usize::from(first.is_some()) + usize::from(extra);
         let extension = q.extension.as_ref();
         let mut states = States {
             empty: q.empty != 0,
@@ -501,8 +506,8 @@ impl Table<'_> {
                     }
                 }
                 let mut seen = BTreeSet::new();
-                for (act, links) in &losses {
-                    if seen.insert((links[1].start, act.site)) {
+                for (_, links) in &losses {
+                    if seen.insert(links.iter().map(|s| s.start).collect::<Vec<_>>()) {
                         word.pieces.extend(links);
                     }
                 }

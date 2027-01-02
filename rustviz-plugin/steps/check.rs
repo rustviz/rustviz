@@ -35,6 +35,7 @@ fn one_definition(entries: &Value) -> &Value {
 }
 
 mod arguments;
+mod bindings;
 mod branches;
 mod conditions;
 mod delivery;

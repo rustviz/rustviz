@@ -470,6 +470,9 @@ impl Track {
             crosses(at, at)
                 || self.dots.get(&at).is_some_and(|old| {
                     d.install.is_some() || (d.drop.is_some() && old.drop.is_some())
+                    // Mentions charge neither a read nor an address.
+                    // They cannot be absorbed as further inputs.
+                    || d.words.iter().any(|w|matches!(w.claim,crate::steps::words::Claim::Mention{..}))
                 })
         })
     }

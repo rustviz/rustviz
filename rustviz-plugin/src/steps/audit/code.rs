@@ -399,6 +399,9 @@ impl Links {
                         _ if e.action.occurrence().is_some() => {
                             let (source, field) = e.action.occurrence().unwrap();
                             add(source.token.start, Subject::Slot(source.slot));
+                            if source.receiver.is_some() {
+                                continue;
+                            }
                             if !field.prefix.is_empty() {
                                 let key = (field.token.start, field.token.end);
                                 let selectors = field.tokens().collect::<Vec<_>>();

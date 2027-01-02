@@ -57,7 +57,10 @@ pub(super) fn find(
             {
                 if let P::Struct(..) | P::TupleStruct(..) | P::Slice(..) | P::Tuple(..) = l.pat.kind
                 {
-                    index.add(Destructure, l.pat.span);
+                    let subject=l.init.is_some_and(|e|matches!(e.kind,E::Path(ref q) if matches!(index.types.qpath_res(q,e.hir_id),Res::Local(_))));
+                    if !subject || matches!(l.pat.kind, P::Slice(..)) {
+                        index.add(Destructure, l.pat.span);
+                    }
                 }
             }
             Node::Expr(e) if tcx.hir_enclosing_body_owner(e.hir_id) == def => {

@@ -1964,14 +1964,10 @@ fn even_matching_notes_and_inventory_need_the_actual_reason() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
         // The if is real. Its condition contains no &&.
-        let e = p
-            .inventory
-            .iter_mut()
-            .find(|e| e.name == "pattern")
-            .unwrap();
+        let e = p.inventory.iter_mut().find(|e| e.name == "array").unwrap();
         assert_eq!(e.notice, Some(Notice::Destructure));
         e.notice = Some(Notice::And);
-        p.notes[1] = Notice::And.say(&["pattern".into()]);
+        p.notes[1] = Notice::And.say(&["array".into()]);
         assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
@@ -3677,7 +3673,7 @@ fn a_refusal_needs_the_source_interval_and_the_original_cost() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
-        let r = records.iter_mut().find(|r| r.name == "pattern").unwrap();
+        let r = records.iter_mut().find(|r| r.name == "array").unwrap();
         r.written.as_mut().err().unwrap().reason = Reason::If;
         assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
     });

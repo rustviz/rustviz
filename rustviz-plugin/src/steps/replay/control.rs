@@ -109,7 +109,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if let Some(slot) = self.outline.named(local) {
                     let receipt = self.named[slot].ok_or(Error::Ownership)?;
                     let token = token(self.file, test.span, false)?;
-                    let source = Place { slot, token };
+                    let source = Place::named(slot, token);
                     let id = self.record(
                         token.end,
                         token.first,

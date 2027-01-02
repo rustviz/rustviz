@@ -40,6 +40,14 @@ impl Rows {
         for stmt in &b.statements {
             match &stmt.action {
                 Action::Let { value: Some(e), .. } | Action::Evaluate(e) => self.term(e, false),
+                Action::Unpack(plan) => {
+                    if plan.bindings.is_empty() {
+                        self.add(plan.subject.token.first, 1)
+                    }
+                    for b in &plan.bindings {
+                        self.term(&b.input, false)
+                    }
+                }
                 Action::Let { value: None, .. } => {}
             }
         }
