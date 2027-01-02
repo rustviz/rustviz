@@ -870,7 +870,7 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
             ("Message (Order)", "Message (Label)"),
             ("◇2", "◇1"),
             ("field name", "field copies"),
-            ("field 0", "field 1"),
+            ("into tag (Label).", "into tag (field 1 of Label)."),
             ("data-rv-to-label=\"◇1\"", "data-rv-to-label=\"◇2\""),
             ("&quot;ResultType&quot;:", "&quot;ResultType&quot;:1"),
             ("font-size:12px", "font-size:9px"),

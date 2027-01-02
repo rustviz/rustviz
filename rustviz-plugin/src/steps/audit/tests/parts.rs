@@ -796,8 +796,8 @@ fn a_private_empty_case_prevents_the_ring_even_on_a_single_way() {
             (r#" data-rv-drop-mixed="8""#, ""),
             (r#"data-rv-drop-mixed="8""#, r#"data-rv-drop-mixed="1""#),
             (
-                "Rust may drop ticket (Pair/1)",
-                "Rust drops ticket (Pair/1)",
+                "ticket (Pair/1) may be dropped here",
+                "ticket (Pair/1) is dropped here",
             ),
             (
                 "ticket (Pair/0) and then ticket (Pair/1)",
@@ -860,7 +860,7 @@ fn indirect_pattern_needs_the_actual_inspection_and_the_complete_path() {
                 "name of what left pointed to on entry",
             ),
             ("p.left (Some)", "p.right (Some)"),
-            ("Rust reads the discriminant of", "Rust moves"),
+            (" is read through ", " moves through "),
         ] {
             let mut p = make();
             assert!(p.timeline_panel.contains(from), "{from}");
@@ -939,4 +939,54 @@ fn a_tag_can_cost_a_read_at_one_instruction_and_a_demand_at_another() {
             }
         }
     });
+}
+
+#[test]
+fn every_short_caption_still_identifies_the_field_and_the_action() {
+    for (example, edits) in [
+        (
+            "135/shorter",
+            &[
+                ("into name (Some).", "into name (None)."),
+                ("name is read through r here.", "name moves through r here."),
+                (
+                    "name (Some) may be dropped here.",
+                    "name (Some) is dropped here.",
+                ),
+                (
+                    "into mail (field 1 of Pair).",
+                    "into mail (field 0 of Pair).",
+                ),
+                ("into mail (field address of Post).", "into mail (Post)."),
+                (" No fields remain in item.", ""),
+            ][..],
+        ),
+        (
+            "134/enum_data",
+            &[
+                (
+                    "This pattern gives text a String.",
+                    "This assignment gives text a String.",
+                ),
+                (
+                    "m (Write) moves into text.",
+                    "m (Write) moves into text. No fields remain in m.",
+                ),
+            ][..],
+        ),
+    ] {
+        with_compiler(example, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let make = || page::render(&file, &records);
+            publish(tcx, &file, &records, make()).unwrap();
+            for &(from, to) in edits {
+                let mut p = make();
+                assert!(p.timeline_panel.contains(from), "{from}");
+                p.timeline_panel = p.timeline_panel.replace(from, to);
+                Document::parse(&p.timeline_panel).unwrap();
+                assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
+            }
+        });
+    }
 }

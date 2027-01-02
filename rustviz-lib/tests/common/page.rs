@@ -1752,7 +1752,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                 } else {
                                     &item.text
                                 };
-                                if tail.starts_with("Rust may ") {
+                                if tail.contains(" (") || tail.contains("whole value of ") {
                                     variants::disposal(root, tail, true);
                                 } else {
                                     assert_eq!(mixed, 0);

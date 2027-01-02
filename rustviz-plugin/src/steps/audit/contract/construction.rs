@@ -199,9 +199,10 @@ impl Contract {
         for (n, a) in fields.iter().enumerate() {
             let field = &a.field;
             let position = match (&shape.constructor, &field.name) {
-                (Constructor::Tuple, None) => format!("element {}", field.index),
-                (_, Some(s)) => format!("field {s}"),
-                (_, None) => format!("field {}", field.index),
+                (Constructor::Tuple, None) => Some(format!("element {}", field.index)),
+                (_, Some(s)) => Some(format!("field {s}")),
+                (Constructor::Variant { .. }, None) if fields.len() == 1 => None,
+                (_, None) => Some(format!("field {}", field.index)),
             };
             let (fact, order, row, origin, supply, from, moves) = match &a.element {
                 Element::Constant { value, cut, row } => {

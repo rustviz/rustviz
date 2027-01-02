@@ -324,7 +324,7 @@ fn sentences_distinguish_the_call_from_the_value_and_keep_the_same_source() {
         ][..]),
         ("same_owner",&[
         ("arrow","make() moves a String into make."),
-        ("arrow","The result of make() moves into make (field 0 of Some)."),
+        ("arrow","The result of make() moves into make (Some)."),
         ("arrow","r#type() moves a String into r#type."),
         ][..]),
         ("same_getter",&[
@@ -2343,14 +2343,14 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
             .unwrap()
             .contains("Message (Label)")));
     assert!(marks(&doc, "arrow").any(|n| at(n, "12", "text")
-        && n.attribute("data-tooltip-text") == Some("text moves into tag (field 0 of Label).")));
+        && n.attribute("data-tooltip-text") == Some("text moves into tag (Label).")));
     assert!(marks(&doc, "arrow").any(|n| at(n, "17", "name")
         && n.attribute("data-tooltip-text")
             == Some("name moves into ◇2, a new Message (field name).")));
     assert!(marks(&doc, "arrow").any(|n| at(n, "17", "◇2")
         && n.attribute("data-rv-to-label") == Some("◇1")
         && n.attribute("data-tooltip-text")
-            == Some("◇2 is complete. It moves into ◇1, a new Option<Message> (field 0).")));
+            == Some("◇2 is complete. It moves into ◇1, a new Option<Message> (Some).")));
     // Only the named field and the completed result touch ◇2.
     let signs: Vec<_> = marks(&doc, "build")
         .filter(|&n| at(n, "17", "◇2"))
@@ -2779,7 +2779,7 @@ fn literal_fields_have_no_track_of_their_own() {
     );
     assert!(marks(&doc, "arrow").any(|n| at(n, "23", "◇2")
         && n.attribute("data-tooltip-text")
-            == Some("◇2 is complete. It goes into ◇1, a new Option<((), i32)> (field 0).")));
+            == Some("◇2 is complete. It goes into ◇1, a new Option<((), i32)> (Some).")));
     assert!(marks(&doc, "build").any(|n| at(n, "30", "◇1")
         && n.attribute("data-tooltip-text")
             .unwrap()

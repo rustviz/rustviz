@@ -123,7 +123,13 @@ impl Book<'_> {
                         if whole {
                             let end = statement_end(h, at);
                             if end > self.view.mark_row(self.file, id) {
-                                early = Some((end, word(&label, Stretch::Receiving(ty()))));
+                                let pattern = matches!(e.action,
+                                Write { input: Input::From(producer), .. }
+                                if h.events[producer].action.receiver() == Some(at));
+                                early = Some((
+                                    end,
+                                    word(&label, Stretch::Receiving { ty: ty(), pattern }),
+                                ));
                             }
                             word(&label, Stretch::Full(ty()))
                         } else {

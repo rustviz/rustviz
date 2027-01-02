@@ -886,7 +886,10 @@ pub enum Line {
 pub enum Stretch {
     Parameter(Kind),
     Full(Kind),
-    Receiving(Kind),
+    Receiving {
+        ty: Kind,
+        pattern: bool,
+    },
     Waiting {
         name: String,
         keyword: &'static str,
@@ -959,8 +962,9 @@ impl Stretch {
             Self::Conflict(facts) => {
                 format!("{}, so {x} may no longer be usable.", facts.explain(true))
             }
-            Self::Receiving(ty) => {
-                format!("On some paths this assignment gives {x} {}.", ty.at_gap())
+            Self::Receiving { ty, pattern } => {
+                let by = if *pattern { "pattern" } else { "assignment" };
+                format!("On some paths this {by} gives {x} {}.", ty.at_gap())
             }
             _ => unreachable!("different roles on one column"),
         }
@@ -970,7 +974,10 @@ impl Stretch {
         match self {
             Self::Parameter(ty) => format!("{x} is a parameter of type {}.", ty.spelling()),
             Self::Full(ty) => holding(x, ty),
-            Self::Receiving(ty) => format!("This assignment gives {x} {}.", ty.at_gap()),
+            Self::Receiving { ty, pattern } => {
+                let by = if *pattern { "pattern" } else { "assignment" };
+                format!("This {by} gives {x} {}.", ty.at_gap())
+            }
             Self::Waiting { name, keyword } => {
                 format!("The {keyword} result is waiting for the assignment to {name}.")
             }
@@ -1312,7 +1319,9 @@ pub enum Claim {
     },
     Contribute {
         from: Supply,
-        position: String,
+        // The sole unnamed field of a variant is identified by
+        // the variant itself, also on a numbered construction.
+        position: Option<String>,
         product: Product,
         assembly: Assembly,
     },
@@ -2027,31 +2036,41 @@ impl Disposals {
         // verb tells whether a second charge belongs to that list
         // alone or follows every possibility.
         let several = self.lists.len() > 1 && self.lists.iter().any(|(l, _)| l.len() > 1);
-        let verb = if self.empty == 0 { "drops" } else { "drop" };
-        let mut prefix = if self.empty == 0 {
-            "Rust".to_owned()
-        } else {
-            "Rust may".to_owned()
-        };
-        if !several {
-            prefix.push_str(&format!(" {verb}"));
-        }
-        if self.lists.len() == 2 {
-            prefix.push_str(" either");
-        }
-        let lists = self
-            .lists
-            .iter()
-            .map(|(l, _)| {
-                let row = l.join(" and then ");
-                if several {
-                    format!("{verb} {row}")
-                } else {
-                    row
+        let alternatives = self.lists.iter().map(|(l, _)| l.join(" and then "));
+        let either = self.lists.len() == 2;
+        if self.empty != 0 {
+            let verb = "may be dropped here";
+            let mut rows = alternatives.collect::<Vec<_>>();
+            if several {
+                for row in &mut rows {
+                    row.push(' ');
+                    row.push_str(verb);
                 }
-            })
-            .collect::<Vec<_>>();
-        format!("{prefix} {} here.", disjunction(&lists))
+            }
+            let mut subject = disjunction(&rows);
+            if either {
+                subject.insert_str(0, "Either ");
+            } else if subject.starts_with("the whole value of ") {
+                subject[..1].make_ascii_uppercase();
+            }
+            if several {
+                format!("{subject}.")
+            } else {
+                format!("{subject} {verb}.")
+            }
+        } else {
+            let mut prefix = "Rust".to_owned();
+            if !several {
+                prefix.push_str(" drops");
+            }
+            if either {
+                prefix.push_str(" either");
+            }
+            let rows = alternatives
+                .map(|s| if several { format!("drops {s}") } else { s })
+                .collect::<Vec<_>>();
+            format!("{prefix} {} here.", disjunction(&rows))
+        }
     }
 }
 
@@ -2369,11 +2388,10 @@ impl Claim {
             IndirectRead(purpose, usage) => match usage {
                 ReadFor::Discriminant => {
                     let p=&purpose.pointer;
-                    let target=match &purpose.owner {
-                        Some(x)=>format!("{x} through {p}"),
-                        None=>format!("what {p} points to{}",purpose.options()),
-                    };
-                    format!("Rust reads the discriminant of {target}.")
+                    match &purpose.owner {
+                        Some(x)=>format!("{x} is read through {p} here."),
+                        None=>format!("What {p} points to{} is read here.",purpose.options()),
+                    }
                 }
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
@@ -2420,15 +2438,17 @@ impl Claim {
                 product,
                 assembly,
             } => {
-                let recipient = match assembly {
-                    Assembly::Binding(name) => match product {
-                        Product::Variant(_, v) => format!("{name} ({position} of {v})"),
-                        _ => format!("{name} ({position})"),
-                    },
-                    Assembly::Number(n) => {
-                        format!("◇{n}, a new {} ({position})", product.ty().spelling())
-                    }
+                let destination = match assembly {
+                    Assembly::Binding(name) => name.clone(),
+                    Assembly::Number(n) => format!("◇{n}, a new {}",product.ty().spelling()),
                 };
+                let part = match (position, product, assembly) {
+                    (None, Product::Variant(_, v), _) => v.clone(),
+                    (Some(s), Product::Variant(_, v), Assembly::Binding(_)) => format!("{s} of {v}"),
+                    (Some(s), _, _) => s.clone(),
+                    (None, _, _) => unreachable!("missing field outside a variant"),
+                };
+                let recipient=format!("{destination} ({part})");
                 let verb = |ty: &Kind| if ty.moves() { "moves" } else { "goes" };
                 let action = match from {
                     Supply::Through(p) => p.copied(""),
@@ -3646,7 +3666,7 @@ mod tests {
         );
         let part = |from, assembly| Contribute {
             from,
-            position: "field 0".into(),
+            position: None,
             product: some.clone(),
             assembly,
         };
@@ -3658,22 +3678,22 @@ mod tests {
         for (claim, text) in [
             (
                 part(Supply::Move("s".into()), Assembly::Binding("x".into())),
-                "s moves into x (field 0 of Some).",
+                "s moves into x (Some).",
             ),
             (
                 part(Supply::Move("s".into()), Assembly::Number(3)),
-                "s moves into ◇3, a new Option<String> (field 0).",
+                "s moves into ◇3, a new Option<String> (Some).",
             ),
             (
                 part(
                     Supply::Call("get".into(), Kind::STRING),
                     Assembly::Number(3),
                 ),
-                "The result of get moves into ◇3, a new Option<String> (field 0).",
+                "The result of get moves into ◇3, a new Option<String> (Some).",
             ),
             (
                 part(Supply::Built(4, some.ty().clone()), Assembly::Number(3)),
-                "◇4 is complete. It moves into ◇3, a new Option<String> (field 0).",
+                "◇4 is complete. It moves into ◇3, a new Option<String> (Some).",
             ),
             (
                 Fresh("x".into(), some.clone()),

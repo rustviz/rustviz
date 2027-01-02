@@ -127,7 +127,7 @@ impl<'a> Inside<'a> {
         let f = self.f;
         let s = self.c.places.place(self.slot).slot;
         let mut access = match what {
-            Stretch::Full(_) | Stretch::Receiving(_) | Stretch::Parameter(_) => {
+            Stretch::Full(_) | Stretch::Receiving { .. } | Stretch::Parameter(_) => {
                 let binding = f.bindings.get(s).context("missing binding for the value")?;
                 let writes = if self.c.places.place(self.slot).field.is_some() {
                     match binding.ty {
@@ -371,7 +371,14 @@ impl<'a> Inside<'a> {
                 let fact = if !complete {
                     Stretch::Partial
                 } else if a < grid.first(last) {
-                    Stretch::Receiving(col.kind.clone())
+                    // Each pattern operand is followed immediately
+                    // by its installation at the receiving identifier.
+                    let pattern = h.events[..id].last().and_then(|e| e.action.receiver())
+                        == Some(target.token);
+                    Stretch::Receiving {
+                        ty: col.kind.clone(),
+                        pattern,
+                    }
                 } else {
                     full()
                 };

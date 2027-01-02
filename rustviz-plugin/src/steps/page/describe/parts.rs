@@ -473,6 +473,9 @@ impl Book<'_> {
                             continue;
                         }
                     }
+                    if kept.is_empty() && owner.owned().sum() {
+                        continue;
+                    }
                     let fields = self.portion_names(p.slot, kept);
                     (
                         Fact::Event(id),

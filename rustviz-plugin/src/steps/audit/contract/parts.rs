@@ -340,6 +340,9 @@ impl Contract {
                 continue;
             }
             let fields = names();
+            if b.owned().sum() && fields.is_empty() {
+                continue;
+            }
             let word = Sentence::at(
                 Fact::Remaining(k),
                 Claim::Remainder(b.label.clone(), fields),

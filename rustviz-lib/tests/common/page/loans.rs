@@ -274,7 +274,22 @@ fn predicate<'a>(mut text: &'a str, owner: &str) -> (bool, std::borrow::Cow<'a, 
     let mut found = false;
     let mut plural = false;
     loop {
-        let word = |s: &'a str| s.split_at(s.find([' ', ',']).unwrap_or(s.len()));
+        let word = |s: &'a str| {
+            // A displayed selection can have one or more
+            // parenthesized variants. The space before each
+            // belongs to the place. Require the exact suffix
+            // recovered independently from the pattern.
+            let boundary = |part: &str| part.find([' ', ',']).unwrap_or(part.len());
+            let mut end = boundary(s);
+            while let Some(more) = s[end..].strip_prefix(" (") {
+                let n = boundary(more);
+                if !more[..n].contains(')') {
+                    break;
+                }
+                end += 2 + n;
+            }
+            s.split_at(end)
+        };
         let (mut name, mut tail) = word(text);
         if matches!(name, "What" | "what") {
             if let Some(rest) = tail.strip_prefix(' ') {
@@ -357,7 +372,22 @@ impl Conflict {
                 // new verb after an activation. Only a new subject
                 // takes another "may have".
                 let boundary = rest.match_indices(" on L").find_map(|(n, _)| {
-                    let tail = rest[n + 5..].trim_start_matches(|c: char| c.is_ascii_digit());
+                    // One verb can carry several dates. Finish
+                    // that list before looking for a new subject.
+                    let digits = |c: char| c.is_ascii_digit();
+                    let date = &rest[n + 5..];
+                    let mut tail = date.trim_start_matches(digits);
+                    if tail.len() == date.len() {
+                        return None;
+                    }
+                    if let Some(rest) = tail.strip_prefix(" or earlier") {
+                        tail = rest;
+                    } else if let Some(other) = tail.strip_prefix(" or L") {
+                        let after = other.trim_start_matches(digits);
+                        if after.len() < other.len() {
+                            tail = after;
+                        }
+                    }
                     let before = &rest[..rest.len() - tail.len()];
                     if let Some(next) = tail.strip_prefix(", or ") {
                         let (who, _) = next.split_once(" may have ")?;
@@ -1435,5 +1465,48 @@ impl<'a> Loans<'a> {
             self_conflict,
             annotation,
         }
+    }
+}
+
+#[test]
+fn a_variant_field_names_neither_its_parent_nor_a_sibling() {
+    let clause = "a (Some).text and b (Pair/0) were borrowed mutably on L6";
+    for name in ["a (Some).text", "b (Pair/0)"] {
+        let (found, verb) = predicate(clause, name);
+        assert!(found);
+        assert_eq!(verb, " was borrowed mutably on L6");
+    }
+    for name in ["a", "a (Some)", "b", "b (Pair/1)"] {
+        assert!(!predicate(clause, name).0);
+    }
+}
+
+#[test]
+fn the_last_date_precedes_the_next_subject() {
+    for (words, subject, action) in [
+        (
+            "a was borrowed mutably on L27 or earlier, and b may have been read on L19",
+            "a",
+            Action::Mutable,
+        ),
+        (
+            "a was borrowed mutably on L27 or earlier, and b may have been read on L19",
+            "b",
+            Action::Read,
+        ),
+        (
+            "a may have been borrowed mutably on L16 or L20, or b may have been reassigned on L24",
+            "a",
+            Action::Mutable,
+        ),
+        (
+            "a may have been borrowed mutably on L16 or L20, or b may have been reassigned on L24",
+            "b",
+            Action::Assign,
+        ),
+    ] {
+        let mut c = Conflict::default();
+        c.past(words, subject, true);
+        assert_eq!(c.actions, [action].into());
     }
 }

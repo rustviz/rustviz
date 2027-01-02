@@ -61,11 +61,13 @@ impl Book<'_> {
         let part = &fields[n];
         let field = &part.field;
         let position = if shape.constructor == Constructor::Tuple {
-            format!("element {}", field.index)
+            Some(format!("element {}", field.index))
         } else if let Some(name) = &field.name {
-            format!("field {name}")
+            Some(format!("field {name}"))
+        } else if fields.len() == 1 && matches!(shape.constructor, Constructor::Variant { .. }) {
+            None
         } else {
-            format!("field {}", field.index)
+            Some(format!("field {}", field.index))
         };
         let (assembly, recipient, target) = match self.builds[&id] {
             Mount::Fresh(_, p) => (

@@ -1,16 +1,15 @@
 //! A private tag refines the meaning of a notch without
 //! inventing another written arm.
 pub(super) fn disposal(owner: &str, clause: &str, possible: bool) {
-    let (start, verb) = if possible {
-        ("Rust may ", "drop ")
+    let body = if possible {
+        clause.strip_suffix(" may be dropped here.").unwrap()
     } else {
-        ("Rust ", "drops ")
+        clause
+            .strip_prefix("Rust ")
+            .unwrap()
+            .strip_suffix(" here.")
+            .unwrap()
     };
-    let body = clause
-        .strip_prefix(start)
-        .unwrap()
-        .strip_suffix(" here.")
-        .unwrap();
     let lists = body
         .split(", ")
         .flat_map(|s| s.split(" or "))
@@ -22,17 +21,31 @@ pub(super) fn disposal(owner: &str, clause: &str, possible: bool) {
         if count > 2 && i + 1 == count {
             row = row.strip_prefix("or ").unwrap();
         }
-        if i == 0 && count == 2 && repeated {
-            row = row.strip_prefix("either ").unwrap();
-        }
-        if i == 0 || repeated {
-            row = row.strip_prefix(verb).unwrap();
-        }
-        if i == 0 && count == 2 && !repeated {
-            row = row.strip_prefix("either ").unwrap();
+        if possible {
+            if i == 0 && count == 2 {
+                row = row.strip_prefix("Either ").unwrap();
+            }
+            if repeated && i + 1 < count {
+                row = row.strip_suffix(" may be dropped here").unwrap();
+            }
+        } else {
+            if i == 0 && count == 2 && repeated {
+                row = row.strip_prefix("either ").unwrap();
+            }
+            if i == 0 || repeated {
+                row = row.strip_prefix("drops ").unwrap();
+            }
+            if i == 0 && count == 2 && !repeated {
+                row = row.strip_prefix("either ").unwrap();
+            }
         }
         assert!(seen.insert(row));
-        if row == format!("the whole value of {owner}") {
+        let article = if possible && i == 0 && count != 2 {
+            "The"
+        } else {
+            "the"
+        };
+        if row == format!("{article} whole value of {owner}") {
             continue;
         }
         for name in row.split(" and then ") {

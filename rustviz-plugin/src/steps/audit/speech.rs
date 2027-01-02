@@ -844,7 +844,7 @@ impl Reader<'_> {
     fn contribution(
         &mut self,
         from: &Supply,
-        position: &str,
+        position: Option<&str>,
         product: &Product,
         assembly: &Assembly,
     ) -> Result<()> {
@@ -866,29 +866,38 @@ impl Reader<'_> {
                 self.take(spelled(base(product)))?;
             }
         }
-        self.take(format!(" ({position}"))?;
-        if let (Assembly::Binding(_), Product::Variant(_, v)) = (assembly, product) {
-            self.take(format!(" of {v}"))?;
+        self.take(" (")?;
+        if let Some(position) = position {
+            self.take(position)?;
+            if let (Assembly::Binding(_), Product::Variant(_, v)) = (assembly, product) {
+                self.take(format!(" of {v}"))?;
+            }
+        } else {
+            let Product::Variant(_, variant) = product else {
+                bail!("missing field")
+            };
+            self.take(variant)?;
         }
         self.take(")")
     }
 
     fn bills(&mut self, b: &crate::steps::words::Disposals) -> Result<()> {
         ensure!(!b.lists.is_empty(), "no destruction");
-        self.take("Rust ")?;
-        let verb = if b.empty == 0 {
-            "drops "
-        } else {
-            self.take("may ")?;
-            "drop "
-        };
+        let possible = b.empty != 0;
         let n = b.lists.len();
         let repeat = n > 1 && !b.lists.iter().all(|(row, _)| row.len() == 1);
-        if !repeat {
-            self.take(verb)?;
-        }
-        if n == 2 {
-            self.take("either ")?;
+        if possible {
+            if n == 2 {
+                self.take("Either ")?;
+            }
+        } else {
+            self.take("Rust ")?;
+            if !repeat {
+                self.take("drops ")?;
+            }
+            if n == 2 {
+                self.take("either ")?;
+            }
         }
         for (i, (row, ways)) in b.lists.iter().enumerate() {
             ensure!(!row.is_empty() && *ways != 0, "empty private charge");
@@ -901,17 +910,35 @@ impl Reader<'_> {
                 }
                 self.take(" ")?;
             }
-            if repeat {
-                self.take(verb)?;
+            if repeat && !possible {
+                self.take("drops ")?;
             }
             for (j, member) in row.iter().enumerate() {
                 if j != 0 {
                     self.take(" and then ")?;
                 }
-                self.take(member)?;
+                if i == 0
+                    && j == 0
+                    && possible
+                    && n != 2
+                    && member.starts_with("the whole value of ")
+                {
+                    self.take("T")?;
+                    self.take(&member[1..])?;
+                } else {
+                    self.take(member)?;
+                }
+            }
+            if repeat && possible {
+                self.take(" may be dropped here")?;
             }
         }
-        self.take(" here")
+        if !possible {
+            self.take(" here")?;
+        } else if !repeat {
+            self.take(" may be dropped here")?;
+        }
+        Ok(())
     }
 
     fn fields(&mut self, fields: &crate::steps::words::Fields, drop: bool) -> Result<()> {
@@ -1994,8 +2021,13 @@ impl Reader<'_> {
                 self.take(format!("{x} {} ", possession(ty)))?;
                 self.noun(ty, false, true)
             }
-            Receiving(ty) => {
-                self.take(format!("This assignment gives {x} "))?;
+            Receiving { ty, pattern } => {
+                self.take(if *pattern {
+                    "This pattern"
+                } else {
+                    "This assignment"
+                })?;
+                self.take(format!(" gives {x} "))?;
                 self.noun(ty, false, true)
             }
             Waiting { name, keyword } => self.take(format!(
@@ -2101,8 +2133,10 @@ impl Reader<'_> {
                         self.conflicts(facts, false)?;
                         self.take(format!(", so {name} may no longer be usable"))?;
                     }
-                    Stretch::Receiving(ty) => {
-                        self.take(format!("On some paths this assignment gives {name} "))?;
+                    Stretch::Receiving { ty, pattern } => {
+                        self.take("On some paths this ")?;
+                        self.take(if *pattern { "pattern" } else { "assignment" })?;
+                        self.take(format!(" gives {name} "))?;
                         self.noun(ty, false, true)?;
                     }
                     _ => bail!("column changed roles"),
@@ -2111,15 +2145,19 @@ impl Reader<'_> {
             Function(f) => return self.take(f),
             IndirectRead(p, ReadFor::Discriminant) => {
                 ensure!(p.field.is_none(), "projected tag");
-                self.take("Rust reads the discriminant of ")?;
                 if let Some(owner) = &p.owner {
+                    ensure!(p.alternatives.is_empty(), "ambiguous tag subject");
                     self.take(owner)?;
-                    self.take(" through ")?;
+                    self.take(" is read through ")?;
                     self.take(&p.pointer)?;
                 } else {
-                    self.target(&p.pointer, true)?;
+                    self.take("What ")?;
+                    self.take(&p.pointer)?;
+                    self.take(" points to")?;
+                    self.targets(p)?;
+                    self.take(" is read")?;
                 }
-                self.targets(p)?;
+                self.take(" here")?;
             }
             IndirectRead(p, purpose) => {
                 let (dest, rest) = match purpose {
@@ -2850,7 +2888,7 @@ impl Reader<'_> {
                 position,
                 product,
                 assembly,
-            } => self.contribution(from, position, product, assembly)?,
+            } => self.contribution(from, position.as_deref(), product, assembly)?,
             Fresh(x, p) => {
                 self.take(format!("{x} now {} ", possession(base(p))))?;
                 self.product(p)?;
