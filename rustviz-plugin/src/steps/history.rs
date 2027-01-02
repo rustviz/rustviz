@@ -296,6 +296,10 @@ pub(super) enum Action {
     /// read belongs to one built-in compound update.
     Load {
         source: Place,
+        // The grouped base in *(p) can close beyond the name.
+        // For an implicit read retain the target token itself.
+        #[serde(skip)]
+        base_end: usize,
         receipt: Id,
         result: Kind,
         implicit: bool,

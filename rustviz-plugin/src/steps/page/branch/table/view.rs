@@ -261,7 +261,12 @@ impl<'a> View<'a> {
         }
     }
 
-    pub fn next(self, id: Id, slots: impl Iterator<Item = Slot>) -> (NextValue, Option<Site>) {
+    pub fn next(
+        self,
+        file: &File,
+        id: Id,
+        slots: impl Iterator<Item = Slot>,
+    ) -> (NextValue, Vec<Site>) {
         let t = self.table;
         let (at, _) = t.payments.placement[self.row.0][&id];
         let mut site = None;
@@ -271,23 +276,32 @@ impl<'a> View<'a> {
             let later = t.consequences.next[&(at, slot)].unanimous(|r, &next| {
                 Some(next.map(|i| {
                     let e = &t.history(r).events[i];
-                    let Action::Write { target, .. } = e.action else {
+                    let Action::Write { target, rhs, .. } = e.action else {
                         unreachable!()
                     };
                     // The link names the target. The promise concerns
                     // the installation, after the entire operand.
-                    (target.token, e.row)
+                    (target.token, rhs, e.row)
                 }))
             });
             let Some(receipt) = later else {
-                return (NextValue::Varies, None);
+                return (NextValue::Varies, vec![]);
             };
             site = site.or(receipt);
         }
         match site {
-            None => (NextValue::None, None),
-            Some((token, row)) if count == 1 => (NextValue::On(row), Some(token)),
-            Some(_) => (NextValue::Varies, None),
+            None => (NextValue::None, vec![]),
+            Some((token, rhs, row)) if count == 1 => {
+                // Keep the target last, including when this list
+                // will be repeated for another visit.
+                let mut links = vec![];
+                if row != token.last {
+                    links.push(file.final_token(rhs));
+                }
+                links.push(token);
+                (NextValue::On(row), links)
+            }
+            Some(_) => (NextValue::Varies, vec![]),
         }
     }
 

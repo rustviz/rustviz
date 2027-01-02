@@ -112,7 +112,7 @@ pub(super) struct Outline {
     pub stages: BTreeMap<Local, Stage>,
     pub borrows: VecDeque<Place>,
     // Base token to its place and the end of the operand of '*'.
-    pub loads: BTreeMap<usize, (Place, usize)>,
+    pub loads: BTreeMap<usize, (Place, Site)>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
     pub discards: VecDeque<Site>,
@@ -1014,8 +1014,8 @@ impl Outline {
                 return Err(Error::Operand);
             };
             let source = place(e)?.place;
-            let row = site(file, operand.span)?.last;
-            if loads.insert(source.token.start, (source, row)).is_some() {
+            let base = site(file, operand.span)?;
+            if loads.insert(source.token.start, (source, base)).is_some() {
                 return Err(Error::Operand);
             }
         }

@@ -1356,6 +1356,10 @@ fn closing_words_keep_their_own_subject_qualifier_and_links() {
 #[test]
 fn an_end_cannot_date_the_next_receipt_by_its_target_or_input() {
     refuse_phrases(
+        "18/last_write",
+        &[("[[46,4,5]]", "[[47,4,5]]"), ("[[53,4,5]]", "[[54,4,5]]")],
+    );
+    refuse_phrases(
         "69/later_receipt",
         &[
             ("gets a new value on L6,", "gets a new value on L4,"),
@@ -1363,6 +1367,10 @@ fn an_end_cannot_date_the_next_receipt_by_its_target_or_input() {
             ("gets a new value on L16,", "gets a new value on L14,"),
             ("gets a new value on L26,", "gets a new value on L25,"),
             ("gets a new value on L37,", "gets a new value on L35,"),
+            ("[[6,8,9]]", "[[6,9,10]]"),
+            ("[[16,4,5]]", "[[16,5,6]]"),
+            ("[[26,8,9]]", "[[26,9,10]]"),
+            ("[[37,8,9]]", "[[37,9,10]]"),
         ],
     );
 }

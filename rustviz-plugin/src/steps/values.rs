@@ -241,7 +241,7 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn load(&mut self, source: Place, result: Kind, row: usize, implicit: bool) -> Check<Id> {
+    fn load(&mut self, source: Place, result: Kind, row: usize, base_end: Option<usize>) -> Check<Id> {
         let receipt = self.receipt(source.slot)?;
         Ok(self.emit(
             row,
@@ -249,7 +249,8 @@ impl Frame<'_> {
                 source,
                 receipt,
                 result,
-                implicit,
+                implicit: base_end.is_none(),
+                base_end: base_end.unwrap_or(source.token.end),
                 direct: None,
             },
         ))
@@ -380,7 +381,7 @@ impl Frame<'_> {
         let right = self.eval(value)?.input;
         let row = value.site.last;
         let left = if target.through {
-            self.load(target.place, value.ty.clone(), row, true)?
+            self.load(target.place, value.ty.clone(), row, None)?
         } else {
             let receipt = self.receipt(target.place.slot)?;
             self.emit(
@@ -443,7 +444,7 @@ impl Frame<'_> {
                 // In *(r) the base is still being supplied until ')'.
                 // A surrounding pair in (*r) encloses a finished copy.
                 let row = e.ungrouped.last;
-                let k = self.load(*place, e.ty.clone(), row, false)?;
+                let k = self.load(*place, e.ty.clone(), row, Some(e.ungrouped.end))?;
                 Ok(Pending {
                     arm_value: None,
                     input: Input::From(k),

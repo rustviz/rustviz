@@ -122,6 +122,23 @@ issue already present. It cannot repeat the anchor, by the
 difference of rows. Thus the rule for splitting a payment list
 still applies.
 
+There are two more applications of this rule.
+
+* A promise of the next receipt has its own write. All
+  continuations must agree on the end byte as well as the
+  name and date. Keep the final token immediately before
+  the assignment link if they are on different rows.
+* The pointer used by `*(p)` is an operand too. Take the
+  end of the ungrouped dereference on the source side and
+  that of its base on the instruction side. The former
+  starts at the star and the latter immediately inside
+  that unary expression. Both end at the same token.
+  The check of occurrences compares this exclusive byte
+  even if the source row alone agrees. Parentheses around
+  `*p` belong to neither extent. See the two closing
+  delimiters on L46 and L47 of
+  [last_write](18/last_write.rs).
+
 The listing and the inverse grid index token boundaries during
 their respective lexical scans. The latter recovers the operand
 from the checked demand, verifies its last boundary and compares

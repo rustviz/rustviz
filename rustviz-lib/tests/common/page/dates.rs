@@ -11,6 +11,7 @@ pub(super) struct Ends {
     choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
     initializers: BTreeMap<usize, Bytes>,
+    dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
     calculations: BTreeMap<(usize, usize), usize>,
@@ -193,7 +194,13 @@ impl<'a> Visit<'a> for Ends {
                     );
                 }
             }
-            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.add(operand(e), &u.expr),
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => {
+                self.add(operand(e), &u.expr);
+                self.dereferences.insert(
+                    operand(e).span().byte_range().start,
+                    u.expr.span().byte_range(),
+                );
+            }
             Expr::Reference(r) => {
                 // Taking the address of *p uses p without a load.
                 self.operations
@@ -575,6 +582,7 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
                 .initializers
                 .get(&anchor)
                 .or_else(|| ends.assignments.get(&anchor).map(|write| &write.right))
+                .or_else(|| ends.dereferences.get(&anchor))
             {
                 let end = right.end + prefix;
                 let row = source.file_line(end - 1);
@@ -586,7 +594,7 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
                                 let last = *d.pieces[i - 1].last().unwrap();
                                 last[0] == row && source.bytes(last).end == end
                             }),
-                            "missing end of right operand in {}",
+                            "missing end of operand in {}",
                             item.text
                         );
                     }
@@ -603,6 +611,18 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
             for payment in parts[1..].split(|p| *p == parts[0]) {
                 let target = d.pieces[*payment.last().unwrap() - 1][0];
                 assert_eq!(date, assignment_end(source, target), "{}", item.text);
+                if date != target[0] {
+                    let (prefix, ends) = index(source);
+                    let write = &ends.assignments[&(source.bytes(target).start - prefix)];
+                    let last = d.pieces[payment[payment.len() - 2] - 1][0];
+                    assert_eq!(last[0], date, "{}", item.text);
+                    assert_eq!(
+                        source.bytes(last).end,
+                        write.right.end + prefix,
+                        "{}",
+                        item.text
+                    );
+                }
             }
         }
     }

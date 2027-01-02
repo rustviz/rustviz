@@ -222,7 +222,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
             let outer = site(self.file, span)?;
             let mut reads = self.outline.loads.range(outer.start..outer.end);
-            let (&at, &(source, row)) = reads.next().ok_or(Error::Operand)?;
+            let (&at, &(source, base)) = reads.next().ok_or(Error::Operand)?;
+            let row = base.last;
             if reads.next().is_some()
                 || source.token.end > outer.end
                 || self.outline.named(local) != Some(source.slot)
@@ -240,6 +241,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     receipt,
                     result,
                     implicit: false,
+                    base_end: base.end,
                     direct: None,
                 },
             );
@@ -633,6 +635,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     receipt,
                     result,
                     implicit: true,
+                    base_end: source.token.end,
                     direct: None,
                 }
             } else {

@@ -56,7 +56,7 @@ impl Loans<'_> {
         &self,
         point: (Id, usize),
         slots: impl Iterator<Item = Slot> + Clone,
-    ) -> Result<(NextValue, Option<Site>)> {
+    ) -> Result<(NextValue, Vec<Site>)> {
         let cut = point.0 + usize::from(point.1 == usize::MAX);
         let prefix = self
             .h
@@ -84,7 +84,7 @@ impl Loans<'_> {
                     .range(cut..)
                     .find(|(_, r)| r.slot == s);
                 if let Some((&k, _)) = found {
-                    let Action::Write { target, .. } = peer.events[k].action else {
+                    let Action::Write { target, rhs, .. } = peer.events[k].action else {
                         bail!("not an assignment after the last use")
                     };
                     ensure!(
@@ -92,8 +92,14 @@ impl Loans<'_> {
                         "the next assignment cannot be the declaration"
                     );
                     let end = peer.end(k)?;
-                    possible.insert(Some((s, target.token.start, target.token.end, end)));
-                    site = Some((target.token, end));
+                    possible.insert(Some((
+                        s,
+                        target.token.start,
+                        target.token.end,
+                        rhs.end,
+                        end,
+                    )));
+                    site = Some((target.token, rhs));
                 } else {
                     possible.insert(None);
                 }
@@ -101,9 +107,16 @@ impl Loans<'_> {
         }
         ensure!(!possible.is_empty(), "no visit for an end");
         Ok(match site {
-            None => (NextValue::None, None),
-            Some((t, end)) if possible.len() == 1 => (NextValue::On(end), Some(t)),
-            Some(_) => (NextValue::Varies, None),
+            None => (NextValue::None, vec![]),
+            Some((t, rhs)) if possible.len() == 1 => {
+                let sites = if t.last == rhs.last {
+                    vec![t]
+                } else {
+                    vec![self.grid.ending(rhs)?, t]
+                };
+                (NextValue::On(rhs.last), sites)
+            }
+            Some(_) => (NextValue::Varies, vec![]),
         })
     }
 
@@ -166,6 +179,21 @@ impl Loans<'_> {
             _ => k,
         };
         let finish = match h.events[at].action {
+            Action::Load {
+                base_end,
+                implicit: false,
+                ..
+            } if token.last != h.events[at].row => {
+                let base = file
+                    .range(token.start, base_end)
+                    .context("missing pointer")?;
+                let close = self.grid.ending(base)?;
+                ensure!(
+                    fragment(file, close) == Some(")"),
+                    "missing close of pointer"
+                );
+                Some(close)
+            }
             Action::Store { rhs, .. } | Action::Write { rhs, .. } if rhs.last != token.last => {
                 ensure!(rhs.last == h.events[k].row, "last use on the wrong row");
                 Some(self.grid.ending(rhs)?)
@@ -927,7 +955,7 @@ impl Loans<'_> {
                     for link in related {
                         word = word.to(Some(link));
                     }
-                    word = word.to(write);
+                    word = word.with_sites(&write);
                     if detached {
                         (row, word, None)
                     } else {
@@ -949,7 +977,7 @@ impl Loans<'_> {
                     let row = h.events[l.after].row;
                     // The last need of the name is checked even if
                     // the address came from a different actual place.
-                    let last_name = |s: Slot, r: Option<Id>| -> Result<(EndCause, Option<Site>)> {
+                    let last_name = |s: Slot, r: Option<Id>| -> Result<(EndCause, Vec<Site>)> {
                         let value = match r {
                             Some(r) => {
                                 ensure!(
@@ -1064,14 +1092,14 @@ impl Loans<'_> {
                                             .0
                                             .clone(),
                                     ),
-                                    Some(source.token),
+                                    vec![source.token],
                                 )
                             } else {
                                 last_name(slot, receipt)?
                             };
                             let word = release(payment(why))
                                 .to(Some(f.bindings[slot].token))
-                                .to(input);
+                                .with_sites(&input);
                             (word, None)
                         }
                         Holder::Storage { slot, last } => {
@@ -1096,7 +1124,7 @@ impl Loans<'_> {
                             ensure!(r.slot == s && self.keeps(head, k), "bad release endpoints");
                             let (why, write) = last_name(s, Some(receipt))?;
                             let claim = payment(why);
-                            let word = release(claim).to(write);
+                            let word = release(claim).with_sites(&write);
                             let sender = &mut c.columns[s];
                             let after = if matches!(h.events[l.after].action,Action::Read{source,mode:Mode::Move,..} | Action::Mention{source,receipt:None,..} if source.slot==s)
                             {

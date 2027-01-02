@@ -115,6 +115,11 @@ fn demand(f: &Function, h: &History, id: Id) -> Demand {
                 Some(rhs)
             }
             Write { rhs, .. } | Store { rhs, .. } => Some(rhs),
+            Load { base_end, .. } => Some(Site {
+                end: base_end,
+                last: e.row,
+                ..site
+            }),
             _ => None,
         }
     };
@@ -930,7 +935,9 @@ impl Book<'_> {
                 .iter()
                 .map(|r| self.f.bindings[r.slot].label.clone())
                 .collect();
-            let (next, write) = self.view.next(id, departed.iter().map(|r| r.slot));
+            let (next, write) = self
+                .view
+                .next(self.file, id, departed.iter().map(|r| r.slot));
             let claim = release(EndCause::Last {
                 next,
                 names,
@@ -946,9 +953,7 @@ impl Book<'_> {
                     word = word.also(site);
                 }
             }
-            if let Some(token) = write {
-                word = word.also(token);
-            }
+            word = write.into_iter().fold(word, Word::also);
             if !self.view.sending(id) {
                 let dot = self.named(owner, word, after);
                 self.body
@@ -983,8 +988,8 @@ impl Book<'_> {
                 slot,
                 argument: None,
                 ..
-            } => self.view.next(id, std::iter::once(slot)),
-            _ => (crate::steps::words::NextValue::None, None),
+            } => self.view.next(self.file, id, std::iter::once(slot)),
+            _ => (crate::steps::words::NextValue::None, vec![]),
         };
         let end = end.last().unwrap();
         let witness = demand(self.f, self.h, end.after);
@@ -1043,8 +1048,8 @@ impl Book<'_> {
                     .also(self.f.bindings[slot].token);
                 if let Some((operand, _)) = input {
                     word = word.also(argument(self.h, operand));
-                } else if let Some(next) = write {
-                    word = word.also(next);
+                } else {
+                    word = write.into_iter().fold(word, Word::also);
                 }
                 let dot = self.named(owner, word, after);
                 self.body
@@ -1059,9 +1064,7 @@ impl Book<'_> {
             ),
         };
         let mut word = witness.release(self.file, id, claim, source.token);
-        if let Some(token) = write {
-            word = word.also(token);
-        }
+        word = write.into_iter().fold(word, Word::also);
         if let Holder::Argument { call, .. } = end.by {
             for (&arg, w) in &self.h.shared.arguments {
                 if w.call == call && self.h.shared.kept(*w).any(|k| k == issue) {
