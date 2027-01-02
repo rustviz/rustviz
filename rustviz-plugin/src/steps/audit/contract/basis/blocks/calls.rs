@@ -20,15 +20,87 @@ impl Scan<'_> {
         Ok(())
     }
 
+    // Recover the type after adjustment at every reference destination.
+    // Save has its own type, so do this before replacing a supplier by
+    // a Save. An implicit &String -> &str changes neither the call's
+    // signature nor the type of the place that supplied the address.
+    pub(super) fn reference_input(&self, source: Option<Id>, expected: &Kind) -> Result<()> {
+        let Some(k) = source else {
+            ensure!(*expected == Kind::STR, "wrong reference literal");
+            return Ok(());
+        };
+        let f = self.basis.f;
+        let raw = match &self.basis.events[k].action {
+            Action::Read {
+                mode: Mode::Field(field),
+                ..
+            } => {
+                // The field occurrence and parameter are checked in
+                // projected. Use the type before any result adjustment.
+                let e = f.body.result().context("field outside a return")?;
+                let raw = match &e.form {
+                    Form::Slice(inner) => &**inner,
+                    _ => e,
+                };
+                ensure!(
+                    matches!(&raw.form, Form::FieldAddress { field: actual, .. } if actual == field),
+                    "wrong projected field"
+                );
+                raw.ty.clone()
+            }
+            Action::Read { source, .. } => f.bindings[source.slot].ty.clone(),
+            Action::Call { result, .. } => result.clone(),
+            Action::Borrow { source, access, .. } => {
+                let place = if let Some(b) = f.bindings.get(source.slot) {
+                    &b.ty
+                } else {
+                    ensure!(self.temporary.is_some(), "missing borrowed temporary");
+                    &Kind::STRING
+                };
+                let ground = match (place, access.through) {
+                    (Kind::Value(g), false) | (Kind::Mutable(g), true) => g,
+                    _ => bail!("wrong place for reference"),
+                };
+                let last = self
+                    .result
+                    .forwarded
+                    .get(&k)
+                    .and_then(|steps| steps.last())
+                    .map_or(access.kind, |s| s.kind);
+                if last == BorrowKind::Shared {
+                    Kind::Shared(ground.clone())
+                } else {
+                    Kind::Mutable(ground.clone())
+                }
+            }
+            _ => bail!("not a reference supplier"),
+        };
+        let given = if self.result.slices.contains(&k) {
+            ensure!(
+                raw == Kind::Shared(Ground::String),
+                "conversion of another type"
+            );
+            Kind::STR
+        } else {
+            raw
+        };
+        ensure!(given == *expected, "wrong delivered reference type");
+        Ok(())
+    }
+
     pub(super) fn deliver(&mut self, source: Option<Id>, user: Id) -> Result<()> {
-        let input = match &self.basis.events[user].action {
-            Action::Write { input, .. } | Action::Return { input } => input,
+        let (input, ty) = match &self.basis.events[user].action {
+            Action::Write { input, target, .. } => (input, &self.basis.f.bindings[target.slot].ty),
+            Action::Return { input } => (input, &self.basis.f.result),
             _ => bail!("not a reference destination"),
         };
         ensure!(
             *input == source.map_or(Input::Constant, Input::From),
             "different reference supplier"
         );
+        if reference(ty) {
+            self.reference_input(source, ty)?;
+        }
         self.recipient(source, Some(user))
     }
 

@@ -994,6 +994,75 @@ fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
 }
 
 #[test]
+fn check_the_source_of_a_slice_before_its_destination() {
+    refused(
+        "95/say_name",
+        "x",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let k = h.shared.slices.pop_first().unwrap();
+                assert!(matches!(h.events[k].action, Action::Read { .. }));
+                assert!(matches!(h.events[k + 1].action, Action::Save { .. }));
+                assert!(h.shared.slices.insert(k + 1));
+            }
+            None
+        },
+        "wrong slice adjustments",
+    );
+    refused(
+        "95/say_word",
+        "choose",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let k = h.shared.slices.pop_first().unwrap();
+                assert!(matches!(h.events[k].action, Action::Call { .. }));
+                let input = h.shared.results[&k][0];
+                assert!(h.shared.slices.insert(input));
+            }
+            None
+        },
+        "wrong slice adjustments",
+    );
+    refused(
+        "95/say_page",
+        "choose",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let saved = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        Action::Save { result, .. } => Some(result),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(*saved, Kind::STR);
+                *saved = Kind::Shared(crate::steps::words::Ground::String);
+            }
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+    refuse_phrases(
+        "95/first_word",
+        &[
+            ("a slice of the String at v[0]", "a reference into v"),
+            (
+                "to take a slice of v[0] for say",
+                "to take a slice of v for say",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "95/say_word",
+        &[(
+            "A slice of the String at v[0] is passed",
+            "An immutable reference to v[0] is passed",
+        )],
+    );
+}
+
+#[test]
 fn converting_the_tail_preserves_the_block_boundary_and_exact_supplier() {
     refused(
         "86/the_last_line",

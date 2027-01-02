@@ -1078,7 +1078,8 @@ impl<'a> Loans<'a> {
         let received = sentence.contains(" holds an immutable reference to ")
             || sentence.contains(" holds the immutable reference returned by ")
             || sentence.contains(" holds the mutable reference returned by ")
-            || sentence.contains(" holds a slice of the String that ");
+            || sentence.contains(" holds a slice of the String that ")
+            || sentence.contains(" holds a slice of the String at ");
         if reborrow || received {
             assert!(reference && other.is_none() && !premises.is_empty());
             assert_eq!(
@@ -1119,7 +1120,13 @@ impl<'a> Loans<'a> {
                 } else if self.returns.slices.contains(slot)
                     && self.returns.via_string.contains(origin)
                 {
-                    format!("{name} holds a slice of the String that {call}’s result refers to.")
+                    if source.token(*origin).starts_with('[') {
+                        format!("{name} holds a slice of the String at {call}.")
+                    } else {
+                        format!(
+                            "{name} holds a slice of the String that {call}’s result refers to."
+                        )
+                    }
                 } else if source.token(*origin).starts_with('[') {
                     format!("{name} holds an immutable reference to {call}.")
                 } else {

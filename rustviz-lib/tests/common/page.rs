@@ -842,6 +842,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // that delivered the result, including when a later name is a copy.
     let mut string_inputs = BTreeSet::new();
     let mut mutable_strings = BTreeSet::new();
+    let mut vectors_of_strings = BTreeSet::new();
     let mut slices = BTreeSet::new();
     let mut labels = BTreeSet::new();
     for mark in group
@@ -861,6 +862,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             mutable_strings.insert(slot);
         } else if d.items[0].text.starts_with(&format!("{name}: &str,")) {
             slices.insert(slot);
+        } else if ["Vec<String>", "&Vec<String>", "&mut Vec<String>"]
+            .iter()
+            .any(|ty| d.items[0].text.starts_with(&format!("{name}: {ty},")))
+        {
+            vectors_of_strings.insert(slot);
         }
     }
     let mut returns = loans::Results {
@@ -893,7 +899,20 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to-label").unwrap();
         let call = mark.attribute("data-rv-label").unwrap();
         let slot = mark.attribute("data-rv-to").unwrap();
-        let direct = if call.ends_with(']') && pointers.contains(slot) {
+        let indexed = call.ends_with(']');
+        let sliced = mark.attribute("data-rv-event") == Some("slice");
+        let (converted, passed, returned) = if indexed {
+            (
+                format!("{to} is assigned a slice of the String at {call}."),
+                format!("A slice of the String at {call} is passed to {to}."),
+                format!("The caller receives a slice of the String at {call}."),
+            )
+        } else {
+            (format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String."),
+             format!("{call} returns an immutable reference to a String. A slice of that String is passed to {to}."),
+             format!("{call} returns an immutable reference to a String. The caller receives a slice of that String."))
+        };
+        let direct = if indexed && (pointers.contains(slot) || sliced) {
             let base = loans::indexed(source, call, &d.pieces[0]);
             assert_eq!(d.pieces.len(), 3);
             let mut inputs = group.children().filter(|node| {
@@ -909,19 +928,33 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             let input = inputs.next().expect("receiver of index");
             assert!(inputs.next().is_none());
             let from = input.attribute("data-rv-var").unwrap();
+            if sliced {
+                assert!(vectors_of_strings.contains(from));
+                if !pointers.contains(from) {
+                    assert_eq!(input.attribute("data-rv-event"), Some("borrow"));
+                    let text = caption(input, source);
+                    let sentence = &text.items[0].text;
+                    assert!(
+                        sentence.starts_with(&format!(
+                            "Rust borrows {base} immutably to take a slice of {call} for {to}."
+                        )),
+                        "{sentence}"
+                    );
+                }
+            }
             let expected = if pointers.contains(from) {
                 format!("{to} is assigned a reference to {call}.")
             } else {
                 assert_eq!(input.attribute("data-rv-event"), Some("borrow"));
                 format!("{to} is assigned a reference into {base}.")
             };
-            assert!(d.items[0].text.starts_with(&expected), "{expected}");
+            if !sliced {
+                assert!(d.items[0].text.starts_with(&expected), "{expected}");
+            }
             expected
         } else {
             format!("{to} is assigned the immutable reference that {call} returns.")
         };
-        let converted = format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String.");
-        let passed = format!("{call} returns an immutable reference to a String. A slice of that String is passed to {to}.");
         let mut text = d.items[0].text.as_str();
         let suffix = " The reference it returns isn’t used.";
         if unused.contains(mark.attribute("data-rv-id").unwrap()) {
@@ -998,8 +1031,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             }
             continue;
         }
-        let sliced = mark.attribute("data-rv-event") == Some("slice");
-        let returned = format!("{call} returns an immutable reference to a String. The caller receives a slice of that String.");
+
         let target = if slot == "caller" {
             "to the caller".to_owned()
         } else {

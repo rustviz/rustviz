@@ -377,12 +377,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             ty: Kind::Shared(Ground::String),
             form: Form::BorrowTemporary(Box::new(value)),
         };
-        Ok(Expr {
-            site,
-            ungrouped,
-            ty: Kind::STR,
-            form: Form::Slice(Box::new(address)),
-        })
+        address.into_slice(e.span)
     }
 
     // Check the owner of len as well as the name. Vec, String
@@ -452,12 +447,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 forward: None,
             },
         };
-        Ok(Expr {
-            site,
-            ungrouped,
-            ty: Kind::STR,
-            form: Form::Slice(Box::new(loan)),
-        })
+        loan.into_slice(e.span)
     }
 
     pub(super) fn str_call(

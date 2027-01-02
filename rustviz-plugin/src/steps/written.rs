@@ -205,7 +205,11 @@ impl Expr {
                     arm.body = Some(tail.into_slice(at)?);
                 }
             }
-            Form::Borrow { .. } | Form::Read(_) | Form::Call { .. } | Form::FieldAddress { .. } => {
+            Form::Borrow { .. }
+            | Form::BorrowTemporary(_)
+            | Form::Read(_)
+            | Form::Call { .. }
+            | Form::FieldAddress { .. } => {
                 return Ok(Self {
                     site: self.site,
                     ungrouped: self.ungrouped,

@@ -620,6 +620,10 @@ impl Reader<'_> {
             Referent::Literal => self.take("a string literal")?,
 
             Referent::Result(name) if name.ends_with(']') => self.take(name)?,
+            Referent::ResultSlice(name) if name.ends_with(']') => {
+                self.take("a slice of ")?;
+                self.take(name)?;
+            }
             Referent::Result(name) | Referent::Reborrow(name) | Referent::ResultSlice(name) => {
                 if matches!(r, Referent::ResultSlice(_)) {
                     self.take("a slice of ")?;
@@ -943,6 +947,23 @@ impl Reader<'_> {
                 self.take(" refers to")?;
             }
             (_, ResultForm::Into(_) | ResultForm::Through(_)) => bail!("no receiver of the slice"),
+            (_, ResultForm::Converted) if brackets => {
+                ensure!(call.ends_with(']'), "missing closing bracket");
+                match to {
+                    Receipt::Binding(name) => self.take(format!(
+                        "{name} is assigned a slice of the String at {call}"
+                    ))?,
+                    Receipt::Argument(name) => self.take(format!(
+                        "A slice of the String at {call} is passed to {name}"
+                    ))?,
+                    Receipt::Caller => self.take(format!(
+                        "The caller receives a slice of the String at {call}"
+                    ))?,
+                    Receipt::Element(_) | Receipt::Unused => {
+                        bail!("no destination of indexed slice")
+                    }
+                }
+            }
             (_, ResultForm::Converted) => {
                 self.take(call)?;
                 self.take(" returns an immutable reference to a String. ")?;
@@ -1194,17 +1215,20 @@ impl Reader<'_> {
             ensure!(
                 !joined
                     && !slice
-                    && !c.slice_result
+                    && (!c.slice_result
+                        || matches!(c.to, Receipt::Binding(_) | Receipt::Argument(_)))
                     && still.is_none()
                     && access.kind == BorrowKind::Shared
                     && call.strip_prefix(owner).is_some_and(|s| s.starts_with('[')),
                 "unexpected loan for index"
             );
             match &c.to {
-                Receipt::Binding(x) => self.take(format!("{x} borrows "))?,
-                Receipt::Element(_) | Receipt::Argument(_) | Receipt::Unused | Receipt::Caller => {
-                    self.take("Rust borrows ")?
-                }
+                Receipt::Binding(x) if !c.slice_result => self.take(format!("{x} borrows "))?,
+                Receipt::Binding(_)
+                | Receipt::Element(_)
+                | Receipt::Argument(_)
+                | Receipt::Unused
+                | Receipt::Caller => self.take("Rust borrows ")?,
             }
             self.target(owner, access.through)?;
             self.take(" immutably")?;
@@ -1219,10 +1243,17 @@ impl Reader<'_> {
             if matches!(c.to, Receipt::Unused) {
                 return self.take(format!(" for {call}. The reference isn’t used"));
             }
-            self.take(" through ")?;
-            self.take(call)?;
-            if let Receipt::Argument(f) = &c.to {
-                self.take(format!(" for {f}"))?;
+            if c.slice_result {
+                let (Receipt::Binding(x) | Receipt::Argument(x)) = &c.to else {
+                    bail!("missing recipient of the slice")
+                };
+                self.take(format!(" to take a slice of {call} for {x}"))?;
+            } else {
+                self.take(" through ")?;
+                self.take(call)?;
+                if let Receipt::Argument(f) = &c.to {
+                    self.take(format!(" for {f}"))?;
+                }
             }
             return match c.until {
                 BorrowDate::End(n) => self.take(format!(". This borrow ends on L{n}")),
@@ -1369,6 +1400,9 @@ impl Reader<'_> {
                     " holds the immutable reference returned by "
                 })?;
                 self.take(f)?;
+            }
+            Reference(x, Referent::ResultSlice(f)) if f.ends_with(']') => {
+                self.take(format!("{x} holds a slice of the String at {f}"))?;
             }
             Reference(x, Referent::ResultSlice(f)) => {
                 self.take(x)?;

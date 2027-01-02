@@ -279,6 +279,7 @@ impl Referent {
                     Self::Result(name) | Self::Reborrow(name) => {
                         format!("what {name}’s result points to")
                     }
+                    Self::ResultSlice(name) if name.ends_with(']') => format!("a slice of {name}"),
                     Self::ResultSlice(name) => {
                         format!("a slice of what {name} returned a reference to")
                     }
@@ -1655,6 +1656,9 @@ impl Line {
             Reference(name, Referent::Result(call)) => {
                 format!("{name} holds the immutable reference returned by {call}.")
             }
+            Reference(name, Referent::ResultSlice(call)) if call.ends_with(']') => {
+                format!("{name} holds a slice of the String at {call}.")
+            }
             Reference(name, Referent::ResultSlice(call)) => {
                 format!("{name} holds a slice of the String that {call}’s result refers to.")
             }
@@ -1936,6 +1940,9 @@ impl Claim {
                     if call.ends_with(']') {
                         let target = access.target(owner);
                         let action = match to {
+                        Receipt::Binding(name) | Receipt::Argument(name) if *slice_result => {
+                            format!("Rust borrows {target} immutably to take a slice of {call} for {name}")
+                        }
                             Receipt::Binding(name) => format!("{name} borrows {target} immutably through {call}"),
                             Receipt::Argument(outer) => format!("Rust borrows {target} immutably through {call} for {outer}"),
                             Receipt::Element(name) => {
@@ -2029,6 +2036,13 @@ impl Claim {
                     (to, form)
                 {
                     format!("{name} is assigned a slice of the String that {receiver} refers to.")
+                } else if *brackets && matches!(form, ResultForm::Converted) {
+                    match to {
+                        Receipt::Binding(x) => format!("{x} is assigned a slice of the String at {call}."),
+                        Receipt::Argument(f) => format!("A slice of the String at {call} is passed to {f}."),
+                        Receipt::Caller => format!("The caller receives a slice of the String at {call}."),
+                        Receipt::Unused | Receipt::Element(_) => unreachable!("unexpected conversion"),
+                    }
                 } else if matches!(form, ResultForm::Converted) {
                     let destination = match to {
                         Receipt::Binding(name) => {

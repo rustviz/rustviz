@@ -331,17 +331,30 @@ fn supply<'h>(
                     || (reference(result) && c.deliveries.get(&i) == Some(&(k, usize::MAX)))),
             "wrong supplying row"
         );
-        let (kind, source) = match &h.events[k].action {
-            Action::Read { source, .. } => (&c.columns[source.slot].kind, source.token),
-            Action::Borrow { source, .. } if reference(result) => (result, source.token),
-            Action::Load { source, result, .. } => (result, source.token),
-            Action::Call { path, result, .. } => (result, *path),
-            Action::Build { shape, result, .. } => (result, shape.head),
-            _ => bail!("wrong supplier"),
+        // The syntax check has already followed the reference from
+        // this supplier through all adjustments to the precise Save.
+        // Ground values arrive unchanged.
+        let source = match &h.events[k].action {
+            Action::Read { source, .. }
+                if reference(result) || c.columns[source.slot].kind == *result =>
+            {
+                source.token
+            }
+            Action::Borrow { source, .. } if reference(result) => source.token,
+            Action::Load {
+                source, result: ty, ..
+            } if ty == result => source.token,
+            Action::Call {
+                path, result: ty, ..
+            } if reference(result) || ty == result => *path,
+            Action::Build {
+                shape, result: ty, ..
+            } if ty == result => shape.head,
+            _ => bail!("wrong supplier or type"),
         };
         ensure!(
-            kind == result && leaf.start <= source.start && source.end <= leaf.end,
-            "wrong supplier or type"
+            leaf.start <= source.start && source.end <= leaf.end,
+            "wrong supply token"
         );
         Ok((result, leaf, Some(k)))
     } else {

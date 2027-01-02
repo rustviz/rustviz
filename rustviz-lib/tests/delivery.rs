@@ -4207,6 +4207,26 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "say_name",
+            include_str!("../../rustviz-plugin/steps/95/say_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "say_page",
+            include_str!("../../rustviz-plugin/steps/95/say_page.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "first_word",
+            include_str!("../../rustviz-plugin/steps/95/first_word.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "say_word",
+            include_str!("../../rustviz-plugin/steps/95/say_word.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

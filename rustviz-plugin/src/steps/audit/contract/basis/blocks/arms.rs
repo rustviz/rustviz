@@ -186,6 +186,9 @@ impl Scan<'_> {
     // a temporary. A selected address can have private reborrows.
     pub(super) fn operand(&mut self, value: &Expr) -> Result<Option<Id>> {
         let producer = self.expression(value)?;
+        if reference(&value.ty) {
+            self.reference_input(producer, &value.ty)?;
+        }
         if matches!(value.form, Form::Choose { .. }) {
             let saved = self.need(At::Save(value.site))?;
             ensure!(
