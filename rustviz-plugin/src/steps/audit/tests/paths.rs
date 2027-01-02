@@ -5,7 +5,7 @@ use history::{Action, End, History, State};
 
 type Change = fn(usize, &mut History) -> Option<usize>;
 
-fn refused(source: &str, function: &'static str, change: Change, message: &'static str) {
+pub(super) fn refused(source: &str, function: &'static str, change: Change, message: &'static str) {
     with_compiler(source, move |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);

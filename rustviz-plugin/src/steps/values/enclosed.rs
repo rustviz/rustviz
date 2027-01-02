@@ -224,12 +224,18 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                 seeds.extend(shared.lineage(id).map(|issue| (head.node, issue)));
                 let name = &names[source.slot];
                 let ty = &f.bindings[source.slot].ty;
-                // The formatter can also borrow a reference itself.
-                // Its outer two paths are handled by Waiting.
-                if ty.is_reference() && !access.through {
-                    let address = flow.fresh(false);
-                    flow.edge(name.cells[0], address, false);
-                    value.cells.push(address);
+                // The lifetime of a pointer supplies the reborrow.
+                // Borrowing the pointer itself retains that lifetime
+                // one level in. Only the typed positions cross visits.
+                if ty.is_reference() {
+                    let pointer = if access.through {
+                        head
+                    } else {
+                        let address = flow.fresh(false);
+                        value.cells.push(address);
+                        address
+                    };
+                    flow.edge(name.cells[0], pointer, false);
                 }
                 value.skip = value.cells.len();
                 for (&invariant, &source) in

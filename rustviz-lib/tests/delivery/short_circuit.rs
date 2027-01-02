@@ -56,6 +56,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/a_temporary_shelf", 3),
         lesson!("84/storing_lists", 10),
         lesson!("84/setting_the_table", 4),
+        lesson!("84/who_lends_a_number", 4),
     ];
     common::run("short circuit", &files, "RV_JOBS", |path, &count, rv, r| {
         assert_eq!(r.drawn, count, "{path}");

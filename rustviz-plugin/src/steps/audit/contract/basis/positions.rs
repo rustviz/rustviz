@@ -203,8 +203,10 @@ impl Basis<'_> {
                         invariant: vec![false; prefix],
                     };
                     graph.sources.insert(Operand(i, 0), i);
-                    if prefix == 2 {
-                        graph.connect(Operand(i, 1), Binding(slot, 0), false);
+                    if base.outer == 1 {
+                        // Both &*p and &p require the outer lifetime
+                        // of p at the last of the prefix positions.
+                        graph.connect(Operand(i, prefix - 1), Binding(slot, 0), false);
                     }
                     let inner = match &self.f.bindings[slot].ty {
                         Kind::Value(v) | Kind::Shared(v) | Kind::Mutable(v) => v,

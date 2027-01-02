@@ -384,3 +384,26 @@ fn the_earlier_book_is_due_on_both_ways_and_the_new_book_on_one() {
         }
     });
 }
+
+#[test]
+fn a_borrow_through_a_name_constrains_the_other_arm() {
+    paths::refused(
+        "84/who_lends_a_number",
+        "which_number",
+        |visit, h| {
+            if visit == 1 {
+                // No reborrow in None. Both the installed bag and
+                // the argument of println! still require second.
+                let requirements = &mut h.shared.enclosed;
+                assert_eq!(requirements.len(), 2);
+                for held in requirements.values() {
+                    let [issue] = held.issues[..] else { panic!() };
+                    assert_eq!(h.shared.loans[&issue].owner, 2);
+                }
+                requirements.clear();
+            }
+            None
+        },
+        "wrong lifetime requirements",
+    );
+}
