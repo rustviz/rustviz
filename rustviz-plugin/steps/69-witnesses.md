@@ -287,3 +287,31 @@ conditions on the connection, even if the two copies of the
 text agree. The full check of `H` belongs to the three readings
 before publication. The [edit tests](../../rustviz-lib/tests/common/page/loans/edits.rs)
 ask rustc about the use itself.
+
+### When rustc marks a different use
+
+In [change](69/connected.rs) the copy into `r` precedes
+the change to `p`. The read on L10 propagates demand for
+both loans of `p` from its new receipt. There is a hole
+before that receipt. Reading `r` on L6 would fill it on
+the common prefix. This would connect the first loan to
+the assignment on the other branch. Reading `r` after L8
+on that branch would require that very address as well.
+For **both** edits rustc can mark the later demand on L10.
+The word “later” in this diagnostic is relative to the
+conflict. L10 can even precede the insertion.
+
+The installed test for a loss checks the issue and the
+conflicting operation on the actual edit. If the compiler
+marks an existing demand, also require the same diagnosis
+with a mark on the proposed use. A [control](../../rustviz-lib/tests/common/page/loans/edits/demand.rs)
+checks that the named reference has the issue among its
+lifetime predecessors. Give that name independent storage
+of the stated type immediately before the statement of the
+demand. Require this program to compile without the edit.
+Repeat the edit, requiring every code, label and site to
+agree up to displacement, with precisely that secondary
+label now on the insertion. The control also has to work
+when isolating alternative issues of the same place.
+This is evidence about the conflict and the edit. The
+visit sets are proved separately above.

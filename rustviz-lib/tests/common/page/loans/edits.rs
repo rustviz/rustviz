@@ -4,6 +4,7 @@
 use super::*;
 
 mod alternatives;
+mod demand;
 
 impl Action {
     fn code(self, exclusive: bool) -> Option<&'static str> {
@@ -217,6 +218,7 @@ impl Question<'_> {
         let mut moved = BTreeSet::new();
         let mut collision = false;
         let mut additional = BTreeMap::<usize, BTreeSet<usize>>::new();
+        let mut connected = BTreeMap::new();
         for (index, err) in errors.iter().enumerate() {
             let code = err["code"]["code"].as_str().unwrap_or("");
             let spans = err["spans"].as_array().unwrap();
@@ -303,6 +305,12 @@ impl Question<'_> {
                         "{}",
                         context()
                     );
+                } else if linked && !later {
+                    // Even a conflict on the actual chain can
+                    // connect a later demand. Require the label
+                    // on the insertion under a separate control.
+                    assert!(annotation.is_none() && !self.extension, "{}", context());
+                    connected.insert(index, original.unwrap());
                 } else {
                     assert!(later, "{}", context());
                 }
@@ -426,11 +434,25 @@ impl Question<'_> {
             inserted: &inserted,
             errors: &errors,
         };
-        if annotation.is_none() && !self.invalid.is_empty() {
-            original.check(self, &mut expired, &mut reasons);
-        }
         for (i, reported) in additional {
             original.additional(&self.other_inputs[i], &reported);
+        }
+        let control;
+        let original = if connected.is_empty() {
+            original
+        } else {
+            control = demand::separate(source, self, &original, &connected);
+            alternatives::Original {
+                source: &control.source,
+                edited: &control.edited,
+                errors: &control.errors,
+                offset: control.offset,
+                inserted: &control.inserted,
+                ..original
+            }
+        };
+        if annotation.is_none() && !self.invalid.is_empty() {
+            original.check(self, &mut expired, &mut reasons);
         }
         assert_eq!(
             expired.len(),

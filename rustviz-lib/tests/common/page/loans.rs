@@ -186,6 +186,8 @@ impl Conflict {
 }
 
 pub(super) struct Question<'a> {
+    loans: &'a Loans<'a>,
+    headers: &'a Headers<'a>,
     spelling: &'a str,
     pub read: bool,
     pub exclusive: bool,
@@ -328,7 +330,7 @@ impl<'a> Loans<'a> {
         &'b self,
         source: &Source<'_>,
         mark: Node<'_, '_>,
-        headers: &Headers<'_>,
+        headers: &'b Headers<'b>,
         slot: &'a str,
         spelling: &'b str,
         other: Option<Token>,
@@ -588,6 +590,8 @@ impl<'a> Loans<'a> {
             vec![]
         };
         Question {
+            loans: self,
+            headers,
             spelling,
             read,
             exclusive,

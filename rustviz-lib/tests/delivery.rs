@@ -3142,6 +3142,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "connected",
+            include_str!("../../rustviz-plugin/steps/69/connected.rs"),
+            (2, 0, 0),
+        ),
+        (
             "two_inputs",
             include_str!("../../rustviz-plugin/steps/69/two_inputs.rs"),
             (9, 0, 0),
