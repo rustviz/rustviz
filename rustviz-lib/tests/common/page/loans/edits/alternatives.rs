@@ -35,7 +35,7 @@ fn alternatives<'a>(
     inputs: &'a [Bytes],
     printed: &[&Bytes],
     before: usize,
-) -> Vec<&'a Bytes> {
+) -> Result<Vec<&'a Bytes>, &'static str> {
     let mut arrivals = BTreeMap::<u32, Vec<_>>::new();
     for site in printed {
         let visits = &actual[&site.start];
@@ -61,19 +61,22 @@ fn alternatives<'a>(
     for mut visit in arrivals.into_values() {
         if visit.len() > 1 {
             visit.sort_unstable();
-            assert!(visit[0].0.is_some(), "simultaneous issues outside a result");
-            assert!(visit.windows(2).all(|w| w[0].0 != w[1].0), "tied issues");
+            if visit[0].0.is_none() {
+                return Err("simultaneous issues outside a result");
+            }
+            if visit.windows(2).any(|w| w[0].0 == w[1].0) {
+                return Err("tied issues");
+            }
         }
         first.insert(visit[0].1);
     }
     for site in printed {
-        assert!(
-            issues.contains(site) && first.contains(&site.start),
-            "no visit with this first obstacle"
-        );
+        if !issues.contains(site) || !first.contains(&site.start) {
+            return Err("no visit with this first obstacle");
+        }
     }
     issues.sort_unstable_by_key(|s| s.start);
-    issues
+    Ok(issues)
 }
 
 pub(super) struct Original<'a> {
@@ -160,7 +163,7 @@ impl Original<'_> {
                 assert!(end <= self.offset && !q.extension);
                 let obstacle = start..end;
                 let printed: Vec<_> = indices.iter().map(|&i| &c.pairs[i].0).collect();
-                let issues = alternatives(&q.actual, &c.inputs, &printed, start);
+                let issues = alternatives(&q.actual, &c.inputs, &printed, start).unwrap();
                 // Demand an original diagnostic for this obstruction
                 // and one of this group's actual issuing occurrences.
                 assert_eq!(
@@ -189,7 +192,6 @@ impl Original<'_> {
 }
 
 #[test]
-#[should_panic(expected = "no visit with this first obstacle")]
 fn a_second_argument_cannot_replace_the_first() {
     // Both arguments of one call borrow a. Another call borrows a
     // just once. Trading the first two links preserves the visits
@@ -201,17 +203,33 @@ fn a_second_argument_cannot_replace_the_first() {
     ]);
     let sites = [10..11, 12..13, 31..32];
     let [x, y, z] = sites.each_ref();
-    assert_eq!(alternatives(&actual, &sites, &[x, z], 60), [x, y, z]);
-    alternatives(&actual, &sites, &[y, z], 60);
+    assert_eq!(
+        alternatives(&actual, &sites, &[x, z], 60).unwrap(),
+        [x, y, z]
+    );
+    assert_eq!(
+        alternatives(&actual, &sites, &[y, z], 60),
+        Err("no visit with this first obstacle")
+    );
 }
 
 #[test]
-#[should_panic(expected = "simultaneous issues outside a result")]
 fn ordinary_alternatives_still_require_separate_visits() {
     let actual = BTreeMap::from([
         (10, BTreeMap::from([(0, None)])),
         (12, BTreeMap::from([(0, None), (1, None)])),
     ]);
     let sites = [10..11, 12..13];
-    alternatives(&actual, &sites, &sites.each_ref(), 60);
+    assert_eq!(
+        alternatives(&actual, &sites, &sites.each_ref(), 60),
+        Err("simultaneous issues outside a result")
+    );
+    let tied = BTreeMap::from([
+        (10, BTreeMap::from([(0, Some(20))])),
+        (12, BTreeMap::from([(0, Some(20)), (1, Some(40))])),
+    ]);
+    assert_eq!(
+        alternatives(&tied, &sites, &sites.each_ref(), 60),
+        Err("tied issues")
+    );
 }
