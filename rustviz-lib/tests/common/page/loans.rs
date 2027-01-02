@@ -412,6 +412,7 @@ impl<'a> Loans<'a> {
             let mut seen = BTreeSet::new();
             let mut holder = slot;
             let mut head = None;
+            let mut through_result = false;
             // A receipt can start a chain of transfers on the
             // same track. A self-assignment must read the receipt
             // strictly above it. No receipt can *finish* a chain
@@ -436,6 +437,7 @@ impl<'a> Loans<'a> {
                     assert!(origin.is_none());
                     if let Some(&call) = self.returns.origins.get(from) {
                         result.calls.insert(call);
+                        through_result = true;
                         // Mark only the required inputs seen along this
                         // result's own supplying edges on this visit.
                         self.predecessors(source, from, Some((visit, until)), |site, y| {
@@ -443,9 +445,17 @@ impl<'a> Loans<'a> {
                         });
                     }
                 }
-                if let Some(at) = origin {
-                    head.get_or_insert(at);
-                    result.record(visit, source.bytes(at), None);
+                if let Some(issue) = origin {
+                    head.get_or_insert(issue);
+                    let site = source.bytes(issue);
+                    if through_result {
+                        // A mutable result has a supplying edge back to
+                        // its input too. The result walk above must have
+                        // found this same issue at this same track.
+                        assert_eq!(result.actual[&site.start][&visit], Some(at));
+                    } else {
+                        result.record(visit, site, None);
+                    }
                 }
                 holder = from;
             }

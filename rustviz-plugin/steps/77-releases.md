@@ -80,7 +80,9 @@ precedes the later one on the path, just as their issuing
 events do in the [history](../src/steps/values/carriers.rs).
 Each printed cause must come first on some visit. Each separate
 test retains the original list of primary diagnostics and
-requires the retained issuing site.
+requires the retained issuing site. For a mutable result the path of
+supplies also passes through its argument. The two walks must
+agree on the issuing token and the track of its arrow.
 
 The [page tests](page/releases.rs) check the precise columns and
 the [alterations](../src/steps/audit/tests/paths.rs) exchange links
