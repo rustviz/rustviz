@@ -8,20 +8,22 @@ use crate::steps::style::keyword;
 
 // Plain ASCII can stay in the left-to-right row. Give each
 // other token its own isolate, even in a list of missing names.
-fn plain(row: &mut String, escaped: &str) {
-    if escaped.is_ascii() {
-        row.push_str(escaped);
+fn plain(row: &mut String, text: &str) {
+    // A control picture is non-ASCII even when the token was ASCII.
+    let escaped = xml(text);
+    if text.is_ascii() {
+        row.push_str(&escaped);
     } else {
         write!(row, "<tspan>{escaped}</tspan>").unwrap();
     }
 }
 
 fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
-    let raw = xml(text);
     let class = match kind {
         K::LineComment { .. } | K::BlockComment { .. } => "comment",
         K::Literal { .. } => "string",
         K::Ident | K::RawIdent if !links.is_empty() => {
+            let raw = xml(text);
             let p = links[0].1;
             let code = links
                 .iter()
@@ -43,11 +45,11 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
         }
         K::Ident if keyword(text) => "kw",
         _ => {
-            plain(row, &raw);
+            plain(row, text);
             return;
         }
     };
-    write!(row, r#"<tspan class="{class}">{raw}</tspan>"#).unwrap();
+    write!(row, r#"<tspan class="{class}">{}</tspan>"#, xml(text)).unwrap();
 }
 
 pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (String, Vec<usize>) {
@@ -117,7 +119,7 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
                         cells += separator.len() + raw.width() + 2;
                         message.push_str(separator);
                         message.push('`');
-                        plain(&mut message, &xml(raw));
+                        plain(&mut message, raw);
                         message.push('`');
                         separator = ", ";
                     }
