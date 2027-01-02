@@ -1867,6 +1867,7 @@ impl<'tcx> Walk<'_, 'tcx> {
     }
 
     fn argument_holder(
+        &self,
         shared: &Shared,
         events: &[Event],
         operand: Id,
@@ -1881,19 +1882,31 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Some(Holder::Argument { operand, call });
             }
         }
-        let (Read {
-            source, receipt, ..
-        }
-        | Borrow {
-            source, receipt, ..
-        }) = events[operand].action
-        else {
-            return None;
-        };
-        Some(Holder::Lifetime {
-            slot: source.slot,
-            receipt: Some(receipt),
-            argument: Some((operand, call)),
+        // The compiler kept this index through the operand
+        // local. An unnamed return can get its lifetime from
+        // several inputs. Find the first contributing name
+        // reached by this index, even if its current value
+        // brings no public issue to the call.
+        let index = self.evidence.issues.get(&issue)?.index;
+        shared.contributors(operand).into_iter().find_map(|k| {
+            let (Read {
+                source, receipt, ..
+            }
+            | Borrow {
+                source, receipt, ..
+            }) = events[k].action
+            else {
+                return None;
+            };
+            let local = self.outline.vars.get(source.slot)?.local;
+            self.origins
+                .get(&local)?
+                .contains(&index)
+                .then_some(Holder::Lifetime {
+                    slot: source.slot,
+                    receipt: Some(receipt),
+                    argument: Some((operand, call)),
+                })
         })
     }
 
@@ -1965,7 +1978,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let (slot, cut) = match h.events[after].action {
                     Complete { call } => {
                         let operand = self.last_operand.at(call, index)?;
-                        let by = Self::argument_holder(&h.shared, &h.events, operand, call, issue)?;
+                        let by =
+                            self.argument_holder(&h.shared, &h.events, operand, call, issue)?;
                         return Some(LoanEnd::used(issue, after, by));
                     }
                     Write {
@@ -2105,7 +2119,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         else {
                             return Err(bad(lo, "anonymous carrier at gap"));
                         };
-                        Self::argument_holder(&h.shared, &h.events, operand, call, issue)
+                        self.argument_holder(&h.shared, &h.events, operand, call, issue)
                             .ok_or(bad(lo, "unidentified operand"))?
                     };
                     let owner = h.shared.loans[&issue].owner;

@@ -16,6 +16,8 @@ use crate::steps::{
 pub(super) struct Visit<'a> {
     pub history: Facts<'a>,
     pub c: Contract,
+    // Expected public text and links for each local release.
+    returns: BTreeMap<Id, (Sentence, Sentence)>,
     pub geo: Geometry,
     pub stops: Vec<Vec<lane::Stop>>,
 }
@@ -105,7 +107,7 @@ impl Dot {
                     storage.push((1 << v, w));
                 }
             }
-            let word = iter.next().context("empty change")?.printed(&visit.history);
+            let word = visit.caption(s, iter.next().context("empty change")?)?;
             ensure!(word.fact == fact, "wrong evidence key");
             let (row, common) = main.get_or_insert((change.row, word.clone()));
             ensure!(
@@ -452,6 +454,7 @@ impl<'a> Family<'a> {
             let stops = (0..=neutral).map(|_| vec![]).collect();
             family.visits.push(Visit {
                 history: h,
+                returns: BTreeMap::new(),
                 c,
                 geo,
                 stops,
@@ -493,21 +496,21 @@ impl<'a> Family<'a> {
         for (v, visit) in family.visits.iter().enumerate() {
             let bit = 1 << v;
             let c = &visit.c;
-            let h = &visit.history;
             for (s, col) in c.columns.iter().enumerate() {
                 if c.omitted.contains(&s) {
                     continue;
                 }
                 for (i, d) in col.changes.iter().enumerate() {
-                    let word = d
-                        .words
-                        .iter()
-                        .rev()
-                        .find(|w| !matches!(w.fact, Fact::Storage(..)))
-                        .context("missing change word")?
-                        .printed(h);
-                    let group = if matches!(word.fact, Fact::ReleaseAt(..)) {
-                        family.payment(word.fact, bit)?.0
+                    let word = visit.caption(
+                        s,
+                        d.words
+                            .iter()
+                            .rev()
+                            .find(|w| !matches!(w.fact, Fact::Storage(..)))
+                            .context("missing change word")?,
+                    )?;
+                    let group = if word.fact.branch_end() {
+                        family.payments.get(word.fact, bit)?.at(s)
                     } else {
                         0
                     };

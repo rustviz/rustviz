@@ -343,6 +343,7 @@ impl Source<'_> {
 }
 
 mod loans;
+mod releases;
 
 // Recover the chosen input from the public geometry. An unused
 // result gets its own track only if no arrow belongs to the call.
@@ -515,6 +516,7 @@ fn visits(node: Node<'_, '_>) -> impl Iterator<Item = u32> {
 }
 
 fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, r: &mut Report) {
+    releases::check(group, source);
     // The diagram paints lines first. Recover possible issues for
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();

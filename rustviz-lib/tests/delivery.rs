@@ -1966,6 +1966,26 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "teams",
+            include_str!("../../rustviz-plugin/steps/68/teams.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "several_ends",
+            include_str!("../../rustviz-plugin/steps/68/several_ends.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "same_end",
+            include_str!("../../rustviz-plugin/steps/68/same_end.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "shared_obstacle",
+            include_str!("../../rustviz-plugin/steps/68/shared_obstacle.rs"),
+            (3, 0, 0),
+        ),
+        (
             "repeated_borrow",
             include_str!("../../rustviz-plugin/steps/68/repeated_borrow.rs"),
             (5, 0, 0),
@@ -3749,6 +3769,26 @@ fn moves_and_omissions_reach_the_library() {
             "whole_or_trimmed",
             include_str!("../../rustviz-plugin/steps/76/whole_or_trimmed.rs"),
             (3, 0, 0),
+        ),
+        (
+            "one_or_two",
+            include_str!("../../rustviz-plugin/steps/77/one_or_two.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_views_of_a_line",
+            include_str!("../../rustviz-plugin/steps/77/two_views_of_a_line.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "incoming_number",
+            include_str!("../../rustviz-plugin/steps/77/incoming_number.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "swapped_titles",
+            include_str!("../../rustviz-plugin/steps/77/swapped_titles.rs"),
+            (2, 0, 0),
         ),
         (
             "chosen_index",

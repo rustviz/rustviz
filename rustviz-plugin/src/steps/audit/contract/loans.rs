@@ -5,7 +5,10 @@ mod conflicts;
 pub(in crate::steps::audit) use conflicts::extension;
 mod order;
 use super::*;
-use crate::steps::words::{Alternative, BorrowedPlace, Line, NextValue, Readers, Remaining};
+use crate::steps::words::{
+    Alternative, BorrowedPlace, EndCause, Line, NextValue, Readers, Remaining,
+};
+pub(in crate::steps::audit) use order::corresponding;
 
 struct Loans<'a> {
     h: &'a Facts<'a>,
@@ -14,7 +17,6 @@ struct Loans<'a> {
     grid: &'a Grid,
     reads_through: &'a [usize],
     peers: &'a [Facts<'a>],
-    end_order: &'a BTreeMap<usize, usize>,
 }
 
 impl Contract {
@@ -32,7 +34,6 @@ impl Contract {
             grid,
             reads_through: &member.reads_through,
             peers: &member.visits,
-            end_order: &member.end_order,
         };
         loans.releases(self)?;
         loans.gaps(self)?;
@@ -121,6 +122,36 @@ impl Loans<'_> {
 
     fn last_token(&self, k: Id) -> Result<Site> {
         Contract::last_token(self.file, self.f, self.h, k)
+    }
+
+    // A saved operand can keep an issue through the lifetime
+    // of a contributing name even when the address now comes
+    // from the caller. In that case the operand has no sender.
+    fn lifetime_input(&self, slot: Slot, receipt: Option<Id>, arg: Id, call: Id) -> Result<Site> {
+        let h = self.h;
+        ensure!(
+            matches!(&h.events[call].action, Action::Call {args, ..} if args.contains(&Input::From(arg))),
+            "unrelated argument"
+        );
+        let names = |k: Id| {
+            matches!(h.events[k].action,
+            Action::Read{source, receipt:r, ..} | Action::Borrow{source, receipt:r, ..}
+            if source.slot == slot && Some(r)==receipt)
+        };
+        match h.events[arg].action {
+            Action::Read { source, .. } | Action::Borrow { source, .. } if names(arg) => {
+                Ok(source.token)
+            }
+            Action::Call { path, .. }
+                if h.shared
+                    .contributing
+                    .get(&arg)
+                    .is_some_and(|inputs| inputs.iter().copied().any(names)) =>
+            {
+                Ok(path)
+            }
+            _ => bail!("no contributing name for lifetime argument"),
+        }
     }
 
     fn reference(
@@ -637,17 +668,13 @@ impl Loans<'_> {
                                     );
                                 }
                                 if let Some((arg, call)) = argument {
-                                    let (Action::Read { source, .. }
-                                    | Action::Borrow { source, .. }) = h.events[arg].action
-                                    else {
-                                        bail!("no lifetime argument")
-                                    };
+                                    let input = self.lifetime_input(s, receipt, arg, call)?;
                                     ensure!(
-                                        source.slot == s && arg < gap.cut && gap.cut < call,
+                                        arg < gap.cut && gap.cut < call,
                                         "unavailable argument"
                                     );
                                     let (name, path) = &c.calls[&call];
-                                    links.extend([source.token, *path]);
+                                    links.extend([input, *path]);
                                     if !waiting.insert(call) {
                                         continue;
                                     }
@@ -892,33 +919,9 @@ impl Loans<'_> {
         let mut joined = BTreeSet::new();
         let mut due = BTreeSet::new();
         let mut ends = h.shared.ends.iter().peekable();
-        let rank = h
-            .shared
-            .loans
-            .keys()
-            .map(|&k| {
-                let at = order::occurrence(h, k)?;
-                Ok((
-                    k,
-                    *self
-                        .end_order
-                        .get(&at)
-                        .context("missing simultaneous rank")?,
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>>>()?;
         let mut display: Vec<_> = h.shared.ends.iter().enumerate().collect();
-        ensure!(
-            display.windows(2).all(|pair| {
-                let key = |i: usize| (completion(h, pair[i].1), pair[i].1.issue);
-                key(0) < key(1)
-            }),
-            "wrong order of loan ends"
-        );
-        display.sort_by_key(|(_, e)| (completion(h, e), rank[&e.issue]));
-        c.release_rank.resize(display.len(), 0);
-        for (position, (id, end)) in display.into_iter().enumerate() {
-            c.release_rank[id] = position;
+        display.sort_by_key(|(i, _)| c.release_rank[*i]);
+        for (id, end) in display {
             let k = end.issue;
             let point = completion(h, end);
             ensure!((k, usize::MAX) < point, "release before issue");
@@ -957,6 +960,19 @@ impl Loans<'_> {
             };
             ensure!(source.slot == owner, "wrong release owner");
             let label = c.columns[owner].label.clone();
+            let payment = |why: EndCause| {
+                let mut issued = vec![];
+                if matches!(why, EndCause::Reassigned(None)) {
+                    issued.push(source.token.first);
+                }
+                Claim::Release {
+                    owner: label,
+                    access,
+                    why,
+                    still,
+                    issued,
+                }
+            };
             let mut sign = vec![];
             let (row, word, from) = match &end.point {
                 history::End::Entry { turn, departed } => {
@@ -1017,35 +1033,25 @@ impl Loans<'_> {
                         related.extend_from_slice(&r.uses);
                     }
                     let (next, write) = self.next_write(point, departed.iter().map(|r| r.slot))?;
-                    let claim = if detached {
-                        Claim::Ends {
-                            reset: false,
-                            access,
-                            owner: label,
-                            still,
-                        }
-                    } else {
-                        Claim::Away {
-                            next,
-                            here: departed
-                                .iter()
-                                .any(|r| self.reads_through[r.slot] > row)
-                                .then(|| Self::alternative(t)),
-                            access,
-                            owner: label,
-                            names,
-                            still,
-                        }
+                    let why = EndCause::Last {
+                        next,
+                        here: departed
+                            .iter()
+                            .any(|r| self.reads_through[r.slot] > row)
+                            .then(|| Self::alternative(t)),
+                        names,
+                        line: None,
                     };
+                    let claim = payment(why);
                     let mut word =
                         Sentence::at(Fact::Release(id), claim, site).to(Some(source.token));
                     for link in related {
                         word = word.to(Some(link));
                     }
+                    word = word.to(write);
                     if detached {
                         (row, word, None)
                     } else {
-                        word = word.to(write);
                         let sender = &mut c.columns[from];
                         let after = if h.events[..t.start].iter().any(|e| {
                         matches!(e.action, Action::Read {receipt,mode:Mode::Move,..} if Some(receipt)==departed[0].receipt)
@@ -1057,6 +1063,45 @@ impl Loans<'_> {
                 history::End::Use(l) => {
                     let last = self.last_token(l.after)?;
                     let row = h.events[l.after].row;
+                    // The last need of the name is checked even if
+                    // the address came from a different actual place.
+                    let last_name = |s: Slot, r: Option<Id>| -> Result<(EndCause, Option<Site>)> {
+                        let value = match r {
+                            Some(r) => {
+                                ensure!(
+                                    h.shared.references[&r].slot == s,
+                                    "last use of another slot"
+                                );
+                                r
+                            }
+                            None => h.events[..l.after]
+                                .iter()
+                                .rposition(|e| matches!(e.action,Action::Empty{slot} if slot==s))
+                                .context("no declaration for a lifetime")?,
+                        };
+                        ensure!(
+                            !h.named_after(value, l.after),
+                            "holder used again after release"
+                        );
+                        let here = h
+                            .turns
+                            .iter()
+                            .filter(|t| {
+                                t.start <= l.after && l.after < t.end && self.reads_through[s] > row
+                            })
+                            .map(Self::alternative)
+                            .next_back();
+                        let (next, write) = self.next_write(point, std::iter::once(s))?;
+                        Ok((
+                            EndCause::Last {
+                                next,
+                                here,
+                                names: vec![f.bindings[s].label.clone()],
+                                line: Some(row),
+                            },
+                            write,
+                        ))
+                    };
                     let (word, from) = match l.by {
                         Holder::Element { call } => {
                             ensure!(
@@ -1068,11 +1113,7 @@ impl Loans<'_> {
                                         Action::Write { input: Input::From(j), .. } if call == j),
                                 "wrong end after element copy"
                             );
-                            let claim = Claim::AfterCopy {
-                                access,
-                                owner: label,
-                                still,
-                            };
+                            let claim = payment(EndCause::AfterCopy);
                             (
                                 Sentence::at(Fact::Release(id), claim, last).to(Some(source.token)),
                                 None,
@@ -1104,47 +1145,68 @@ impl Loans<'_> {
                                     "wrong input end"
                                 );
                             }
-                            (
-                                Sentence::at(
-                                    Fact::Release(id),
-                                    Claim::Ends {
-                                        reset,
-                                        access,
-                                        owner: label,
-                                        still,
-                                    },
-                                    last,
+                            let recipient =
+                                h.shared
+                                    .references
+                                    .range(..l.after)
+                                    .find_map(|(&r, address)| {
+                                        if !reset
+                                            || address.origin != Origin::Issue(k)
+                                            || address.slot == owner
+                                        {
+                                            return None;
+                                        }
+                                        match h.events[r].action {
+                                            Action::Write {
+                                                target,
+                                                input: Input::From(i),
+                                            } if i == k => Some(target),
+                                            _ => None,
+                                        }
+                                    });
+                            let why = if reset {
+                                EndCause::Reassigned(
+                                    recipient.map(|target| f.bindings[target.slot].label.clone()),
                                 )
-                                .to(Some(source.token))
-                                .to(Some(f.bindings[slot].token)),
+                            } else {
+                                EndCause::Lifetime
+                            };
+                            (
+                                Sentence::at(Fact::Release(id), payment(why), last)
+                                    .to(Some(source.token))
+                                    .to(Some(f.bindings[slot].token))
+                                    .to(recipient.map(|target| target.token)),
                                 None,
                             )
                         }
-                        Holder::Lifetime { slot, argument, .. } => {
-                            let mut word = Sentence::at(
-                                Fact::Release(id),
-                                Claim::Ends {
-                                    reset: false,
-                                    access,
-                                    owner: label,
-                                    still,
-                                },
-                                last,
-                            )
-                            .to(Some(source.token))
-                            .to(Some(f.bindings[slot].token));
-                            if let Some((arg, call)) = argument {
+                        Holder::Lifetime {
+                            slot,
+                            argument,
+                            receipt,
+                        } => {
+                            let (why, input) = if let Some((arg, call)) = argument {
                                 ensure!(
                                     matches!(h.events[l.after].action,Action::Complete{call:k} if call==k),
                                     "wrong end of argument"
                                 );
-                                let (Action::Read { source, .. } | Action::Borrow { source, .. }) =
-                                    h.events[arg].action
-                                else {
-                                    bail!("unrelated argument")
-                                };
-                                word = word.to(Some(source.token));
-                            }
+                                let site = self.lifetime_input(slot, receipt, arg, call)?;
+                                (
+                                    EndCause::Call(
+                                        c.calls
+                                            .get(&call)
+                                            .context("unidentified return")?
+                                            .0
+                                            .clone(),
+                                    ),
+                                    Some(site),
+                                )
+                            } else {
+                                last_name(slot, receipt)?
+                            };
+                            let word = Sentence::at(Fact::Release(id), payment(why), last)
+                                .to(Some(source.token))
+                                .to(Some(f.bindings[slot].token))
+                                .to(input);
                             (word, None)
                         }
                         Holder::Storage { slot, last } => {
@@ -1168,30 +1230,8 @@ impl Loans<'_> {
                                     && h.issues(&r.origin)?.iter().any(|&head| self.keeps(head, k)),
                                 "bad release endpoints"
                             );
-                            ensure!(
-                                !h.named_after(receipt, l.after),
-                                "holder used again after release"
-                            );
-                            let here = h
-                                .turns
-                                .iter()
-                                .filter(|t| {
-                                    t.start <= l.after
-                                        && l.after < t.end
-                                        && self.reads_through[s] > row
-                                })
-                                .map(Self::alternative)
-                                .next_back();
-                            let (next, write) = self.next_write(point, std::iter::once(s))?;
-                            let claim = Claim::Release {
-                                next,
-                                here,
-                                access,
-                                still,
-                                last: f.bindings[s].label.clone(),
-                                line: row,
-                                owner: label,
-                            };
+                            let (why, write) = last_name(s, Some(receipt))?;
+                            let claim = payment(why);
                             let word = Sentence::at(Fact::Release(id), claim, last)
                                 .to(Some(source.token))
                                 .to(write);
@@ -1211,14 +1251,14 @@ impl Loans<'_> {
                                 "wrong call end"
                             );
                             let (name, path) = &c.calls[&call];
-                            let claim = Claim::Returned {
-                                unused: c.unused.contains(&call)
-                                    && h.shared.results[&call].contains(&k),
-                                access,
-                                still,
-                                call: name.clone(),
-                                owner: label,
-                            };
+                            let claim = payment(
+                                if c.unused.contains(&call) && h.shared.results[&call].contains(&k)
+                                {
+                                    EndCause::Unused(name.clone())
+                                } else {
+                                    EndCause::Call(name.clone())
+                                },
+                            );
                             let mut word =
                                 Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));
                             let Action::Call { args, .. } = &h.events[call].action else {

@@ -1,52 +1,134 @@
-//! Partition the payments of an issue at a particular source token.
-//! Start from the release charged to the owner, not from the order
-//! of the strokes or a chosen representative of a branch.
+//! Recover the complete visit list of each payment from the owners.
+//! Check even the links that differ between the paying visits.
 use super::*;
+use crate::steps::words::EndCause;
 
-#[derive(Default)]
-pub(in crate::steps::audit::marks::branch) struct Payments {
-    // Issuer, anchor and one participating visit identify the
-    // complete payment and the visits continuing at that track.
-    due: BTreeMap<(Fact, Ways), (Ways, Ways)>,
+#[derive(Clone, Copy)]
+pub(in crate::steps::audit::marks::branch) struct Payment {
+    owner: Slot,
+    pub visits: Ways,
+    pub arrows: Ways,
+    pub crossing: Ways,
 }
 
-impl Payments {
-    pub(in crate::steps::audit::marks::branch) fn support(
-        &self,
-        key: Fact,
-        bit: Ways,
-    ) -> Result<Ways> {
-        Ok(self.due.get(&(key, bit)).context("transfer with no end")?.0)
+impl Payment {
+    pub(in crate::steps::audit::marks::branch) fn at(self, slot: Slot) -> Ways {
+        if slot == self.owner {
+            self.visits
+        } else {
+            self.arrows
+        }
     }
 }
 
-struct Ends {
-    witness: (usize, Id),
-    word: Sentence,
-    row: usize,
-    visits: Ways,
-    crossing: Ways,
-    remaining: Option<crate::steps::words::Remaining>,
-    on: Ways,
+#[derive(Default)]
+pub(in crate::steps::audit::marks::branch) struct Payments {
+    due: BTreeMap<(Fact, Ways), Payment>,
 }
 
-impl Family<'_> {
-    pub(in crate::steps::audit::marks::branch) fn payment(
+impl Payments {
+    pub(in crate::steps::audit::marks::branch) fn get(
         &self,
         key: Fact,
         bit: Ways,
-    ) -> Result<(Ways, Ways)> {
-        self.payments
-            .due
+    ) -> Result<Payment> {
+        self.due
             .get(&(key, bit))
             .copied()
             .context("no such end on this visit")
     }
+}
 
+impl Visit<'_> {
+    pub(super) fn caption(&self, s: Slot, w: &Sentence) -> Result<Sentence> {
+        if let Fact::Release(k) = w.fact {
+            let (raw, expected) = self.returns.get(&k).context("unassigned release")?;
+            ensure!(
+                w.printed(&self.history) == *raw,
+                "release disagrees with owner"
+            );
+            if self.history.shared.loans[&self.history.shared.ends[k].issue].owner != s {
+                let t = self
+                    .c
+                    .transfers
+                    .get(&(self.history.events.len() + k))
+                    .context("sender without arrow")?;
+                ensure!(
+                    t.from == Subject::Slot(s) && t.word.fact == expected.fact,
+                    "other sending column"
+                );
+                return Ok(t.word.clone());
+            }
+            return Ok(expected.clone());
+        }
+        Ok(w.printed(&self.history))
+    }
+}
+
+struct Ends {
+    place: (usize, Slot, history::Access),
+    witness: (usize, Id),
+    word: Sentence,
+    row: usize,
+    visits: Ways,
+    arrows: Ways,
+    crossing: Ways,
+    remaining: Option<crate::steps::words::Remaining>,
+    on: Ways,
+    // The local end and all its original evidence on each arrival.
+    parts: BTreeMap<usize, (Id, Sentence)>,
+}
+
+impl Ends {
+    fn sentence(&self, support: Ways, identify: bool) -> Result<Sentence> {
+        ensure!(
+            support != 0 && support & self.visits == support,
+            "no actual evidence"
+        );
+        let mut expected = self.word.clone();
+        let partial = self.arrows != 0 && self.arrows != self.visits;
+        if partial || self.parts.values().any(|(_, w)| w.sites != expected.sites) {
+            let Fact::ReleaseAt(site, anchor) = expected.fact else {
+                bail!("not a payment")
+            };
+            expected.fact = Fact::ReleaseOn(site, anchor, 1 << self.witness.0);
+            expected.sites.clear();
+        }
+        // Read the incidences of this particular glyph, in visit
+        // order. The owner can have more of them than the arrow.
+        let mut lines = BTreeSet::new();
+        let mut bits = support;
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let (_, part) = self.parts.get(&i).context("no evidence on one visit")?;
+            ensure!(
+                part.sites[0] == self.word.sites[0] && !part.sites[1..].contains(&part.sites[0]),
+                "ambiguous payment links"
+            );
+            if matches!(expected.fact, Fact::ReleaseOn(..)) {
+                expected.sites.extend_from_slice(&part.sites);
+            }
+            lines.insert(part.sites[1].first);
+        }
+        if let Claim::Release {
+            why, issued, still, ..
+        } = &mut expected.claim
+        {
+            if identify || matches!(why, EndCause::Reassigned(None)) {
+                *issued = lines.into_iter().collect();
+            }
+            if self.on & support != 0 {
+                *still = self.remaining;
+            }
+        }
+        Ok(expected)
+    }
+}
+
+impl Family<'_> {
     pub(super) fn collect_ends(&mut self) -> Result<()> {
-        let mut index = BTreeMap::<Fact, Vec<Ends>>::new();
-        let mut original = BTreeMap::new();
-        let mut expected_words = BTreeMap::new();
+        let mut index = BTreeMap::<(usize, usize, usize), Vec<Ends>>::new();
         let all = self
             .visits
             .iter()
@@ -64,17 +146,19 @@ impl Family<'_> {
                     if h.shared.loans[&end.issue].owner != s {
                         continue;
                     }
-                    let mut word = change.words[0].printed(h);
-                    ensure!(
-                        original.insert((word.fact, bit), word.clone()).is_none(),
-                        "two payments for the same end"
-                    );
-                    let remaining = match &mut word.claim {
-                        Claim::SelectedEnd(_) => None,
-                        Claim::Release { still, .. }
-                        | Claim::Returned { still, .. }
-                        | Claim::Away { still, .. }
-                        | Claim::Ends { still, .. } => still.take(),
+                    let raw = change.words[0].printed(h);
+                    let mut word = raw.clone();
+                    let (access, remaining) = match &mut word.claim {
+                        Claim::SelectedEnd(_) => (history::Access::SHARED, None),
+                        Claim::Release {
+                            access,
+                            still,
+                            issued,
+                            ..
+                        } => {
+                            issued.clear();
+                            (*access, still.take())
+                        }
                         _ => bail!("wrong payment"),
                     };
                     let inner = match end.point {
@@ -87,19 +171,24 @@ impl Family<'_> {
                     };
                     let crossing =
                         inner.map_or(all, |t| self.forks[&t.fork.test.start].choices[t.arm]);
-                    let group = index.entry(word.fact).or_default();
+                    let group = index.entry(v.c.release_class[k]).or_default();
                     let n = group
                         .iter()
-                        .position(|g| g.word == word)
+                        .position(|g| {
+                            g.word.claim == word.claim && g.word.sites[0] == word.sites[0]
+                        })
                         .unwrap_or_else(|| {
                             group.push(Ends {
+                                place: (v.c.release_class[k].0, s, access),
                                 witness: (i, k),
                                 row: change.row,
                                 word,
                                 visits: 0,
+                                arrows: 0,
                                 crossing,
                                 remaining: None,
                                 on: 0,
+                                parts: BTreeMap::new(),
                             });
                             group.len() - 1
                         });
@@ -108,6 +197,10 @@ impl Family<'_> {
                         g.crossing == crossing && g.row == change.row,
                         "inconsistent end position"
                     );
+                    ensure!(
+                        g.parts.insert(i, (k, raw)).is_none(),
+                        "two payments in the same position"
+                    );
                     if let Some(r) = remaining {
                         ensure!(
                             !r.possible && *g.remaining.get_or_insert(r) == r,
@@ -115,71 +208,73 @@ impl Family<'_> {
                         );
                         g.on |= bit;
                     }
+                    if let Some(t) = v.c.transfers.get(&(h.events.len() + k)) {
+                        ensure!(t.to == Subject::Slot(s), "wrong returning destination");
+                        g.arrows |= bit;
+                    }
                     g.visits |= bit;
                 }
             }
         }
-        for (fact, groups) in index {
-            for g in groups {
-                ensure!(
-                    g.visits & g.crossing == g.visits,
-                    "payment on the wrong continuation"
-                );
-                let mut expected = g.word;
-                match &mut expected.claim {
-                    Claim::SelectedEnd(_) => {}
-                    Claim::Release { still, .. }
-                    | Claim::Returned { still, .. }
-                    | Claim::Ends { still, .. }
-                    | Claim::Away { still, .. } => {
-                        if let Some(mut r) = g.remaining {
-                            r.possible = g.on != g.visits
-                                || !remaining::throughout(
-                                    &self.visits,
-                                    g.witness,
-                                    g.crossing & !g.visits,
-                                    r.place,
-                                )?;
-                            *still = Some(r);
-                        }
-                    }
-                    _ => unreachable!(),
-                }
-                let mut left = g.visits;
-                while left != 0 {
-                    let bit = 1 << left.trailing_zeros();
-                    self.payments
-                        .due
-                        .insert((fact, bit), (g.visits, g.crossing));
-                    expected_words.insert((fact, bit), expected.claim.clone());
-                    left ^= bit;
-                }
+        let mut once = BTreeSet::new();
+        let mut repeated = BTreeSet::new();
+        for g in index.values().flatten() {
+            if !once.insert(g.place) {
+                repeated.insert(g.place);
             }
         }
-        // Check each incidence against the owner and preserve the
-        // local ID for the independent geometry and endpoint checks.
-        for (i, v) in self.visits.iter_mut().enumerate() {
-            let qualify = |w: &mut Sentence| -> Result<()> {
-                let mark = w.printed(&v.history);
-                let key = (mark.fact, 1 << i);
-                ensure!(
-                    original.get(&key) == Some(&mark),
-                    "release disagrees with owner"
-                );
-                w.claim = expected_words[&key].clone();
-                Ok(())
-            };
-            for c in &mut v.c.columns {
-                for d in &mut c.changes {
-                    if matches!(d.words[0].fact, Fact::Release(_)) {
-                        qualify(&mut d.words[0])?;
-                    }
-                }
+        for mut g in index.into_values().flatten() {
+            ensure!(
+                g.visits & g.crossing == g.visits,
+                "payment on the wrong continuation"
+            );
+            if let Some(r) = &mut g.remaining {
+                r.possible = g.on != g.visits
+                    || !remaining::throughout(
+                        &self.visits,
+                        g.witness,
+                        g.crossing & !g.visits,
+                        r.place,
+                    )?;
             }
-            for tr in v.c.transfers.values_mut() {
-                if matches!(tr.word.fact, Fact::ReleaseAt(..)) {
-                    qualify(&mut tr.word)?;
+            let who = Payment {
+                owner: g.place.1,
+                visits: g.visits,
+                arrows: g.arrows,
+                crossing: g.crossing,
+            };
+            let identify = repeated.contains(&g.place);
+            let expected = g.sentence(g.visits, identify)?;
+            let sender = (g.arrows != 0)
+                .then(|| g.sentence(g.arrows, identify))
+                .transpose()?;
+            for (i, (k, raw)) in g.parts {
+                let v = &mut self.visits[i];
+                ensure!(
+                    self.payments
+                        .due
+                        .insert((expected.fact, 1 << i), who)
+                        .is_none(),
+                    "duplicate payment"
+                );
+                // Keep local release identities in the changes for geometry.
+                // Each incidence must have its own original evidence first.
+                let id = v.history.events.len() + k;
+                if let Some(t) = v.c.transfers.get_mut(&id) {
+                    ensure!(
+                        t.word == raw && v.c.printed.remove(&raw.fact) == Some(id),
+                        "release disagrees with owner"
+                    );
+                    ensure!(
+                        v.c.printed.insert(expected.fact, id).is_none(),
+                        "ambiguous returning arrow"
+                    );
+                    t.word = sender.clone().context("extra returning arrow")?;
                 }
+                ensure!(
+                    v.returns.insert(k, (raw, expected.clone())).is_none(),
+                    "two captions for one release"
+                );
             }
         }
         Ok(())

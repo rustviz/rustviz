@@ -3,6 +3,7 @@
 //! owe a sentence. Check the claims actually assigned to the marks,
 //! after the choice of a sign and the combination of a borrow and end.
 use super::*;
+use crate::steps::words::EndCause;
 mod basic;
 mod ends;
 mod places;
@@ -293,15 +294,16 @@ impl Application<'_> {
         else {
             bail!("missing borrowed argument")
         };
-        let Claim::Returned {
-            call: name,
-            owner,
-            access,
-            unused,
-            ..
+        let Claim::Release {
+            owner, access, why, ..
         } = claim
         else {
             bail!("missing release by call")
+        };
+        let (name, unused) = match why {
+            EndCause::Call(name) => (name, false),
+            EndCause::Unused(name) => (name, true),
+            _ => bail!("missing call behind release"),
         };
 
         ensure!(
@@ -319,7 +321,7 @@ impl Application<'_> {
                 .results
                 .get(&call)
                 .is_some_and(|v| v.contains(&end.issue));
-        ensure!(*unused == discarded, "wrong reason for release");
+        ensure!(unused == discarded, "wrong reason for release");
         Ok(())
     }
 }
@@ -409,7 +411,7 @@ impl Contract {
                     _,
                     Claim::ReferenceResult { .. }
                     | Claim::CallBorrow { .. }
-                    | Claim::Returned { .. },
+                    | Claim::Release { .. },
                 ) => bail!("wrong fact for call"),
                 _ => {}
             }

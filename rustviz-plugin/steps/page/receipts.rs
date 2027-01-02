@@ -63,10 +63,16 @@ fn a_temporary_restriction_can_lift_without_any_further_assignment() {
         .find(|&n| {
             at(n, "13", "p")
                 && n.attribute("data-tooltip-text")
-                    == Some("p is reassigned. This mutable borrow no longer restricts p.")
+                    == Some(
+                        "p is reassigned, so the mutable borrow made for q no longer restricts p.",
+                    )
         })
         .unwrap();
     assert_eq!(reset.attribute("data-rv-ways"), Some("1"));
+    assert_eq!(
+        details(reset)["pieces"],
+        json!([[[13, 8, 9]], [[11, 18, 19]], [[10, 12, 13]], [[11, 8, 9]]])
+    );
     let page = draw("68/renewed");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let loss = marks(&d, "line").find(|&n| at(n, "20", "p")).unwrap();

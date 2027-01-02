@@ -3,6 +3,7 @@
 //! endpoints, and there must be room for its whole path.
 use super::captions::Fact;
 use super::*;
+use crate::steps::words::EndCause;
 use unicode_width::UnicodeWidthStr;
 
 type Point = (Px, Px);
@@ -33,7 +34,18 @@ fn arm(port: Subject, word: &Claim) -> Px {
         return 34 + 14 * place.width() as Px;
     }
     match port {
-        Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
+        Subject::Call(_)
+            if matches!(
+                word,
+                Claim::CallBorrow { .. }
+                    | Claim::Release {
+                        why: EndCause::Call(_) | EndCause::Unused(_),
+                        ..
+                    }
+            ) =>
+        {
+            50
+        }
         Subject::Build(..) => cut(port) + 26,
         _ => 34,
     }
@@ -498,7 +510,7 @@ impl Geometry {
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
             || matches!(t.word.claim, Claim::ReturnBorrow(_))
-            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..} | Claim::Away{access,..}
+            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
             if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
         let mut attrs = vec![
             ("class", "shaft arrow-shaft"),
@@ -512,8 +524,6 @@ impl Geometry {
                 | Claim::FieldBorrow { .. }
                 | Claim::CallBorrow { .. }
                 | Claim::Release { .. }
-                | Claim::Away { .. }
-                | Claim::Returned { .. }
                 | Claim::SelectedEnd(_)
         ) {
             attrs.push(("stroke-dasharray", "5 3"));
@@ -533,7 +543,11 @@ impl Geometry {
             .collect::<Result<Vec<Point>>>()?;
         if matches!(
             t.word.claim,
-            Claim::CallBorrow { .. } | Claim::Returned { .. }
+            Claim::CallBorrow { .. }
+                | Claim::Release {
+                    why: EndCause::Call(_) | EndCause::Unused(_),
+                    ..
+                }
         ) {
             ensure!(
                 matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),
@@ -703,8 +717,10 @@ impl Geometry {
             }
         }
         if let Call(call) = t.from {
-            if !matches!(t.word.fact, Fact::Release(_) | Fact::ReleaseAt(..))
-                && !matches!(t.word.claim, Claim::Contribute { .. })
+            if !matches!(
+                t.word.fact,
+                Fact::Release(_) | Fact::ReleaseAt(..) | Fact::ReleaseOn(..)
+            ) && !matches!(t.word.claim, Claim::Contribute { .. })
             {
                 self.results.insert((call, t.row), (a, y));
             }

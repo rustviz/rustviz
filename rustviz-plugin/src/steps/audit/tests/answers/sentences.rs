@@ -214,7 +214,14 @@ fn the_last_use_names_this_reference_this_line_and_this_borrow() {
     };
     check(
         |w| {
-            let Claim::Release { line, .. } = &mut w.claim else {
+            let Claim::Release {
+                why:
+                    crate::steps::words::EndCause::Last {
+                        line: Some(line), ..
+                    },
+                ..
+            } = &mut w.claim
+            else {
                 panic!()
             };
             *line -= 1;
@@ -224,10 +231,14 @@ fn the_last_use_names_this_reference_this_line_and_this_borrow() {
     );
     check(
         |w| {
-            let Claim::Release { last, .. } = &mut w.claim else {
+            let Claim::Release {
+                why: crate::steps::words::EndCause::Last { names, .. },
+                ..
+            } = &mut w.claim
+            else {
                 panic!()
             };
-            *last = "a".into();
+            names[0] = "a".into();
         },
         "a isn’t used",
         "wrong reference at last use",
@@ -264,7 +275,7 @@ fn a_print_can_end_an_earlier_borrow_and_leave_another_live() {
         "main",
         Fact::Release(0),
         |w| {
-            let Claim::Returned { owner, .. } = &mut w.claim else {
+            let Claim::Release { owner, .. } = &mut w.claim else {
                 panic!()
             };
             *owner = "d".into();
@@ -277,7 +288,7 @@ fn a_print_can_end_an_earlier_borrow_and_leave_another_live() {
         "main",
         Fact::Release(0),
         |w| {
-            let Claim::Returned { still, .. } = &mut w.claim else {
+            let Claim::Release { still, .. } = &mut w.claim else {
                 panic!()
             };
             assert!(still.take().is_some());

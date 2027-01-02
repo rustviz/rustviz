@@ -3,7 +3,7 @@
 //! path sorts after every proper continuation of itself.
 use super::*;
 
-pub(super) fn occurrence(h: &Facts<'_>, k: Id) -> Result<usize> {
+fn occurrence(h: &Facts<'_>, k: Id) -> Result<usize> {
     let Action::Borrow { source, .. } = h.events[k].action else {
         bail!("no public issue")
     };
@@ -11,9 +11,7 @@ pub(super) fn occurrence(h: &Facts<'_>, k: Id) -> Result<usize> {
 }
 
 impl Contract {
-    pub(in crate::steps::audit) fn end_order(
-        visits: &[Facts<'_>],
-    ) -> Result<BTreeMap<usize, usize>> {
+    fn end_order(visits: &[Facts<'_>]) -> Result<BTreeMap<usize, usize>> {
         let mut levels = BTreeMap::<usize, usize>::new();
         let mut earlier = BTreeMap::<usize, BTreeSet<usize>>::new();
         for h in visits {
@@ -66,5 +64,288 @@ impl Contract {
             .enumerate()
             .map(|(i, (_, s))| (s, i))
             .collect())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Point {
+    Arm(usize, usize, usize),
+    Read(usize, usize),
+    Load(usize, usize),
+    Write(usize, usize),
+    Store(usize, usize),
+    Drop(usize, usize),
+    Mention(usize, usize),
+    Call(usize, usize),
+    Inspect(Slot),
+    Retire(Slot),
+}
+
+impl Point {
+    fn op(h: &Facts<'_>, a: &Action) -> Option<Self> {
+        use Action::*;
+        let at =
+            |p: &written::Place, kind: fn(usize, usize) -> Point| kind(p.token.start, p.token.end);
+        Some(match a {
+            Read { source, .. } => at(source, Self::Read),
+            Load { source, .. } => at(source, Self::Load),
+            Write { target, .. } => at(target, Self::Write),
+            Store { target, .. } => at(target, Self::Store),
+            DropThrough { target, .. } => at(target, Self::Drop),
+            Mention { source, .. } => at(source, Self::Mention),
+            Inspect { slot, .. } => Self::Inspect(*slot),
+            Retire { slot } => Self::Retire(*slot),
+            Complete { call } => {
+                let Call { path, .. } = h.events[*call].action else {
+                    return None;
+                };
+                Self::Call(path.start, path.end)
+            }
+            _ => return None,
+        })
+    }
+
+    fn of(h: &Facts<'_>, end: &history::LoanEnd) -> Result<Self> {
+        match end.point {
+            history::End::Use(u) => {
+                Self::op(h, &h.events[u.after].action).context("unidentified completion")
+            }
+            history::End::Entry { turn, .. } => {
+                let t = &h.turns[turn];
+                Ok(Self::Arm(t.fork.extent.start, t.fork.extent.end, t.arm))
+            }
+        }
+    }
+}
+
+// Also used when a statement about what remains borrowed must
+// hold on arrivals without this payment.
+pub(in crate::steps::audit) fn corresponding(
+    v: &Facts<'_>,
+    e: &history::LoanEnd,
+    w: &Facts<'_>,
+) -> Result<(Id, usize)> {
+    let at = Point::of(v, e)?;
+    if let Point::Arm(start, end, arm) = at {
+        let turn = w
+            .turns
+            .iter()
+            .find(|t| t.fork.extent.start == start && t.fork.extent.end == end && t.arm == arm)
+            .context("no corresponding entrance")?;
+        return Ok((turn.start, turn.fork.test.end));
+    }
+    let mut positions = w
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| Point::op(w, &e.action) == Some(at));
+    let (id, _) = positions.next().context("no corresponding use")?;
+    ensure!(positions.next().is_none(), "several occurrences of one use");
+    Ok((id, usize::MAX))
+}
+
+struct Charge {
+    visit: usize,
+    end: Id,
+    site: usize,
+    owner: Slot,
+    access: history::Access,
+    sender: (u8, Slot),
+    parents: BTreeSet<usize>,
+}
+
+impl Charge {
+    fn new(v: usize, h: &Facts<'_>, end: Id, due: &BTreeMap<Id, Id>) -> Result<Self> {
+        let e = &h.shared.ends[end];
+        let k = e.issue;
+        let Action::Borrow { source, access, .. } = h.events[k].action else {
+            bail!("no issue for a release")
+        };
+        // Read each complete supplier path from the operand.
+        // A formatter also borrows the pointer being printed.
+        let heads = h
+            .shared
+            .arguments
+            .get(&k)
+            .map_or(std::slice::from_ref(&k), |a| a.issues.as_slice());
+        ensure!(heads.first() == Some(&k), "wrong operand at release");
+        let mut parents = BTreeSet::new();
+        for head in heads {
+            if let Some(&p) = h.paths[head].iter().rev().find(|&&j| {
+                j != k
+                    && due
+                        .get(&j)
+                        .is_some_and(|&i| completion(h, &h.shared.ends[i]) == completion(h, e))
+            }) {
+                parents.insert(occurrence(h, p)?);
+            }
+        }
+        // Keep a direct argument, a possible dot-only payment,
+        // a return from a call and a named transfer distinct.
+        let sender = match &e.point {
+            history::End::Entry { departed, .. } => {
+                (0, departed.first().context("no departing name")?.slot)
+            }
+            history::End::Use(u) => match u.by {
+                Holder::Named { slot, .. }
+                | Holder::Lifetime {
+                    slot,
+                    argument: None,
+                    ..
+                } => (0, slot),
+                Holder::Argument { operand, .. } if operand == k => (3, 0),
+                Holder::Argument { .. }
+                | Holder::Lifetime {
+                    argument: Some(_), ..
+                } => (1, 0),
+                _ => (2, 0),
+            },
+        };
+        Ok(Self {
+            visit: v,
+            end,
+            site: source.token.start,
+            owner: source.slot,
+            access,
+            sender,
+            parents,
+        })
+    }
+}
+
+// For one operation compare the sets of actual issues for each
+// owner. Different issue sets call for a common display order.
+// Propagate each dependent name back to its prerequisites. A
+// proper inclusion strictly orders the two ends. In the case of
+// equality carry the distance along the *actual* issuing sites.
+fn levels(
+    charges: &[Charge],
+    rank: &BTreeMap<usize, usize>,
+) -> Result<BTreeMap<usize, (usize, usize)>> {
+    let mut seen = BTreeMap::<Slot, BTreeMap<usize, Vec<usize>>>::new();
+    let mut owners = BTreeMap::new();
+    let mut parents = BTreeMap::<usize, BTreeSet<usize>>::new();
+    for c in charges {
+        seen.entry(c.owner)
+            .or_default()
+            .entry(c.visit)
+            .or_default()
+            .push(c.site);
+        ensure!(
+            owners.insert(c.site, c.owner).is_none_or(|s| s == c.owner),
+            "different owners at one issue"
+        );
+        for &p in &c.parents {
+            ensure!(
+                rank[&c.site] < rank[&p],
+                "simultaneous parent before its child"
+            );
+            parents.entry(c.site).or_default().insert(p);
+        }
+    }
+    // The local lists arrive in issue order. Compare actual sets
+    // even when the histories numbered two suppliers differently.
+    let same = seen.values_mut().all(|by_visit| {
+        for sites in by_visit.values_mut() {
+            sites.sort_unstable();
+        }
+        let mut all = by_visit.values();
+        let first = all.next().unwrap();
+        all.all(|s| s == first)
+    });
+    if same {
+        return Ok(owners.keys().map(|&s| (s, (rank[&s], 0))).collect());
+    }
+    let mut up = BTreeMap::<Slot, BTreeSet<Slot>>::new();
+    for (site, ps) in &parents {
+        for p in ps {
+            up.entry(owners[site]).or_default().insert(owners[p]);
+        }
+    }
+    let mut counts = BTreeMap::<Slot, usize>::new();
+    for &x in seen.keys() {
+        let mut work = BTreeSet::from([x]);
+        let mut visited = BTreeSet::new();
+        while let Some(s) = work.pop_first() {
+            if visited.insert(s) {
+                *counts.entry(s).or_default() += 1;
+                work.extend(up.get(&s).into_iter().flatten().copied());
+            }
+        }
+    }
+    let mut ordered = owners.keys().copied().collect::<Vec<_>>();
+    ordered.sort_unstable_by_key(|t| rank[t]);
+    let mut levels: BTreeMap<_, _> = owners.iter().map(|(&k, s)| (k, (counts[s], 0))).collect();
+    for k in ordered {
+        let (n, height) = levels[&k];
+        for p in parents.get(&k).into_iter().flatten() {
+            let (m, h) = levels.get_mut(p).context("unpaid ancestor")?;
+            ensure!(*m >= n, "lost dependent");
+            if *m == n {
+                *h = (*h).max(height + 1);
+            }
+        }
+    }
+    Ok(levels)
+}
+
+impl Contract {
+    pub(in crate::steps::audit) fn order_releases(
+        visits: &[Facts<'_>],
+        contracts: &mut [Self],
+    ) -> Result<()> {
+        let rank = Self::end_order(visits)?;
+        let mut dates = BTreeMap::<Point, Vec<Charge>>::new();
+        ensure!(
+            contracts.len() == visits.len(),
+            "wrong number of payment schedules"
+        );
+        for (i, (h, c)) in visits.iter().zip(&mut *contracts).enumerate() {
+            let ends = &h.shared.ends;
+            ensure!(
+                ends.windows(2).all(|pair| {
+                    let key = |i: usize| (completion(h, &pair[i]), pair[i].issue);
+                    key(0) < key(1)
+                }),
+                "wrong order of loan ends"
+            );
+            let due: BTreeMap<_, _> = ends.iter().enumerate().map(|(k, e)| (e.issue, k)).collect();
+            ensure!(
+                due.len() == ends.len()
+                    && h.shared
+                        .loans
+                        .keys()
+                        .all(|&k| due.contains_key(&k) == (Some(k) != h.shared.returned)),
+                "incomplete repayment"
+            );
+            for (k, e) in ends.iter().enumerate() {
+                dates
+                    .entry(Point::of(h, e)?)
+                    .or_default()
+                    .push(Charge::new(i, h, k, &due)?);
+            }
+            c.release_class.resize(ends.len(), (0, 0, 0));
+        }
+        for (date, mut list) in dates.into_values().enumerate() {
+            let layer = levels(&list, &rank)?;
+            let key = |c: &Charge| (layer[&c.site], c.owner, c.access, c.sender);
+            list.sort_by_key(|c| (key(c), c.visit, rank[&c.site]));
+            for (class, group) in list.chunk_by(|x, y| key(x) == key(y)).enumerate() {
+                for run in group.chunk_by(|x, y| x.visit == y.visit) {
+                    for (n, c) in run.iter().enumerate() {
+                        contracts[c.visit].release_class[c.end] = (date, class, n);
+                    }
+                }
+            }
+        }
+        for (h, c) in visits.iter().zip(contracts) {
+            let mut ids: Vec<_> = (0..h.shared.ends.len()).collect();
+            ids.sort_by_key(|&k| (completion(h, &h.shared.ends[k]), c.release_class[k]));
+            c.release_rank.resize(ids.len(), 0);
+            for (i, id) in ids.into_iter().enumerate() {
+                c.release_rank[id] = i;
+            }
+        }
+        Ok(())
     }
 }

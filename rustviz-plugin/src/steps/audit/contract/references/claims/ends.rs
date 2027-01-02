@@ -116,30 +116,26 @@ impl Application<'_> {
         }
         let (owner, still) = match (&end.point, &word.claim) {
             (
-                history::End::Entry { .. },
-                Claim::Ends {
-                    reset: false,
-                    access,
-                    owner,
-                    still,
-                },
-            ) if detached => {
-                ensure!(*access == kind, "wrong restriction on arrival");
-                (owner, still)
-            }
-            (
                 history::End::Use(history::LastUse {
-                    by: Holder::Lifetime { .. } | Holder::Parameter { .. },
-                    ..
+                    by: Holder::Parameter { slot },
+                    after,
                 }),
-                Claim::Ends {
-                    reset: false,
+                Claim::Release {
+                    why: EndCause::Lifetime,
                     access,
                     owner,
                     still,
+                    ..
                 },
             ) => {
-                ensure!(*access == kind, "wrong lifetime restriction");
+                ensure!(
+                    *access == kind
+                        && kind.through
+                        && *slot == source.slot
+                        && *slot < self.f.parameters
+                        && matches!(h.events[*after].action, Action::Retire {slot: s} if s==*slot),
+                    "wrong lifetime restriction"
+                );
                 (owner, still)
             }
             (
@@ -147,13 +143,35 @@ impl Application<'_> {
                     by: Holder::Replaced { slot, .. },
                     after,
                 }),
-                Claim::Ends {
+                Claim::Release {
+                    why: EndCause::Reassigned(by),
                     access,
                     owner,
                     still,
-                    reset: true,
+                    issued,
                 },
             ) => {
+                // Only a direct recipient before this assignment
+                // can be named in the historical explanation.
+                let recipient = h.events[..*after].iter().find_map(|e| match e.action {
+                    Action::Write {
+                        target,
+                        input: Input::From(k),
+                    } if k == end.issue && target.slot != source.slot => Some(target),
+                    _ => None,
+                });
+                match recipient {
+                    Some(t) => ensure!(
+                        by.as_ref() == Some(&self.f.bindings[t.slot].label)
+                            && word.sites.contains(&t.token)
+                            && issued.is_empty(),
+                        "wrong former recipient"
+                    ),
+                    None => ensure!(
+                        by.is_none() && issued == &[source.token.first],
+                        "wrong replaced issue"
+                    ),
+                }
                 ensure!(
                     *access == kind
                         && kind.through
@@ -165,18 +183,23 @@ impl Application<'_> {
             }
             (
                 history::End::Entry { departed, turn },
-                Claim::Away {
-                    next,
+                Claim::Release {
+                    why:
+                        EndCause::Last {
+                            next,
+                            names,
+                            here,
+                            line: None,
+                        },
                     access,
-                    names,
-                    here,
                     owner,
                     still,
+                    ..
                 },
             ) => {
                 self.successor(end, departed.iter().map(|r| r.slot), word, *next)?;
                 ensure!(
-                    !detached
+                    detached == !self.transfers.contains_key(&(h.events.len() + i))
                         && *access == kind
                         && *here
                             == departed
@@ -195,23 +218,73 @@ impl Application<'_> {
             }
             (
                 history::End::Use(history::LastUse {
-                    by: Holder::Named { slot, .. },
+                    by:
+                        Holder::Lifetime {
+                            argument: Some((arg, call)),
+                            ..
+                        },
                     after,
                 }),
                 Claim::Release {
-                    next,
-                    last,
-                    line,
-                    here,
+                    why: EndCause::Call(name),
                     access,
                     owner,
                     still,
+                    ..
+                },
+            ) => {
+                ensure!(
+                    *access == kind
+                        && matches!(h.events[*after].action, Action::Complete { call: k } if k == *call)
+                        && *name == self.name(*call)?
+                        && matches!(&h.events[*call].action, Action::Call { args, .. }
+                            if args.contains(&Input::From(*arg)))
+                        && !h
+                            .held
+                            .get(&(*call, end.issue))
+                            .is_some_and(|saved| saved.iter().any(|(k, _)| k == arg))
+                        && !self.transfers.contains_key(&(h.events.len() + i)),
+                    "wrong lifetime at call"
+                );
+                (owner, still)
+            }
+            (
+                history::End::Use(history::LastUse {
+                    by:
+                        Holder::Named { slot, .. }
+                        | Holder::Lifetime {
+                            slot,
+                            argument: None,
+                            ..
+                        },
+                    after,
+                }),
+                Claim::Release {
+                    why:
+                        EndCause::Last {
+                            next,
+                            names,
+                            line: Some(line),
+                            here,
+                        },
+                    access,
+                    owner,
+                    still,
+                    ..
                 },
             ) => {
                 self.successor(end, std::iter::once(*slot), word, *next)?;
                 ensure!(*line == h.events[*after].row, "wrong last use line");
                 ensure!(
-                    *last == self.f.bindings[*slot].label
+                    names.as_slice() == std::slice::from_ref(&self.f.bindings[*slot].label)
+                        && self.transfers.contains_key(&(h.events.len() + i))
+                            == matches!(
+                                end.point,
+                                history::End::Use(history::LastUse {
+                                    by: Holder::Named { .. },
+                                    ..
+                                })
+                            )
                         && *access == kind
                         && *here
                             == h.turns
@@ -230,10 +303,12 @@ impl Application<'_> {
                     by: Holder::Element { .. },
                     ..
                 }),
-                Claim::AfterCopy {
+                Claim::Release {
+                    why: EndCause::AfterCopy,
                     owner,
                     access,
                     still,
+                    ..
                 },
             ) => {
                 ensure!(*access == kind, "wrong loan at element copy");
@@ -244,7 +319,7 @@ impl Application<'_> {
                     by: Holder::Argument { .. },
                     ..
                 }),
-                Claim::Returned { owner, still, .. },
+                Claim::Release { owner, still, .. },
             ) => {
                 self.release(i, &word.claim)?;
                 (owner, still)

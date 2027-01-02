@@ -206,6 +206,9 @@ pub(super) struct Loans<'a> {
 struct Conflict {
     codes: BTreeSet<&'static str>,
     pairs: Vec<(Bytes, Bytes)>,
+    // A call can borrow the same place twice on a single visit.
+    // Its first obstruction can cite just one of those occurrences.
+    inputs: Vec<Bytes>,
 }
 
 impl Conflict {
@@ -353,6 +356,7 @@ pub(super) struct Question<'a> {
     // An additional diagnostic can concern a loan required by
     // the lifetime but absent from the receipt in this slot.
     demanded: Vec<Bytes>,
+    actual: BTreeMap<usize, u64>,
     extension: bool,
     self_conflict: Option<Bytes>,
     annotation: Option<(Bytes, &'a str)>,
@@ -361,9 +365,19 @@ pub(super) struct Question<'a> {
 #[derive(Default)]
 struct Origins<'a> {
     path: Vec<Bytes>,
+    actual: BTreeMap<usize, u64>,
     heads: BTreeSet<Token>,
     owners: BTreeSet<&'a str>,
     calls: BTreeSet<Token>,
+}
+
+impl Origins<'_> {
+    fn record(&mut self, visit: u32, site: Bytes) {
+        *self.actual.entry(site.start).or_default() |= 1u64 << visit;
+        if !self.path.contains(&site) {
+            self.path.push(site);
+        }
+    }
 }
 
 impl Question<'_> {
@@ -414,15 +428,18 @@ impl<'a> Loans<'a> {
                     assert!(origin.is_none());
                     if let Some(&call) = self.returns.origins.get(from) {
                         result.calls.insert(call);
-                        self.predecessors(source, from, Some((visit, until)), &mut result.path);
+                        // Mark only the required inputs seen along this
+                        // result's own supplying edges on this visit.
+                        let mut inputs = Vec::new();
+                        self.predecessors(source, from, Some((visit, until)), &mut inputs);
+                        for site in inputs {
+                            result.record(visit, site);
+                        }
                     }
                 }
                 if let Some(at) = origin {
                     head.get_or_insert(at);
-                    let site = source.bytes(at);
-                    if !result.path.contains(&site) {
-                        result.path.push(site);
-                    }
+                    result.record(visit, source.bytes(at));
                 }
                 holder = from;
             }
@@ -945,6 +962,15 @@ impl<'a> Loans<'a> {
                 "{sentence}"
             );
         }
+        for (declaration, conflict) in &mut invalid {
+            let (&id, _) = headers.iter().find(|(_, h)| h.2 == *declaration).unwrap();
+            for &site in &self.issues[id] {
+                let input = source.bytes(site);
+                if origins.actual.contains_key(&input.start) && !conflict.inputs.contains(&input) {
+                    conflict.inputs.push(input);
+                }
+            }
+        }
         Question {
             spelling,
             read,
@@ -959,6 +985,7 @@ impl<'a> Loans<'a> {
             moved_pointer,
             may_be_empty,
             demanded,
+            actual: origins.actual,
             extension,
             self_conflict,
             annotation,

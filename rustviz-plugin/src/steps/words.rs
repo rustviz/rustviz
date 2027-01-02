@@ -299,14 +299,14 @@ pub enum Change {
 
 /// A written `&mut` excludes readers immediately. A reservation
 /// permits them until the arguments have been evaluated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum BorrowKind {
     Shared,
     Mutable,
     Reserved,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Borrowing {
     pub kind: BorrowKind,
     /// The loan concerns `*r`, through the reference in r.
@@ -357,6 +357,12 @@ impl Borrowing {
 
     pub fn direct_shared(&self) -> bool {
         *self == Self::SHARED
+    }
+    fn adjective(self) -> &'static str {
+        match self.kind {
+            BorrowKind::Shared => "immutable",
+            BorrowKind::Mutable | BorrowKind::Reserved => "mutable",
+        }
     }
     fn action(self, owner: &str) -> String {
         let how = match self.kind {
@@ -750,6 +756,23 @@ fn qualifier(here: Option<Alternative>) -> &'static str {
     }
 }
 
+/// A lifetime can keep a borrow until a call returns without
+/// the actual address ever being supplied to that call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum EndCause {
+    Call(String),
+    Unused(String),
+    AfterCopy,
+    Last {
+        names: Vec<String>,
+        here: Option<Alternative>,
+        line: Option<usize>,
+        next: NextValue,
+    },
+    Reassigned(Option<String>),
+    Lifetime,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     AtBreak(Line, Permissions),
@@ -806,35 +829,17 @@ pub enum Claim {
         owner: String,
         still: Option<Remaining>,
     },
-    AfterCopy {
+    Release {
         access: Borrowing,
         owner: String,
+        why: EndCause,
         still: Option<Remaining>,
+        /// Distinguish several ends of the same kind at this place.
+        issued: Vec<usize>,
     },
-    Returned {
-        unused: bool,
-        access: Borrowing,
-        call: String,
-        owner: String,
-        still: Option<Remaining>,
-    },
-    /// One named reference, two possible issuing arms.
+    /// One named reference, two possible owners.
     OneReturn(String),
     SelectedEnd(String),
-    Ends {
-        reset: bool,
-        access: Borrowing,
-        owner: String,
-        still: Option<Remaining>,
-    },
-    Away {
-        next: NextValue,
-        here: Option<Alternative>,
-        access: Borrowing,
-        names: Vec<String>,
-        owner: String,
-        still: Option<Remaining>,
-    },
     Survives {
         possible: bool,
         owners: Vec<Option<String>>,
@@ -843,15 +848,6 @@ pub enum Claim {
         waiting: Vec<String>,
     },
     Read(String),
-    Release {
-        next: NextValue,
-        here: Option<Alternative>,
-        access: Borrowing,
-        still: Option<Remaining>,
-        last: String,
-        line: usize,
-        owner: String,
-    },
     Heading(String, Kind),
     Fixed(String),
     FixedReference(String),
@@ -999,14 +995,64 @@ fn conjunction(list: &[String]) -> String {
     }
 }
 
-fn end_of_borrow(owner: &str, access: Borrowing, still: Option<Remaining>) -> String {
+fn end_of_borrow(
+    owner: &str,
+    access: Borrowing,
+    why: &EndCause,
+    still: Option<Remaining>,
+    issued: &[usize],
+) -> String {
     let target = access.target(owner);
-    let kind = if access.kind == BorrowKind::Shared {
-        "immutable"
-    } else {
-        "mutable"
+    let kind = access.adjective();
+    let reason = match why {
+        EndCause::Call(name) if access.kind == BorrowKind::Reserved => {
+            return format!(
+            "{name} borrows {target} mutably for the call. That borrow ends when {name} returns."
+        )
+        }
+        EndCause::Unused(name) => format!("The result of {name} isn’t used, so "),
+        EndCause::AfterCopy => "Rust has copied the element, so ".to_string(),
+        EndCause::Call(name) => format!("{name} has returned, so "),
+        EndCause::Last {
+            names,
+            here,
+            line,
+            next,
+        } => format!("{}, so ", final_use(*here, names, *line, *next)),
+        EndCause::Lifetime => String::new(),
+        EndCause::Reassigned(by) => {
+            let which = match by {
+                Some(name) => format!("made for {name}"),
+                None => dates(issued),
+            };
+            return format!(
+                "{owner} is reassigned, so the {kind} borrow {which} no longer restricts {owner}."
+            );
+        }
     };
-    let mut end = format!("this {kind} borrow of {target} ends here");
+    borrow_end(owner, &target, kind, &reason, issued, still)
+}
+
+fn borrow_end(
+    owner: &str,
+    target: &str,
+    kind: &str,
+    reason: &str,
+    issued: &[usize],
+    still: Option<Remaining>,
+) -> String {
+    let article = match (issued.is_empty(), reason.is_empty()) {
+        (true, true) => "This",
+        (true, false) => "this",
+        (false, true) => "The",
+        (false, false) => "the",
+    };
+    let mut end = format!("{reason}{article} {kind} borrow of {target}");
+    if !issued.is_empty() {
+        end.push(' ');
+        end.push_str(&dates(issued));
+    }
+    end.push_str(" ends here");
     if let Some(place) = still {
         end.push_str(&format!(", but {}", place.explain(owner)));
     }
@@ -1491,8 +1537,8 @@ impl Claim {
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
                         Receipt::Unused if *joined => {
                             return format!(
-                                "{call} {}{how}. Its result isn’t used, so {}", access.action(owner),
-                                end_of_borrow(owner, *access, *still)
+                        "{call} {}{how}. {}", access.action(owner),
+                        borrow_end(owner, &access.target(owner), access.adjective(), "Its result isn’t used, so ", &[], *still)
                             );
                         }
                         Receipt::Unused => {
@@ -1561,29 +1607,8 @@ impl Claim {
                 }
                 text
             }
-            AfterCopy { owner, access, still } => format!(
-                "Rust has copied the element, so {}",
-                end_of_borrow(owner, *access, *still)
-            ),
-            Returned {
-                call,
-                owner,
-                unused,
-                access,
-                still,
-            } => {
-                if *unused {
-                    return format!(
-                        "The result of {call} isn’t used, so {}",
-                        end_of_borrow(owner, *access, *still)
-                    );
-                }
-                let target = access.target(owner);
-                match access.kind {
-                    BorrowKind::Shared | BorrowKind::Mutable => format!("{call} has returned, so {}", end_of_borrow(owner, *access, *still)),
-                    BorrowKind::Reserved => format!("{call} borrows {target} mutably for the call. That borrow ends when {call} returns."),
-                }
-            }
+            Release { access, owner, why, still, issued } =>
+                end_of_borrow(owner,*access,why,*still,issued),
             ReferenceResult {
                 call,
                 brackets,
@@ -1702,36 +1727,6 @@ impl Claim {
                 text
             }
             Read(x) => format!("{x} is read here."),
-            Release {
-                next,
-                access,
-                last,
-                owner,
-                line,
-                still,
-                here,
-            } => format!(
-                "{}, so {}",
-                final_use(*here,std::slice::from_ref(last),Some(*line),*next),
-                end_of_borrow(owner, *access, *still)
-            ),
-            Ends {reset:false,access,owner,still} => end_of_borrow(owner,*access,*still).replacen("this ","This ",1),
-            Ends {reset:true,access,owner,..} => {
-                let kind=if access.kind==BorrowKind::Shared {"immutable"} else {"mutable"};
-                format!("{owner} is reassigned. This {kind} borrow no longer restricts {owner}.")
-            }
-            Away {
-                next,
-                here,
-                access,
-                names,
-                owner,
-                still,
-            } => {
-                let last=final_use(*here,names,None,*next);
-                let end = end_of_borrow(owner, *access, *still);
-                format!("{last}, so {end}")
-            }
             Test(x) => format!("{x} is read here."),
             Mention { name, reference, pointer_moves } => {
                 let mut text = format!("This pattern doesn’t read {name}.");
@@ -2171,10 +2166,10 @@ mod tests {
         assert_eq!(reserve(Some(Readers::Present { lifetime:false, holders: vec!["r".into()], loans: 1 })),"push reserves a mutable borrow of v. That’s allowed while r borrows v, because this immutable borrow ends before push uses its mutable borrow.");
         assert_eq!(reserve(Some(Readers::Present { lifetime:false, holders: vec!["r".into(),"q".into()], loans: 2 })),"push reserves a mutable borrow of v. That’s allowed while r and q borrow v, because both immutable borrows end before push uses its mutable borrow.");
         assert_eq!(
-            Returned {
-                unused: false,
+            Release {
                 access: Borrowing::SHARED,
-                call: "see".into(),
+                why: EndCause::Call("see".into()),
+                issued: vec![],
                 still: None,
                 owner: x()
             }
@@ -2227,13 +2222,11 @@ mod tests {
         );
         assert_eq!(
             Release {
-                next:NextValue::None,
-                here: None,
+                why:EndCause::Last{next:NextValue::None,here:None,names:vec![r()],line:Some(7)},
+                issued:vec![],
                 access: Borrowing::SHARED,
-                last: r(),
                 still: Some(Remaining{place:BorrowedPlace::Binding,possible:false}),
                 owner: x(),
-                line: 7
             }
             .say(),
             "r isn’t used after L7, so this immutable borrow of x ends here, but x is still borrowed."

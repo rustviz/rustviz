@@ -679,8 +679,9 @@ impl Witnesses {
                     }
                     if let Some((operand, call)) = argument {
                         if !matches!(&h.events[call].action,Call{args,..} if args.contains(&Input::From(operand)))
-                            || !matches!(h.events[operand].action,Read{source,receipt:r,..}|Borrow{source,receipt:r,..}
-                            if source.slot==slot && Some(r)==receipt)
+                        || !h.shared.contributors(operand).iter().any(|&k|
+                            matches!(h.events[k].action,Read{source,receipt:r,..}|Borrow{source,receipt:r,..}
+                                if source.slot==slot && Some(r)==receipt))
                         {
                             return Err(Error::Operand);
                         }

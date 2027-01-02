@@ -548,6 +548,10 @@ on one arm. When is `a` free again? Try the commented read in
 [two](rustviz-plugin/steps/68/two_intervals.rs). Why can it
 [conflict with line 13](rustviz-plugin/steps/68-receipts.md)
 even though `p` already points to `b` there?
+Two [arms](rustviz-plugin/steps/68/teams.rs) borrow `red`.
+How many [return arrows](rustviz-plugin/steps/68-releases.md)
+should lead back to it on line 7? Compare `duplicate` in
+[several ends](rustviz-plugin/steps/68/several_ends.rs).
 
 What changes when the reference comes from a call? In
 [print_title](rustviz-plugin/steps/75/common_input.rs), `choose`
