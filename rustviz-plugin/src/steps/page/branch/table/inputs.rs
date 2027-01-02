@@ -14,6 +14,29 @@ impl Marks {
             .filter(|t| matches!(t.fork.arms[0].label, Label::Right(_)))
             .map(|t| (t.end, &t.input))
             .collect();
+        // A direct index has one public read even when the bounds
+        // check and projection both use the same saved number.
+        for event in &h.events {
+            if let Load {
+                index:
+                    Some(history::Subscript {
+                        key: Input::From(k),
+                        ..
+                    }),
+                ..
+            } = event.action
+            {
+                if matches!(
+                    h.events[k].action,
+                    Read {
+                        mode: Mode::Copy,
+                        ..
+                    }
+                ) {
+                    self.charged_reads.insert(t.date(r, Local::Event(k))?);
+                }
+            }
+        }
         if left.is_empty() {
             return Ok(());
         }
@@ -48,6 +71,9 @@ impl Marks {
                 }
             };
             match &e.action {
+                Load {
+                    index: Some(index), ..
+                } => pass(&index.key, false, false),
                 Compute { args, .. } => {
                     if let Some(first) = left.get(&i) {
                         pass(first, true, true);

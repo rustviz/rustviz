@@ -67,6 +67,19 @@ impl Application<'_> {
             object == p && p.pointer == self.f.bindings[source.slot].label,
             "wrong name or owner behind pointer"
         );
+        let links = match &h.events[id].action {
+            Action::Load {
+                index: Some(index), ..
+            } => {
+                let (first, rest) = links.split_first().context("missing brackets")?;
+                ensure!(*first == index.brackets && p.element, "wrong slice element");
+                rest
+            }
+            _ => {
+                ensure!(!p.element, "element without an index");
+                links.as_slice()
+            }
+        };
         if p.alternatives.is_empty() {
             let local = owner.map(|slot| &self.f.bindings[slot]);
             ensure!(

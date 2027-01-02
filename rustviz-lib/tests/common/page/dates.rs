@@ -11,6 +11,7 @@ pub(super) use lists::check as chosen_list_inputs;
 pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
     subscripts: BTreeMap<usize, (Bytes, usize)>,
+    index_of: BTreeMap<Extent, Extent>,
     entries: BTreeMap<usize, usize>,
     assignments: BTreeMap<usize, Assignment>,
     left_operands: BTreeMap<(usize, usize), usize>,
@@ -335,6 +336,12 @@ impl<'a> Visit<'a> for Ends {
                     .is_none());
                 if matches!(ungroup(&i.index), Expr::Range(_)) {
                     self.ranges.insert(brackets(i));
+                } else if let Expr::Path(base) = ungroup(&i.expr) {
+                    let name = base.span().byte_range();
+                    assert!(self
+                        .index_of
+                        .insert((name.start, name.end), brackets(i))
+                        .is_none());
                 }
             }
             _ => {}
@@ -691,12 +698,46 @@ fn close(mark: Node<'_, '_>, source: &Source<'_>, d: &Details, row: usize, at: u
 // them in evaluation order before looking at any row or coordinate.
 #[derive(Default)]
 pub(super) struct Transfers {
+    indirect: BTreeMap<[usize; 3], usize>,
     last: BTreeMap<([usize; 3], [usize; 3]), u64>,
     separate: BTreeSet<([usize; 3], [usize; 3])>,
 }
 
 impl Transfers {
-    pub(super) fn record(&mut self, d: &Details) {
+    pub(super) fn end(&self, source: &Source<'_>, at: [usize; 3]) -> usize {
+        self.indirect
+            .get(&at)
+            .map(|&n| source.file_line(n - 1))
+            .unwrap_or_else(|| end(source, at))
+    }
+    pub(super) fn record(&mut self, mark: Node<'_, '_>, source: &Source<'_>, d: &Details) {
+        // A star on a subscript means a direct use of the pointer.
+        // An arrow lending a Vec to Index instead has its own dates.
+        if mark.attribute("data-rv-kind") == Some("dot")
+            && mark.children().any(|n| n.has_tag_name("path"))
+        {
+            let (prefix, ends) = index(source);
+            for item in &d.items {
+                if !item.fact["Event"].is_number() && item.fact["At"][2] != "Load" {
+                    continue;
+                }
+                let Some((&first, rest)) = item.pieces.split_first() else {
+                    continue;
+                };
+                let name = &d.pieces[first - 1];
+                let Some(&at) = ends.index_of.get(&extent(source, *prefix, name)) else {
+                    continue;
+                };
+                let key = rest
+                    .iter()
+                    .map(|&n| &d.pieces[n - 1])
+                    .find(|p| extent(source, *prefix, p) == at)
+                    .expect("indirect read missing its index");
+                let object = indexed_base(source, key);
+                assert!(object.contains(&source.bytes(name[0]).start));
+                self.indirect.insert(name[0], prefix + at.1);
+            }
+        }
         for item in &d.items {
             let &[a, b, ..] = item.pieces.as_slice() else {
                 continue;
@@ -726,8 +767,9 @@ impl Transfers {
             let at = first[0];
             let fact = &item.fact;
             let event = fact["Event"].as_u64();
+            let finish = || self.end(source, at);
             let expected = if fact["At"][2] == "Complete" {
-                end(source, at)
+                finish()
             } else if fact["At"][2] == "Lend" {
                 first.last().unwrap()[0]
             } else if event.is_some() || fact["At"].is_array() {
@@ -738,7 +780,7 @@ impl Transfers {
                     .get(&(start, stop))
                     .or_else(|| ends.bindings.get(&start))
                     .copied()
-                    .unwrap_or_else(|| end(source, at));
+                    .unwrap_or_else(finish);
                 if let Some(tail) = ends.tails.get(&start) {
                     if tail.unit(source, *prefix) {
                         date = tail.close;
@@ -784,15 +826,12 @@ impl Transfers {
             } else if fact["TestEnd"].is_array() {
                 links[1][0][0]
             } else if fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array() {
-                ends.entries
-                    .get(&key(at))
-                    .copied()
-                    .unwrap_or_else(|| end(source, at))
+                ends.entries.get(&key(at)).copied().unwrap_or_else(finish)
             } else if fact["Release"].is_number()
                 || fact["Direct"].is_array()
                 || fact["DirectAt"].is_number()
             {
-                end(source, at)
+                finish()
             } else if fact["Element"].is_array() {
                 ends.fields[&key(links[1][0])]
                     .iter()
@@ -1022,7 +1061,12 @@ fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
     }
 }
 
-pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> Option<Bytes> {
+pub(super) fn inspect(
+    mark: Node<'_, '_>,
+    source: &Source<'_>,
+    d: &Details,
+    transfers: &Transfers,
+) -> Option<Bytes> {
     // Read the operand anew, even for the first contact of
     // a payment with different issues on different visits.
     for item in &d.items {
@@ -1048,13 +1092,14 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
             let first = d.pieces[parts[0] - 1][0];
             let (prefix, ends) = index(source);
             let anchor = source.bytes(first).start - prefix;
-            if let Some(right) = ends
+            if let Some(end) = ends
                 .initializers
                 .get(&anchor)
                 .or_else(|| ends.assignments.get(&anchor).map(|write| &write.right))
                 .or_else(|| ends.dereferences.get(&anchor))
+                .map(|right| right.end + prefix)
+                .or_else(|| transfers.indirect.get(&first).copied())
             {
-                let end = right.end + prefix;
                 let row = source.file_line(end - 1);
                 assert_eq!(row, number(mark, "data-rv-line"), "{}", item.text);
                 if row != first[0] {
@@ -1111,7 +1156,7 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
         let name = mark.attribute("data-rv-label").unwrap();
         let expected = if text.contains(" would make the ") {
             let (_, conflict) = text.split_once(" conflict with the ").unwrap();
-            let last = end(source, links[3]);
+            let last = transfers.end(source, links[3]);
             assert_eq!(number_in(conflict), Some(last), "{text}");
             links[2][0]
         } else if text.contains(" From the assignment on L") {
@@ -1139,15 +1184,22 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
                 panic!("missing indexed copy links")
             };
             assert!(source.token(*index).starts_with('['));
-            assert_eq!(end(source, *index), end(source, *target));
-            end(source, *index)
+            assert_eq!(
+                transfers.end(source, *index),
+                transfers.end(source, *target)
+            );
+            transfers.end(source, *index)
         } else if text.contains(" ends on L") {
             // Repeated borrowers can have a shared final call. Its
             // link occurs only once among the participating holders.
-            links[1..].iter().map(|&at| end(source, at)).max().unwrap()
+            links[1..]
+                .iter()
+                .map(|&at| transfers.end(source, at))
+                .max()
+                .unwrap()
         } else if text.contains(" used after L") {
             assert_eq!(number(mark, "data-rv-line"), line, "{text}");
-            end(source, links[0])
+            transfers.end(source, links[0])
         } else if i.fact.get("End").is_some() || text.starts_with(&format!("{name} moved ")) {
             if i.fact.get("Between").is_some() {
                 links[1][0]
@@ -1159,7 +1211,7 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
             links[0][0]
         } else {
             // The last link identifies the operation or terminator.
-            end(source, *links.last().unwrap())
+            transfers.end(source, *links.last().unwrap())
         };
         assert_eq!(line, expected, "{text} {links:?}");
     }

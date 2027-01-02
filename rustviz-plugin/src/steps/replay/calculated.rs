@@ -64,6 +64,9 @@ pub(in crate::steps) fn earlier_reads(
             _ => {}
         }
         let (inputs, limit): (&[Input], _) = match &event.action {
+            Load {
+                index: Some(index), ..
+            } => (std::slice::from_ref(&index.key), (i, i)),
             Compute { args, .. } => (args, before[i]),
             Call { args, result, .. } => (
                 args,

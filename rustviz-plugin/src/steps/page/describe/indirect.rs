@@ -31,6 +31,7 @@ impl Book<'_> {
             ),
         };
         Pointee {
+            element: matches!(self.h.events[id].action, Load { index: Some(_), .. }),
             pointer: self.f.bindings[slot].label.clone(),
             owner,
             alternatives,
@@ -39,6 +40,12 @@ impl Book<'_> {
 
     pub(super) fn link_owner(&self, id: Id, word: Word) -> Word {
         let several = self.objects(id).nth(1).is_some();
+        let word = match &self.h.events[id].action {
+            Load {
+                index: Some(index), ..
+            } => word.also(index.brackets),
+            _ => word,
+        };
         self.objects(id)
             .flatten()
             .filter(|(_, b)| several || !b.ty.is_reference())

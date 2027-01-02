@@ -33,8 +33,8 @@ impl<'tcx> Application<'tcx> {
                 Some(Self::Method(left, std::slice::from_ref(right)))
             }
             E::Index(object, key, brackets) => {
-                // Built-in array indexing has no call to witness.
-                types.type_dependent_def_id(e.hir_id)?;
+                // A built-in subscript has the same input positions
+                // as an overloaded one. Only the latter makes a call.
                 Some(Self::Index {
                     object,
                     key,

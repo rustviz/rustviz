@@ -181,7 +181,7 @@ impl Scan<'_> {
                                 | Form::Borrow { .. }
                                 | Form::Call { .. }
                                 | Form::Element(_)
-                                | Form::Load(_)
+                                | Form::Load(..)
                                 | Form::FieldAddress { .. }
                         ) {
                             let source = supplied.context("direct receipt without a supplier")?;
@@ -362,8 +362,27 @@ impl Scan<'_> {
                 );
                 id
             }
-            Form::Load(p) => {
+            Form::Load(p, index) => {
+                let supplier = match index {
+                    None => None,
+                    Some(index) => {
+                        let k = self.operand(&index.key)?;
+                        ensure!(
+                            index.brackets.end == e.ungrouped.end
+                                && index.key.ty == Kind::Value(Ground::Usize),
+                            "wrong subscript"
+                        );
+                        Some(history::Subscript {
+                            brackets: index.brackets,
+                            key: self.input(k),
+                        })
+                    }
+                };
                 let id = self.need(At::Load(*p, e.ungrouped.end))?;
+                ensure!(
+                    matches!(&self.basis.events[id].action, Action::Load {index, result,..} if *index==supplier && *result==e.ty),
+                    "different indirect source"
+                );
                 ensure!(
                     self.basis.events[id].row == e.ungrouped.last,
                     "wrong dereference row"

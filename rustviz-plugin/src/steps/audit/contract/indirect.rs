@@ -15,6 +15,43 @@ impl Contract {
         Ok(Kind::Value(base.clone()))
     }
 
+    pub(super) fn index(
+        &mut self,
+        h: &Facts<'_>,
+        f: &Function,
+        id: Id,
+        key: &Input,
+        seen: &mut BTreeSet<Id>,
+    ) -> Result<()> {
+        let ty = match *key {
+            Input::Constant => return Ok(()),
+            Input::Computed(k) => Self::calculated(h, k, id, seen)?.0,
+            Input::From(k) => {
+                ensure!(k < id && seen.insert(k), "index late or used twice");
+                let ty = supply(f, h.events, k)?.clone();
+                match h.events[k].action {
+                    Action::Read {
+                        source,
+                        mode: Mode::Copy,
+                        ..
+                    } => {
+                        let col = &mut self.columns[source.slot];
+                        let word = Sentence::event(k, Claim::Read(col.label.clone()), source.token);
+                        col.add(k, h.events[k].row, word, col.full);
+                    }
+                    Action::Load {
+                        implicit: false, ..
+                    } => self.load(h, k, ReadFor::Calculation, None)?,
+                    Action::Call { .. } => {}
+                    _ => bail!("wrong supplier of index"),
+                }
+                ty
+            }
+        };
+        ensure!(ty == Kind::Value(Ground::Usize), "wrong index type");
+        Ok(())
+    }
+
     pub(super) fn load(
         &mut self,
         h: &Facts<'_>,

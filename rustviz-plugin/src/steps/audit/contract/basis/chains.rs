@@ -183,6 +183,7 @@ impl Basis<'_> {
                     receipt,
                     result: _,
                     base_end: _,
+                    index: _,
                     implicit: _,
                     direct: _,
                 }

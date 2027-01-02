@@ -654,6 +654,7 @@ impl Program {
         bangs: &mut BTreeSet<rustc_span::BytePos>,
         vectors: &Vectors,
         assertions: &lowered::assertions::Checks,
+        bounds: &lowered::bounds::Bounds,
     ) -> Check<(Self, lowered::temporaries::Program)> {
         let b = &facts.body;
         let mut program = Self::default();
@@ -839,7 +840,12 @@ impl Program {
         let temps =
             lowered::temporaries::Program::read(tcx, file, facts, &path, &mut program, vectors)?;
         if !program.calls.is_empty() {
-            let other = vectors.support.union(&temps.support).copied().collect();
+            let other = vectors
+                .support
+                .union(&temps.support)
+                .chain(&bounds.support)
+                .copied()
+                .collect();
             program.storage(file, b, &path, &other)?;
         }
         program.bindings.extend(assertions.private.iter().copied());

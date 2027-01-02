@@ -160,15 +160,31 @@ impl Basis<'_> {
                         Some(place)
                     };
                     match &e.action {
-                        Load { result, direct, .. } => {
-                            ensure!(!takes(&ty) && *result == ty, "indirect move");
+                        Load {
+                            index,
+                            result,
+                            direct,
+                            ..
+                        } => {
+                            if index.is_some() {
+                                ensure!(
+                                    matches!(ty, Kind::Value(Ground::Slice(_))),
+                                    "indexed a single value"
+                                );
+                            } else {
+                                ensure!(*result == ty, "wrong dereference type");
+                            }
+                            ensure!(!takes(result) && !reference(result), "indirect move");
                             let named = match self.events.get(id + 1).map(|e| &e.action) {
                                 Some(Write {
                                     target,
                                     input: Input::From(k),
                                     ..
                                 }) if *k == id && target.token == f.bindings[target.slot].token => {
-                                    ensure!(f.bindings[target.slot].ty == ty, "wrong receipt type");
+                                    ensure!(
+                                        f.bindings[target.slot].ty == *result,
+                                        "wrong receipt type"
+                                    );
                                     Some(target.slot)
                                 }
                                 _ => None,
@@ -382,8 +398,15 @@ pub(super) fn joint(file: &File, f: &Function, visits: &mut [Facts<'_>]) -> Resu
                 v.saved.insert(i);
             }
             let mut links = vec![];
+            if let Load {
+                index: Some(index), ..
+            } = &e.action
+            {
+                links.push(index.brackets);
+            }
             let roots = &owners[&key(source)];
             let mut object = Pointee {
+                element: matches!(e.action, Load { index: Some(_), .. }),
                 pointer: f.bindings[source.slot].label.clone(),
                 owner: None,
                 alternatives: vec![],

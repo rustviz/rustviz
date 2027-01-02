@@ -34,7 +34,7 @@ impl<'tcx> Application<'tcx> {
             E::AssignOp(op, base, rhs) if types.type_dependent_def_id(e.hir_id).is_some() => {
                 (Head::Operator(op.span), base, vec![rhs])
             }
-            E::Index(base, key, span) if types.type_dependent_def_id(e.hir_id).is_some() => {
+            E::Index(base, key, span) => {
                 let args = match key.kind {
                     E::Struct(_, fields, hir::StructTailExpr::None)
                         if key.span.is_desugaring(DesugaringKind::RangeExpr) =>

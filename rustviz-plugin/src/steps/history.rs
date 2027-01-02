@@ -430,6 +430,8 @@ pub(super) enum Action {
     /// read belongs to one built-in compound update.
     Load {
         source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        index: Option<Subscript<Input>>,
         // The grouped base in *(p) can close beyond the name.
         // For an implicit read retain the target token itself.
         #[serde(skip)]
@@ -655,6 +657,13 @@ pub(super) struct ProjectedField {
     pub index: usize,
     pub token: Site,
     pub name: String,
+}
+
+/// The operand saved for the bounds check also selects the element.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Subscript<T> {
+    pub brackets: Site,
+    pub key: T,
 }
 
 /// Only the provenance of a scalar matters. A constant has no

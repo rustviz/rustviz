@@ -141,7 +141,7 @@ impl Column {
     }
 }
 
-pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
+pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) -> dates::Transfers {
     let mut transfers = dates::Transfers::default();
     let mut columns = BTreeMap::<_, Column>::new();
     let mut causes = BTreeSet::new();
@@ -198,7 +198,7 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
             }
         } else if matches!(kind, "dot" | "fn" | "build" | "arrow") {
             let d = caption(m, source);
-            transfers.record(&d);
+            transfers.record(m, source, &d);
             marks.push((m, kind, slot, d));
         }
     }
@@ -212,7 +212,7 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
             "{slot} {kind} on L{row} at {y}"
         );
         for link in &d.pieces {
-            if dates::end(source, link[0]) == row {
+            if transfers.end(source, link[0]) == row {
                 causes.insert((y, link[0]));
             }
         }
@@ -267,4 +267,5 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
     for (slot, column) in columns {
         column.check(slot, &causes, &actions);
     }
+    transfers
 }

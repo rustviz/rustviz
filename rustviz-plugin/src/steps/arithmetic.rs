@@ -16,6 +16,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Program {
     pub steps: HashMap<Location, Step>,
+    pub bounds: lowered::bounds::Bounds,
 }
 
 #[derive(Clone)]
@@ -356,8 +357,12 @@ pub(super) fn read<'tcx, 'a>(
     file: &super::File,
     promotions: impl Iterator<Item = &'a promoted::Promotion>,
     visits: &super::Paths<Vec<usize>>,
+    bounds: lowered::bounds::Bounds,
 ) -> Check<Program> {
-    let mut plan = Program::default();
+    let mut plan = Program {
+        bounds,
+        ..Program::default()
+    };
     let path: Vec<_> = normal
         .iter()
         .flat_map(|&n| {
@@ -383,7 +388,7 @@ pub(super) fn read<'tcx, 'a>(
     let checks = promoted::diagnostics(&d, file, promotions)?;
     lowered::same_visits(body, visits, checks.iter().map(|(&a, &b)| (a, b)))?;
     while let Some(&point) = d.path.first() {
-        if checks.contains_key(&point) {
+        if checks.contains_key(&point) || plan.bounds.support.contains(&point) {
             plan.steps.insert(point, Step::Diagnostic);
             d.path = &d.path[1..];
             continue;

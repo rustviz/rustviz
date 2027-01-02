@@ -1394,7 +1394,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         fresh.push('_');
     }
     let load = format!("let {fresh} = *");
-    positions::check(group, source);
+    let transfers = positions::check(group, source);
     let mut visible_names = BTreeSet::new();
     let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();
@@ -1546,7 +1546,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert!(ids.insert(mark.attribute("data-rv-id").unwrap()));
         r.marks += 1;
         let mut details = caption(mark, source);
-        let transfer = dates::inspect(mark, source, &details);
+        let transfer = dates::inspect(mark, source, &details, &transfers);
         if matches!(kind, "connector" | "rail")
             && mark
                 .children()

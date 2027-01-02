@@ -1462,6 +1462,14 @@ impl Contract {
             {
                 ensure!(k < i && h.events[k].row == row, "wrong return date");
             }
+            if let Load {
+                index: Some(index),
+                implicit: false,
+                ..
+            } = &e.action
+            {
+                c.index(h, f, i, &index.key, &mut seen)?;
+            }
             match &e.action {
                 Enter { slot } => {
                     let b = &f.bindings[*slot];

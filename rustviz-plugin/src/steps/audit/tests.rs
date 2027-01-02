@@ -13,6 +13,7 @@ mod list_inputs;
 mod lists;
 mod ordinary_calls;
 mod positions;
+mod slice_reads;
 mod strokes;
 
 fn first(s: &mut String, old: &str, new: &str) {

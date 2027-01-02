@@ -133,6 +133,7 @@ pub(super) struct Outline {
     pub projection: Option<(Place, Site)>,
     // Base token to its place and the end of the operand of '*'.
     pub loads: BTreeMap<usize, (Place, Site)>,
+    pub indexed: BTreeMap<Site, (Place, Site)>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<Site, Call>,
     // The call has been consumed exactly once by the instruction walk.
@@ -1129,9 +1130,32 @@ impl Outline {
                 through,
             })
         };
+        let mut indexed = BTreeMap::new();
+        let mut bases = HashSet::new();
+        for e in &syntax.calls {
+            if let E::Index(base, _, brackets) = e.kind {
+                if types.type_dependent_def_id(e.hir_id).is_some() || e.span.from_expansion() {
+                    continue;
+                }
+                if route.entered(e.span) {
+                    let source = place(base)?;
+                    if source.through
+                        || indexed
+                            .insert(site(file, e.span)?, (source.place, site(file, brackets)?))
+                            .is_some()
+                    {
+                        return Err(Error::Operand);
+                    }
+                }
+                bases.insert(base.hir_id);
+            }
+        }
         let mut places = HashSet::new();
         let mut projection = None;
         for address in syntax.addresses {
+            if bases.contains(&address.hir_id) {
+                continue;
+            }
             if temporary.remove(&address.hir_id) {
                 continue;
             }
@@ -1345,6 +1369,9 @@ impl Outline {
                 continue;
             }
             if let E::Index(receiver, key, brackets) = e.kind {
+                if bases.contains(&receiver.hir_id) {
+                    continue;
+                }
                 let path = site(file, brackets)?;
                 match tcx.hir_parent_iter(e.hir_id).next() {
                     // A range yields a place for a borrow. Only a
@@ -1504,6 +1531,7 @@ impl Outline {
             borrows,
             projection,
             loads,
+            indexed,
             stores: stores.into(),
             stages: stages(tcx, file, b, program, &slot, choices, &operators, arguments)?,
             slot,

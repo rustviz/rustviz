@@ -22,6 +22,7 @@ fn a_printed_constant_cannot_hide_a_read_of_the_parameter() {
                 &file,
                 chain.formats.promotions.values(),
                 &chain.normal,
+                bounds::Bounds::default(),
             )
             .is_ok()
         };

@@ -265,12 +265,14 @@ impl Frame<'_> {
         result: Kind,
         row: usize,
         base_end: Option<usize>,
+        index: Option<Subscript<Input>>,
     ) -> Check<Id> {
         let receipt = self.receipt(source.slot)?;
         Ok(self.emit(
             row,
             Load {
                 source,
+                index,
                 receipt,
                 result,
                 implicit: base_end.is_none(),
@@ -412,7 +414,7 @@ impl Frame<'_> {
         let right = self.operand(value)?.input;
         let row = value.site.last;
         let left = if target.through {
-            self.load(target.place, value.ty.clone(), row, None)?
+            self.load(target.place, value.ty.clone(), row, None, None)?
         } else {
             let receipt = self.receipt(target.place.slot)?;
             self.emit(
@@ -514,11 +516,18 @@ impl Frame<'_> {
             Form::Share(place) => self.read(*place, Mode::Share),
             // The following Write is the copy through this result.
             Form::Element(call) => self.expression(call, due),
-            Form::Load(place) => {
+            Form::Load(place, index) => {
+                let index = match index {
+                    None => None,
+                    Some(index) => Some(Subscript {
+                        brackets: index.brackets,
+                        key: self.operand(&index.key)?.input,
+                    }),
+                };
                 // In *(r) the base is still being supplied until ')'.
                 // A surrounding pair in (*r) encloses a finished copy.
                 let row = e.ungrouped.last;
-                let k = self.load(*place, e.ty.clone(), row, Some(e.ungrouped.end))?;
+                let k = self.load(*place, e.ty.clone(), row, Some(e.ungrouped.end), index)?;
                 Ok(Pending {
                     arm_value: None,
                     input: Input::From(k),

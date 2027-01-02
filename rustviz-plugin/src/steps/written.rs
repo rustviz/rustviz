@@ -170,7 +170,8 @@ impl Expr {
         !self.ty.moves()
             && !self.ty.is_reference()
             && match &self.form {
-                Form::Literal(_) | Form::Read(_) | Form::Load(_) => true,
+                Form::Literal(_) | Form::Read(_) | Form::Load(_, None) => true,
+                Form::Load(_, Some(index)) => index.key.test_only(),
                 Form::Calculate { args, .. } => args.iter().all(Self::test_only),
                 _ => false,
             }
@@ -347,7 +348,7 @@ pub(super) enum Form {
         field: super::history::ProjectedField,
     },
     Share(Place),
-    Load(Place),
+    Load(Place, Option<super::history::Subscript<Box<Expr>>>),
     /// A direct let copies through the reference returned by Index.
     Element(Box<Expr>),
     Borrow {
@@ -1488,6 +1489,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 Form::Read(place)
             }
+            E::Index(..) if self.types.type_dependent_def_id(e.hir_id).is_none() => {
+                self.read_slice(e, &ty)?
+            }
             E::Index(..) => self.subscript(e)?,
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if index => {
                 self.positions.require(place, Entry::Address)?;
@@ -1512,7 +1516,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
                 let place = self.dereference(e, false)?;
                 self.charge(place.token);
-                Form::Load(place)
+                Form::Load(place, None)
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(ungrouped),
@@ -1637,7 +1641,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
             }
         }
-        if matches!(e.kind, E::Index(..)) {
+        if matches!(e.kind, E::Index(..)) && matches!(form, Form::Call { .. }) {
             let call = Expr {
                 site,
                 ungrouped,

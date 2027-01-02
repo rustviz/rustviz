@@ -257,23 +257,55 @@ impl<'tcx> Machine<'_, 'tcx> {
             let result =
                 lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
             let outer = site(self.file, span)?;
-            let mut reads = self.outline.loads.range(outer.start..outer.end);
-            let (&at, &(source, base)) = reads.next().ok_or(Error::Operand)?;
-            let row = base.last;
-            if reads.next().is_some()
-                || source.token.end > outer.end
-                || self.outline.named(local) != Some(source.slot)
-                || result.moves()
+            let (source, base, index) = if let [mir::PlaceElem::Deref, mir::PlaceElem::Index(key)] =
+                p.projection.as_ref()
             {
+                let access = self.path.last().ok_or(Error::Operand)?;
+                if !self
+                    .program
+                    .arithmetic
+                    .bounds
+                    .access
+                    .get(access)
+                    .is_some_and(|a| a.base == local && a.key == *key)
+                {
+                    return Err(Error::Operand);
+                }
+                let (source, brackets) =
+                    self.outline.indexed.remove(&outer).ok_or(Error::Operand)?;
+                let v = self.scratch[key.index()].take().ok_or(Error::Operand)?;
+                (
+                    source,
+                    brackets,
+                    Some(Subscript {
+                        brackets,
+                        key: v.input,
+                    }),
+                )
+            } else {
+                let mut reads = self.outline.loads.range(outer.start..outer.end);
+                let (&at, &(source, base)) = reads.next().ok_or(Error::Operand)?;
+                if reads.next().is_some() || source.token.end > outer.end {
+                    return Err(Error::Operand);
+                }
+                self.outline.loads.remove(&at);
+                (source, base, None)
+            };
+            if self.outline.named(local) != Some(source.slot) || result.moves() {
                 return Err(Error::Operand);
             }
-            self.outline.loads.remove(&at);
+            let row = base.last;
             let receipt = self.named[source.slot].ok_or(Error::Ownership)?;
             let id = self.record(
-                source.token.end,
+                if index.is_some() {
+                    base.end
+                } else {
+                    source.token.end
+                },
                 row,
                 Load {
                     source,
+                    index,
                     receipt,
                     result,
                     implicit: false,
@@ -745,6 +777,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     receipt,
                     result,
                     implicit: true,
+                    index: None,
                     base_end: source.token.end,
                     direct: None,
                 }
@@ -1831,6 +1864,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             || !self.outline.borrows.is_empty()
             || self.outline.projection.is_some()
             || !self.outline.loads.is_empty()
+            || !self.outline.indexed.is_empty()
             || !self.outline.stores.is_empty()
             || !self.outline.stages.is_empty()
             || self.install.is_some()

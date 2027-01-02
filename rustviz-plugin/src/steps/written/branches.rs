@@ -309,6 +309,30 @@ impl Position {
         }
     }
 
+    fn inputs(self, path: Site, args: &[Expr]) -> Result<Cost, (crate::steps::Reason, Site)> {
+        let mut cost = Cost::ONE;
+        for arg in args {
+            let at = match &arg.form {
+                Form::Choose { arms, .. }
+                    if arg.arm_result()
+                        && arg.site.start < path.end
+                        && (arg.site.start >= path.start || arg.ty.is_reference()) =>
+                {
+                    return Err((
+                        match arms[0].label {
+                            Label::Case { .. } => MatchWithReference,
+                            _ => IfWithReference,
+                        },
+                        arg.site,
+                    ))
+                }
+                _ => self.input(arg, Position::Argument),
+            };
+            cost.then(expression(arg, at)?);
+        }
+        Ok(cost)
+    }
+
     fn operand(self) -> Self {
         match self {
             Self::Argument => Self::Argument,
@@ -381,9 +405,14 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // passes its position to its tail.
         Form::Lend { value, .. } => expression(value, position.operand()),
         Form::Block(block) => scope(block, position),
-        Form::Read(_) | Form::Literal(_) | Form::Borrow { .. } | Form::Load(_) | Form::Share(_) => {
-            Ok(Cost::ONE)
+        Form::Load(_, Some(index)) => {
+            position.inputs(index.brackets, std::slice::from_ref(&*index.key))
         }
+        Form::Read(_)
+        | Form::Literal(_)
+        | Form::Borrow { .. }
+        | Form::Load(_, None)
+        | Form::Share(_) => Ok(Cost::ONE),
         // The direct expansion has no editable break or control
         // transfer inside it. A String it returns is an ordinary
         // closed operand, including at the end of an arm.
@@ -415,29 +444,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             Ok(cost)
         }
-        Form::Call { path, args, .. } => {
-            let mut cost = Cost::ONE;
-            for arg in args {
-                let at = match &arg.form {
-                    Form::Choose { arms, .. }
-                        if arg.arm_result()
-                            && arg.site.start < path.end
-                            && (arg.site.start >= path.start || arg.ty.is_reference()) =>
-                    {
-                        return Err((
-                            match arms[0].label {
-                                Label::Case { .. } => MatchWithReference,
-                                _ => IfWithReference,
-                            },
-                            arg.site,
-                        ))
-                    }
-                    _ => position.input(arg, Position::Argument),
-                };
-                cost.then(expression(arg, at)?);
-            }
-            Ok(cost)
-        }
+        Form::Call { path, args, .. } => position.inputs(*path, args),
         Form::Calculate { args, .. } => {
             let mut cost = Cost::ONE;
             for arg in args {

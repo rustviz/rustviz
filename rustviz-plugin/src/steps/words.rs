@@ -774,6 +774,7 @@ pub struct Continuation {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Pointee {
+    pub element: bool,
     pub pointer: String,
     pub owner: Option<String>,
     pub alternatives: Vec<Referent>,
@@ -788,6 +789,9 @@ impl Pointee {
     }
     fn copied(&self, dest: &str) -> String {
         let r = &self.pointer;
+        if self.element {
+            return format!("One element is copied{dest} through {r}{}", self.options());
+        }
         match &self.owner {
             Some(x) => format!("{x} is copied{dest} through {r}"),
             None => format!("What {r} points to{} is copied{dest}", self.options()),

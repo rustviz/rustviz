@@ -265,9 +265,11 @@ impl Program {
                         .context("unresolved method")?,
                 ),
                 Head::Index(brackets, _) => {
-                    let id = types
-                        .type_dependent_def_id(e.hir_id)
-                        .context("missing subscript method")?;
+                    // A built-in projection has no call declaration.
+                    // Its evidence is the indexed access itself.
+                    let Some(id) = types.type_dependent_def_id(e.hir_id) else {
+                        continue;
+                    };
                     ensure!(
                         !id.is_local()
                             && tcx.trait_of_assoc(id) == tcx.lang_items().index_trait()

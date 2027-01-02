@@ -517,6 +517,46 @@ fn indexed_borrow<'tcx>(
     Ok(true)
 }
 
+fn check_index<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    types: &ty::TypeckResults<'tcx>,
+    events: &[history::Event],
+    expr: &'tcx hir::Expr<'tcx>,
+    input: &Input,
+    start: usize,
+    call: usize,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let (value, scope) = tail(expr, locate)?;
+    ensure!(
+        types.expr_ty(expr) == tcx.types.usize && types.expr_ty(value) == tcx.types.usize,
+        "wrong subscript operand type"
+    );
+    let origin = match *input {
+        Input::Constant => {
+            ensure!(matches!(value.kind, E::Lit(_)), "expected literal index");
+            return Ok(());
+        }
+        Input::Computed(i) | Input::From(i) if i >= start && i < call => match &events[i].action {
+            Action::Read {
+                source,
+                mode: Mode::Copy,
+                ..
+            }
+            | Action::Load { source, .. } => source.token,
+            Action::Compute { site, .. } => *site,
+            Action::Call { path, .. } => *path,
+            _ => bail!("invalid index source"),
+        },
+        _ => bail!("unordered index input"),
+    };
+    ensure!(
+        scope.start <= origin.start && origin.end <= scope.end,
+        "wrong index source"
+    );
+    Ok(())
+}
+
 // A subscript has one receiver and either an index or a range.
 // Identify even two occurrences of the same bound by their source spans.
 fn subscript<'tcx>(
@@ -574,37 +614,17 @@ fn subscript<'tcx>(
             && source.token.end <= object.end,
         "wrong index operand"
     );
-    let check = |expr: &'tcx hir::Expr<'tcx>, input: &Input| -> Result<()> {
-        let (value, scope) = tail(expr, locate)?;
-        ensure!(
-            types.expr_ty(expr) == tcx.types.usize && types.expr_ty(value) == tcx.types.usize,
-            "wrong subscript operand type"
-        );
-        let origin = match *input {
-            Input::Constant => {
-                ensure!(matches!(value.kind, E::Lit(_)), "expected literal index");
-                return Ok(());
-            }
-            Input::Computed(i) | Input::From(i) if i > *receiver && i < call => {
-                match &h.events[i].action {
-                    Action::Read {
-                        source,
-                        mode: Mode::Copy,
-                        ..
-                    }
-                    | Action::Load { source, .. } => source.token,
-                    Action::Compute { site, .. } => *site,
-                    Action::Call { path, .. } => *path,
-                    _ => bail!("invalid index source"),
-                }
-            }
-            _ => bail!("unordered index input"),
-        };
-        ensure!(
-            scope.start <= origin.start && origin.end <= scope.end,
-            "wrong index source"
-        );
-        Ok(())
+    let check = |expr, input| {
+        check_index(
+            tcx,
+            types,
+            &h.events,
+            expr,
+            input,
+            *receiver + 1,
+            call,
+            locate,
+        )
     };
     match (key.kind, inputs, range) {
         (E::Struct(_, fields, hir::StructTailExpr::None), parts, Some(shape))
@@ -688,6 +708,7 @@ fn visit<'tcx>(
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();
+    let mut indexed = BTreeMap::new();
     for (index, event) in events.iter().enumerate() {
         if let Some(s) = event.arm_value {
             ensure!(
@@ -705,6 +726,24 @@ fn visit<'tcx>(
                 *site
             }
             Action::Compute { site, .. } => *site,
+            Action::Load {
+                source,
+                index: Some(subscript),
+                implicit: false,
+                result,
+                ..
+            } => {
+                ensure!(
+                    indexed
+                        .insert(
+                            subscript.brackets.bounds(),
+                            (index, source, subscript, result)
+                        )
+                        .is_none(),
+                    "two reads of one slice position"
+                );
+                continue;
+            }
             Action::Load {
                 source,
                 implicit: false,
@@ -774,8 +813,41 @@ fn visit<'tcx>(
         }
         // Rust gives the subscript its own span, from the
         // opening bracket through the closing bracket.
-        if let E::Index(_, _, brackets) = e.kind {
+        if let E::Index(base, key, brackets) = e.kind {
             let site = locate(brackets).context("subscript without brackets")?;
+            if types.type_dependent_def_id(e.hir_id).is_none() {
+                let (id, source, subscript, result) = indexed
+                    .remove(&site.bounds())
+                    .context("slice position without access")?;
+                let ty::Ref(_, slice, _) = *types.expr_ty(base).kind() else {
+                    bail!("expected a slice reference")
+                };
+                let ty::Slice(item) = *slice.kind() else {
+                    bail!("expected a slice")
+                };
+                let E::Path(hir::QPath::Resolved(_, p)) = base.kind else {
+                    bail!("unnamed slice")
+                };
+                let token = locate(
+                    p.segments
+                        .last()
+                        .context("missing pointer name")?
+                        .ident
+                        .span,
+                );
+                let kind = crate::steps::lowered::classify(tcx, file, item, e.span)
+                    .map_err(|_| anyhow::anyhow!("unknown element type"))?;
+                ensure!(
+                    site == subscript.brackets
+                        && events[id].row == site.last
+                        && types.expr_ty(e) == item
+                        && token == Some(source.token)
+                        && kind == *result
+                        && types.expr_ty_adjusted(e) == item,
+                    "wrong pointer, type or date at slice access"
+                );
+                check_index(tcx, types, events, key, &subscript.key, 0, id, locate)?;
+            }
             if let Some((path, row, call)) = returns.remove(&site.bounds()) {
                 ensure!(
                     path == site
@@ -1014,6 +1086,7 @@ fn visit<'tcx>(
     ensure!(choices.is_empty(), "extra choice");
     ensure!(mentions.next().is_none(), "extra mention");
     ensure!(suppliers.is_empty(), "extra arm value");
+    ensure!(indexed.is_empty(), "missing indexed place");
     ensure!(loads.is_empty(), "missing copy through a pointer");
     ensure!(returns.is_empty(), "missing returning call");
     ensure!(wanted.is_empty(), "missing full expression");

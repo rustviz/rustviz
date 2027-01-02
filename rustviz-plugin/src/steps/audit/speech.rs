@@ -882,6 +882,15 @@ impl Reader<'_> {
     // The address and its owner are two different obligations.
     // Only an incoming referent has no name on this page.
     fn copied(&mut self, p: &Pointee, transfer: Option<&To>) -> Result<()> {
+        if p.element {
+            self.take("One element is copied")?;
+            if let Some(to) = transfer {
+                self.destination(to)?;
+            }
+            self.take(" through ")?;
+            self.take(&p.pointer)?;
+            return self.targets(p);
+        }
         if let Some(x) = &p.owner {
             self.take(x)?;
         } else {

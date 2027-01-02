@@ -72,11 +72,7 @@ pub(super) fn blocks(
             } if !cold && !b[*imaginary_target].is_cleanup => real_target,
             T::Unreachable if !cold => continue,
             T::Goto { target } => target,
-            T::Assert {
-                expected: false,
-                target,
-                ..
-            } if !cold => target,
+            T::Assert { target, .. } if !cold => target,
             T::Call {
                 target: Some(target),
                 call_source: mir::CallSource::Normal | mir::CallSource::OverloadedOperator,

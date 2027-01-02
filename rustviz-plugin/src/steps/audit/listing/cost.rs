@@ -82,8 +82,12 @@ impl Rows {
             {
                 self.add(p.token.first, 1)
             }
-            Form::FieldAddress { source: p, .. } | Form::Load(p) | Form::Share(p) => {
+            Form::FieldAddress { source: p, .. } | Form::Load(p, None) | Form::Share(p) => {
                 self.add(p.token.first, 1)
+            }
+            Form::Load(_, Some(index)) => {
+                self.term(&index.key, false);
+                self.add(index.brackets.last, 1);
             }
             Form::Slice(inner) | Form::Element(inner) => self.term(inner, arithmetic),
             Form::BorrowTemporary(inner) => {
@@ -135,7 +139,7 @@ impl Rows {
                     };
                     let charged = matches!(
                         field.form,
-                        Form::Load(_)
+                        Form::Load(..)
                             | Form::Share(_)
                             | Form::Read(_)
                             | Form::Borrow { .. }

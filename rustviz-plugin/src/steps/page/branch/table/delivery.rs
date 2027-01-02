@@ -230,6 +230,16 @@ impl Deliveries {
                         .put(row, object.map(|o| o.since))?;
                 }
                 match &e.action {
+                    Load {
+                        index:
+                            Some(history::Subscript {
+                                key: Input::From(k),
+                                ..
+                            }),
+                        ..
+                    } => {
+                        to[*k] = Use::Calculation;
+                    }
                     Compute { args, .. } => {
                         for arg in args {
                             if let Input::From(k) = *arg {

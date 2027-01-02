@@ -11,6 +11,7 @@ pub(super) mod temporaries;
 pub(super) mod views;
 pub(super) use borrowing::{access, pushed_clone};
 mod borrowing;
+pub(super) mod bounds;
 mod flow;
 use super::{Interfaces, Lifetime, Signature};
 use flow::blocks;
@@ -443,6 +444,9 @@ pub(super) fn place_type<'tcx>(b: &Body<'tcx>, p: Place<'tcx>, write: bool) -> O
     if p.projection.is_empty() {
         return Some(d.ty);
     }
+    if let [mir::PlaceElem::Deref, mir::PlaceElem::Index(key)] = p.projection.as_ref() {
+        return (!write).then(|| bounds::item(b, p.local, *key)).flatten();
+    }
     let ty::Ref(_, inner, m) = *d.ty.kind() else {
         return None;
     };
@@ -625,6 +629,7 @@ fn instructions<'tcx>(
     vectors: &Vectors,
     temps: &temporaries::Program,
     controls: &BTreeSet<mir::Location>,
+    bounds: &bounds::Bounds,
 ) -> Check<Interfaces> {
     let mut interfaces = Interfaces::new();
     let mut receivers = BTreeMap::new();
@@ -649,6 +654,12 @@ fn instructions<'tcx>(
                 || vectors.support.contains(&loc)
                 || vectors.arrays.contains_key(&loc)
                 || vectors.private.contains(&loc);
+            if bounds.support.contains(&loc) {
+                if support || controls.contains(&loc) {
+                    return Err((Projection, s.source_info.span));
+                }
+                continue;
+            }
             if controls.contains(&loc) && support {
                 return Err((Branch, s.source_info.span));
             }
@@ -875,9 +886,18 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         conditions,
         &assertions,
     )?;
+    let bounds = bounds::read(tcx, b, &normal, &counts, &routes.paths)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &routes.paths, &mut bangs)?;
-    let (formats, mut temporaries) =
-        Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors, &assertions)?;
+    let (formats, mut temporaries) = Formats::read(
+        tcx,
+        file,
+        facts,
+        &normal,
+        &mut bangs,
+        &vectors,
+        &assertions,
+        &bounds,
+    )?;
     constants::read(
         tcx,
         file,
@@ -925,9 +945,23 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     if roots.windows(2).any(|p| p[0].token.end > p[1].token.start) {
         return Err((Name, b.span));
     }
+    let arithmetic = super::arithmetic::read(
+        tcx,
+        b,
+        &normal,
+        &counts,
+        file,
+        formats
+            .promotions
+            .values()
+            .chain(temporaries.addresses.constants.values()),
+        &routes.paths,
+        bounds,
+    )?;
     let addresses = indexing::addresses(tcx, b);
     for (l, d) in b.local_decls.iter_enumerated() {
-        if formats.private.contains_key(&l)
+        if arithmetic.bounds.private.contains(&l)
+            || formats.private.contains_key(&l)
             || vectors.boxes.contains(&l)
             || assertions.private.contains(&l)
         {
@@ -1023,21 +1057,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &vectors,
         &temporaries,
         &routes.controls,
+        &arithmetic.bounds,
     )?;
     interfaces.insert(id.local_def_index.as_u32(), own);
     let definitions = transfers::read(b, &routes.paths, &formats)?;
-    let arithmetic = super::arithmetic::read(
-        tcx,
-        b,
-        &normal,
-        &counts,
-        file,
-        formats
-            .promotions
-            .values()
-            .chain(temporaries.addresses.constants.values()),
-        &routes.paths,
-    )?;
     Ok(Program {
         interfaces,
         temporaries,
@@ -1264,6 +1287,7 @@ mod tests {
                     &Vectors::default(),
                     &temporaries::Program::default(),
                     &BTreeSet::new(),
+                    &bounds::Bounds::default(),
                 )
                 .is_ok()
                     && arithmetic::read(
@@ -1274,6 +1298,7 @@ mod tests {
                         file,
                         std::iter::empty(),
                         &Paths::straight(normal.clone()),
+                        bounds::Bounds::default(),
                     )
                     .is_ok()
             }

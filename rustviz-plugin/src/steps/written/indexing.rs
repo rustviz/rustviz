@@ -3,6 +3,38 @@ use super::*;
 
 impl<'tcx> Reader<'_, 'tcx> {
     /// The extra layer belongs to the library result only.
+    // Indexing a slice with a usize is built in. There is no Index
+    // invocation or private reference from which to copy a number.
+    pub(super) fn read_slice(&mut self, e: &hir::Expr<'tcx>, result: &Kind) -> Check<Form> {
+        use ty::adjustment::{Adjust, Adjustment, DerefAdjustKind};
+        let E::Index(base, key, brackets) = e.kind else {
+            return Err((Projection, e.span));
+        };
+        let ty::Ref(_, slice, _) = *self.types.expr_ty(base).kind() else {
+            return Err((Projection, base.span));
+        };
+        if !matches!(*slice.kind(),ty::Slice(item) if item==self.types.expr_ty(e))
+            || !matches!(self.types.expr_adjustments(base),[Adjustment{kind:Adjust::Deref(DerefAdjustKind::Builtin),target}] if *target==slice)
+            || self.types.expr_ty(key) != self.cx.types.usize
+            || result.moves()
+            || result.is_reference()
+            || result.marked_result()
+        {
+            return Err((Projection, e.span));
+        }
+        self.positions.require(base, Entry::Path)?;
+        let source = self.local(base)?;
+        let key = self.expr(key)?;
+        self.charge(source.token);
+        Ok(Form::Load(
+            source,
+            Some(crate::steps::history::Subscript {
+                brackets: self.file.written(brackets)?,
+                key: Box::new(key),
+            }),
+        ))
+    }
+
     pub(super) fn element_address(&self, e: &hir::Expr<'tcx>, element: &Kind) -> Check<Kind> {
         let ground = match element {
             Kind::Value(t) if !element.marked_result() && *element != Kind::UNIT => t.clone(),

@@ -69,8 +69,17 @@ impl Index {
             let at = step
                 .checked_sub(1)
                 .ok_or(bad(step, "pointer use before entry"))?;
-            for k in groups.get(&at).cloned().unwrap_or(at..=at) {
-                let p = m.path[k];
+            // The length and the element each read this pointer.
+            // They are the same use on the page, even on the side
+            // that leaves a borrow behind at a choice.
+            let bounds = &m.program.arithmetic.bounds;
+            let first = bounds
+                .access
+                .get(&m.path[at])
+                .filter(|a| a.base == v.local)
+                .map(|a| a.observes);
+            let ordinary = groups.get(&at).cloned().unwrap_or(at..=at);
+            for p in ordinary.map(|k| m.path[k]).chain(first) {
                 if live.uses(v.local, p) {
                     self.tokens
                         .entry((p, slot))

@@ -636,6 +636,7 @@ impl Contract {
         let finish = match h.events[k].action {
             Action::Load {
                 base_end,
+                ref index,
                 implicit: false,
                 ..
             } if token.last != h.events[k].row => {
@@ -644,7 +645,7 @@ impl Contract {
                     .context("missing pointer")?;
                 let close = grid.ending(base)?;
                 ensure!(
-                    fragment(file, close) == Some(")"),
+                    fragment(file, close) == Some(if index.is_some() { "]" } else { ")" }),
                     "missing close of pointer"
                 );
                 Some(close)
