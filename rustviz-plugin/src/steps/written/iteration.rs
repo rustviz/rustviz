@@ -53,6 +53,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             test: None,
             body: b.block,
             breaks: std::mem::take(&mut self.breaks),
+            continues: std::mem::take(&mut self.continues),
         });
         self.branching = true;
         Ok(Expr {
@@ -122,6 +123,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             test: Some(test),
             body,
             breaks: std::mem::take(&mut self.breaks),
+            continues: std::mem::take(&mut self.continues),
         });
         Ok(form)
     }
@@ -200,12 +202,18 @@ impl<'tcx> Reader<'_, 'tcx> {
         let site = self.file.written(e.span)?;
         let ungrouped = self.file.ungrouped(e)?;
         self.charge(ungrouped);
-        self.breaks.push(site);
+        let form = if matches!(e.kind, E::Continue(_)) {
+            self.continues.push(site);
+            Form::Continue
+        } else {
+            self.breaks.push(site);
+            Form::Break
+        };
         Ok(Expr {
             site,
             ungrouped,
             ty: Kind::UNIT,
-            form: Form::Break,
+            form,
         })
     }
 }

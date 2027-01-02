@@ -132,9 +132,10 @@ function followWays(timeline, events, dismiss) {
             const side = group.querySelector('[data-rv-kind="' + kind + '"]');
             return side ? BigInt('0x' + side.dataset.rvWays) : 0n;
         };
-        const back = ways('back'), skip = ways('leave');
-        let breaks = 0n, resume;
+        const skip = ways('leave');
+        let back = ways('back'), breaks = 0n, resume;
         for (const {node, mask} of marks) {
+            if (node.dataset.rvKind === 'continue') back |= mask;
             if (node.dataset.rvKind !== 'break') continue;
             breaks |= mask;
             resume = Number(node.lastElementChild.getAttribute('cy'));

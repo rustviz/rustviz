@@ -1086,7 +1086,11 @@ impl<'tcx> Machine<'_, 'tcx> {
         let mut seen = BTreeSet::new();
         let header = self.program.iteration.as_ref().map(|p| p.header());
         let mut to = None;
+        let start = self.path.len();
         loop {
+            if self.path.len() > start {
+                self.resume_after_arm()?;
+            }
             self.arrive(bb)?;
             if Some(bb) == header && !seen.is_empty() {
                 // The generated if writes the discarded () of the
@@ -1111,7 +1115,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     block: bb,
                     statement_index,
                 };
-                self.resume_after_arm()?;
+                if statement_index != 0 {
+                    self.resume_after_arm()?;
+                }
                 self.path.push(loc);
                 if let S::StorageDead(l) = s.kind {
                     if self.dead.insert(l, self.path.len()).is_some() {
@@ -1120,7 +1126,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                 }
                 if self.program.controls.contains(&loc) {
                     if let Some((at, site)) = self.outline.jump {
-                        if at == loc {
+                        if at == loc
+                            && self
+                                .program
+                                .iteration
+                                .as_ref()
+                                .is_some_and(|p| p.jumps.contains_key(&at))
+                        {
                             self.departure_at(site)?;
                         }
                     }
@@ -1144,7 +1156,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     self.statement(s)?;
                 }
             }
-            self.resume_after_arm()?;
+            if !block.statements.is_empty() {
+                self.resume_after_arm()?;
+            }
             self.path.push(body.terminator_loc(bb));
             let t = block.terminator();
             let loc = body.terminator_loc(bb);
@@ -1314,6 +1328,12 @@ impl<'tcx> Machine<'_, 'tcx> {
             };
         }
         self.complete_departure()?;
+        if let Some(d) = self.departure {
+            let p = self.program.iteration.as_ref().ok_or(Error::Choices)?;
+            if p.syntax.continues.contains(&d.site) != to.is_some() {
+                return Err(Error::Choices);
+            }
+        }
         if self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
         }

@@ -130,7 +130,7 @@ impl Mark<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Use {
     Loop(usize),
-    Break(usize),
+    Jump(usize),
     Approach(usize),
     Entry,
     End(usize),
@@ -154,7 +154,7 @@ struct Ink<'a> {
     pending: BTreeMap<Px, BTreeSet<Px>>,
     joint: Option<(Px, Px)>,
     sides: BTreeMap<(Slot, bool), (Ways, Mark<'a>)>,
-    breaks: BTreeMap<(Slot, Ways), Mark<'a>>,
+    jumps: BTreeMap<(Slot, Ways), Mark<'a>>,
     heads: BTreeMap<Slot, (Ways, Mark<'a>)>,
 }
 
@@ -398,9 +398,9 @@ impl<'a> Ink<'a> {
         let s = mark.lane(grid, m.owner, &family.visits[0].c)?;
         match mark.kind {
             "dot" => self.change(mark, grid, family, m.f, s, ways)?,
-            "break" => ensure!(
-                m.f.iteration.is_some() && self.breaks.insert((s, ways), mark).is_none(),
-                "unexpected break"
+            "break" | "continue" => ensure!(
+                m.f.iteration.is_some() && self.jumps.insert((s, ways), mark).is_none(),
+                "unexpected jump"
             ),
             "head" => ensure!(
                 m.f.iteration.is_some() && self.heads.insert(s, (ways, mark)).is_none(),
@@ -502,15 +502,24 @@ impl<'a> Ink<'a> {
         if let Some((_, j)) = self.rings.iter().find(|((s, _), _)| *s == neutral) {
             centers.push(j.x);
         } else if through.contains(&neutral) {
-            let (_, side) = self
+            // In loop { continue; } the head is paid by the
+            // continue alone. Its landing ring gives the center.
+            let side = self
                 .sides
                 .get(&(neutral, true))
                 .or_else(|| self.heads.get(&neutral))
+                .map(|(_, mark)| mark)
+                .or_else(|| {
+                    self.jumps
+                        .range((neutral, 0)..=(neutral, Ways::MAX))
+                        .map(|(_, m)| m)
+                        .find(|m| m.kind == "continue")
+                })
                 .context("missing control lane")?;
             let start = if side.kind == "head" {
                 children::<1>(side.el)?[0]
             } else {
-                children::<5>(side.el)?[3]
+                children::<5>(side.el)?[4]
             };
             centers.push(number(
                 start.attribute("cx").context("missing control ring")?,
@@ -626,7 +635,7 @@ impl<'a> Ink<'a> {
             };
             // Include the outer edge of the 11px hover target.
             let room = if through.contains(&s) {
-                let count = self.breaks.range((s, 0)..=(s, Ways::MAX)).count() as Px;
+                let count = self.jumps.range((s, 0)..=(s, Ways::MAX)).count() as Px;
                 room.max(82 + 18 * count)
             } else {
                 room
@@ -754,7 +763,7 @@ pub(super) fn read(
         let mark = Mark::read(el, m.owner, &mut serial)?;
         let z = match mark.kind {
             "connector" | "rail" | "line" | "scope" | "state" => 0,
-            "leg" | "fork" | "back" | "leave" | "break" | "head" => 1,
+            "leg" | "fork" | "back" | "leave" | "break" | "continue" | "head" => 1,
             "arrow" | "stem" => 2,
             "dot" => 3,
             "fn" | "build" => 4,

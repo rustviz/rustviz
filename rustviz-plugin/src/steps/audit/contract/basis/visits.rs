@@ -123,7 +123,7 @@ pub(super) fn parts(f: &Function, proofs: &Paths<Proof>) -> Result<Vec<Part>> {
             };
             // The independent syntax walk below must recover any
             // early exit in the selected arm, including empty ones.
-            let repeat = repeat && p.departure.is_none();
+            let repeat = repeat && p.departure.is_none_or(|d| s.continues.contains(&d.site));
             ensure!(
                 p.from == parent.map(|_| s.keyword)
                     && p.first == first

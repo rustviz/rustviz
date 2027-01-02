@@ -98,3 +98,75 @@ before a break when no later read is reachable. Taking a fresh
 local once per visit is legal. Adding a mutable borrow of an
 immutable, already moved local after a conditional continue
 can get E0382 and E0596 together.
+
+## What the compiler did
+
+In `both_ways` the two entries of rustc's switch have the
+same target. There are still two continues on the page. The
+construction graph has both original gotos. Retain their order
+per (instruction, successor ordinal). An imaginary edge into a
+later match candidate gives no additional arrival. A common
+runtime target is sufficient to erase a test only when all real
+targets agree after empty forwarding blocks. Recover the choice
+for the page **before** using that erasure. An arm ending in the
+header can have incoming edges from other arms or iterations.
+Those are no reason to reject the final candidate.
+
+In `change_the_page` the page initially said it could not
+place an edit. Rustc put the write and the surviving instruction
+after the jump in one block. A cut between adjacent instructions
+then suffices. In `read_again_on_the_right` the page could
+not account for a read. Rustc copies the bool in the final
+switch. Count every instruction through the final one and its
+outgoing edge in the census of the current visit. Count the
+first instruction at the destination in its own visit.
+
+A gap in an arm with no intervening instruction can be at the
+terminal incoming edge itself. Require a selected arm and the
+actual header successor. Read the initialized and previously
+written sets on that edge. Read the surviving loan occurrences
+from the source of the edge, after checking that the transfer
+changes none of them. Ask for live carriers at the destination,
+before executing anything there. A loan needed on some other
+successor does not supply this answer. An earlier insertion
+interval ends no later than the final instruction. The incoming
+edge is a separate point.
+
+In `two_shelves` the page said two arms had different result
+slots. Rustc gives both arms the same fresh local. The check
+had included the closed local of the representative earlier
+visit. A definition from before the header can supply only a
+binding in the enclosing scope. The next entry to the body
+must build its own locals from scratch.
+
+## How to read the examples
+
+* In `different_writers`, the continue on L36 keeps first
+  borrowed for the read on L33. The brace on L39 keeps second
+  borrowed for the same read. In `choose_the_next_book` the
+  read is certain but either owner can be the one still
+  borrowed. Use all successors supplied by this arrow for
+  the certainty of the read, and the visits reaching this
+  arrow for the support of the claim about the owner.
+* In `two_ways_to_continue` look for the triangle at L44
+  and its absence on L42. The page reader recovers the scope
+  exits separately. In `both_ways` change just one continue
+  to the other one even in both stored histories. The fresh
+  ordinal and original goto still have to pay each token.
+* The two one-sided matches in `at_the_header` change the
+  order of the arms. Both require the old borrow on the
+  returning edge. Both allow the change below the loop.
+
+This step covers jumps to the one enclosing header. Outer
+headers need the sequence of scopes crossed and an arrival
+account at each target. A value-bearing break needs a delivery
+at the destination. Unsupported patterns retain the ordinary
+notice. Rustc accepts the version of `test_a_page` with
+`Some(_)`, but RustViz reports the field pattern. The example
+with `None` uses a fieldless pattern.
+
+Finite examples can test the pinned compiler's construction
+and the mapping of its locations to written tokens. They cannot
+prove that every possible lowering is in this vocabulary. The
+checks above are conditions on a published page. A missing or
+ambiguous witness is a failure to publish.

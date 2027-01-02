@@ -1,7 +1,6 @@
 //! One constructor for text, source references and their SVG marks.
 //! The caller supplies every word before this module assigns any ink.
 use super::{layout::*, model::*, *};
-use crate::steps::words::Claim;
 use std::fmt::Write;
 
 mod code;
@@ -304,7 +303,7 @@ impl Artist<'_> {
         let (from, to) = (s.from, s.to);
         let (kind, side, tip, base, first, last) = if from > to {
             (
-                "back",
+                if s.jump { "continue" } else { "back" },
                 x - s.reach,
                 x - 6,
                 x - 15,
@@ -313,11 +312,7 @@ impl Artist<'_> {
             )
         } else {
             (
-                if matches!(s.link.claim, Claim::BreakLoop) {
-                    "break"
-                } else {
-                    "leave"
-                },
+                if s.jump { "break" } else { "leave" },
                 x + s.reach,
                 x + 6,
                 x + 15,
@@ -330,7 +325,7 @@ impl Artist<'_> {
         let path = format!(
             "{},{from} {side},{from} {side},{} {tip},{to}",
             s.start_x,
-            to - s.rise
+            if from > to { to + s.rise } else { to - s.rise }
         );
         write!(self.out,r#"<g {attrs} {who} data-rv-next="{:x}"><polyline class="hit" stroke-width="11" points="{path}"/><polyline points="{path}" fill="none" stroke="var(--ink)" stroke-width="2"/><polyline points="{base},{} {tip},{to} {base},{}" fill="none" stroke="var(--ink)" stroke-width="2"/>"#,s.next,to-6,to+6).unwrap();
         for (x, cy) in [(s.start_x, from), (x, to)] {

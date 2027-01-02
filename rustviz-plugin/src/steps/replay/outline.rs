@@ -323,10 +323,11 @@ impl<'tcx> Route<'tcx> {
         syntax: &mut Syntax<'tcx>,
         via: &[Choice],
         program: &lowered::Program,
+        b: &Body<'tcx>,
         at_head: bool,
     ) -> Check<Self> {
         let mut route = Self {
-            jump: transfer(program, via, at_head)?,
+            jump: transfer(program, b, via, at_head)?,
             ..Self::default()
         };
         // An entry pays only the part between two cuts. Keep the
@@ -349,7 +350,12 @@ impl<'tcx> Route<'tcx> {
                             return Err(Error::Choices);
                         }
                         let from = at.lo() + BytePos((jump.end - p.syntax.expression.start) as u32);
-                        route.skipped.push(at.with_lo(from));
+                        let until = if p.syntax.continues.contains(&jump) {
+                            outer
+                        } else {
+                            at
+                        };
+                        route.skipped.push(until.with_lo(from));
                     } else if arm == 0 {
                         route.skipped.push(outer.with_lo(at.hi()));
                     }
@@ -686,30 +692,61 @@ fn declaration(text: &str) -> bool {
     false
 }
 
-// The compiler walk reaches an entry even when the body contains
-// no choices. Only a while owes a key for its initial decision.
-// Select the static MIR word first. Its actual unit installation,
-// not the source arm or a final destination, records the departure.
+// Select the construction edge from the actual compiler word.
+// At a switch two entries can have the same target in G. Choose
+// the original ordinal even if the entire ladder is shared.
 fn transfer(
     program: &lowered::Program,
+    b: &Body<'_>,
     via: &[Choice],
     at_head: bool,
 ) -> Check<Option<(rustc_middle::mir::Location, Site)>> {
+    use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
     let Some(p) = program
         .iteration
         .as_ref()
-        .filter(|p| at_head && !p.jumps.is_empty())
+        .filter(|p| at_head && p.syntax.has_jumps())
     else {
         return Ok(None);
     };
     let (rows, _) = program.normal.entries().nth(1).ok_or(Error::Choices)?;
     let row = rows.iter().find(|r| r.via == via).ok_or(Error::Choices)?;
-    let mut issued = p
-        .jumps
-        .iter()
-        .filter(|(l, _)| row.value.contains(&l.block.index()));
-    let jump = issued.next().map(|(&l, &s)| (l, s));
-    if issued.next().is_some() {
+    let mut jump = None;
+    let mut direct = false;
+    for &index in &row.value {
+        let block = BasicBlock::from_usize(index);
+        let term = b.terminator_loc(block);
+        for statement_index in 0..=term.statement_index {
+            let loc = Location {
+                block,
+                statement_index,
+            };
+            let mut ordinal = 0;
+            if loc == term {
+                if let TerminatorKind::SwitchInt { targets, .. } = &b[block].terminator().kind {
+                    let switch = program.switches.get(&block).ok_or(Error::Choices)?;
+                    let choice = via
+                        .iter()
+                        .find(|c| c.test == switch.test)
+                        .ok_or(Error::Choices)?;
+                    ordinal = switch.ordinal(targets, *choice).ok_or(Error::Choices)?;
+                }
+            }
+            let edge = (loc, ordinal);
+            for site in p.jumps.get(&loc).into_iter().chain(p.continues.get(&edge)) {
+                if jump.replace((loc, *site)).is_some() {
+                    return Err(Error::Choices);
+                }
+            }
+            if p.direct(edge) {
+                if direct || !jump.is_some_and(|(_, site)| p.syntax.continues.contains(&site)) {
+                    return Err(Error::Choices);
+                }
+                direct = true;
+            }
+        }
+    }
+    if direct != jump.is_some_and(|(_, site)| p.syntax.continues.contains(&site)) {
         return Err(Error::Choices);
     }
     Ok(jump)
@@ -751,7 +788,7 @@ impl Outline {
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
         let formats = &program.formats;
-        let mut route = Route::read(file, types, &mut syntax, via, program, at_head)?;
+        let mut route = Route::read(file, types, &mut syntax, via, program, b, at_head)?;
         let last = block.expr.or_else(|| match block.stmts.last()?.kind {
             S::Semi(e) => Some(e),
             _ => None,
@@ -931,6 +968,7 @@ impl Outline {
                 }
                 Some(0) if route.jump.is_some() => {
                     let (_, jump) = route.jump.unwrap();
+                    let resumes = s.breaks.contains(&jump);
                     // A jump still enters and closes the surrounding
                     // frames. Only the reached statements are paid.
                     blocks.retain_mut(|(b, stmts)| {
@@ -938,14 +976,16 @@ impl Outline {
                             stmts.retain(|item| item.start <= jump.start);
                             return b.start < jump.start;
                         }
-                        in_test(b.start, b.end) || *b == outer || b.start >= s.expression.end
+                        in_test(b.start, b.end)
+                            || resumes && (*b == outer || b.start >= s.expression.end)
                     });
                     intervals.retain(|g| {
                         in_test(g.start, g.next.end)
                             || (s.in_body(g.start) && g.next.start <= jump.start)
-                            || g.start >= s.expression.end
+                            || resumes && g.start >= s.expression.end
                     });
-                    discards.retain(|d| !s.in_body(d.start) || d.start < jump.start);
+                    discards
+                        .retain(|d| d.start < jump.start || resumes && d.start >= s.expression.end);
                 }
                 Some(0) => {
                     blocks.retain(|(b, _)| {

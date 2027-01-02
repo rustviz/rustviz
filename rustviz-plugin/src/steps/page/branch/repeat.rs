@@ -9,11 +9,18 @@ pub(in crate::steps::page) struct Repeat {
     pub brace: Site,
     pub dispatch: Option<Dispatch>,
     pub leave: Option<Trail>,
-    pub back: Ways,
-    pub returning: Ways,
+    pub returns: BTreeMap<usize, BackEdge>,
     pub start: BTreeMap<Slot, Brush>,
-    pub reasons: BTreeMap<Slot, Word>,
     pub body: Trail,
+}
+
+/// All visits which pay the same arrow and just the entries to
+/// which that arrow leads. A later read is dated on those entries.
+#[derive(Default)]
+pub(in crate::steps::page) struct BackEdge {
+    pub ways: Ways,
+    pub next: Ways,
+    pub reasons: BTreeMap<Slot, Word>,
 }
 
 pub(in crate::steps::page) struct Dispatch {
@@ -50,6 +57,7 @@ impl Fold {
         f: &Function,
         file: &File,
         s: &Syntax,
+        paths: &Paths<History>,
     ) -> Trail {
         let (mut incoming, mut heads): (Vec<_>, Vec<_>) = visits
             .iter_mut()
@@ -130,11 +138,41 @@ impl Fold {
                 .expect("end of while");
             v.steps.remove(last);
         }
-        let returning = heads
-            .iter()
-            .filter(|v| v.h.piece.as_ref().unwrap().back)
-            .fold(0, |bits, v| bits | v.bit);
-        let reasons = reasons(f, s, &heads);
+        let brace = Site {
+            first: s.body.last,
+            start: s.body.end - 1,
+            ..s.body
+        };
+        let mut returns = BTreeMap::<usize, BackEdge>::new();
+        let mut range = 0;
+        let entries: Vec<Ways> = paths
+            .entries()
+            .map(|(tree, _)| {
+                let start = range;
+                range += tree.len();
+                (start..range).fold(0, |bits, i| bits | (1 << i))
+            })
+            .collect();
+        let destinations: Vec<_> = paths.entries().flat_map(|(_, exits)| exits).collect();
+        for v in &heads {
+            let Some(to) = destinations[v.bit.trailing_zeros() as usize] else {
+                continue;
+            };
+            let token =
+                v.h.piece
+                    .as_ref()
+                    .unwrap()
+                    .departure
+                    .map_or(brace, |d| d.site);
+            let arrow = returns.entry(token.start).or_default();
+            arrow.ways |= v.bit;
+            arrow.next |= entries[*to];
+        }
+        for token in s.continues.iter().chain([&brace]) {
+            if let Some(arrow) = returns.get_mut(&token.start) {
+                arrow.reasons = reasons(f, s, &heads, *token, arrow);
+            }
+        }
         let dispatch = s.test.map(|at| Dispatch {
             row: at.last,
             test: self.trail(&mut heads, f, file),
@@ -143,13 +181,8 @@ impl Fold {
                 .filter(|v| v.h.turns[0].arm == 1)
                 .fold(0, |a, v| a | v.bit),
         });
-        // At a break the rest of the enclosing arms is abandoned.
-        // Keep their balanced control delimiters in the table but
-        // pay the common continuation once with the failed tests.
-        let back = heads
-            .iter()
-            .filter(|v| v.h.piece.as_ref().unwrap().to.is_some())
-            .fold(0, |a, v| a | v.bit);
+        // Both jumps interrupt any enclosing arms. Discard their
+        // remaining delimiters before selecting the actual exits.
         let skip = dispatch.as_ref().map_or(0, |d| d.skip);
         let mut enter: Vec<_> = heads
             .iter_mut()
@@ -157,8 +190,7 @@ impl Fold {
             .map(|v| &mut **v)
             .collect();
         let body = self.trail(&mut enter, f, file);
-        let mut leaving: Vec<_> = heads.into_iter().filter(|v| v.bit & back == 0).collect();
-        for v in &mut leaving {
+        for v in &mut heads {
             if v.departed {
                 v.departed = false;
                 let site = v.h.piece.as_ref().unwrap().departure.unwrap().site;
@@ -171,22 +203,19 @@ impl Fold {
                 }
             }
         }
+        let mut leaving: Vec<_> = heads
+            .into_iter()
+            .filter(|v| v.h.piece.as_ref().unwrap().to.is_none())
+            .collect();
         let leave = (!leaving.is_empty()).then(|| self.trail(&mut leaving, f, file));
-        let brace = Site {
-            first: s.body.last,
-            start: s.body.end - 1,
-            ..s.body
-        };
         let repeat = Repeat {
             keyword: s.keyword,
             brace,
             start,
-            reasons,
+            returns,
             dispatch,
             leave,
-            back,
             body,
-            returning,
         };
         for strip in repeat.parts() {
             for (&slot, &width) in &strip.widths {
@@ -489,7 +518,13 @@ fn part(s: &Syntax, site: Site) -> crate::steps::words::UseTime {
 // Explain the *owner's* restriction at the brace. The future uses
 // belong to the carriers, including those keeping only the lifetime.
 // No one path has to contain all of the named uses.
-fn reasons(f: &Function, s: &Syntax, heads: &[&mut Visit<'_>]) -> BTreeMap<Slot, Word> {
+fn reasons(
+    f: &Function,
+    s: &Syntax,
+    heads: &[&mut Visit<'_>],
+    token: Site,
+    arrow: &BackEdge,
+) -> BTreeMap<Slot, Word> {
     use crate::steps::words::FutureUse;
     use history::Input;
     let mut calls = BTreeMap::new();
@@ -502,7 +537,7 @@ fn reasons(f: &Function, s: &Syntax, heads: &[&mut Visit<'_>]) -> BTreeMap<Slot,
     let mut reads = BTreeMap::new();
     for v in heads {
         let h = v.h;
-        let later = h.piece.as_ref().unwrap().back;
+        let later = arrow.next & v.bit != 0;
         if later {
             arriving |= v.bit;
         }
@@ -551,10 +586,7 @@ fn reasons(f: &Function, s: &Syntax, heads: &[&mut Visit<'_>]) -> BTreeMap<Slot,
             }
         }
     }
-    for v in heads
-        .iter()
-        .filter(|v| v.h.piece.as_ref().unwrap().to.is_some())
-    {
+    for v in heads.iter().filter(|v| arrow.ways & v.bit != 0) {
         ways |= v.bit;
         let h = v.h;
         for (&issue, debts) in &h.shared.suspended {
@@ -600,18 +632,13 @@ fn reasons(f: &Function, s: &Syntax, heads: &[&mut Visit<'_>]) -> BTreeMap<Slot,
     }
     held.into_iter()
         .map(|(slot, uses)| {
-            let brace = Site {
-                first: s.body.last,
-                start: s.body.end - 1,
-                ..s.body
-            };
             let claim = Claim::AcrossTest {
                 owner: f.bindings[slot].label.clone(),
                 uses: uses.into_values().collect(),
                 through: indirect.contains(&slot),
                 possible: support[&slot] != ways,
             };
-            let mut word = Word::new(Fact::At(brace.start), claim, brace).also(s.keyword);
+            let mut word = Word::new(Fact::At(token.start), claim, token).also(s.keyword);
             for &t in sites[&slot].values() {
                 word = word.also(t)
             }

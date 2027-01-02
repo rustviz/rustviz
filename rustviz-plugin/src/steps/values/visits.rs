@@ -37,6 +37,7 @@ impl Frame<'_> {
             stop.remaining -= 1;
             if stop.remaining == 0 {
                 stop.from = Some(keyword);
+                stop.departure = None;
                 stop.first = self.events.len();
                 stop.back = back;
                 stop.turn = self.turns.len();
@@ -63,6 +64,14 @@ impl Frame<'_> {
                     return Err(Error::Choices);
                 }
                 self.visits.as_mut().ok_or(Error::Choices)?.departure = Some(d);
+                let s = self.f.iteration.as_ref().ok_or(Error::Choices)?;
+                if s.continues.contains(&d.site) {
+                    back = true;
+                    continue;
+                }
+                if !s.breaks.contains(&d.site) {
+                    return Err(Error::Choices);
+                }
                 return self.deliver(
                     Pending {
                         input: Input::Constant,

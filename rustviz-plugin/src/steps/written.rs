@@ -198,6 +198,7 @@ pub(super) struct Alternative {
 #[derive(Serialize)]
 pub(super) enum Form {
     Break,
+    Continue,
     Mention {
         source: Place,
         pattern: Site,
@@ -609,6 +610,7 @@ struct Reader<'a, 'tcx> {
     positions: &'a super::roles::Positions,
     iteration: Option<super::loops::Syntax>,
     breaks: Vec<Site>,
+    continues: Vec<Site>,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -1251,7 +1253,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if let E::Loop(inner, _, hir::LoopSource::Loop, _) = e.kind {
             return self.plain_loop(e, inner);
         }
-        if let E::Break(d, None) = e.kind {
+        if let E::Break(d, None) | E::Continue(d) = e.kind {
             return self.leaving(e, d);
         }
         let base = self.pending.len();
@@ -1419,6 +1421,7 @@ pub(super) fn at_positions(
         positions,
         iteration: None,
         breaks: Vec::new(),
+        continues: Vec::new(),
         bangs,
         branching: false,
         cx: tcx,

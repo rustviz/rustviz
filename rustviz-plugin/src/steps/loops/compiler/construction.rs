@@ -53,6 +53,9 @@ fn capture(tcx: TyCtxt<'_>, def: LocalDefId) -> Body<'_> {
 #[derive(PartialEq, Eq, Default, Debug)]
 pub(super) struct Crossings {
     pub first: Vec<SourceInfo>,
+    /// An original path into the header without a final loop goto.
+    /// Each such edge must finish a particular continue.
+    pub direct: BTreeSet<(Location, usize)>,
     pub after: BTreeMap<(Location, usize), Vec<SourceInfo>>,
 }
 
@@ -99,16 +102,14 @@ fn align(raw: &Graph, analysis: &Graph) -> Result<Crossings> {
         let (a, labels) = raw.next(old)?;
         let (b, _) = analysis.next(new)?;
         // A surviving arm may lend its own closing span to the
-        // simplified goto. Its *last* construction edge must still
-        // have the actual loop's span, on every way into this node.
+        // simplified goto. The last construction edge is the loop
+        // goto, a direct continue or the end of its drop ladder.
         let node = &raw.nodes[&a].0;
         if node.is_header() {
-            ensure!(
-                labels
-                    .last()
-                    .is_some_and(|last| last.span == node.info.span),
-                "missing original edge to header"
-            );
+            let last = labels.last().context("missing original edge to header")?;
+            if last.span != node.info.span {
+                result.direct.insert(edge.context("entry before header")?);
+            }
         }
         match edge {
             None => result.first = labels,

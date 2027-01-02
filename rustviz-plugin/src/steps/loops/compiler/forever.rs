@@ -36,7 +36,7 @@ pub(super) fn read<'t>(
                 _ => false,
             }
     };
-    let breaks = outline::departures(tcx, file, id, e, b)?;
+    let (breaks, continues) = outline::departures(tcx, file, id, e, b)?;
     let tail = outer.expr.is_some_and(|x| x.hir_id == e.hir_id);
     if !breaks.is_empty() {
         ensure!(
@@ -84,6 +84,7 @@ pub(super) fn read<'t>(
             test: None,
             body,
             breaks,
+            continues,
         },
         e.span.ctxt(),
     ))
@@ -110,6 +111,15 @@ pub(super) fn storage(
         .skip(1)
         .filter(|(_, d)| d.ty.is_never())
     {
+        // A NeverToAny inside the body has its own destination.
+        // The conversion census checks its exact source and storage.
+        if !s.continues.is_empty()
+            && file
+                .site(d.source_info.span)
+                .is_some_and(|at| s.in_body(at.start))
+        {
+            continue;
+        }
         let (at, mutable, opens) = expected
             .first()
             .copied()

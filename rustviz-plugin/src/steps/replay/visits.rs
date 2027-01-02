@@ -110,6 +110,7 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
                 m.outline = Outline::read(*tcx, file, *def, m.body, program, &word.via, true)?;
                 m = m.bindings(f)?;
                 m.visits.clear();
+                m.departure = None;
                 m.turns.clear();
                 m.dead.clear();
                 m.last_store = None;
@@ -211,7 +212,7 @@ fn questions(
     let mut locations = Vec::new();
     for b in &piece.cuts {
         let bracket = m.bound(&b.gap, &h.events, &h.turns, loans, start, Some(b.before))?;
-        locations.push(bracket.point(&m.path, m.body, bracket.first)?);
+        locations.push(bracket.point(m, bracket.first)?);
     }
     let cuts = h
         .gaps

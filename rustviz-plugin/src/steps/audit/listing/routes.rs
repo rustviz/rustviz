@@ -47,6 +47,7 @@ impl Extent {
         if let Some(e) = arm {
             here.visit_expr(e)
         }
+        self.stopped = self.stopped.saturating_add(here.stopped);
         self.breaks = self.breaks.saturating_add(here.breaks);
         self.ways = self.ways.saturating_add(here.ways);
         self.lanes = self.lanes.saturating_add(here.lanes);
@@ -61,6 +62,11 @@ impl<'tcx> Visitor<'tcx> for Extent {
         }
         let mut split = Self::default();
         match e.kind {
+            E::Continue(_) => {
+                self.stopped = self.stopped.saturating_add(self.ways);
+                self.ways = 0;
+                return;
+            }
             E::Break(_, None) => {
                 self.breaks = self.breaks.saturating_add(self.ways);
                 self.ways = 0;
@@ -72,7 +78,8 @@ impl<'tcx> Visitor<'tcx> for Extent {
                 self.stopped = self
                     .stopped
                     .saturating_add(self.ways)
-                    .saturating_add(round.ways);
+                    .saturating_add(round.ways)
+                    .saturating_add(round.stopped);
                 self.ways = round.breaks;
                 self.lanes = self.lanes.max(round.lanes);
                 return;
@@ -89,7 +96,8 @@ impl<'tcx> Visitor<'tcx> for Extent {
                     self.stopped = self
                         .stopped
                         .saturating_add(self.ways)
-                        .saturating_add(round.ways);
+                        .saturating_add(round.ways)
+                        .saturating_add(round.stopped);
                     self.ways = round.breaks.saturating_add(1);
                     self.lanes = self.lanes.max(round.lanes);
                 }
@@ -111,6 +119,9 @@ impl<'tcx> Visitor<'tcx> for Extent {
         self.breaks = self
             .breaks
             .saturating_add(self.ways.saturating_mul(split.breaks));
+        self.stopped = self
+            .stopped
+            .saturating_add(self.ways.saturating_mul(split.stopped));
         self.ways = self.ways.saturating_mul(split.ways);
         self.lanes = self.lanes.max(split.lanes);
     }

@@ -434,7 +434,7 @@ impl Frame<'_> {
     // a temporary at a variant test. No operand inherits that date.
     fn expression(&mut self, e: &Expr, due: Option<usize>) -> Check<Pending> {
         match &e.form {
-            Form::Break => {
+            Form::Break | Form::Continue => {
                 let target = self.f.iteration.as_ref().ok_or(Error::Choices)?.keyword;
                 if self.departing.is_some() {
                     return Err(Error::Choices);

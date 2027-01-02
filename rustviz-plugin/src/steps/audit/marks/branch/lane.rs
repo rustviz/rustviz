@@ -11,6 +11,7 @@ pub(super) enum Stop {
     // through the arc without painting a vertical in the body.
     Leave(Px, Px),
     Jump(Px, Px, Option<Px>),
+    Continue(Px, Px),
     Dot(Px, Px, Option<Access>),
     Return(Px),
     Pass(Px),
@@ -27,6 +28,7 @@ impl Stop {
             | Stop::Suspend(y)
             | Stop::Leave(y, _)
             | Stop::Jump(y, _, _)
+            | Stop::Continue(y, _)
             | Stop::Dot(y, ..)
             | Stop::Lost(y)
             | Stop::Return(y)
@@ -343,6 +345,15 @@ impl Lines {
                             "arrival in a continuing lane"
                         );
                         active = Some((at, state));
+                    }
+                    Stop::Continue(_, lane) => {
+                        ensure!(
+                            x == lane && (plain || active.is_some()),
+                            "no continuing lane"
+                        );
+                        active = None;
+                        route.clear();
+                        x = origin;
                     }
                     Stop::Jump(_, lane, resume) => {
                         ensure!(x == lane, "jump off another lane");

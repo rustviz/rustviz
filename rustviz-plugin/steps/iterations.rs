@@ -2,6 +2,7 @@
 //! in the batch has its own parameters and one insertion.
 use super::*;
 mod borrows;
+mod continuing;
 mod leaving;
 mod plain;
 use std::collections::{BTreeMap, BTreeSet};

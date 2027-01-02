@@ -482,8 +482,14 @@ pub(in crate::steps::audit) fn forks(
                                     .is_some_and(|d| d.site.end <= f.bindings[s].scope.end))))
                 {
                     fork.columns.insert(s);
-                    let arrived=h.events[..h.first].iter().any(|e|matches!(e.action,
-                        Action::Enter{slot}|Action::Empty{slot}|Action::Write{target:crate::steps::written::Place{slot,..},..} if slot==s));
+                    // An arm can supply a fresh local on every visit.
+                    // Only enclosing bindings survive the previous body.
+                    let arrived = f.bindings[s].scope == f.body.block
+                        && h.events[..h.first].iter().any(|e| {
+                            matches!(e.action,
+                                Action::Enter { slot } | Action::Empty { slot } |
+                                Action::Write { target: crate::steps::written::Place {slot,..}, .. } if slot == s)
+                        });
                     if !arrived && col.changes.first().is_some_and(|c| c.order >= t.start) {
                         let receipt = first_receipt(col, paid)?;
                         let event = &h.events[receipt.order];

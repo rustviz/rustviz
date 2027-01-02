@@ -880,6 +880,8 @@ impl Reader<'_> {
     fn sentence(&mut self, claim: &Claim) -> Result<()> {
         use Claim::*;
         match claim {
+            ContinueTest => self.take("This continue goes back to the test")?,
+            ContinueBody => self.take("This continue goes back to the start of the loop")?,
             BackToTest => self.take("The end of the body leads back to the test")?,
             BackToBody => self.take("The end of the body leads back to the start of the loop")?,
             AcrossTest {

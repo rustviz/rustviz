@@ -8,6 +8,7 @@ use crate::steps::{
 };
 use roxmltree::Document;
 
+mod continuing;
 mod leaving;
 mod plain;
 mod positions;

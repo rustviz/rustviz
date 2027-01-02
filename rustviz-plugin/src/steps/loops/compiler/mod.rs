@@ -28,6 +28,8 @@ pub(in crate::steps) struct Program {
     #[serde(skip)]
     pub(in crate::steps) jumps: std::collections::BTreeMap<mir::Location, Site>,
     #[serde(skip)]
+    pub(in crate::steps) continues: std::collections::BTreeMap<(mir::Location, usize), Site>,
+    #[serde(skip)]
     back: BTreeSet<BasicBlock>,
     #[serde(skip)]
     context: rustc_span::SyntaxContext,
@@ -101,8 +103,11 @@ fn graph(
             ensure!(!b[id].is_cleanup, "incoming edge");
             if reached {
                 ensure!(
-                    matches!(t.kind,T::Goto{target} if target==head)
-                        && (at_loop(t.source_info.span) || !syntax.breaks.is_empty()),
+                    (matches!(t.kind,T::Goto{target} if target==head)
+                        && (at_loop(t.source_info.span) || syntax.has_jumps()))
+                        || (!syntax.continues.is_empty()
+                            && (matches!(t.kind, T::FalseEdge { .. } | T::SwitchInt { .. })
+                                || matches!(t.kind, T::FalseUnwind{real_target,..} if id == head && real_target == head))),
                     "return to header"
                 );
                 back.insert(id);
@@ -149,6 +154,7 @@ fn graph(
         cut,
         crossings: Default::default(),
         jumps: Default::default(),
+        continues: Default::default(),
         back,
     };
     // Only the trailing unit result and storage for compiler
@@ -189,11 +195,11 @@ pub(in crate::steps) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Ch
     let mut read = || -> Result<Program> {
         let (syntax, context) = outline::read(tcx, file, id)?;
         let mut p = graph(file, b, syntax, context)?;
-        if !p.syntax.breaks.is_empty() {
+        if p.syntax.has_jumps() {
             // Missing evidence after establishing the graph and
             // the typed jump must prevent publication.
             reason = Reason::MissingFacts;
-            leaving::conversions(tcx, id, b)?;
+            leaving::conversions(tcx, id, b, p.syntax.diverges().then_some((file, &p.syntax)))?;
             p.validate_jumps(file, id, b)?;
         }
         Ok(p)
@@ -268,6 +274,7 @@ pub(in crate::steps) fn inspect(
     let expected: BTreeSet<_> = saved
         .jumps
         .values()
+        .chain(saved.continues.values())
         .map(|site| (site.start, site.end))
         .collect();
     ensure!(origins == expected, "missing visit at a reachable transfer");

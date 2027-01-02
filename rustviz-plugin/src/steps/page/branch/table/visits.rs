@@ -55,14 +55,19 @@ impl<'h> Table<'h> {
                 }
                 if let Some(d) = p.departure {
                     ensure!(
-                        p.to.is_none() && d.target == s.keyword && s.breaks.contains(&d.site),
-                        "unresolved break"
+                        d.target == s.keyword
+                            && if p.to.is_some() {
+                                s.continues.contains(&d.site)
+                            } else {
+                                s.breaks.contains(&d.site)
+                            },
+                        "unresolved jump"
                     );
                     self.date(r, Local::Break)?;
                 }
                 let Some(test) = s.test else {
                     ensure!(
-                        p.to.is_some() != p.departure.is_some(),
+                        p.to.is_some() || p.departure.is_some(),
                         "plain loop without a continuation"
                     );
                     continue;
@@ -103,7 +108,13 @@ impl<'h> Table<'h> {
         for (_, a) in self.rows() {
             if a.entry != 0 {
                 states.control(a.history, StrokeStart::Head, a.first);
-                if let Some(d) = a.history.piece.as_ref().and_then(|p| p.departure) {
+                if let Some(d) = a
+                    .history
+                    .piece
+                    .as_ref()
+                    .filter(|p| p.to.is_none())
+                    .and_then(|p| p.departure)
+                {
                     states.control(a.history, StrokeStart::Leave, d.end);
                 }
             }

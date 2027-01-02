@@ -9,8 +9,16 @@ use std::collections::BTreeMap;
 /// the join itself as its return target, with no intermediate block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 pub(super) enum Cut {
-    Before { block: usize, statement: usize },
-    Edge { from: usize, to: usize },
+    Before {
+        block: usize,
+        statement: usize,
+    },
+    Edge {
+        from: usize,
+        to: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        case: Option<usize>,
+    },
 }
 
 impl Cut {
@@ -21,17 +29,22 @@ impl Cut {
         }
     }
 
-    pub(super) fn incoming(
-        body: &Body<'_>,
-        prev: mir::Location,
-        here: mir::Location,
-    ) -> Check<Self> {
-        if here.statement_index != 0 || prev != body.terminator_loc(prev.block) {
+    pub(super) fn incoming(m: &Machine<'_, '_>, at: usize, here: mir::Location) -> Check<Self> {
+        let prev = *m
+            .path
+            .get(at.checked_sub(1).ok_or(Error::Order)?)
+            .ok_or(Error::Order)?;
+        if here.statement_index != 0 || prev != m.body.terminator_loc(prev.block) {
             return Err(Error::Order);
         }
         Ok(Cut::Edge {
             from: prev.block.index(),
             to: here.block.index(),
+            case: m
+                .visits
+                .iter()
+                .find(|v| v.first == at && v.shared)
+                .map(|v| v.ordinal),
         })
     }
 
@@ -47,7 +60,7 @@ impl Cut {
                 block: BasicBlock::from_usize(block),
                 statement_index: statement,
             }),
-            Cut::Edge { from, to } => {
+            Cut::Edge { from, to, case } => {
                 let bb = BasicBlock::from_usize(from);
                 let target = BasicBlock::from_usize(to);
                 cursor.seek_after_primary_effect(body.terminator_loc(bb));
@@ -66,7 +79,18 @@ impl Cut {
                         });
                     }
                     // Neither analysis refines whole roots on a switch.
-                    T::SwitchInt { targets, .. } if targets.all_targets().contains(&target) => {}
+                    T::SwitchInt { targets, .. }
+                        if match case {
+                            Some(i) => targets.all_targets().get(i) == Some(&target),
+                            None => {
+                                targets
+                                    .all_targets()
+                                    .iter()
+                                    .filter(|&&t| t == target)
+                                    .count()
+                                    == 1
+                            }
+                        } => {}
                     T::FalseEdge {
                         real_target: next, ..
                     }
@@ -94,6 +118,11 @@ pub(super) struct Visit {
     pub(super) after: usize,
     join: BasicBlock,
     pub(super) interrupted: bool,
+    // The construction graph identifies the arm by ordinal.
+    // A published cut needs this extra coordinate only where
+    // distinct scalar cases share both endpoint blocks.
+    pub(super) ordinal: usize,
+    shared: bool,
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
@@ -105,7 +134,8 @@ impl<'tcx> Machine<'_, 'tcx> {
     ) -> Check<BasicBlock> {
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
-        let next = switch.target(targets, edge).ok_or(Error::Choices)?;
+        let ordinal = switch.ordinal(targets, edge).ok_or(Error::Choices)?;
+        let next = targets.all_targets()[ordinal];
         let input = if let Some(test) = &switch.matching {
             if let Some(local) = test.tag {
                 // The switch moved its private integer. The
@@ -163,6 +193,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });
         self.visits.push(Visit {
             first: self.path.len(),
+            ordinal,
+            shared: targets.all_targets().iter().filter(|&&t| t == next).count() > 1,
             entry: self.path.len() + usize::from(candidate),
             after: 0,
             interrupted: switch.join == bb
@@ -427,7 +459,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Choices);
         }
         let mut first = start.max(g.cut.checked_sub(1).map_or(0, |k| self.points[k]));
-        let mut last = self.path.len().checked_sub(1).ok_or(Error::Order)?;
+        let mut last = self.path.len();
         let mut join = None;
         for (turn, visit) in turns.iter().zip(&self.visits) {
             if before.map_or(g.first > turn.fork.extent.last, |b| {
@@ -445,6 +477,20 @@ impl<'tcx> Machine<'_, 'tcx> {
                 last = last.min(visit.after);
                 join = Some(join.map_or(visit.after, |j: usize| j.min(visit.after)));
             }
+        }
+        // Only a gap inside an arm landing directly on the header
+        // can have its first point beyond the last instruction.
+        // Never let the wait for a preceding gap spill onto this edge.
+        if first != self.path.len()
+            || join != Some(first)
+            || !self.departure.is_some_and(|d| {
+                self.program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.continues.contains(&d.site))
+            })
+        {
+            last = last.min(self.path.len().checked_sub(1).ok_or(Error::Order)?);
         }
         // Even a Copy local has a storage end, with no public
         // destruction to date it. Stay on the same side of every
@@ -531,7 +577,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 // The first admissible point has already counted the last
                 // public write, move or completed join. Ground private work
                 // through the rest of the bracket cannot change those facts.
-                bracket.point(&self.path, self.body, bracket.first)
+                bracket.point(self, bracket.first)
             })
             .collect()
     }
@@ -546,18 +592,23 @@ pub(super) struct Bracket {
 }
 
 impl Bracket {
-    pub(super) fn point(&self, path: &[mir::Location], body: &Body<'_>, at: usize) -> Check<Cut> {
+    pub(super) fn point(&self, m: &Machine<'_, '_>, at: usize) -> Check<Cut> {
         if !(self.first..=self.last).contains(&at) {
             return Err(Error::Order);
         }
-        let loc = path.get(at).ok_or(Error::Order)?;
-        if self.join == Some(at) {
-            let prev = path
-                .get(at.checked_sub(1).ok_or(Error::Order)?)
-                .ok_or(Error::Order)?;
-            Cut::incoming(body, *prev, *loc)
+        let Some(&loc) = m.path.get(at) else {
+            if self.join != Some(at) || at != m.path.len() {
+                return Err(Error::Order);
+            }
+            let head = m.program.iteration.as_ref().ok_or(Error::Order)?.header();
+            return Cut::incoming(m, at, head.start_location());
+        };
+        // The original goto can also disappear *within* a
+        // block. Its successor then has a unique predecessor.
+        if self.join == Some(at) && loc.statement_index == 0 {
+            Cut::incoming(m, at, loc)
         } else {
-            Ok(Cut::before(*loc))
+            Ok(Cut::before(loc))
         }
     }
 }
@@ -900,7 +951,7 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
                             caught.insert(g.first);
                         }
                         let points = (r.first..=r.last)
-                            .map(|n| r.point(&m.path, b, n).unwrap())
+                            .map(|n| r.point(&m, n).unwrap())
                             .collect::<Vec<_>>();
                         spans.push((g.first, g.active.clone(), points));
                     }

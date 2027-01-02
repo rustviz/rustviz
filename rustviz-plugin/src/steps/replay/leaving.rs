@@ -6,6 +6,11 @@ use super::*;
 impl Machine<'_, '_> {
     pub(super) fn resume_after_arm(&mut self) -> Check<()> {
         let mut used = 0;
+        let ordinal = self
+            .visits
+            .last()
+            .filter(|v| v.first == self.path.len())
+            .map_or(0, |v| v.ordinal);
         while let Some(&i) = self.open.last() {
             if !self.visits[i].interrupted {
                 break;
@@ -18,7 +23,7 @@ impl Machine<'_, '_> {
             let arm = t.fork.arms[t.arm];
             let last_stmt = self.body[last.block].statements.get(last.statement_index);
             let mut found = false;
-            for edge in p.passing(last, 0).skip(used) {
+            for edge in p.passing(last, ordinal).skip(used) {
                 used += 1;
                 let Some(site) = self.file.original_site(edge.span) else {
                     continue;
@@ -42,6 +47,20 @@ impl Machine<'_, '_> {
                 break;
             }
             self.finish_turns(None)?;
+        }
+        // A continue has no unit store of its own. Cross it
+        // exactly after this instruction and the selected arm,
+        // before arriving at a shared suffix or the header.
+        if let Some((loc, site)) = self.outline.jump {
+            if self.path.last() == Some(&loc)
+                && self
+                    .program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.continues.contains(&site))
+            {
+                self.departure_at(site)?;
+            }
         }
         Ok(())
     }

@@ -486,6 +486,11 @@ impl Drawing<'_> {
             row.fork = true;
         }
         let head = self.allocate(first, Track::default());
+        // Separate the returning rails as they arrive at the same
+        // ring. Reserve height before any mark in the next test.
+        for _ in 0..(r.returns.len().saturating_sub(1) * 16).div_ceil(PITCH) {
+            self.allocate(first, Track::default());
+        }
         let yes = r.body.ways;
         let tests = r.dispatch.as_ref().map_or(yes, |d| d.test.ways);
         for (&s, &brush) in &r.start {
@@ -525,8 +530,11 @@ impl Drawing<'_> {
         self.through = exits.keys().copied().collect();
         let before = self.links.splits.len();
         let live = self.trail(r.body);
-        debug_assert_eq!(live, r.back);
-        let jumps = std::mem::take(&mut self.jumps);
+        debug_assert_eq!(live, r.returns.get(&r.brace.start).map_or(0, |a| a.ways));
+        let (continues, jumps): (Vec<_>, Vec<_>) = std::mem::take(&mut self.jumps)
+            .into_iter()
+            .partition(|d| r.returns.contains_key(&d.token.start));
+        debug_assert_eq!(r.returns.len(), continues.len() + usize::from(live != 0));
         self.through.clear();
         let back = (live != 0).then(|| self.allocate(last, Track::default()));
         // Nest the rails in order of departure. The earliest one
@@ -542,7 +550,7 @@ impl Drawing<'_> {
         for (s, brush) in exits {
             let center = self.x[s];
             let reach = 76
-                + if jumps.is_empty() {
+                + if jumps.is_empty() && continues.is_empty() {
                     0
                 } else {
                     self.links.splits[before..]
@@ -563,7 +571,8 @@ impl Drawing<'_> {
                 } else {
                     Claim::BackToBody
                 };
-                let link = r.reasons.get(&s).cloned().unwrap_or_else(|| {
+                let arrow = &r.returns[&r.brace.start];
+                let link = arrow.reasons.get(&s).cloned().unwrap_or_else(|| {
                     Word::new(Fact::At(r.brace.start), claim, r.brace).also(r.keyword)
                 });
                 self.links.sides.push((
@@ -571,18 +580,48 @@ impl Drawing<'_> {
                     head,
                     Side {
                         slot: s,
+                        jump: false,
                         start_x: center,
-                        reach,
+                        reach: reach + 18 * continues.len(),
                         rise: 0,
                         from: 0,
                         to: 0,
                         ways: live,
-                        next: r.returning,
+                        next: arrow.next,
                         link,
                     },
                 ));
             }
-            if back.is_none() {
+            for (i, d) in continues.iter().enumerate() {
+                let arrow = &r.returns[&d.token.start];
+                debug_assert_eq!(arrow.ways, d.ways);
+                let claim = if dispatch.is_some() {
+                    Claim::ContinueTest
+                } else {
+                    Claim::ContinueBody
+                };
+                let link = arrow.reasons.get(&s).cloned().unwrap_or_else(|| {
+                    Word::new(Fact::At(d.token.start), claim, d.token).also(r.keyword)
+                });
+                // The latest return takes the outside on the left.
+                self.links.sides.push((
+                    d.from,
+                    head,
+                    Side {
+                        slot: s,
+                        jump: true,
+                        start_x: d.columns[&s].0,
+                        reach: reach + 18 * i,
+                        rise: 16 * (r.returns.len() - 1 - i),
+                        from: 0,
+                        to: 0,
+                        ways: d.ways,
+                        next: arrow.next,
+                        link,
+                    },
+                ));
+            }
+            if r.returns.is_empty() {
                 self.links.heads.push((
                     s,
                     head,
@@ -599,6 +638,7 @@ impl Drawing<'_> {
                     after,
                     Side {
                         slot: s,
+                        jump: false,
                         start_x: center,
                         reach: reach + 18 * jumps.len(),
                         rise: 0,
@@ -619,6 +659,7 @@ impl Drawing<'_> {
                     after,
                     Side {
                         slot: s,
+                        jump: true,
                         start_x: x,
                         reach: reach + 18 * (jumps.len() - i - 1),
                         rise: 16 * (i + usize::from(dispatch.is_some())),

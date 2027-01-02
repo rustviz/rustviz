@@ -18,16 +18,37 @@ pub(super) struct Runtime<'tcx> {
     labels: BTreeMap<usize, BasicBlock>,
     flags: BTreeSet<Local>,
     header: Option<BasicBlock>,
+    /// SimplifyCfg can erase a switch with a single successor.
+    /// Keep charging both source visits and their original labels.
+    erased: BTreeSet<BasicBlock>,
 }
 
 impl<'tcx> Runtime<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<Self> {
         let mut body = original.clone();
         let mut labels = BTreeMap::new();
+        let mut erased = BTreeSet::new();
         for (bb, block) in original.basic_blocks.iter_enumerated() {
             let term = block.terminator();
             if block.is_cleanup || !matches!(term.kind, T::Drop { .. } | T::SwitchInt { .. }) {
                 continue;
+            }
+            if let T::SwitchInt { targets, .. } = &term.kind {
+                // Removing the empty pattern candidate leaves its
+                // real target and has no ordinary effect or drop.
+                let real = |t: BasicBlock| match original[t].terminator().kind {
+                    T::FalseEdge { real_target, .. } if original[t].statements.is_empty() => {
+                        real_target
+                    }
+                    _ => t,
+                };
+                if targets
+                    .all_targets()
+                    .iter()
+                    .all(|&t| real(t) == real(targets.otherwise()))
+                {
+                    erased.insert(bb);
+                }
             }
             let parent = term.source_info.scope;
             let mut scope = body.source_scopes[parent].clone();
@@ -53,6 +74,7 @@ impl<'tcx> Runtime<'tcx> {
                     discr: input,
                     targets: cases,
                 } => {
+                    erased.remove(source);
                     if discr != input || cases.all_values() != targets.all_values() {
                         return Err(Error::RuntimePath);
                     }
@@ -97,6 +119,7 @@ impl<'tcx> Runtime<'tcx> {
         Ok(Self {
             body,
             header,
+            erased,
             labels,
             flags,
         })
@@ -131,7 +154,17 @@ impl<'tcx> Runtime<'tcx> {
                 return Err(Error::RuntimePath);
             }
         }
-        let mut choices = via.iter();
+        let retained: Vec<_> = via
+            .iter()
+            .filter(|c| {
+                !self
+                    .erased
+                    .iter()
+                    .any(|at| program.switches.get(at).is_some_and(|s| s.test == c.test))
+            })
+            .copied()
+            .collect();
+        let mut choices = retained.iter();
         let mut flags = BTreeMap::new();
         let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();

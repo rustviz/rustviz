@@ -738,6 +738,8 @@ pub enum Claim {
     },
     BackToTest,
     BackToBody,
+    ContinueTest,
+    ContinueBody,
     AcrossTest {
         owner: String,
         through: bool,
@@ -1234,6 +1236,8 @@ impl Claim {
     pub fn say(&self) -> String {
         use Claim::*;
         match self {
+            ContinueTest => "This continue goes back to the test.".into(),
+            ContinueBody => "This continue goes back to the start of the loop.".into(),
             BackToTest => "The end of the body leads back to the test.".into(),
             BackToBody => "The end of the body leads back to the start of the loop.".into(),
             AcrossTest{owner,through,possible,uses}=>iteration::borrow(owner,*through,*possible,uses),

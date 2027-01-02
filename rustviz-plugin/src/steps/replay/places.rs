@@ -139,8 +139,24 @@ impl<'tcx> Census<'tcx> {
         if m.points.len() != h.events.len() || !m.points.is_sorted() {
             return Err(Error::Order);
         }
+        // Count the incoming header edge on each visit that
+        // traverses it. Only one prefix per distinct arrival will be
+        // chosen later. The last control instruction may still copy
+        // the discriminant, paid at this terminal cut.
+        let returning = if h.piece.as_ref().is_some_and(|p| p.to.is_some()) {
+            Some(
+                m.program
+                    .iteration
+                    .as_ref()
+                    .ok_or(Error::Order)?
+                    .header()
+                    .start_location(),
+            )
+        } else {
+            None
+        };
         let mut events = h.events.iter().enumerate().peekable();
-        for (step, &loc) in m.path.iter().enumerate() {
+        for (step, loc) in m.path.iter().copied().chain(returning).enumerate() {
             let bad = |slot| Error::Initialization { step, slot };
             if let Some(&prev) = step.checked_sub(1).map(|i| &m.path[i]) {
                 if let Some(s) = b[prev.block].statements.get(prev.statement_index) {
@@ -248,10 +264,12 @@ impl<'tcx> Census<'tcx> {
                 }
                 p.prior.union(&prior);
             };
-            if loc.statement_index == 0 && step != 0 {
-                add(Cut::incoming(b, m.path[step - 1], loc)?);
+            if loc.statement_index == 0 && step > first {
+                add(Cut::incoming(m, step, loc)?);
             }
-            add(Cut::before(loc));
+            if step < m.path.len() {
+                add(Cut::before(loc));
+            }
         }
         // There is no successor point of Return in the place
         // analysis. All and only the terminal parameter retirements

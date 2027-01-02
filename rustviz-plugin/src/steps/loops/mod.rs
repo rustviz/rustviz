@@ -21,9 +21,15 @@ pub(super) struct Syntax {
     pub body: Site,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub breaks: Vec<Site>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub continues: Vec<Site>,
 }
 
 impl Syntax {
+    pub fn has_jumps(&self) -> bool {
+        !self.breaks.is_empty() || !self.continues.is_empty()
+    }
+
     pub fn diverges(&self) -> bool {
         self.test.is_none() && self.breaks.is_empty()
     }

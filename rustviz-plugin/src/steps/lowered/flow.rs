@@ -157,14 +157,23 @@ impl Switch {
         }
     }
 
-    pub fn target(&self, targets: &SwitchTargets, edge: Choice) -> Option<BasicBlock> {
+    /// Two written arms can have one simplified target. Preserve
+    /// the actual entry of the switch table for the original gotos.
+    pub fn ordinal(&self, targets: &SwitchTargets, edge: Choice) -> Option<usize> {
         if edge.test != self.test || edge.arity != self.cases.len() {
             return None;
         }
         match self.cases.get(edge.arm)? {
-            None => Some(targets.otherwise()),
-            Some(v) => targets.iter().find(|(k, _)| k == v).map(|(_, b)| b),
+            None => targets.all_targets().len().checked_sub(1),
+            Some(v) => targets.iter().position(|(k, _)| k == *v),
         }
+    }
+
+    pub fn target(&self, targets: &SwitchTargets, edge: Choice) -> Option<BasicBlock> {
+        targets
+            .all_targets()
+            .get(self.ordinal(targets, edge)?)
+            .copied()
     }
 
     fn edges(&self) -> impl DoubleEndedIterator<Item = Choice> + '_ {
@@ -322,8 +331,9 @@ pub(super) fn walks<'tcx>(
     // A shared suffix of two breaks is outside the abandoned
     // choice. Intersect only paths which have not left that choice.
     let mut departures = BTreeSet::new();
-    if let Some(p) = cycle.filter(|p| !p.jumps.is_empty()) {
+    if let Some(p) = cycle.filter(|p| p.syntax.has_jumps()) {
         departures.extend(p.jumps.keys().map(|l| l.block));
+        departures.extend(p.continues.keys().map(|(l, _)| l.block));
         departures.insert(p.control());
         for at in &departures {
             post[at.index()] = None;
@@ -338,6 +348,13 @@ pub(super) fn walks<'tcx>(
             // A loop closes on one of two edges, never at a shared
             // successor of its arms.
             switch.join = p.header();
+            post[n] = None;
+            continue;
+        }
+        // Either or both scalar entries can themselves cross a
+        // jump before the first instruction of their shared target.
+        if cycle.is_some_and(|p| p.continues.keys().any(|(l, _)| *l == b.terminator_loc(bb))) {
+            switch.join = bb;
             post[n] = None;
             continue;
         }

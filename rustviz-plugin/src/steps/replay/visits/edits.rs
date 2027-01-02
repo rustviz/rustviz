@@ -212,11 +212,16 @@ fn second_store(body: &Body<'_>, local: Local, at: control::Cut) -> bool {
             {
                 return true;
             }
-            for succ in term.successors().filter(|&s| !body[s].is_cleanup) {
+            for (ordinal, succ) in term
+                .successors()
+                .enumerate()
+                .filter(|&(_, s)| !body[s].is_cleanup)
+            {
                 let next = succ.start_location();
                 let edge = Cut::Edge {
                     from: loc.block.index(),
                     to: succ.index(),
+                    case: matches!(&term.kind,T::SwitchInt{targets,..} if targets.all_targets().iter().filter(|&&t|t==succ).count()>1).then_some(ordinal),
                 };
                 if edge == at || Cut::before(next) == at {
                     return true;

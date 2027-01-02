@@ -1361,7 +1361,17 @@ impl<'tcx> Walk<'_, 'tcx> {
                     return Err(bad(i, "missing incoming value"));
                 }
                 let uses = self.live.after(l, self.path[switch]);
-                if uses.is_empty() || self.live.needed(l, self.path[v.entry]) {
+                let entry = self
+                    .path
+                    .get(v.entry)
+                    .copied()
+                    .or_else(|| {
+                        self.continuation
+                            .filter(|_| v.entry == self.path.len())
+                            .map(|b| b.start_location())
+                    })
+                    .ok_or(bad(i, "no selected successor"))?;
+                if uses.is_empty() || self.live.needed(l, entry) {
                     return Err(bad(i, "no departing demand"));
                 }
                 self.evidence.departures.note(turn, slot, uses)?;
@@ -1459,6 +1469,27 @@ impl<'tcx> Walk<'_, 'tcx> {
             if lo > bracket.last {
                 return Err(bad(lo, "argument not ready"));
             }
+            // For a continue directly on the decision edge no
+            // generation, move of a reference or write intervenes.
+            // Use the carriers crossing that edge and ask liveness
+            // at its actual destination, before executing it.
+            let terminal = lo == self.path.len();
+            let (lo, hi, point) = if terminal {
+                let head = self.continuation.ok_or(bad(lo, "no returning successor"))?;
+                let last = lo.checked_sub(1).ok_or(bad(lo, "missing selection"))?;
+                let crossing = &self.evidence.at[&self.path[last]];
+                if crossing.before != crossing.after
+                    || self.active[last]
+                        .values()
+                        .flatten()
+                        .any(|issue| !h.shared.suspended.contains_key(issue))
+                {
+                    return Err(bad(last, "loan changes on edge into header"));
+                }
+                (last, last, head.start_location())
+            } else {
+                (lo, hi, self.path[lo])
+            };
             let mut holders = BTreeMap::<Slot, Vec<Demand>>::new();
             let mut paid = BTreeSet::new();
             let active = |step| {
@@ -1477,8 +1508,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                 if self.formats.private.contains_key(&local) || indices.is_disjoint(&before) {
                     continue;
                 }
-                let live = self.live.needed(local, self.path[lo]);
-                if (lo..=hi).any(|i| self.live.needed(local, self.path[i]) != live) {
+                let live = self.live.needed(local, point);
+                if !terminal && (lo..=hi).any(|i| self.live.needed(local, self.path[i]) != live) {
                     return Err(bad(lo, "carrier changes within insertion"));
                 }
                 if !live {
@@ -1494,10 +1525,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let supplied = match g.slots[pos].state {
                         State::Full(id) => Some(id) == receipt,
                         State::Empty => {
-                            receipt.is_none() && !self.live.requires_value(local, self.path[lo])
+                            receipt.is_none() && !self.live.requires_value(local, point)
                         }
                         State::Moved(k) => {
-                            !self.live.requires_value(local, self.path[lo])
+                            !self.live.requires_value(local, point)
                                 && matches!(h.events[k].action, Read {source, receipt: r, mode: Mode::Move}
                                 if source.slot == slot && Some(r) == receipt)
                         }
@@ -1593,10 +1624,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 .is_some_and(|c| {
                                     c.receipt == Some(id)
                                         && c.live(lo)
-                                        && self.live.requires_value(
-                                            self.outline.vars[slot].local,
-                                            self.path[lo],
-                                        )
+                                        && self
+                                            .live
+                                            .requires_value(self.outline.vars[slot].local, point)
                                 })
                         {
                             *t = false;

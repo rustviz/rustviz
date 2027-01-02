@@ -236,6 +236,7 @@ pub(super) struct Stem {
 
 pub(super) struct Side {
     pub slot: Slot,
+    pub jump: bool,
     pub start_x: usize,
     pub reach: usize,
     pub rise: usize,

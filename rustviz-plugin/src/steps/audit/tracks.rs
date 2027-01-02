@@ -348,18 +348,29 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn jump(&mut self, d: history::Departure, end: usize, from: Px, to: Px) -> Result<()> {
-        // A break follows all closes at the body boundary. The next
-        // ordinary operation, even on that row, is beyond the exit.
+    pub fn jump(
+        &mut self,
+        d: history::Departure,
+        end: usize,
+        from: Px,
+        resumed: Option<Px>,
+    ) -> Result<()> {
+        // The jump follows the closes, including the empty ones.
+        // A continue has no later operation in this visit.
         ensure!(
-            from < to
-                && self.order.insert((d.end, end, Phase::Jump), from).is_none()
-                && self
-                    .order
-                    .insert((d.end, end, Phase::Resumed), to)
-                    .is_none(),
-            "wrong jump boundaries"
+            self.order.insert((d.end, end, Phase::Jump), from).is_none(),
+            "repeated jump"
         );
+        if let Some(to) = resumed {
+            ensure!(
+                from < to
+                    && self
+                        .order
+                        .insert((d.end, end, Phase::Resumed), to)
+                        .is_none(),
+                "wrong resumption"
+            );
+        }
         Ok(())
     }
 

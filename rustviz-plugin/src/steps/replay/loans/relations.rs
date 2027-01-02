@@ -147,12 +147,25 @@ pub(super) fn locations(
         } else if body.terminator_loc(loc.block) != loc
             || !match body[loc.block].terminator().kind {
                 mir::TerminatorKind::Return => w.continuation.is_none(),
-                mir::TerminatorKind::Goto { target } => {
+                mir::TerminatorKind::Goto { target }
+                | mir::TerminatorKind::FalseEdge {
+                    real_target: target,
+                    ..
+                } => {
                     Some(target) == w.continuation
                         && matches!(
                             body[target].terminator().kind,
                             mir::TerminatorKind::FalseUnwind { .. }
                         )
+                }
+                mir::TerminatorKind::SwitchInt { ref targets, .. } => {
+                    w.continuation.is_some_and(|to| {
+                        targets.all_targets().contains(&to)
+                            && matches!(
+                                body[to].terminator().kind,
+                                mir::TerminatorKind::FalseUnwind { .. }
+                            )
+                    })
                 }
                 mir::TerminatorKind::FalseUnwind { real_target, .. } => {
                     Some(real_target) == w.continuation

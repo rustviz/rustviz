@@ -1143,7 +1143,7 @@ pub(super) fn describe(
     let mut b = common.unwrap();
     let mut root = match &f.iteration {
         None => fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, file),
-        Some(s) => fold.repeated(&mut visits, f, file, s),
+        Some(s) => fold.repeated(&mut visits, f, file, s, paths),
     };
     root.control(&fold.plan, b.columns.len(), false);
     debug_assert!(visits.iter().all(|v| v.steps.is_empty()));

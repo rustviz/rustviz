@@ -28,6 +28,8 @@ struct Routes {
     arrivals: Ways,
     skip: Ways,
     breaks: BTreeMap<usize, (Site, Ways)>,
+    continues: BTreeMap<usize, (Site, Ways)>,
+    continuing: Ways,
     leaving: Ways,
 }
 
@@ -54,7 +56,18 @@ impl Routes {
                     next.insert(to);
                 }
                 (1, None, None) => r.skip |= bit,
+                (0, Some(_), Some(d)) => {
+                    ensure!(
+                        s.continues.contains(&d.site),
+                        "return from a different token"
+                    );
+                    let c = r.continues.entry(d.site.start).or_insert((d.site, 0));
+                    ensure!(c.0 == d.site, "different continue tokens");
+                    c.1 |= bit;
+                    r.continuing |= bit;
+                }
                 (0, None, Some(d)) => {
+                    ensure!(s.breaks.contains(&d.site), "exit from a different token");
                     let b = r.breaks.entry(d.site.start).or_insert((d.site, 0));
                     ensure!(b.0 == d.site, "different departure tokens");
                     b.1 |= bit;
@@ -78,8 +91,24 @@ impl Routes {
         Ok(r)
     }
     fn all(&self) -> Ways {
-        self.again | self.skip | self.leaving
+        self.again | self.continuing | self.skip | self.leaving
     }
+}
+
+fn arrivals(family: &Family<'_>, ways: Ways) -> Ways {
+    let entries: BTreeSet<_> = family
+        .visits
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| ways & (1 << i) != 0)
+        .filter_map(|(_, v)| v.history.to)
+        .collect();
+    family
+        .visits
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| entries.contains(&v.history.entry))
+        .fold(0, |m, (i, _)| m | (1 << i))
 }
 
 impl Ink<'_> {
@@ -149,9 +178,9 @@ impl Ink<'_> {
         let (shown, mut mark) = if jump.is_some() {
             (
                 ways,
-                self.breaks
+                self.jumps
                     .remove(&(slot, ways))
-                    .context("missing break arrow")?,
+                    .context("missing jump arrow")?,
             )
         } else {
             self.sides
@@ -159,13 +188,30 @@ impl Ink<'_> {
                 .context("missing loop edge")?
         };
         ensure!(shown == ways, "wrong paying leaves");
+        if jump.is_some() {
+            ensure!(
+                mark.kind == if back { "continue" } else { "break" },
+                "wrong direction at a jump"
+            );
+        }
         mark.tag.expect("data-rv-next", format!("{next:x}"))?;
         let brace = Site {
             first: s.body.last,
             start: s.body.end - 1,
             ..s.body
         };
-        let (start_site, end_site, sign, claim) = if back {
+        let (start_site, end_site, sign, claim) = if let (true, Some(site)) = (back, jump) {
+            (
+                site,
+                s.keyword,
+                -1,
+                if s.test.is_some() {
+                    Claim::ContinueTest
+                } else {
+                    Claim::ContinueBody
+                },
+            )
+        } else if back {
             (
                 brace,
                 s.keyword,
@@ -188,17 +234,21 @@ impl Ink<'_> {
             word = word.to(Some(t));
         }
         mark.caption()?.verify(grid, &[word])?;
-        mark.dates(jump.map_or(s.keyword.first, |at| at.first), s.body.last)?;
+        if back {
+            mark.dates(s.keyword.first, start_site.last)?;
+        } else {
+            mark.dates(start_site.first, s.body.last)?;
+        }
         mark.tag.finish()?;
         let [hit, rail, head, start, finish] = children(mark.el)?;
         let from = number(start.attribute("cy").context("missing start ring")?)?;
         let to = number(finish.attribute("cy").context("missing end ring")?)?;
         ensure!((to - from) * sign > 0, "edge points the wrong way");
         grid.use_track(
-            if back {
-                s.body.last
-            } else if let Some(site) = jump {
+            if let Some(site) = jump {
                 site.first
+            } else if back {
+                s.body.last
             } else {
                 s.test.context("exit without a test")?.last
             },
@@ -210,8 +260,8 @@ impl Ink<'_> {
 
         let outer = x + sign * reach;
         let tip = x + sign * 6;
-        let corner = to - rise;
-        ensure!(back || corner > from, "no room for break arrow");
+        let corner = to - sign * rise;
+        ensure!((corner - from) * sign > 0, "no room for arrow");
         let path = format!("{source},{from} {outer},{from} {outer},{corner} {tip},{to}");
         leaf(
             hit,
@@ -270,10 +320,12 @@ impl Ink<'_> {
     ) -> Result<()> {
         let r = Routes::read(s, family)?;
         let n = r.breaks.len();
+        let count = r.continues.len();
+        let ups = count + usize::from(r.again != 0);
         let mut measured = None;
         for &slot in through {
             let x = axes[slot];
-            let width = if n == 0 {
+            let width = if n + count == 0 {
                 0
             } else {
                 self.rings
@@ -291,13 +343,44 @@ impl Ink<'_> {
                 rise: 0,
                 jump: None,
             };
-            let (head, back) = if r.again != 0 {
+            let mut starts = BTreeMap::new();
+            let mut landing = None;
+            for (i, (&key, &(site, ways))) in r.continues.iter().enumerate() {
+                let h = &family.visits[ways.trailing_zeros() as usize].history;
+                let source = self.departing_lane(h, slot, site).unwrap_or(x);
+                let arrow = Rail {
+                    source,
+                    jump: Some(site),
+                    reach: rail.reach + 18 * i as Px,
+                    rise: 16 * (ups - i - 1) as Px,
+                    ..rail
+                };
+                let why = continuation(f, s, family, slot, ways)?;
+                let to = arrivals(family, ways);
+                ensure!(to != 0, "continue without a destination");
+                let (from, end) = self.side(grid, s, slot, arrow, true, (ways, to), why)?;
+                ensure!(*landing.get_or_insert(end) == end, "different heads");
+                starts.insert(key, from);
+            }
+            let back = if r.again != 0 {
                 let why = continuation(f, s, family, slot, r.again)?;
+                let outer = Rail {
+                    reach: rail.reach + 18 * count as Px,
+                    ..rail
+                };
                 let (back, head) =
-                    self.side(grid, s, slot, rail, true, (r.again, r.arrivals), why)?;
-                (head, Some(back))
+                    self.side(grid, s, slot, outer, true, (r.again, r.arrivals), why)?;
+                ensure!(
+                    *landing.get_or_insert(head) == head,
+                    "different head at closing brace"
+                );
+                Some(back)
             } else {
-                (self.header(grid, s, slot, x, r.all())?, None)
+                None
+            };
+            let head = match landing {
+                Some(to) => to,
+                None => self.header(grid, s, slot, x, r.all())?,
             };
             let dispatch = if r.skip != 0 {
                 let outer = Rail {
@@ -309,7 +392,6 @@ impl Ink<'_> {
                 None
             };
             let mut land = dispatch.map(|(_, to)| to);
-            let mut starts = BTreeMap::new();
             for (i, (&key, &(site, ways))) in r.breaks.iter().enumerate() {
                 let h = &family.visits[ways.trailing_zeros() as usize].history;
                 let source = self.departing_lane(h, slot, site).unwrap_or(x);
@@ -338,7 +420,7 @@ impl Ink<'_> {
             measured = Some(levels);
         }
         ensure!(
-            self.sides.is_empty() && self.heads.is_empty() && self.breaks.is_empty(),
+            self.sides.is_empty() && self.heads.is_empty() && self.jumps.is_empty(),
             "extra loop routes"
         );
         let Heights {
@@ -350,14 +432,25 @@ impl Ink<'_> {
         } = measured.context("no loop ports")?;
         self.reserve(head, Use::Loop(0), r.all())?;
         let mut prior = head;
+        for i in 1..=(16 * ups.saturating_sub(1)).div_ceil(36) {
+            let space = head + 36 * i as Px;
+            grid.use_track(s.keyword.first, space, 6, 6)?;
+            self.reserve(space, Use::Approach(i), r.continuing)?;
+            prior = space;
+        }
         if let Some((branch, _)) = dispatch {
-            ensure!(head < branch, "reversed test");
+            ensure!(prior < branch, "reversed test");
             self.reserve(branch, Use::Loop(1), r.all())?;
             prior = branch;
         }
         for (&key, &from) in &starts {
             ensure!(prior < from, "reversed departures");
-            self.reserve(from, Use::Break(key), r.breaks[&key].1)?;
+            let (_, ways) = r
+                .breaks
+                .get(&key)
+                .or_else(|| r.continues.get(&key))
+                .context("unknown jump")?;
+            self.reserve(from, Use::Jump(key), *ways)?;
             prior = from;
         }
         if let Some(y) = back {
@@ -414,12 +507,21 @@ impl Ink<'_> {
             }
             if let Some(d) = h.departure {
                 let from = starts[&d.site.start];
-                let exit = land.context("missing destination")?;
+                let exit = if h.to.is_some() {
+                    None
+                } else {
+                    Some(land.context("missing destination")?)
+                };
                 v.geo.jump(d, s.body.end, from, exit)?;
                 for (slot, stops) in v.stops.iter_mut().enumerate() {
                     let lane = self.departing_lane(h, slot, d.site);
                     if through.contains(&slot) {
-                        stops.push(Stop::Jump(from, lane.unwrap_or(axes[slot]), Some(exit)));
+                        let x = lane.unwrap_or(axes[slot]);
+                        stops.push(if exit.is_some() {
+                            Stop::Jump(from, x, exit)
+                        } else {
+                            Stop::Continue(from, x)
+                        });
                     } else if let Some(x) = lane {
                         stops.push(Stop::Jump(from, x, None));
                     }
@@ -818,7 +920,7 @@ fn continuation(
                             UseTime::AfterLoop
                         }
                     };
-                    let certain = on_every_arrival(family, s, reason.slot, when, line)?;
+                    let certain = on_every_arrival(family, s, ways, reason.slot, when, line)?;
                     let u = FutureUse::Read {
                         holder,
                         line,
@@ -852,22 +954,18 @@ fn continuation(
 fn on_every_arrival(
     family: &Family<'_>,
     s: &Syntax,
+    ways: Ways,
     slot: Slot,
     when: crate::steps::words::UseTime,
     line: usize,
 ) -> Result<bool> {
     use crate::steps::words::UseTime;
     use history::Action::*;
-    let destinations: BTreeSet<_> = family
-        .visits
-        .iter()
-        .filter(|v| v.history.entry != 0)
-        .filter_map(|v| v.history.to)
-        .collect();
-    ensure!(!destinations.is_empty(), "no next visit");
-    'arrival: for v in &family.visits {
+    let next = arrivals(family, ways);
+    ensure!(next != 0, "no next visit");
+    'arrival: for (i, v) in family.visits.iter().enumerate() {
         let h = &v.history;
-        if !destinations.contains(&h.entry) {
+        if next & (1 << i) == 0 {
             continue;
         }
         let split = match s.test {

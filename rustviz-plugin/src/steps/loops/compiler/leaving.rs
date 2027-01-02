@@ -1,5 +1,5 @@
-//! Associate each bare jump with its actual unit destination and
-//! the construction edge on leaving that statement.
+//! Identify the construction edge for each continue and the
+//! unit write followed by that edge for each bare break.
 use super::*;
 use mir::Location;
 
@@ -29,6 +29,41 @@ impl Program {
             .map(|site| (site.start, site.end))
             .filter(|token| tokens.contains(token))
             .collect();
+        let mut seen = BTreeSet::new();
+        for (&edge, labels) in &crossings.after {
+            // A later candidate also has an imaginary incoming
+            // edge from the previous pattern. Only its real
+            // selection is an occurrence in an ordinary walk.
+            if edge.1 != 0 && matches!(b[edge.0.block].terminator().kind, T::FalseEdge { .. }) {
+                continue;
+            }
+            for info in labels {
+                let Some(site) = file
+                    .original_site(info.span)
+                    .filter(|t| self.syntax.continues.contains(t))
+                else {
+                    continue;
+                };
+                ensure!(
+                    seen.insert((site.start, site.end))
+                        && self.continues.insert(edge, site).is_none(),
+                    "ambiguous continue"
+                );
+            }
+            if crossings.direct.contains(&edge) {
+                let last = labels.last().context("missing final edge")?;
+                ensure!(
+                    !self.syntax.continues.is_empty()
+                        && (last.span.is_dummy()
+                            || self
+                                .continues
+                                .get(&edge)
+                                .copied()
+                                .is_some_and(|at| Some(at) == file.original_site(last.span))),
+                    "wrong return to header"
+                );
+            }
+        }
         let mut destination = None;
         for &block in b.basic_blocks.reverse_postorder() {
             let row = &b[block];
@@ -81,6 +116,10 @@ impl Program {
         Ok(())
     }
 
+    pub(in crate::steps) fn direct(&self, key: (Location, usize)) -> bool {
+        self.crossings.direct.contains(&key)
+    }
+
     pub(in crate::steps) fn passing(
         &self,
         loc: Location,
@@ -100,7 +139,12 @@ impl Program {
 // locals. Neither a jump nor its diverging block opens storage.
 // lowered::size independently rejects *any* use or marker for
 // these locals. Include the generated while exit in the census.
-pub(super) fn conversions(tcx: TyCtxt<'_>, def: LocalDefId, body: &Body<'_>) -> Result<()> {
+pub(super) fn conversions(
+    tcx: TyCtxt<'_>,
+    def: LocalDefId,
+    body: &Body<'_>,
+    diverging: Option<(&File, &Syntax)>,
+) -> Result<()> {
     use rustc_hir::{
         self as hir,
         intravisit::{self, Visitor},
@@ -117,12 +161,17 @@ pub(super) fn conversions(tcx: TyCtxt<'_>, def: LocalDefId, body: &Body<'_>) -> 
     let mut expressions = Expressions::default();
     expressions.visit_expr(tcx.hir_body_owned_by(def).value);
     let types = tcx.typeck(def);
+    // The surrounding block or loop of a diverging plain loop
+    // is charged, including any live discard, in forever::storage.
+    let inner = |span| {
+        diverging.is_none_or(|(file, s)| file.site(span).is_some_and(|site| s.in_body(site.start)))
+    };
     let mut declared = body
         .local_decls
         .iter_enumerated()
         .skip(1)
-        .filter(|(_, d)| d.ty.is_never());
-    for x in expressions.0 {
+        .filter(|(_, d)| d.ty.is_never() && inner(d.source_info.span));
+    for x in expressions.0.into_iter().filter(|x| inner(x.span)) {
         for a in types.expr_adjustments(x) {
             if !matches!(a.kind, Adjust::NeverToAny) {
                 continue;
@@ -153,7 +202,7 @@ fn the_conversion_needs_the_right_scope() {
         let rows = records(tcx, &mut file);
         let r = rows.iter().find(|r| r.name == "early_exit").unwrap();
         let b = &get_body_with_borrowck_facts(tcx, r.def).body;
-        conversions(tcx, r.def, b).unwrap();
+        conversions(tcx, r.def, b, None).unwrap();
         assert_eq!(b.local_decls.iter().filter(|d| d.ty.is_never()).count(), 3);
         let mut copy = b.clone();
         let item = copy
@@ -162,6 +211,6 @@ fn the_conversion_needs_the_right_scope() {
             .find(|d| d.ty.is_never())
             .unwrap();
         item.source_info.span = b.span;
-        assert!(conversions(tcx, r.def, &copy).is_err());
+        assert!(conversions(tcx, r.def, &copy, None).is_err());
     });
 }

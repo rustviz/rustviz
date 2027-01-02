@@ -131,6 +131,7 @@ pub(super) fn read(
         test.end <= body.start && body.end == origin.end,
         "body or test"
     );
+    let (breaks, continues) = departures(tcx, file, id, e, inner)?;
     Ok((
         Syntax {
             outer: real(outer.span)?,
@@ -139,7 +140,8 @@ pub(super) fn read(
             keyword,
             test: Some(test),
             body,
-            breaks: departures(tcx, file, id, e, inner)?,
+            breaks,
+            continues,
         },
         context,
     ))
@@ -150,14 +152,14 @@ pub(super) fn departures<'t>(
     def: LocalDefId,
     e: &hir::Expr<'t>,
     block: &'t hir::Block<'t>,
-) -> Result<Vec<Site>> {
+) -> Result<(Vec<Site>, Vec<Site>)> {
     use hir::intravisit::{self, Visitor};
     use rustc_middle::ty::adjustment::{Adjust, Adjustment};
     #[derive(Default)]
     struct Jumps<'t>(Vec<&'t hir::Expr<'t>>);
     impl<'t> Visitor<'t> for Jumps<'t> {
         fn visit_expr(&mut self, e: &'t hir::Expr<'t>) {
-            if matches!(e.kind, E::Break(..)) && !e.span.from_expansion() {
+            if matches!(e.kind, E::Break(..) | E::Continue(_)) && !e.span.from_expansion() {
                 self.0.push(e);
             }
             intravisit::walk_expr(self, e);
@@ -166,25 +168,27 @@ pub(super) fn departures<'t>(
     let mut all = Jumps::default();
     all.visit_block(block);
     let types = tcx.typeck(def);
-    all.0
-        .into_iter()
-        .map(|x| {
-            let E::Break(to, None) = x.kind else {
-                bail!("value at a break")
-            };
-            ensure!(
-                to.target_id == Ok(e.hir_id) && types.expr_ty(x).is_never(),
-                "break target"
-            );
-            match types.expr_adjustments(x) {
-                [] => (),
-                [Adjustment {
-                    kind: Adjust::NeverToAny,
-                    target,
-                }] if target.is_unit() || target.is_never() => (),
-                _ => bail!("jump conversion"),
-            }
-            file.original_site(x.span).context("no jump origin")
-        })
-        .collect()
+    let mut breaks = Vec::new();
+    let mut continues = Vec::new();
+    for x in all.0 {
+        let (to, sites) = match x.kind {
+            E::Break(to, None) => (to, &mut breaks),
+            E::Continue(to) => (to, &mut continues),
+            _ => bail!("value at a break"),
+        };
+        ensure!(
+            to.target_id == Ok(e.hir_id) && types.expr_ty(x).is_never(),
+            "jump target"
+        );
+        match types.expr_adjustments(x) {
+            [] => (),
+            [Adjustment {
+                kind: Adjust::NeverToAny,
+                target,
+            }] if target.is_unit() || target.is_never() => (),
+            _ => bail!("jump conversion"),
+        }
+        sites.push(file.original_site(x.span).context("no jump origin")?);
+    }
+    Ok((breaks, continues))
 }

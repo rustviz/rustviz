@@ -223,7 +223,7 @@ fn a_shared_ladder_does_not_identify_the_break() {
     });
 }
 
-fn draw(example: &'static str) {
+pub(super) fn draw(example: &'static str) {
     with_compiler(example, |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);

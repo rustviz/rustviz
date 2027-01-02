@@ -284,7 +284,7 @@ impl Scan<'_> {
     // still have their own destinations.
     fn delivered(&mut self, e: &Expr, delay: Option<Site>) -> Result<Option<Id>> {
         let value = match &e.form {
-            Form::Break => {
+            Form::Break | Form::Continue => {
                 let s = self
                     .basis
                     .f
@@ -292,8 +292,11 @@ impl Scan<'_> {
                     .as_ref()
                     .context("no enclosing loop")?;
                 ensure!(
-                    s.breaks.contains(&e.site)
-                        && s.in_body(e.site.start)
+                    (if matches!(e.form, Form::Break) {
+                        s.breaks.contains(&e.site)
+                    } else {
+                        s.continues.contains(&e.site)
+                    }) && s.in_body(e.site.start)
                         && self.result.departure.is_none(),
                     "bad jump"
                 );
