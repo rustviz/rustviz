@@ -369,10 +369,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         span: Span,
     ) -> Check<Value> {
         let turn = self
-            .open
+            .turns
             .iter()
-            .copied()
-            .find(|&t| self.turns[t].fork.extent == stage.choice)
+            .position(|t| t.fork.extent == stage.choice)
             .ok_or(Error::Choices)?;
         let leaf = self
             .supplier(stage.supply.arm_value, &value)?
@@ -383,11 +382,30 @@ impl<'tcx> Machine<'_, 'tcx> {
         };
         let result = lowered::classify(self.tcx, self.file, self.body.local_decls[dst].ty, span)
             .map_err(|_| Error::Operand)?;
-        if result.is_reference() || result == Kind::Value(Ground::Unit) || self.install.is_some() {
+        if (result.is_reference() && !matches!(stage.receiver, outline::Receiver::Argument { .. }))
+            || result == Kind::Value(Ground::Unit)
+            || self.install.is_some()
+        {
             return Err(Error::Destination);
         }
+        // An adjustment of the whole choice can place the actual
+        // reference argument in a new local at the join. Its
+        // supplier still has to belong to this particular arm.
+        let (point, row) = if self.open.contains(&turn) {
+            (stage.supply.point, row)
+        } else {
+            let t = &self.turns[turn];
+            if !result.is_reference()
+                || !matches!(value.input, Input::From(i) if t.start<=i && i<t.end)
+                || t.end != self.events.len()
+                || site(self.file, span)? != stage.choice
+            {
+                return Err(Error::Choices);
+            }
+            (stage.choice.end, stage.choice.last)
+        };
         let saved = self.record(
-            stage.supply.point,
+            point,
             row,
             Save {
                 choice: stage.choice,

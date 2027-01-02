@@ -1823,6 +1823,78 @@ fn a_shared_borrow_cannot_explain_a_refused_read() {
 }
 
 #[test]
+fn an_address_argument_keeps_its_saved_value_and_its_actual_supplier() {
+    use history::Input;
+
+    refused(
+        "83/read_aloud",
+        "again",
+        |_, h| {
+            // The two literals have the same text on the same line.
+            // Even replacing the right one by its own block is wrong.
+            let turn = &h.turns[0];
+            let saved = h
+                .events
+                .iter_mut()
+                .find(|e| matches!(e.action, Action::Save { .. }))
+                .unwrap();
+            saved.arm_value = turn.fork.arms[turn.arm].body;
+            None
+        },
+        "wrong selected tail",
+    );
+
+    refused(
+        "83/read_a_page",
+        "read",
+        |_, h| {
+            // Keep the very same address at the call but bypass
+            // the receipt that ties it to the selected argument.
+            let (i, k) = h
+                .events
+                .iter()
+                .enumerate()
+                .find_map(|(i, e)| match e.action {
+                    Action::Save {
+                        input: Input::From(k),
+                        ..
+                    } => Some((i, k)),
+                    _ => None,
+                })
+                .unwrap();
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Call { args, .. } if args.first() == Some(&Input::From(i)) => {
+                        Some(args)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            args[0] = Input::From(k);
+            None
+        },
+        "wrong call or operand producer",
+    );
+
+    refused(
+        "83/give_a_point",
+        "play",
+        |_, h| {
+            let turn = &h.turns[0];
+            let receipt = &mut h.events[turn.end];
+            assert!(matches!(receipt.action, Action::Save { .. }));
+            // The last reborrow belongs to the whole if. Giving it
+            // the row of the supplying name would move it into one arm.
+            receipt.row = receipt.arm_value.unwrap().last;
+            None
+        },
+        "wrong deferred installation",
+    );
+}
+
+#[test]
 fn the_update_reads_the_target_after_the_selected_arm() {
     refused(
         "80/new_total",

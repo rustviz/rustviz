@@ -1661,7 +1661,9 @@ impl Book<'_> {
                         );
                         continue;
                     }
-                    if let Destination::Argument(call) = self.to[id] {
+                    if let Destination::Argument(call) | Destination::ChosenArgument(call) =
+                        self.to[id]
+                    {
                         let word = self.sent(id, *source, call);
                         // This view leaves no local end at which to
                         // restore write access through the parameter.

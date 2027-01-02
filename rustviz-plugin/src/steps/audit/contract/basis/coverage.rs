@@ -184,7 +184,9 @@ impl Reasons {
                 continue;
             };
             for arg in args {
-                let Input::From(operand) = *arg else { continue };
+                let Input::From(operand) = *arg.address(b.events) else {
+                    continue;
+                };
                 ensure!(operand < call, "argument position");
                 let (token, issues) = match b.events[operand].action {
                     Borrow {

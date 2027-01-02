@@ -160,7 +160,9 @@ fn arguments(h: &History) -> Result<()> {
             continue;
         };
         for input in args {
-            let Input::From(k) = *input else { continue };
+            let Input::From(k) = *input.address(&h.events) else {
+                continue;
+            };
             let mut issues = Vec::new();
             let origin = match h.events[k].action {
                 Borrow { receipt, .. } => {
@@ -231,7 +233,9 @@ fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
             }
             Call { ref args, .. } => {
                 for input in args {
-                    let Input::From(k) = *input else { continue };
+                    let Input::From(k) = *input.address(&h.events) else {
+                        continue;
+                    };
                     if let Borrow { source, access, .. } = h.events[k].action {
                         if access.kind == BorrowKind::Reserved {
                             any.insert(source.slot, (i, Loss::Activation(i)));

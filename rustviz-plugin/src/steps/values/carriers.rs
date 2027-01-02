@@ -107,7 +107,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     return Err(Error::Carrier);
                 };
                 for input in args {
-                    let Input::From(operand) = *input else {
+                    let Input::From(operand) = *input.address(events) else {
                         continue;
                     };
                     let Some(value) = operands.get(&operand) else {
@@ -154,7 +154,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 let mut needs = BTreeSet::new();
                 let mut leaves = BTreeSet::new();
                 for route in requires {
-                    match args.get(route.position) {
+                    match args.get(route.position).map(|a| a.address(events)) {
                         Some(Input::Constant) => {} // a string literal
                         Some(Input::From(k)) => {
                             let origin = operands.get(k).ok_or(Error::Carrier)?;
@@ -410,7 +410,9 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
             Call { args, .. } => {
                 let mut granted = vec![];
                 for input in args {
-                    let Input::From(k) = *input else { continue };
+                    let Input::From(k) = *input.address(events) else {
+                        continue;
+                    };
                     let root = match events[k].action {
                         Borrow {
                             source,

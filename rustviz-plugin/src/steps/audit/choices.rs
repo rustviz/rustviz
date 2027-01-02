@@ -247,7 +247,6 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
         }
         if self.reason != Reason::DropCall {
             if let Some(call) = super::application::Application::find(self.types, e) {
-                let takes_reference = call.takes_reference(self.types);
                 if matches!(call.head, super::application::Head::Function) {
                     self.visit_expr(call.prefix);
                 }
@@ -263,7 +262,7 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
                                     hir::MatchSource::Normal | hir::MatchSource::Postfix
                                 )
                         );
-                    self.direct = Some((arg.hir_id, takes_reference));
+                    self.direct = Some((arg.hir_id, call.waiting_at(self.types, arg)));
                     self.visit_expr(arg);
                 }
                 (self.argument, self.direct) = saved;

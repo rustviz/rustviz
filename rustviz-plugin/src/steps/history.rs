@@ -417,6 +417,22 @@ pub(super) enum Input {
     Computed(Id),
 }
 
+impl Input {
+    /// The selection records where the argument was supplied.
+    /// A loan still belongs to the underlying access. Saving
+    /// the argument gives nobody a new loan or a new binding.
+    pub fn address<'a>(&'a self, events: &'a [Event]) -> &'a Self {
+        if let Self::From(k) = *self {
+            if let Some(Action::Save { result, input, .. }) = events.get(k).map(|e| &e.action) {
+                if result.is_reference() {
+                    return input;
+                }
+            }
+        }
+        self
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Cause {
     Replace(Slot),

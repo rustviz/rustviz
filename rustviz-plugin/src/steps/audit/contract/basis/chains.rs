@@ -294,7 +294,7 @@ impl Basis<'_> {
                         let mut needs = BTreeSet::new();
                         let mut leaves = BTreeSet::new();
                         for r in requires {
-                            let origin = match args[r.position] {
+                            let origin = match *args[r.position].address(self.events) {
                                 Input::Constant => Origin::Literal,
                                 Input::From(v) if v < id => match self.events[v].action {
                                     Borrow { .. } => {
@@ -520,7 +520,9 @@ impl Basis<'_> {
                 }
                 Call { args, requires, .. } => {
                     for (position, a) in args.iter().enumerate() {
-                        let Input::From(k) = *a else { continue };
+                        let Input::From(k) = *a.address(self.events) else {
+                            continue;
+                        };
                         let Some(w) = arguments.get(&k) else { continue };
                         ensure!(w.call == i, "operand owed to another call");
                         let mut end = operation(i - 1);

@@ -445,7 +445,10 @@ fn operands(
         let Call { args, .. } = &h.events[call].action else {
             bail!("missing operand call")
         };
-        let input = args.get(formal.argument).context("missing formal input")?;
+        let input = args
+            .get(formal.argument)
+            .context("missing formal input")?
+            .address(&h.events);
         let operand = if let Some(l) = formal.local() {
             let v = locals.get(&l).context("missing operand local")?;
             ensure!(v.name.is_none(), "unsaved argument");
@@ -476,7 +479,7 @@ fn operands(
             continue;
         };
         for input in args {
-            let Input::From(operand) = *input else {
+            let Input::From(operand) = *input.address(&h.events) else {
                 continue;
             };
             let mut extra = required.inputs(h, operand)?;

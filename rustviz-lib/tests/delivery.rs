@@ -789,7 +789,7 @@ fn accounting(
                     .iter()
                     .filter_map(|f| f.notice.as_ref())
                     .collect::<Vec<_>>(),
-                [&IfWithReference, &IfWithReference, &MatchWithReference]
+                [&IfWithReference, &MatchWithReference]
             );
             assert!(gap(r, "n", 15));
         }
@@ -1981,7 +1981,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "in_an_argument",
             include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
-            (3, 0, 3),
+            (4, 0, 2),
         ),
         (
             "only_a_place",
@@ -4081,6 +4081,21 @@ fn moves_and_omissions_reach_the_library() {
         (
             "change_pencil",
             include_str!("../../rustviz-plugin/steps/80/change_pencil.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "read_aloud",
+            include_str!("../../rustviz-plugin/steps/83/read_aloud.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "read_a_page",
+            include_str!("../../rustviz-plugin/steps/83/read_a_page.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "give_a_point",
+            include_str!("../../rustviz-plugin/steps/83/give_a_point.rs"),
             (2, 0, 0),
         ),
         (

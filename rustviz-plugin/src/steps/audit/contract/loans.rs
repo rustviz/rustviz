@@ -158,7 +158,7 @@ impl Loans<'_> {
     fn lifetime_input(&self, slot: Slot, receipt: Option<Id>, arg: Id, call: Id) -> Result<Site> {
         let h = self.h;
         ensure!(
-            matches!(&h.events[call].action, Action::Call {args, ..} if args.contains(&Input::From(arg))),
+            matches!(&h.events[call].action, Action::Call {args, ..} if args.iter().any(|a| a.address(h.events)==&Input::From(arg))),
             "unrelated argument"
         );
         let names = |k: Id| {

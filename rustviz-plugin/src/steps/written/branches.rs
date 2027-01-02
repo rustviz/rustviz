@@ -290,8 +290,8 @@ impl Cost {
 
 // A result position passes the same destination to every tail.
 // For an assignment or argument this is a temporary. Computations
-// and tests remain straight. A call holding a reference in its list
-// of arguments cannot enclose a choice during their evaluation.
+// and tests remain straight. No earlier address can wait
+// through a later choice on this step.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Operand,
@@ -368,14 +368,14 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             Ok(Cost::ONE)
         }
-        Form::Call { args, .. } => {
-            // An earlier argument can wait through a later choice.
-            // On this step no saved address crosses that choice.
-            let borrowed = args.iter().any(|a| a.ty.is_reference());
+        Form::Call { path, args, .. } => {
             let mut cost = Cost::ONE;
+            let mut held = false;
             for arg in args {
                 let at = match &arg.form {
-                    Form::Choose { arms, .. } if borrowed => {
+                    Form::Choose { arms, .. }
+                        if held || (arg.ty.is_reference() && arg.site.start < path.end) =>
+                    {
                         return Err((
                             match arms[0].label {
                                 Label::Case { .. } => MatchWithReference,
@@ -393,6 +393,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
                     _ => Position::Argument,
                 };
                 cost.then(expression(arg, at)?);
+                held |= arg.ty.is_reference();
             }
             Ok(cost)
         }

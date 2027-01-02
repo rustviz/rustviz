@@ -321,16 +321,19 @@ fn supply<'h>(
     };
     let leaf = e.arm_value.context("which arm supplied this value?")?;
     ensure!(
-        !reference(result)
-            && result != &Kind::UNIT
-            && choice.start < leaf.start
-            && leaf.end <= choice.end,
+        result != &Kind::UNIT && choice.start < leaf.start && leaf.end <= choice.end,
         "wrong result"
     );
     if let Input::From(k) = *input {
-        ensure!(k < i && h.events[k].row == e.row, "wrong supplying row");
+        ensure!(
+            k < i
+                && (h.events[k].row == e.row
+                    || (reference(result) && c.deliveries.get(&i) == Some(&(k, usize::MAX)))),
+            "wrong supplying row"
+        );
         let (kind, source) = match &h.events[k].action {
             Action::Read { source, .. } => (&c.columns[source.slot].kind, source.token),
+            Action::Borrow { source, .. } if reference(result) => (result, source.token),
             Action::Load { source, result, .. } => (result, source.token),
             Action::Call { path, result, .. } => (result, *path),
             Action::Build { shape, result, .. } => (result, shape.head),
@@ -342,7 +345,10 @@ fn supply<'h>(
         );
         Ok((result, leaf, Some(k)))
     } else {
-        ensure!(scalar(result), "missing whole operand");
+        ensure!(
+            scalar(result) || (*result == Kind::STR && *input == Input::Constant),
+            "missing whole operand"
+        );
         if let Input::Computed(k) = *input {
             let (ty, site) = Contract::calculated(h, k, i, seen)?;
             ensure!(ty == *result && site == leaf, "wrong result of calculation");
@@ -409,7 +415,11 @@ pub(super) fn argument(
         .context("no arm for argument")?;
     ensure!(
         turn.start <= i
-            && i < turn.end
+            && (i < turn.end
+                || (i == turn.end
+                    && reference(kind)
+                    && source.is_some_and(|k| turn.start <= k && k < turn.end)
+                    && h.positions[i] == choice.end))
             && turn.end <= call
             && seen.insert(i)
             && arm.start <= leaf.start

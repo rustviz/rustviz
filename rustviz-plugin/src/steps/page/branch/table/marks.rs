@@ -65,6 +65,17 @@ impl Marks {
                 }
             }
         }
+        // A selected argument already needs its sign on each
+        // arm. A result discarded after the join gets its own.
+        signs.retain(|&call, _| {
+            let Call { args, .. } = &h.events[call].action else {
+                return false;
+            };
+            !args.iter().any(|a| match *a {
+                Input::From(k) => matches!(h.events[k].action, Save { .. }),
+                _ => false,
+            })
+        });
         signs
     }
 
@@ -217,7 +228,10 @@ impl Marks {
                 }
                 if let Use::Call(j) = usage {
                     if let Input::From(k) = *input {
-                        if matches!(h.events[k].action, Read { .. }) || result.marked_result() {
+                        if matches!(h.events[k].action, Read { .. })
+                            || result.marked_result()
+                            || result.is_reference()
+                        {
                             return silent;
                         }
                     }

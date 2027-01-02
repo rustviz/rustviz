@@ -47,8 +47,15 @@ impl<'tcx> Application<'tcx> {
         })
     }
 
-    pub fn takes_reference(&self, types: &TypeckResults<'tcx>) -> bool {
-        self.operands().any(|e| types.expr_ty_adjusted(e).is_ref())
+    pub fn waiting_at(&self, types: &TypeckResults<'tcx>, arg: &hir::Expr<'tcx>) -> bool {
+        matches!(self.head, Head::Index(..))
+            || (matches!(self.head, Head::Method(_))
+                && self.prefix.hir_id == arg.hir_id
+                && types.expr_ty_adjusted(arg).is_ref())
+            || self
+                .operands()
+                .take_while(|a| a.hir_id != arg.hir_id)
+                .any(|a| types.expr_ty_adjusted(a).is_ref())
     }
 
     pub fn operands(&self) -> impl Iterator<Item = &'tcx hir::Expr<'tcx>> + '_ {

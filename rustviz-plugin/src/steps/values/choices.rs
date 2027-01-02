@@ -330,7 +330,9 @@ impl Schedule {
                         return Err(Error::Carrier);
                     };
                     for arg in args {
-                        let Input::From(operand) = *arg else { continue };
+                        let Input::From(operand) = *arg.address(&h.events) else {
+                            continue;
+                        };
                         let actual = h
                             .shared
                             .arguments

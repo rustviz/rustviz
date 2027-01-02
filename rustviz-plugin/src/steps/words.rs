@@ -2098,6 +2098,9 @@ impl Claim {
                 format!("The old {noun} of {name} is dropped.")
             }
             AfterDrop(name) => format!("Then the result moves into {name}."),
+            SuppliesArgument { call, ty: Kind::STR } => {
+                format!("This arm supplies a string literal of type &str to {call}.")
+            }
             SuppliesArgument { call, ty } => format!("This arm supplies {} to {call}.", ty.noun()),
             Install {
                 name,

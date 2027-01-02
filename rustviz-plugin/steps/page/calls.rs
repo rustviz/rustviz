@@ -214,6 +214,70 @@ fn two_anonymous_inputs_have_separate_signs_in_source_order() {
 }
 
 #[test]
+fn a_literal_argument_has_one_sign_on_each_arm() {
+    let p = draw("83/read_aloud");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let signs: Vec<_> = marks(&doc, "fn")
+        .filter(|s| s.attribute("data-rv-label") == Some("say"))
+        .collect();
+    assert_eq!(signs.len(), 5);
+    for ((line, start, end, call, indent, ways), s) in [
+        (9, 13, 19, 8, 4, "1"),
+        (10, 13, 18, 8, 4, "2"),
+        (11, 13, 19, 8, 4, "4"),
+        (16, 19, 23, 16, 4, "1"),
+        (16, 33, 37, 16, 4, "2"),
+    ]
+    .into_iter()
+    .zip(signs)
+    {
+        assert_eq!(s.attribute("data-rv-ways"), Some(ways));
+        assert_eq!(
+            s.attribute("data-tooltip-text"),
+            Some("This arm supplies a string literal of type &str to say.")
+        );
+        assert_eq!(
+            details(s)["pieces"],
+            serde_json::json!([[[line, start, end]], [[call, indent, indent + 3]]])
+        );
+    }
+}
+
+#[test]
+fn a_chosen_argument_can_forward_a_result_or_outlive_its_arm() {
+    let p = draw("83/read_a_page");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let passing=marks(&doc,"fn").find(|n| n.attribute("data-tooltip-text")==Some("The immutable reference that page returns is passed to page. Using it keeps back borrowed.")).unwrap();
+    assert_eq!(
+        details(passing)["pieces"],
+        serde_json::json!([[[9, 8, 12]], [[6, 15, 19]], [[9, 13, 18]]])
+    );
+    let mut ignored = marks(&doc, "fn").filter(|n| {
+        n.attribute("data-tooltip-text")
+            == Some("The immutable reference that page returns isn’t used.")
+    });
+    assert_eq!(ignored.next().unwrap().attribute("data-rv-ways"), Some("3"));
+    assert!(ignored.next().is_none());
+
+    let p = draw("83/give_a_point");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (arm, name, line) in [("1", "home", 9), ("2", "away", 11)] {
+        let mut arrows = marks(&doc, "arrow").filter(|n| {
+            n.attribute("data-rv-ways") == Some(arm)
+                && n.attribute("data-rv-to-label") == Some(name)
+                && n.attribute("data-rv-event") == Some("end_borrow")
+        });
+        let end = arrows.next().unwrap();
+        assert!(arrows.next().is_none());
+        assert!(at(end, "12", "point"));
+        assert_eq!(
+            details(end)["pieces"],
+            serde_json::json!([[[8, 4, 9]], [[line, 13, 17]]])
+        );
+    }
+}
+
+#[test]
 fn an_anchor_cannot_pull_a_pair_ahead_of_its_predecessor() {
     let p = draw("19/arrivals");
     assert!(p.get("notes").is_none(), "{:?}", p.get("notes"));

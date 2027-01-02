@@ -1705,6 +1705,13 @@ impl Reader<'_> {
                 ensure!(*index > 0, "zero arm number");
                 self.take(format!("Arm {index}"))?;
             }
+            SuppliesArgument {
+                call,
+                ty: Kind::STR,
+            } => {
+                self.take("This arm supplies a string literal of type &str to ")?;
+                self.take(call)?;
+            }
             Provides(t) | SuppliesArgument { ty: t, .. } => {
                 ensure!(!reference(t), "expected a value");
                 self.take("This arm supplies ")?;

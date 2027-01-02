@@ -679,6 +679,7 @@ fn visit<'tcx>(
                     match delivery.action {
                         Action::Return { .. } => returned(result, value, s, proof, locate)?,
                         Action::Write { .. } => (),
+                        Action::Save { ref result, .. } if result.is_reference() => (),
                         _ => bail!("wrong reference destination"),
                     }
                 }

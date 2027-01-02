@@ -79,7 +79,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
             return Err(Error::Order);
         };
         for arg in args {
-            if let Input::From(id) = *arg {
+            if let Input::From(id) = *arg.address(events) {
                 if let Action::Borrow { source, access, .. } = events[id].action {
                     if !access.through && access.kind != crate::steps::history::BorrowKind::Shared {
                         opaque[source.slot].push(i);

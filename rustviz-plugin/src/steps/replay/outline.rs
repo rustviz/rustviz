@@ -1211,13 +1211,8 @@ impl Outline {
             };
             let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
             let path = token(file, callee, true)?;
-            for (index, arg) in args.iter().enumerate() {
+            for (index, arg) in receiver.into_iter().chain(args).enumerate() {
                 if route.selected.contains_key(&arg.hir_id) {
-                    if !matches!(e.kind, E::Call(..))
-                        || args.iter().any(|a| types.expr_ty_adjusted(a).is_ref())
-                    {
-                        return Err(Error::Operand);
-                    }
                     arguments.push(Argument {
                         call: path,
                         index,

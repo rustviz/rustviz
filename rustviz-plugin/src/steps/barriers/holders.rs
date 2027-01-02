@@ -48,18 +48,18 @@ impl<'tcx> Search<'_, 'tcx> {
     // non-decision argument that privilege is gone, including in
     // further calls. A decision argument may itself have decisions
     // in its result positions.
-    fn arguments(
-        &mut self,
-        args: impl Iterator<Item = &'tcx hir::Expr<'tcx>> + Clone,
-        index: bool,
-    ) {
-        let reference = index
-            || args
-                .clone()
-                .any(|a| self.types.expr_ty_adjusted(a).is_ref());
+    fn arguments(&mut self, args: impl Iterator<Item = &'tcx hir::Expr<'tcx>>, index: bool) {
+        let mut held = index;
         let outer = self.part;
         for a in args {
             let direct = branch(a);
+            let reference = held
+                || (self.types.expr_ty_adjusted(a).is_ref()
+                    && matches!(
+                        self.positions.edges.get(&a.hir_id).map(|edge| edge.role),
+                        Some(crate::steps::roles::Role::Receiver)
+                    ));
+            held |= self.types.expr_ty_adjusted(a).is_ref();
             let enclosing = self.nesting.inside;
             if !direct || reference || self.types.expr_ty(a).is_unit() {
                 use crate::steps::roles::Role;

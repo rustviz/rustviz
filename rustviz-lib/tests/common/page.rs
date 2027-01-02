@@ -505,8 +505,90 @@ impl Source<'_> {
 mod loans;
 mod releases;
 
-// Recover the chosen input from the public geometry. An unused
-// result gets its own track only if no arrow belongs to the call.
+fn sign_endpoint(arrow: Node<'_, '_>, enter: bool) -> (usize, usize) {
+    let mut points = arrow
+        .first_element_child()
+        .unwrap()
+        .attribute("points")
+        .unwrap()
+        .split_whitespace();
+    let pt = (if enter {
+        points.next_back()
+    } else {
+        points.next()
+    })
+    .unwrap();
+    let (u, v) = pt.split_once(',').unwrap();
+    (u.parse().unwrap(), v.parse().unwrap())
+}
+
+// A choice gives the receiving function one sign for each
+// selected input. An unused result then stands on its own
+// track, after all those supplies. Match the other signs by
+// their endpoints and by the visits printed on each mark.
+fn after_selection<'a>(
+    group: Node<'a, 'a>,
+    result: Node<'a, 'a>,
+    source: &Source<'_>,
+    endpoints: &[(bool, Node<'a, 'a>)],
+) {
+    let key = result.attribute("data-rv-var").unwrap();
+    let support = mask(result, "data-rv-ways");
+    let d = caption(result, source);
+    let path = &d.pieces[0];
+    let start = source.bytes(path[0]).start as u64;
+    assert_eq!(d.items[0].fact["At"].as_u64(), Some(start));
+    let position = |n: Node<'_, '_>| {
+        let hit = n.first_element_child().unwrap();
+        (number(hit, "x") + 10, number(hit, "y") + 13)
+    };
+    let mut signs: Vec<_> = group
+        .children()
+        .filter(|n| {
+            n.attribute("data-rv-kind") == Some("fn")
+                && n.attribute("data-rv-var") == Some(key)
+                && n != &result
+        })
+        .collect();
+    let mut visits = 0;
+    for &sign in &signs {
+        let bits = mask(sign, "data-rv-ways");
+        assert_eq!(bits & support, bits);
+        let input = caption(sign, source);
+        assert!(input.pieces.contains(path));
+        if bits != support && input.pieces.get(1) == Some(path) {
+            assert!(position(sign).1 < position(result).1);
+            visits |= bits;
+        }
+    }
+    for &(enter, arrow) in endpoints {
+        let (u, v) = sign_endpoint(arrow, enter);
+        if !enter {
+            assert_eq!(arrow.attribute("data-rv-event"), Some("end_borrow"));
+        }
+        let endpoint = signs
+            .iter()
+            .position(|&n| {
+                let (x, y) = position(n);
+                x.abs_diff(u) == 10
+                    && y == v
+                    && mask(n, "data-rv-ways") == mask(arrow, "data-rv-ways")
+            })
+            .expect("own sign for the argument or return");
+        signs.swap_remove(endpoint);
+    }
+    for sign in signs {
+        assert!(sign
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with("This arm supplies "));
+        assert_eq!(&caption(sign, source).pieces[1], path);
+    }
+    assert_eq!(visits, support);
+}
+
+// Recover the chosen input from the public geometry on an
+// ordinary call. At a selection check each receipt separately.
 fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a str> {
     let mut signs = BTreeMap::new();
     let mut counts = BTreeMap::new();
@@ -551,23 +633,19 @@ fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a st
         let x = number(hit, "x") + 10;
         let y = number(hit, "y") + 13;
         let d = caption(sign, source);
+        if d.items[0].fact["At"].is_number() {
+            after_selection(
+                group,
+                sign,
+                source,
+                &endpoints.remove(id).unwrap_or_default(),
+            );
+            continue;
+        }
         let mut incoming = BTreeMap::new();
         let mut ends = BTreeMap::new();
         for (input, arrow) in endpoints.remove(id).unwrap_or_default() {
-            let mut points = arrow
-                .first_element_child()
-                .unwrap()
-                .attribute("points")
-                .unwrap()
-                .split_whitespace();
-            let pt = if input {
-                points.next_back()
-            } else {
-                points.next()
-            }
-            .unwrap();
-            let (u, v) = pt.split_once(',').unwrap();
-            let at = (u.parse::<usize>().unwrap(), v.parse::<usize>().unwrap());
+            let at = sign_endpoint(arrow, input);
             // Disjoint arrows can share a height. Order the
             // operands by their own facts and check both axes.
             let fact = &caption(arrow, source).items[0].fact;

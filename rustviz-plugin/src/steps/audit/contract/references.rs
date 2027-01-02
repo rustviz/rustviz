@@ -36,7 +36,7 @@ impl Contract {
                     let name = callee(file, f, h, i)?;
                     self.calls.insert(i, (name.clone(), *path));
                     for input in args {
-                        if let Input::From(k) = input {
+                        if let Input::From(k) = input.address(h.events) {
                             uses.insert(*k, (Receipt::Argument(name.clone()), Some(*path)));
                         }
                     }
@@ -106,7 +106,7 @@ impl Contract {
                 );
                 previous = Some(r.position);
                 let operand = args.get(r.position).context("missing argument position")?;
-                let k = match *operand {
+                let k = match *operand.address(h.events) {
                     Input::Constant if !mutable => continue,
                     Input::From(k) if k < i => k,
                     _ => bail!("not a reference operand"),
@@ -353,6 +353,16 @@ impl Contract {
             } else if let (Subject::Call(i), Fact::Release(_)) = (arrow.from, arrow.word.fact) {
                 at.entry(i).or_insert(id);
             }
+        }
+        // The receiving sign on each arm identifies its input.
+        // Date a discarded result at the call in this case.
+        for &k in &self.explained {
+            if let Some(Subject::Call(call)) = self.transfers.get(&k).map(|t| &t.to) {
+                at.remove(call);
+            }
+        }
+        for sign in self.free.values() {
+            at.remove(&sign.call);
         }
         let mut reads = BTreeMap::new();
         for &call in &self.unused {

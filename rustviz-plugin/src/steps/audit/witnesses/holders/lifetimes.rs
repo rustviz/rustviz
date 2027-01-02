@@ -192,7 +192,7 @@ impl Obligations {
             match &h.events[id].action {
                 Call { args, requires, .. } => {
                     for input in requires.iter().rev() {
-                        if let Input::From(i) = args[input.position] {
+                        if let Input::From(i) = *args[input.position].address(&h.events) {
                             ensure!(i < id, "late contributor");
                             stack.push(i);
                         }

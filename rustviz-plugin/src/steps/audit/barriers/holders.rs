@@ -42,13 +42,10 @@ impl<'tcx> Index<'_, 'tcx> {
             let Some(arg) = application.operands().find(|x| below.contains(&x.hir_id)) else {
                 continue;
             };
-            // A complete, non-unit decision is allowed as a value
-            // argument when no input borrows. Other operands cannot
-            // carry an intervening decision.
-            if !decision(arg)
-                || application.takes_reference(self.types)
-                || self.types.expr_ty(arg).is_unit()
-            {
+            // A reference taken by this operand only starts after
+            // dispatch. An earlier one may already be waiting.
+            let held = application.waiting_at(self.types, arg);
+            if !decision(arg) || held || self.types.expr_ty(arg).is_unit() {
                 use super::super::application::Head;
                 let prefix = application.prefix.hir_id == arg.hir_id;
                 match application.head {
@@ -68,7 +65,7 @@ impl<'tcx> Index<'_, 'tcx> {
                     e.span,
                 );
             } else if arg.hir_id == e.hir_id {
-                if application.takes_reference(self.types) {
+                if held {
                     self.add(
                         if conditional {
                             IfWithReference

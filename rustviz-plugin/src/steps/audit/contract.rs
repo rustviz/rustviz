@@ -1244,7 +1244,9 @@ impl Contract {
                         h.events[*k].row
                     }
                 };
-                if matches!(e.action, Write{target,..} if reference(&f.bindings[target.slot].ty)) {
+                if matches!(e.action, Write{target,..} if reference(&f.bindings[target.slot].ty))
+                    || matches!(e.action, Save { ref result, .. } if reference(result))
+                {
                     let stamp = match *input {
                         Input::Constant => {
                             (h.positions.partition_point(|&p| p < leaf.end), leaf.end)

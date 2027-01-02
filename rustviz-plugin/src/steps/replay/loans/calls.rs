@@ -508,7 +508,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let input = inputs
                 .get(argument)
-                .ok_or(bad(i, "missing reference argument"))?;
+                .ok_or(bad(i, "missing reference argument"))?
+                .address(&h.events);
             // A literal can occupy the operand directly. It has its
             // own region, but no variable access and no owner.
             let (actual, origin, from, carrier) = match &arg.node {
@@ -649,7 +650,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 .filter(|k| seen.insert(*k)),
                         );
                     }
-                    if let Input::From(k) = inputs[position] {
+                    if let Input::From(k) = *inputs[position].address(&h.events) {
                         leaves.extend(h.shared.contributors(k));
                     }
                     if result.is_mutable_reference() {

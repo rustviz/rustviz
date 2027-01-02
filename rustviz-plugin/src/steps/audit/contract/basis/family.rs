@@ -160,8 +160,10 @@ pub(super) fn ancestors(
                 {
                     Action::Call { args, requires, .. } => {
                         for route in requires {
-                            if let Input::From(v) =
-                                *args.get(route.position).context("missing selected input")?
+                            if let Input::From(v) = *args
+                                .get(route.position)
+                                .context("missing selected input")?
+                                .address(peer.events)
                             {
                                 ensure!(v < id, "address from a later operation");
                                 pending.push(v);

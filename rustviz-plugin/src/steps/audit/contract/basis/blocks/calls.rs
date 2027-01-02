@@ -144,7 +144,7 @@ impl Scan<'_> {
         }
         let k = self.need(At::Call(*path))?;
         for input in &inputs {
-            if let Input::From(i) = *input {
+            if let Input::From(i) = *input.address(self.basis.events) {
                 self.recipient(Some(i), Some(k))?;
             }
         }

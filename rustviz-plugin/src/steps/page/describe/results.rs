@@ -14,7 +14,7 @@ impl Book<'_> {
                 Receipt::Binding(self.body.columns[p.slot].label.clone()),
                 Some(p.token),
             ),
-            Destination::Argument(i) => {
+            Destination::Argument(i) | Destination::ChosenArgument(i) => {
                 let (name, site) = &self.body.calls[&i];
                 (Receipt::Argument(name.clone()), Some(*site))
             }

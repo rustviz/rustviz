@@ -186,7 +186,9 @@ impl Basis<'_> {
                 Call { args, .. } => {
                     let mut grants = Vec::new();
                     for input in args {
-                        let Input::From(k) = *input else { continue };
+                        let Input::From(k) = *input.address(self.events) else {
+                            continue;
+                        };
                         let root = match self.events[k].action {
                             Borrow {
                                 source,

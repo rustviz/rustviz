@@ -94,6 +94,9 @@ impl Scan<'_> {
                         Action::Write { target, input, .. } =>
                             reference(&self.basis.f.bindings[target.slot].ty)
                                 && *input == supplied.map_or(Input::Constant, Input::From),
+                        Action::Save { result, input, .. } =>
+                            *result == e.ty
+                                && *input == supplied.map_or(Input::Constant, Input::From),
                         Action::Return { input } =>
                             reference(&self.basis.f.result)
                                 && *input == supplied.map_or(Input::Constant, Input::From),
@@ -162,10 +165,10 @@ impl Scan<'_> {
     }
 
     // An immediate argument, update or assignment can require
-    // a visible temporary. A reference has its own private chain.
+    // a temporary. A selected address can have private reborrows.
     pub(super) fn operand(&mut self, value: &Expr) -> Result<Option<Id>> {
         let producer = self.expression(value)?;
-        if matches!(value.form, Form::Choose { .. }) && !reference(&value.ty) {
+        if matches!(value.form, Form::Choose { .. }) {
             let saved = self.need(At::Save(value.site))?;
             ensure!(
                 self.basis.events[saved].arm_value == Some(self.selected_tail(value)?),

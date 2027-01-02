@@ -4152,7 +4152,7 @@ fn omitted_choices_name_the_missing_form_and_only_its_functions() {
     assert_eq!(
         p["notes"],
         json!([
-            "Not drawn, because an `if` supplies an argument to a call that takes a reference: `waiting`, `choose`.",
+            "Not drawn, because an `if` supplies an argument to a call that takes a reference: `waiting`.",
             "Not drawn, because a `match` supplies an argument to a call that takes a reference: `number`."
         ])
     );
