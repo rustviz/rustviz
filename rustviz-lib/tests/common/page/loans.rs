@@ -469,6 +469,8 @@ pub(super) struct Question<'a> {
     invalid: Vec<Conflict>,
     moved_pointer: bool,
     pub may_be_empty: bool,
+    awaiting: bool,
+    ways: u64,
     // A rejected use can impose additional constraints even if
     // checking initialization already fails.
     path: Vec<Bytes>,
@@ -1410,15 +1412,15 @@ impl<'a> Loans<'a> {
                 assert!(premises.is_empty(), "{sentence}: {premises:?}");
             }
         }
-        if !read
+        let awaiting = !read
             && reference
             && other.is_none()
             && !moved
             && active.is_empty()
             && !may_be_empty
             && !extension
-            && invalid.is_empty()
-        {
+            && invalid.is_empty();
+        if awaiting {
             assert_eq!(sentence, format!("{name} has no value yet."));
         }
         let declaration = source.bytes(token);
@@ -1433,7 +1435,9 @@ impl<'a> Loans<'a> {
         // possible loans independently, including later installations
         // into a name that supplied this one before the installation.
         let mut demanded = Vec::new();
-        if !extension && (!invalid.is_empty() || moved_pointer) {
+        if !extension
+            && (!invalid.is_empty() || moved_pointer || awaiting || may_be_empty && reference)
+        {
             self.possible(source, root, headers, &mut demanded);
             assert!(
                 path.iter().all(|site| demanded.contains(site)),
@@ -1458,6 +1462,8 @@ impl<'a> Loans<'a> {
             moved_pointer,
             missing,
             may_be_empty,
+            awaiting,
+            ways: extension::arrivals(mark),
             path,
             demanded,
             actual: origins.actual,

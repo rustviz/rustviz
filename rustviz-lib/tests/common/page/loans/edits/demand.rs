@@ -1,6 +1,7 @@
 //! The edit can fill a gap before an existing use. rustc may
 //! label that use even when the edited name holds this very loan.
-//! Demand the same diagnostic with the label on the insertion too.
+//! A conflict reaching the insertion must survive moving the existing
+//! demands away. A conflict induced beyond the insertion must vanish.
 use super::*;
 use alternatives::Original;
 use serde_json::Value;
@@ -46,68 +47,76 @@ impl<'a> Visit<'a> for Statement {
     }
 }
 
-pub(super) fn separate(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Goal {
+    Insertion,
+    Absent,
+}
+
+type Changes = BTreeMap<(usize, String), String>;
+
+fn witness(e: &Value) -> &Value {
+    let mut spans = e["spans"].as_array().unwrap().iter().filter(|s| later(s));
+    let s = spans.next().expect("no later use");
+    assert!(spans.next().is_none(), "ambiguous later use");
+    s
+}
+
+fn shadow(
     source: &Source<'_>,
+    file: &syn::File,
     q: &Question<'_>,
     original: &Original<'_>,
-    connected: &BTreeMap<usize, &Bytes>,
-) -> Control {
-    let file = syn::parse_file(source.text).unwrap();
-    let mut changes = BTreeMap::new();
-    for (&index, &issue) in connected {
-        let mut spans = original.errors[index]["spans"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|s| later(s));
-        let named = bytes(spans.next().unwrap());
-        assert!(spans.next().is_none());
-        // This use follows the conflict. It can be on either
-        // side of the insertion.
-        let demand = if named.end <= original.offset {
-            named
-        } else {
-            assert!(named.start >= original.offset + original.stmt.len());
-            named.start - original.stmt.len()..named.end - original.stmt.len()
-        };
-        let name = source.text[demand.clone()].trim_start_matches(['*', '&', ' ']);
-        let mut candidates = q.headers.iter().filter_map(|(&slot, (_, _, decl, ..))| {
-            let ty = q.loans.types.get(slot)?;
-            if source.token(*decl) != name {
-                return None;
-            }
-            let mut path = Vec::new();
-            q.loans.possible(source, slot, q.headers, &mut path);
-            path.contains(issue).then_some(ty)
-        });
-        let ty = candidates
-            .next()
-            .expect("later use of a connected reference");
-        assert!(candidates.next().is_none(), "ambiguous later use");
-        let mut statement = Statement {
-            prefix: file.shebang.as_deref().map_or(0, str::len),
-            demand,
-            start: None,
-        };
-        statement.visit_file(&file);
-        let start = statement.start.unwrap();
-        assert_ne!(
-            q.spelling.trim_start_matches("r#"),
-            name.trim_start_matches("r#")
-        );
-        // Further controls isolating alternative issues keep
-        // the very same byte locations for both ends.
-        assert!(q
-            .invalid
-            .iter()
-            .flat_map(|c| &c.pairs)
-            .all(|p| p.issue.end <= start && p.site.end <= start));
-        // A fresh binding of the same type, independent of the
-        // lifetime of the old one. Compile only.
-        let shadow =
-            format!("let mut {name}: {ty} = {{ fn supply<T>()->T {{loop{{}}}} supply() }}; ");
-        changes.insert((start, name), shadow);
-    }
+    issue: &Bytes,
+    named: Bytes,
+) -> ((usize, String), String) {
+    // This use follows the conflict. It can be on either
+    // side of the insertion.
+    let demand = if named.end <= original.offset {
+        named
+    } else {
+        assert!(named.start >= original.offset + original.stmt.len());
+        named.start - original.stmt.len()..named.end - original.stmt.len()
+    };
+    let name = source.text[demand.clone()].trim_start_matches(['*', '&', ' ']);
+    let mut candidates = q.headers.iter().filter_map(|(&slot, (_, _, decl, ..))| {
+        let ty = q.loans.types.get(slot)?;
+        if source.token(*decl) != name {
+            return None;
+        }
+        let mut path = Vec::new();
+        q.loans.possible(source, slot, q.headers, &mut path);
+        path.contains(issue).then_some(ty)
+    });
+    let ty = candidates
+        .next()
+        .expect("later use of a connected reference");
+    assert!(candidates.next().is_none(), "ambiguous later use");
+    let mut statement = Statement {
+        prefix: file.shebang.as_deref().map_or(0, str::len),
+        demand,
+        start: None,
+    };
+    statement.visit_file(file);
+    let start = statement.start.unwrap();
+    assert_ne!(
+        q.spelling.trim_start_matches("r#"),
+        name.trim_start_matches("r#")
+    );
+    // Further controls isolating alternative issues keep
+    // the very same byte locations for both ends.
+    assert!(q
+        .invalid
+        .iter()
+        .flat_map(|c| &c.pairs)
+        .all(|p| p.issue.end <= start && p.site.end <= start));
+    // A fresh binding of the same type, independent of the
+    // lifetime of the old one. Compile only.
+    let shadow = format!("let mut {name}: {ty} = {{ fn supply<T>()->T {{loop{{}}}} supply() }}; ");
+    ((start, name.to_owned()), shadow)
+}
+
+fn probe(source: &Source<'_>, original: &Original<'_>, changes: &Changes) -> Control {
     let mut base = source.text.to_owned();
     for (&(start, _), shadow) in changes.iter().rev() {
         base.insert_str(start, shadow);
@@ -123,45 +132,149 @@ pub(super) fn separate(
     let mut edited = base.clone();
     edited.insert_str(offset, original.stmt);
     let errors = diagnostics(&edited).unwrap();
-    // Keep every issue, conflict, code and other label exactly.
-    // Only the specified secondary span may change its target.
-    let shifted = |at: Bytes| {
-        let mut dx = 0;
-        for (&(start, _), shadow) in &changes {
-            let cut = if start < original.offset {
-                start
-            } else {
-                start + original.stmt.len()
-            };
-            if cut <= at.start {
-                dx += shadow.len();
-            } else {
-                assert!(at.end <= cut);
-            }
-        }
-        at.start + dx..at.end + dx
-    };
-    assert_eq!(errors.len(), original.errors.len());
-    for (i, (a, b)) in original.errors.iter().zip(&errors).enumerate() {
-        assert_eq!(a["code"], b["code"]);
-        let spans = a["spans"].as_array().unwrap();
-        let changed = b["spans"].as_array().unwrap();
-        assert_eq!(spans.len(), changed.len());
-        for (old, new) in spans.iter().zip(changed) {
-            assert_eq!(old["label"], new["label"]);
-            assert_eq!(old["is_primary"], new["is_primary"]);
-            if connected.contains_key(&i) && later(old) {
-                assert!(covers(new, &inserted), "{new:?}");
-            } else {
-                assert_eq!(shifted(bytes(old)), bytes(new));
-            }
-        }
-    }
     Control {
         source: base,
         edited,
         errors,
         offset,
         inserted,
+    }
+}
+
+// Map a whole span across the new declarations, in either direction.
+// A site used as evidence cannot straddle or come from a control.
+fn relocate(mut at: Bytes, original: &Original<'_>, changes: &Changes, back: bool) -> Bytes {
+    let mut prior = 0;
+    for (&(start, _), s) in changes {
+        let cut = start
+            + if start < original.offset {
+                0
+            } else {
+                original.stmt.len()
+            };
+        let dx = if back { 0 } else { prior };
+        if at.end <= cut + dx {
+            break;
+        }
+        if back {
+            assert!(cut + s.len() <= at.start);
+            at = at.start - s.len()..at.end - s.len();
+        } else {
+            assert!(cut + dx <= at.start);
+            at = at.start + s.len()..at.end + s.len();
+        }
+        prior += s.len();
+    }
+    at
+}
+
+fn same_report(a: &Value, b: &Value, connected: bool, position: impl Fn(&Value) -> Bytes) -> bool {
+    let old = a["spans"].as_array().unwrap();
+    let new = b["spans"].as_array().unwrap();
+    a["code"] == b["code"]
+        && old.len() == new.len()
+        && old.iter().zip(new).all(|(x, y)| {
+            x["label"] == y["label"]
+                && x["is_primary"] == y["is_primary"]
+                && ((connected && later(x)) || position(x) == bytes(y))
+        })
+}
+
+pub(super) fn separate(
+    source: &Source<'_>,
+    q: &Question<'_>,
+    original: &Original<'_>,
+    connected: &BTreeMap<usize, (&Bytes, Goal)>,
+) -> Control {
+    let file = syn::parse_file(source.text).unwrap();
+    let mut changes = Changes::new();
+    let mut pending: BTreeMap<_, _> = connected
+        .keys()
+        .map(|&i| (i, bytes(witness(&original.errors[i]))))
+        .collect();
+
+    loop {
+        // If two uses lie in different scopes, separating one may
+        // reveal the second. Require a new statement and declaration
+        // on every iteration, each with its own path to the issue.
+        let before = changes.len();
+        for (index, named) in std::mem::take(&mut pending) {
+            let (position, decl) = shadow(source, &file, q, original, connected[&index].0, named);
+            changes.insert(position, decl);
+        }
+        assert!(changes.len() > before, "no new connected use");
+        let control = probe(source, original, &changes);
+        let mut actual = control.errors.iter().peekable();
+        let translate = |s: &Value, back| relocate(bytes(s), original, &changes, back);
+        for (i, a) in original.errors.iter().enumerate() {
+            let goal = connected.get(&i).map(|p| p.1);
+            let matches = |b: &Value| same_report(a, b, goal.is_some(), |s| translate(s, false));
+            // Only a designated forward effect may be absent. Every
+            // surviving report keeps its code, order, primary and all
+            // secondary labels. Only the named use may have shifted.
+            let Some(b) = actual.next_if(|b| matches(b)) else {
+                assert_eq!(
+                    goal,
+                    Some(Goal::Absent),
+                    "missing report {i}: {a}, remaining {:?}",
+                    actual.peek()
+                );
+                continue;
+            };
+            if let Some(goal) = goal {
+                let w = witness(b);
+                if covers(w, &control.inserted) {
+                    assert_eq!(goal, Goal::Insertion);
+                } else {
+                    pending.insert(i, translate(w, true));
+                }
+            }
+        }
+        assert!(actual.next().is_none(), "unexpected control report");
+        if pending.is_empty() {
+            return control;
+        }
+    }
+}
+
+#[test]
+fn the_only_variable_site_is_the_last_use() {
+    let old = serde_json::json!({"code":{"code":"E0506"},"spans":[
+        {"is_primary":false,"byte_start":15,"byte_end":17,"label":"borrowed here"},
+        {"is_primary":true,"byte_start":25,"byte_end":26,"label":"assigned to here"},
+        {"is_primary":false,"byte_start":47,"byte_end":48,"label":"borrow later used here"}
+    ]});
+    let mut new = old.clone();
+    new["spans"][2]["byte_start"] = 36.into();
+    new["spans"][2]["byte_end"] = 38.into();
+    assert!(same_report(&old, &new, true, bytes));
+    assert!(!same_report(&old, &new, false, bytes));
+    for n in 0..2 {
+        let mut other = new.clone();
+        other["spans"][n]["byte_end"] = 27.into();
+        assert!(!same_report(&old, &other, true, bytes));
+    }
+    new["spans"][2]["label"] = "used".into();
+    assert!(!same_report(&old, &new, true, bytes));
+}
+
+#[test]
+fn shadows_on_either_side_of_the_edit_have_distinct_origins() {
+    let changes = Changes::from([
+        ((4, "q".to_owned()), "abc".to_owned()),
+        ((6, "p".to_owned()), "de".to_owned()),
+        ((6, "r".to_owned()), "f".to_owned()),
+    ]);
+    let original = Original {
+        source: "",
+        edited: "",
+        offset: 6,
+        stmt: "**",
+        inserted: &(6..8),
+        errors: &[],
+    };
+    for (before, after) in [(1..4, 1..4), (4..6, 7..9), (6..8, 9..11), (8..9, 14..15)] {
+        assert_eq!(relocate(before.clone(), &original, &changes, false), after);
+        assert_eq!(relocate(after, &original, &changes, true), before);
     }
 }

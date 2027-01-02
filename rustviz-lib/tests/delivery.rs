@@ -1641,6 +1641,11 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "successive_demands",
+            include_str!("../../rustviz-plugin/steps/136/successive_demands.rs"),
+            (7, 0, 0),
+        ),
+        (
             "shorter",
             include_str!("../../rustviz-plugin/steps/135/shorter.rs"),
             (7, 0, 0),

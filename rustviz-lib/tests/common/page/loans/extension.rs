@@ -3,7 +3,7 @@
 //! both the choice of diagnostic and the grammar in the plugin.
 use super::*;
 
-fn arrivals(mark: Node<'_, '_>) -> u64 {
+pub(super) fn arrivals(mark: Node<'_, '_>) -> u64 {
     if mark.has_attribute("data-rv-ways") {
         mask(mark, "data-rv-ways")
     } else {
@@ -51,7 +51,10 @@ impl Arms {
     }
 
     fn on(&self, source: &Source<'_>, site: Token, ways: u64) -> u64 {
-        let byte = source.bytes(site).start;
+        self.intersect(source.bytes(site).start, ways)
+    }
+
+    pub(super) fn intersect(&self, byte: usize, ways: u64) -> u64 {
         self.0
             .iter()
             .filter(|leg| leg.body.contains(&byte))

@@ -247,6 +247,16 @@ impl Question<'_> {
         let mut collision = false;
         let mut additional = BTreeMap::<usize, BTreeSet<usize>>::new();
         let mut connected = BTreeMap::new();
+        // The original obstacle can be earlier than the proposed
+        // use even for a conflict outside the actual receipt chain.
+        // A sibling arm cannot take a direct demand from this edit.
+        let consequence = |site: &Bytes| {
+            if site.end <= offset && self.loans.arms.intersect(site.start, self.ways) != 0 {
+                demand::Goal::Insertion
+            } else {
+                demand::Goal::Absent
+            }
+        };
         for (index, err) in errors.iter().enumerate() {
             let code = err["code"]["code"].as_str().unwrap_or("");
             let spans = err["spans"].as_array().unwrap();
@@ -263,7 +273,7 @@ impl Question<'_> {
                     .iter()
                     .any(|(site, kind)| *kind == exclusive && secondary(site))
             };
-            if (!self.invalid.is_empty() || self.moved_pointer)
+            if (!self.invalid.is_empty() || self.moved_pointer || !self.demanded.is_empty())
                 && !on_edit
                 && matches!(
                     code,
@@ -281,7 +291,7 @@ impl Question<'_> {
                 let matches_issue =
                     |site: &Bytes| if end { primary(site) } else { secondary(site) };
                 let original = self.path.iter().find(|site| matches_issue(site));
-                let mut linked = false;
+                let mut linked = None;
                 for (anchor, c) in self.invalid.iter().enumerate() {
                     for (i, p) in c.pairs.iter().enumerate() {
                         let (issue, site) = (&p.issue, &p.site);
@@ -317,39 +327,29 @@ impl Question<'_> {
                             }
                             expired.insert((anchor, i));
                             reasons.insert((anchor, action));
-                            linked = true;
+                            let goal = consequence(site);
+                            if let Some(old) = linked.replace(goal) {
+                                assert_eq!(old, goal);
+                            }
                         }
                     }
                 }
-                if self.extension && linked {
-                    // A newly connected component can have a later
-                    // requirement already in the unedited program.
-                    assert!(
-                        later
-                            || spans.iter().any(|s| s["is_primary"] == false
-                                && s["label"]
-                                    .as_str()
-                                    .is_some_and(|l| l.contains("later used"))),
-                        "{}",
-                        context()
-                    );
-                } else if linked && !later {
-                    // Even a conflict on the actual chain can
-                    // connect a later demand. Require the label
-                    // on the insertion under a separate control.
-                    assert!(annotation.is_none() && !self.extension, "{}", context());
-                    connected.insert(index, original.unwrap());
+                if let Some(goal) = linked {
+                    if !later {
+                        assert!(annotation.is_none(), "{}", context());
+                        if !self.extension {
+                            assert_eq!(goal, demand::Goal::Insertion, "{}", context());
+                        }
+                        connected.insert(index, (original.unwrap(), goal));
+                    }
                 } else {
-                    assert!(later, "{}", context());
-                }
-                if !linked {
                     // The edited use can need a lifetime beyond
                     // the actual chain. Such an error must be extra,
                     // uniquely identified and separately reproducible.
                     let issued = if let Some(site) = original {
                         site
                     } else {
-                        assert!(!self.extension && annotation.is_none(), "{}", context());
+                        assert!(!self.extension && later, "{}", context());
                         let mut found = self
                             .demanded
                             .iter()
@@ -364,25 +364,40 @@ impl Question<'_> {
                         additional.entry(j).or_default().insert(index);
                         issue
                     };
-                    assert!(
-                        spans.iter().any(|s| {
-                            let start = s["byte_start"].as_u64().unwrap() as usize;
-                            let stop = s["byte_end"].as_u64().unwrap() as usize;
-                            s["is_primary"] == !end
-                                && translated(issued).end <= start
-                                && stop <= shift(offset)
-                                && s["label"].as_str().is_some_and(|label| match code {
-                                    "E0502" => label.contains("mutable borrow"),
-                                    "E0499" => label.contains("second mutable borrow"),
-                                    "E0503" => label.contains("use of borrowed"),
-                                    "E0505" => label.contains("move out of"),
-                                    "E0506" => label.contains("assigned to here"),
-                                    _ => label.contains("dropped here"),
-                                })
-                        }),
-                        "{}",
-                        context()
-                    );
+                    let mut obstacles = spans.iter().filter(|s| {
+                        let start = s["byte_start"].as_u64().unwrap() as usize;
+                        let stop = s["byte_end"].as_u64().unwrap() as usize;
+                        s["is_primary"] == !end
+                            && translated(issued).end <= start
+                            && (stop <= shift(offset) || start >= shift(offset) + stmt.len())
+                            && s["label"].as_str().is_some_and(|label| match code {
+                                "E0502" => label.contains("mutable borrow"),
+                                "E0499" => label.contains("second mutable borrow"),
+                                "E0503" => label.contains("use of borrowed"),
+                                "E0505" => label.contains("move out of"),
+                                "E0506" => label.contains("assigned to here"),
+                                _ => label.contains("dropped here"),
+                            })
+                    });
+                    let obstacle = obstacles.next().unwrap_or_else(|| panic!("{}", context()));
+                    assert!(obstacles.next().is_none(), "{}", context());
+                    let stop = obstacle["byte_end"].as_u64().unwrap() as usize;
+                    if later {
+                        assert!(stop <= shift(offset), "{}", context());
+                    } else {
+                        // A second effect through an existing demand.
+                        // No such effect pays for a missing first pair.
+                        assert!(
+                            original == Some(issued)
+                                && annotation.is_none()
+                                && issued.end <= offset,
+                            "{}",
+                            context()
+                        );
+                        let start = obstacle["byte_start"].as_u64().unwrap() as usize;
+                        let goal = consequence(&(start..stop));
+                        connected.insert(index, (issued, goal));
+                    }
                 }
             } else {
                 assert!(on_edit, "{}", context());
@@ -423,7 +438,7 @@ impl Question<'_> {
                         partial = true;
                     }
                     "E0382" if self.moved_pointer && self.spent.is_empty() => spent = true,
-                    "E0381" if self.may_be_empty && !self.read => empty = true,
+                    "E0381" if (self.awaiting || self.may_be_empty) && !self.read => empty = true,
                     "E0382" if !self.spent.is_empty() => {
                         spent |= self.moved_pointer;
                         let before = moved.len();
@@ -456,19 +471,32 @@ impl Question<'_> {
             assert!(!empty && annotation.is_none(), "{}", context());
             self.without_moves(source, offset, &stmt, &inserted);
         } else {
-            assert_eq!(empty, self.may_be_empty, "{}", context());
+            assert_eq!(empty, self.awaiting || self.may_be_empty, "{}", context());
         }
         assert_eq!(collision, self.self_conflict.is_some(), "{}", context());
+        let typed;
+        let base = if annotation.is_some() {
+            // Keep the annotation through the exclusion controls.
+            typed = format!(
+                "{}{}",
+                &edit[..shift(offset)],
+                &edit[shift(offset) + stmt.len()..]
+            );
+            typed.as_str()
+        } else {
+            source.text
+        };
         let original = alternatives::Original {
-            source: source.text,
+            source: base,
             edited: &edit,
-            offset,
+            offset: shift(offset),
             stmt: &stmt,
             inserted: &inserted,
             errors: &errors,
         };
         for (i, reported) in additional {
-            original.additional(&self.demanded[i], &reported);
+            let at = &self.demanded[i];
+            original.additional(&(shift(at.start)..shift(at.end)), &reported);
         }
         let control;
         let original = if connected.is_empty() {
