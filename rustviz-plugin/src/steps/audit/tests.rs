@@ -2754,7 +2754,7 @@ fn a_let_leg_cannot_use_the_subject_as_its_pattern() {
 
 #[test]
 fn a_target_must_not_claim_its_siblings_ink() {
-    for source in ["24/reach", "22/eight", "23/smaller_choice"] {
+    for source in ["24/reach", "22/eight", "23/smaller_choice", "134/enum_data"] {
         with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
@@ -5346,11 +5346,19 @@ fn the_calls_and_returns_on_the_line_of_a_split_have_their_own_spacing() {
 }
 
 #[test]
+fn a_three_way_match_needs_no_extra_tracks_for_wide_calls() {
+    with_grid("134/enum_data", |grid| {
+        assert_eq!(grid.slope_below, [grid.last(10)].into());
+        assert_eq!(grid.slope_above, [grid.first(14)].into());
+    });
+}
+
+#[test]
 fn a_wide_join_keeps_each_gap_even_when_there_is_no_upper_ring() {
     with_grid("34/eight_values", |grid| {
         let join = grid.last(13);
         assert!(grid.slope_below.is_empty());
-        assert_eq!(grid.slope_above, (0..=5).map(|i| join - 36 * i).collect());
+        assert_eq!(grid.slope_above, (0..=2).map(|i| join - 36 * i).collect());
     });
 }
 
@@ -6028,6 +6036,48 @@ fn a_field_label_its_words_and_links_must_say_the_same_thing() {
             assert!(
                 publish(tcx, &file, &records, p).is_err(),
                 "published {from} as {to}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_strip_halfway_down_the_middle_ray_would_claim_another_arm() {
+    with_compiler("134/enum_data", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for side in [0, 1] {
+            let mut p = page::render(&file, &records);
+            let d = Document::parse(&p.timeline_panel).unwrap();
+            let middle = d
+                .descendants()
+                .filter(|n| n.attribute("data-rv-kind") == Some("leg"))
+                .nth(1)
+                .unwrap();
+            let line = middle.children().nth(side).unwrap().first_child().unwrap();
+            let span = line.attribute_node("points").unwrap();
+            let mut points = span
+                .value()
+                .split_whitespace()
+                .map(|s| {
+                    let (x, y) = s.split_once(',').unwrap();
+                    (x, y.parse::<i64>().unwrap())
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(points.len(), 2);
+            assert_eq!(points[0].0, points[1].0);
+            assert_eq!(points[1].1 - points[0].1, 4);
+            points[side].1 += if side == 0 { -4 } else { 4 };
+            let changed = points
+                .iter()
+                .map(|(x, y)| format!("{x},{y}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            p.timeline_panel.replace_range(span.range_value(), &changed);
+            let error = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("leg target across a sibling"),
+                "{error:#}"
             );
         }
     });

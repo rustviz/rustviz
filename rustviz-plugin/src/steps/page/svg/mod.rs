@@ -374,15 +374,15 @@ impl Artist<'_> {
         for l in &j.legs {
             let attrs = self.leg("leg", l.ways, &[]);
             write!(self.out, r#"<g {attrs} {who}>"#).unwrap();
-            // Close to a ring the ink is its own target. Widen only
-            // the outer part, where no transparent stroke can cover
-            // another leg. A short central ray has the least room.
-            let offset = if x == l.x && j.shoulder == 16 {
-                12
+            // The ink itself remains a target up to the ring.
+            // In a fan the broadened strip starts three quarters
+            // of the way to the knee. Opposite rays can start
+            // halfway along as before. Round just the abscissa.
+            let (mid, offset) = if j.legs.len() > 2 {
+                ((x + 3 * l.x + 2) / 4, 3 * j.shoulder / 4)
             } else {
-                j.shoulder / 2
+                (x.midpoint(l.x), j.shoulder / 2)
             };
-            let mid = x.midpoint(l.x);
             if let Some((a, before)) = upper {
                 let knee = (l.x, a + j.shoulder);
                 self.segment(

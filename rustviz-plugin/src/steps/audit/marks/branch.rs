@@ -524,7 +524,7 @@ impl<'a> Ink<'a> {
                 a.is_some() == fork.columns.iter().any(|&s| !fork.starts(family, s)),
                 "missing or extra upper ring"
             );
-            let mut width = 0;
+            let mut extra = 0;
             for &s in &fork.columns {
                 let ring = self.rings.get(&(s, k)).context("missing rings")?;
                 ensure!(
@@ -534,8 +534,13 @@ impl<'a> Ink<'a> {
                 );
                 let mut previous = None;
                 let mut left = None;
+                let mut prior_axis = None;
+                let mut nearest = Px::MAX;
                 for &ways in &fork.choices {
                     let &(x, _) = self.legs.get(&(s, ways)).context("missing leg")?;
+                    if let Some(last) = prior_axis.replace(x) {
+                        nearest = nearest.min(x - last);
+                    }
                     let (mut lo, mut hi) = (x, x);
                     for (&(_, inner), &(z, _)) in self.legs.range((s, 0)..=(s, Ways::MAX)) {
                         if inner & ways == inner {
@@ -555,16 +560,24 @@ impl<'a> Ink<'a> {
                 let first = left.context("empty fork")?;
                 let last = previous.context("empty fork")?;
                 ensure!(first + last == 2 * ring.x, "uncentered fork");
-                width = width.max(last - first);
+                if fork.choices.len() > 2 {
+                    // Measure the child axes themselves. A nested
+                    // child may reserve several lanes on one side.
+                    let radius = last - ring.x;
+                    ensure!(
+                        nearest >= 66 && 2 * radius <= 7 * nearest,
+                        "invalid fan spacing"
+                    );
+                    let tracks = if radius <= nearest {
+                        0
+                    } else if radius <= 3 * nearest {
+                        1
+                    } else {
+                        2
+                    };
+                    extra = extra.max(tracks);
+                }
             }
-            // Measure the furthest apart child lanes, even if the
-            // child junctions are nested. Their slopes may consume
-            // whole tracks, which must then be free of other marks.
-            let extra = if fork.choices.len() > 2 {
-                ((width - 132).max(0) + 65) / 66
-            } else {
-                0
-            };
             let bottom = fork.syntax.join;
             let top = fork.syntax.test.last;
             ensure!(

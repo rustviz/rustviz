@@ -517,7 +517,7 @@ impl Drawing<'_> {
                     .unwrap_or_else(|| self.allocate(row, Track::default()))
             });
         let mut columns = vec![];
-        let mut spread = 0;
+        let mut extra = 0;
         for &s in &slots {
             let original = self.pen[s].take();
             if let Some(pen) = original {
@@ -528,12 +528,20 @@ impl Drawing<'_> {
             } else {
                 original.map(|p| p.brush)
             };
-            let width: usize = arms
+            let widths: Vec<_> = arms
                 .iter()
                 .map(|a| a.widths.get(&s).copied().unwrap_or(1))
-                .sum();
+                .collect();
+            let width: usize = widths.iter().sum();
+            // Compare the radius of the fan with the closest pair
+            // of knees. Both lengths are in half-lanes. Widening a
+            // whole lane for a call sign changes neither number.
+            if widths.len() > 2 {
+                let pair = widths.windows(2).map(|p| p[0] + p[1]).min().unwrap();
+                let radius = width - 1;
+                extra = extra.max(usize::from(radius > pair) + usize::from(radius > 3 * pair));
+            }
             let span = (width - 1) * self.pitch[s];
-            spread = spread.max(span);
             let left = self.x[s] - span / 2;
             let j = Junction {
                 slot: s,
@@ -548,13 +556,6 @@ impl Drawing<'_> {
             };
             columns.push((original, j, left, vec![]));
         }
-        // Leave room for the rays to separate. Binary splits point
-        // in opposite directions even when one side contains a fork.
-        let extra = if arms.len() > 2 {
-            spread.saturating_sub(2 * LANE).div_ceil(LANE)
-        } else {
-            0
-        };
         let shoulder = KNEE + PITCH * extra;
         if let Some(t) = top {
             self.rows[row]

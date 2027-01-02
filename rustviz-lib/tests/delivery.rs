@@ -1641,6 +1641,11 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "enum_data",
+            include_str!("../../rustviz-plugin/steps/134/enum_data.rs"),
+            (1, 0, 0),
+        ),
+        (
             "pointed_test",
             include_str!("../../rustviz-plugin/steps/133/pointed_test.rs"),
             (9, 0, 0),

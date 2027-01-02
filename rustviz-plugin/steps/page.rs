@@ -4689,7 +4689,7 @@ fn the_result_can_carry_the_only_join() {
                 })
                 .collect();
             let start = strokes.iter().map(|line| line[0]).max().unwrap();
-            let end = start + 16 + 36 * if count == 8 { 5 } else { 0 };
+            let end = start + 16 + 36 * if count == 8 { 2 } else { 0 };
             if label == "if result" {
                 assert_eq!(strokes, [vec![start, end]]);
             } else {
