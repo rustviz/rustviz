@@ -4,6 +4,73 @@ use super::*;
 use crate::steps::words::{Across, Extension, Obstruction};
 
 impl Reader<'_> {
+    fn addresses(&mut self, targets: &[Referent], mutable: bool) -> Result<()> {
+        ensure!(targets.len() >= 2, "missing alternative");
+        self.take(" is ")?;
+        let article = if mutable { "a mutable" } else { "an immutable" };
+        let ordinary = |t: &&Referent| match t {
+            Referent::Result(call) => call.ends_with(']'),
+            Referent::Reborrow(_) | Referent::ResultSlice(_) => false,
+            _ => true,
+        };
+        let names = targets.iter().filter(ordinary).cloned().collect::<Vec<_>>();
+        let n = targets.len() - names.len();
+        let mut prior = false;
+        for (i, t) in targets.iter().filter(|t| !ordinary(t)).enumerate() {
+            if i > 0 {
+                self.take(if i + 1 == n && names.is_empty() {
+                    ", or "
+                } else {
+                    ", "
+                })?;
+            }
+            match t {
+                Referent::Result(call) => {
+                    self.take(if prior {
+                        "the one"
+                    } else if mutable {
+                        "the mutable reference"
+                    } else {
+                        "the immutable reference"
+                    })?;
+                    self.take(" that ")?;
+                    self.take(call)?;
+                    self.take(" returned")?;
+                    prior = true;
+                }
+                Referent::Reborrow(call) => {
+                    self.take(article)?;
+                    self.take(" reborrow of the reference that ")?;
+                    self.take(call)?;
+                    self.take(" returned")?;
+                }
+                Referent::ResultSlice(call) => {
+                    self.take("a slice of the String that ")?;
+                    self.take(call)?;
+                    self.take("’s result refers to")?;
+                }
+                _ => bail!("expected a call"),
+            }
+        }
+        if !names.is_empty() {
+            if n != 0 {
+                self.take(", or ")?;
+            }
+            if prior {
+                self.take("one to ")?;
+            } else {
+                self.take(article)?;
+                self.take(" reference to ")?;
+            }
+            if let [only] = &names[..] {
+                self.object_name(only)?;
+            } else {
+                self.objects(&names)?;
+            }
+        }
+        Ok(())
+    }
+
     fn conflict(&mut self, group: &[Obstruction], before: Option<&Obstruction>) -> Result<()> {
         let o = &group[0];
         ensure!(!o.causes.is_empty(), "missing cause of loss");
@@ -101,16 +168,9 @@ impl Reader<'_> {
             Ok(())
         };
         if !a.targets.is_empty() {
-            ensure!(a.targets.len() >= 2, "missing alternative");
             next(self)?;
             self.take(x)?;
-            self.take(if allowed.through().is_some() {
-                " is a mutable"
-            } else {
-                " is an immutable"
-            })?;
-            self.take(" reference to ")?;
-            self.objects(&a.targets)?;
+            self.addresses(&a.targets, allowed.through().is_some())?;
         }
         if a.empty {
             next(self)?;

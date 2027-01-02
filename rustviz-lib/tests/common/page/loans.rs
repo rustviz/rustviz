@@ -1027,8 +1027,12 @@ impl<'a> Loans<'a> {
             );
             assert!(!exclusive);
         }
-        let object = sentence.starts_with(&format!("{name} is a mutable reference to "))
-            || sentence.starts_with(&format!("{name} is an immutable reference to "));
+        let article = if pointer { "a mutable" } else { "an immutable" };
+        let kind = if pointer { "mutable" } else { "immutable" };
+        let object = sentence.starts_with(&format!("{name} is {article} reference to "))
+            || sentence.starts_with(&format!("{name} is the {kind} reference that "))
+            || sentence.starts_with(&format!("{name} is {article} reborrow of the reference that "))
+            || (!pointer && sentence.starts_with(&format!("{name} is a slice of the String that ")));
         let write = sentence.ends_with(&format!("You can read or write through {name}."));
         let reborrow = sentence.contains(" reborrow of the reference returned by ");
         let received = sentence.contains(" holds an immutable reference to ")
@@ -1082,9 +1086,15 @@ impl<'a> Loans<'a> {
                 assert!(links.contains(&site), "{sentence}");
                 if call.ends_with(']') {
                     assert!(sentence.contains(call), "{sentence}");
+                } else if self.returns.slices.contains(slot) && self.returns.via_string.contains(&site) {
+                    assert!(sentence.contains(&format!("a slice of the String that {call}’s result refers to")), "{sentence}");
+                } else if self.returns.mutable.contains_key(&site) && !pointer {
+                    assert!(sentence.contains(&format!("reborrow of the reference that {call} returned")), "{sentence}");
                 } else {
                     assert!(
-                        sentence.contains(&format!("what {call} returned a reference to")),
+                        sentence.contains(&format!("the {kind} reference that {call} returned"))
+                            || sentence.contains(&format!("the one that {call} returned"))
+                            || (pointer && sentence.contains(&format!("a mutable reborrow of the reference that {call} returned"))),
                         "{sentence}"
                     );
                 }

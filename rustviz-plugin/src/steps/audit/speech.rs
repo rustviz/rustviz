@@ -596,33 +596,38 @@ impl Reader<'_> {
                 }
                 self.take(" ")?;
             }
-            match r {
-                Referent::External(_, parameter) => {
-                    self.take("what ")?;
-                    self.take(parameter)?;
-                    self.take(" pointed to on entry")?;
-                }
-                Referent::Literal => self.take("a string literal")?,
-                Referent::Received(name) => {
-                    self.take("what ")?;
-                    self.take(name)?;
-                    self.take(" first pointed to")?;
-                }
-                Referent::Result(name) if name.ends_with(']') => self.take(name)?,
-                Referent::Result(name) | Referent::Reborrow(name) | Referent::ResultSlice(name) => {
-                    if matches!(r, Referent::ResultSlice(_)) {
-                        self.take("a slice of ")?;
-                    }
-                    self.take("what ")?;
-                    self.take(name)?;
-                    self.take(" returned a reference to")?;
-                }
-                Referent::LocalSlice(name) => {
-                    self.take("a slice of ")?;
-                    self.take(name)?;
-                }
-                Referent::Local(n) => self.take(n)?,
+            self.object_name(r)?;
+        }
+        Ok(())
+    }
+
+    fn object_name(&mut self, r: &Referent) -> Result<()> {
+        match r {
+            Referent::External(_, parameter) => {
+                self.take("what ")?;
+                self.take(parameter)?;
+                self.take(" pointed to on entry")?;
             }
+            Referent::Literal => self.take("a string literal")?,
+            Referent::Received(name) => {
+                self.take("what ")?;
+                self.take(name)?;
+                self.take(" first pointed to")?;
+            }
+            Referent::Result(name) if name.ends_with(']') => self.take(name)?,
+            Referent::Result(name) | Referent::Reborrow(name) | Referent::ResultSlice(name) => {
+                if matches!(r, Referent::ResultSlice(_)) {
+                    self.take("a slice of ")?;
+                }
+                self.take("what ")?;
+                self.take(name)?;
+                self.take(" returned a reference to")?;
+            }
+            Referent::LocalSlice(name) => {
+                self.take("a slice of ")?;
+                self.take(name)?;
+            }
+            Referent::Local(n) => self.take(n)?,
         }
         Ok(())
     }

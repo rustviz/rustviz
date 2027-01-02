@@ -1599,8 +1599,8 @@ fn joint_names_distinguish_a_required_input_from_a_possible_address() {
                 "using p keeps b borrowed mutably",
             ),
             (
-                "b or what slot returned a reference to",
-                "b or what keep returned a reference to",
+                "reborrow of the reference that slot returned, or an immutable reference to b",
+                "reborrow of the reference that keep returned, or an immutable reference to b",
             ),
         ],
     );
@@ -1934,5 +1934,29 @@ fn a_selected_number_supplies_the_second_operand_of_the_written_operation() {
             None
         },
         "wrong selected tail",
+    );
+}
+
+#[test]
+fn a_result_alternative_names_its_supplier_and_preserves_a_reborrow() {
+    refuse_phrases(
+        "75/pass_on",
+        &[
+            (
+                "that view returned, or one to b",
+                "that show returned, or one to b",
+            ),
+            (
+                "that view returned, or one to b",
+                "that view returned, or one to a",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "79/after_slot",
+        &[(
+            "an immutable reborrow of the reference that slot returned",
+            "the immutable reference that slot returned",
+        )],
     );
 }

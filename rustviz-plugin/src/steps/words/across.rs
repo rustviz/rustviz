@@ -81,19 +81,56 @@ impl Obstruction {
 }
 
 impl Across {
+    // A call identifies a reference. A local identifies the object
+    // it points to. Keep alternatives in each group in source order.
+    fn addresses(&self, mutable: bool) -> String {
+        let (kind, article) = if mutable {
+            ("mutable", "a mutable")
+        } else {
+            ("immutable", "an immutable")
+        };
+        let mut phrases = Vec::new();
+        let mut objects = Vec::new();
+        let mut result = false;
+        for address in &self.targets {
+            match address {
+                Referent::Result(f) if !f.ends_with(']') => {
+                    phrases.push(if result {
+                        format!("the one that {f} returned")
+                    } else {
+                        format!("the {kind} reference that {f} returned")
+                    });
+                    result = true;
+                }
+                Referent::Reborrow(f) => phrases.push(format!(
+                    "{article} reborrow of the reference that {f} returned"
+                )),
+                Referent::ResultSlice(f) => {
+                    phrases.push(format!("a slice of the String that {f}’s result refers to"))
+                }
+                _ => objects.push(address.clone()),
+            }
+        }
+        if !objects.is_empty() {
+            let names = Referent::alternatives(&objects);
+            phrases.push(if result {
+                format!("one to {names}")
+            } else {
+                format!("{article} reference to {names}")
+            });
+        }
+        let options = match &phrases[..] {
+            [a, b] => format!("{a}, or {b}"),
+            _ => disjunction(&phrases),
+        };
+        format!("{} is {options}", self.name)
+    }
+
     pub(super) fn say(&self, allowed: Permissions, hidden: bool) -> String {
         let name = &self.name;
         let mut facts = vec![];
         if !self.targets.is_empty() {
-            let how = if allowed.through().is_some() {
-                "a mutable"
-            } else {
-                "an immutable"
-            };
-            facts.push(format!(
-                "{name} is {how} reference to {}",
-                Referent::alternatives(&self.targets)
-            ));
+            facts.push(self.addresses(allowed.through().is_some()));
         }
         if self.empty {
             facts.push(format!("{name} may have no value yet"));

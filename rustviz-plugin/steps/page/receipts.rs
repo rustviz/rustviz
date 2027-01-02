@@ -302,7 +302,7 @@ fn the_root_of_a_returned_pointer_and_the_name_receiving_it_can_have_different_e
     let after = marks(&d, "line").find(|&n| at(n, "18", "y")).unwrap();
     assert_eq!(
         after.attribute("data-tooltip-text"),
-        Some("y is an immutable reference to b or what slot returned a reference to.")
+        Some("y is an immutable reborrow of the reference that slot returned, or an immutable reference to b.")
     );
     for (name, start) in [("a", 23), ("b", 45)] {
         let owner = marks(&d, "line").find(|&n| at(n, "26", name)).unwrap();
@@ -522,4 +522,31 @@ fn a_missing_value_and_a_borrow_can_object_to_different_edits() {
     assert_eq!(line(30,"p"),"p may have no value yet. p may have moved on L25, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x. This borrow ends on L30.");
     assert_eq!(line(53,"p"),"p may have no value yet, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x. What p points to may be borrowed mutably by y. Any such borrow ends on L53 or L54.");
     assert_eq!(line(54,"p"),"p may have no value yet, so you can’t use p until you assign it a new value. What p points to may be borrowed mutably by y. This borrow ends on L54.");
+}
+
+#[test]
+fn a_call_can_be_an_alternative_to_a_local_or_to_another_call() {
+    for (file, row, name, text, links) in [
+        (
+            "75/pass_on",
+            "22",
+            "q",
+            "q is the immutable reference that view returned, or one to b.",
+            json!([[[16, 8, 9]], [[15, 12, 16]], [[14, 22, 23]], [[15, 8, 9]]]),
+        ),
+        (
+            "77/two_views_of_a_line",
+            "8",
+            "text",
+            "text is the immutable reference that as_str returned, or the one that trim returned.",
+            json!([[[4, 8, 12]], [[5, 13, 19]], [[7, 13, 17]]]),
+        ),
+    ] {
+        let page = draw(file);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let line = marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+        assert_eq!(line.attribute("data-rv-ways"), Some("3"));
+        assert_eq!(line.attribute("data-tooltip-text"), Some(text));
+        assert_eq!(details(line)["pieces"], links);
+    }
 }
