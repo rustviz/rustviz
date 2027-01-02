@@ -25,6 +25,31 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Kind::Shared(ground))
     }
 
+    /// The & supplied by the format expansion points at the element.
+    /// No copy or move of that element occurs between Index and the sink.
+    pub(super) fn printed_element(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        let base = self.pending.len();
+        let item = kind(
+            self.cx,
+            self.file,
+            self.types.hir_owner.def_id,
+            self.types.expr_ty(e),
+            e.span,
+        )?;
+        let ty = match item {
+            Kind::Value(t) => Kind::Shared(t),
+            _ => self.element_address(e, &item)?,
+        };
+        let form = self.subscript(e)?;
+        self.finish(base)?;
+        Ok(Expr {
+            site: self.file.written(e.span)?,
+            ungrouped: self.file.ungrouped(e)?,
+            ty,
+            form,
+        })
+    }
+
     pub(super) fn subscript(&mut self, e: &hir::Expr<'tcx>) -> Check<Form> {
         let Some(Application::Index {
             object: base,

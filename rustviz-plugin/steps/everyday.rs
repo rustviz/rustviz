@@ -174,7 +174,7 @@ fn the_boundary_is_the_producer_and_the_result_type() {
         [
             ("direct", "Inside"),
             ("owned", "Inside"),
-            ("reference", "Outside"),
+            ("reference", "Inside"),
             ("whole", "Inside"),
             ("calculation", "Inside"),
             ("indirect", "Outside"),

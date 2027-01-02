@@ -1246,6 +1246,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     let arms = loans::Arms::read(group, source);
     dates::chosen_list_inputs(group, source, f, &arms);
+    dates::printing::check(group, source, f, &arms);
     let mut loans = loans::Loans {
         arms,
         issues,

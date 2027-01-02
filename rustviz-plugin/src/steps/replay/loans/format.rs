@@ -1,6 +1,8 @@
 //! A formatting tuple carries several independent regions. Follow
 //! each field through its own reborrow and constructor before the
 //! record array joins their demands. Private loans have no event.
+mod fields;
+
 use super::{bad, calls, position, Check, PoloniusInput, Regions, Walk, Witness};
 use crate::steps::{
     formatting::instructions::{Expansion, Pack, Role},
@@ -403,109 +405,19 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if program.steps.get(&at) != Some(&(id, Role::Address(j))) || start >= until {
                         return Err(bad(start, "format address"));
                     }
-                    let (index, outer, event) = self.reserve(h, start, issues)?;
-                    let by = event.map(|operand| Holder::Argument { operand, call });
-                    self.packed.push(Held {
-                        start,
-                        until,
-                        index,
-                        by,
-                    });
-                    let events = self.events(start);
-                    let mut needed = Vec::new();
-                    let mut from = vec![outer];
-                    let mut regions = vec![];
-                    tcx.for_each_free_region(&b.local_decls[input.source].ty, |r| {
-                        regions.push(vid(r))
-                    });
-                    from.extend(regions.into_iter().collect::<Check<Vec<_>>>()?);
-                    if let Some(t) = program.temporaries.get(&input.source) {
-                        // The private address of a whole has a public
-                        // loan arrow. Its inner positions still have
-                        // to reach this field of the tuple.
-                        let expected = if t.whole {
-                            events == (k..k + 1)
-                                && matches!(h.events[k].action, Lend{value,..} if value+1==k)
-                        } else {
-                            events.is_empty() && events.start == k + 1
-                        };
-                        let witnesses = if t.whole {
-                            &mut proof.temporaries
-                        } else {
-                            &mut proof.scalars
-                        };
-                        if event.is_some()
-                            || !expected
-                            || !hidden.insert(index)
-                            || witnesses
-                                .insert(
-                                    k,
-                                    Witness {
-                                        index,
-                                        reserve: position(at),
-                                        owner: None,
-                                    },
-                                )
-                                .is_some()
-                        {
-                            return Err(bad(start, "format temporary issue"));
-                        }
-                    } else {
-                        if event != Some(k) || !events.contains(&k) {
-                            return Err(bad(start, "format issue"));
-                        }
-                        self.last_operand.record(call, k, &[index]);
-                        needed.push(k);
-                    }
-                    if b.local_decls[input.source].ty.is_ref() {
-                        let c = self
-                            .carriers
-                            .at(input.source, start)
-                            .ok_or(bad(start, "format source"))?;
-                        // A named pointer lends its slot as well as its contents.
-                        // A returned pointer lends a private slot. Its contents
-                        // come from the same call as on an ordinary delivery.
-                        let received = if event.is_some() {
-                            c.receipt == Some(h.shared.loans[&k].receipt)
-                        } else {
-                            c.receipt.is_none() && c.operand == Some(k)
-                        };
-                        if !received {
-                            return Err(bad(start, "format receipt"));
-                        }
-                        if from.get(1) != Some(&c.region) {
-                            return Err(bad(start, "format reference region"));
-                        }
-                        needed.extend(c.issues(&h.shared.results));
-                        if let Some(all) = self.origins.get(&input.source) {
-                            let by = Some(Holder::Argument { operand: k, call });
-                            self.packed.extend(all.iter().map(|&index| Held {
-                                start,
-                                until,
-                                index,
-                                by,
-                            }));
-                            self.last_operand.record(call, k, all);
-                        }
-                    }
-                    slots.copy(&mut proof, input.local, &from)?;
-                    if needed.is_empty() {
-                        continue;
-                    }
-                    if h.shared
-                        .arguments
-                        .insert(
-                            k,
-                            Waiting {
-                                call,
-                                issues: needed,
-                            },
-                        )
-                        .is_some()
-                    {
-                        return Err(bad(start, "duplicate format input"));
-                    }
-                    self.evidence.arguments.insert(k, input.local.index());
+                    self.format_field(
+                        h,
+                        input,
+                        k,
+                        fields::AddressProof {
+                            tcx,
+                            slots: &slots,
+                            proof: &mut proof,
+                            issues,
+                            until,
+                            hidden: &mut hidden,
+                        },
+                    )?;
                 }
                 slots.records(&mut proof, op, p)?;
                 let start = slots.steps[&p.borrow];

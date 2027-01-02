@@ -146,6 +146,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             // for a pointer) or materializes a computed result.
             inputs.push(match arg.kind {
                 E::Path(..) => FormatInput::Variable(self.place(arg)?),
+                E::Index(..) => FormatInput::Produced(Box::new(self.printed_element(arg)?)),
                 E::Call(..)
                 | E::MethodCall(..)
                 | E::Binary(..)

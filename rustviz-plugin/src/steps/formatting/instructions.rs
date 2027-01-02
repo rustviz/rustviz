@@ -41,8 +41,13 @@ pub(crate) struct Address {
 pub(crate) struct Temporary {
     pub producers: Vec<Location>,
     borrow: Location,
-    pub whole: bool,
-    pub dropped: bool,
+    storage: InputStorage,
+}
+
+enum InputStorage {
+    Private,
+    Owner { drops: bool },
+    Element,
 }
 
 pub(crate) struct Pack {
@@ -345,19 +350,20 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         for (i, (val, ty)) in fields.iter().zip(parts.iter()).enumerate().rev() {
             let local = moved(val)?;
             let loc = *self.before.last()?;
-            let source = self.address(local)?.as_local()?;
+            let place = self.address(local)?;
             let position = self.before.len();
-            let kind =
-                lowered::classify(self.tcx, self.file, self.ty(source), self.inv.span).ok()?;
-            if !self.same(ty, self.ty(local))
-                || !self.same(pointee(self.ty(local))?, self.ty(source))
-            {
+            let source = place.local;
+            let storage = self.storage_for(place, local)?;
+            if !self.same(ty, self.ty(local)) {
                 return None;
             }
             let address = self.body.source_info(loc).span;
             if self.body.local_decls[source].is_user_variable()
                 || (1..=self.body.arg_count).contains(&source.index())
             {
+                if place.as_local().is_none() {
+                    return None;
+                }
                 let token = self.file.original_site(address)?;
                 inputs.push((
                     position,
@@ -370,7 +376,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 ));
                 continue;
             }
-            let (token, producers) = self.input(source, address)?;
+            let (token, producers) = self.input(source, address, &storage)?;
             inputs.push((
                 position,
                 Address {
@@ -381,7 +387,6 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 },
             ));
             if source == mir::RETURN_PLACE
-                || kind.is_mutable_reference()
                 || self
                     .temporaries
                     .insert(
@@ -389,8 +394,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                         Temporary {
                             producers,
                             borrow: loc,
-                            whole: kind.marked_result(),
-                            dropped: kind.needs_drop(),
+                            storage,
                         },
                     )
                     .is_some()
@@ -799,7 +803,7 @@ impl Program {
                             && self
                                 .temporaries
                                 .get(&l)
-                                .is_some_and(|t| t.whole && !t.dropped)
+                                .is_some_and(|t| t.whole() && !t.drops())
                         {
                             let Some((expected, i, ctx)) = pending.pop() else {
                                 return Err((UnsupportedStatement, at));
@@ -851,7 +855,7 @@ impl Program {
                 {
                     let l = place.as_local().ok_or((Projection, at))?;
                     if !live.contains(&l)
-                        || !self.temporaries.get(&l).is_some_and(|t| t.dropped)
+                        || !self.temporaries.get(&l).is_some_and(|t| t.drops())
                         || pending.pop() != Some((l, i, at.ctxt()))
                     {
                         return Err((UnsupportedValue, at));
@@ -868,7 +872,7 @@ impl Program {
             if let Some(&(i, Role::Consume)) = self.steps.get(&loc) {
                 for a in &self.calls[i].addresses {
                     if let Some(value) = self.temporaries.get(&a.source) {
-                        if value.whole {
+                        if value.whole() {
                             pending.push((a.source, i, at.ctxt()));
                         }
                         if !live.contains(&a.source)
@@ -931,7 +935,7 @@ impl Program {
             visits.visit_terminator(bb.terminator(), loc);
             if visits.0.iter().any(|l| self.temporaries.contains_key(l))
                 && !matches!(bb.terminator().kind,T::Drop{place,replace:false,..}
-                    if place.as_local().is_some_and(|l| self.temporaries.get(&l).is_some_and(|t|t.dropped)))
+                    if place.as_local().is_some_and(|l| self.temporaries.get(&l).is_some_and(|t|t.drops())))
             {
                 return Err((Cleanup, bb.terminator().source_info.span));
             }

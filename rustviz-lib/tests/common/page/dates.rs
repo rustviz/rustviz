@@ -4,6 +4,7 @@ use super::*;
 use syn::{spanned::Spanned, visit::Visit, Expr};
 
 mod lists;
+pub(super) mod printing;
 pub(super) use lists::check as chosen_list_inputs;
 
 #[derive(Default)]
@@ -16,6 +17,7 @@ pub(super) struct Ends {
     initializers: BTreeMap<usize, Bytes>,
     dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
+    printed: BTreeMap<usize, printing::Place>,
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
     blocks: BTreeMap<usize, usize>,
     selected: BTreeMap<usize, Vec<lists::Input>>,
@@ -349,6 +351,9 @@ impl<'a> Visit<'a> for Ends {
                 expr => expr,
             };
             self.visit_expr(value);
+            if !list {
+                self.printed_input(m, value);
+            }
             if finish {
                 let plain = ungroup(value);
                 if matches!(plain, Expr::Path(_)) {

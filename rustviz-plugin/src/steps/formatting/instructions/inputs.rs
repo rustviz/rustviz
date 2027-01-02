@@ -42,9 +42,60 @@ impl Definitions {
     }
 }
 
-impl Reader<'_, '_> {
-    pub(super) fn input(&self, local: Local, address: Span) -> Option<(Site, Vec<Location>)> {
+impl<'tcx> Reader<'_, 'tcx> {
+    pub(super) fn storage_for(
+        &self,
+        place: mir::Place<'tcx>,
+        local: Local,
+    ) -> Option<InputStorage> {
+        let source = self.ty(place.local);
+        let target = self.ty(local);
+        match place.projection.as_ref() {
+            [P::Deref] if self.same(target, source) && pointee(target).is_some() => {
+                Some(InputStorage::Element)
+            }
+            [] if self.same(pointee(target)?, source) => {
+                let kind = lowered::classify(self.tcx, self.file, source, self.inv.span).ok()?;
+                if kind.marked_result() {
+                    Some(InputStorage::Owner {
+                        drops: kind.needs_drop(),
+                    })
+                } else {
+                    Some(InputStorage::Private)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn input(
+        &self,
+        local: Local,
+        address: Span,
+        storage: &InputStorage,
+    ) -> Option<(Site, Vec<Location>)> {
         let writes = self.definitions.0.get(&local)?;
+        if matches!(storage, InputStorage::Element) {
+            let [at] = writes[..] else { return None };
+            let span = self.body.source_info(at).span;
+            if span.from_expansion()
+                || !address.contains(span)
+                || self.body.terminator_loc(at.block) != at
+                || !matches!(
+                    self.body[at.block].terminator().kind,
+                    T::Call {
+                        call_source: mir::CallSource::OverloadedOperator,
+                        ..
+                    }
+                )
+            {
+                return None;
+            }
+            return Some((self.file.original_site(address)?, writes.clone()));
+        }
+        if matches!(*self.ty(local).kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
+            return None;
+        }
         if let [at] = writes[..] {
             let span = self.body.source_info(at).span;
             if (span.lo(), span.hi()) != (address.lo(), address.hi()) {
@@ -70,6 +121,16 @@ impl Reader<'_, '_> {
 }
 
 impl Temporary {
+    pub(in crate::steps) fn whole(&self) -> bool {
+        matches!(self.storage, InputStorage::Owner { .. })
+    }
+    pub(super) fn drops(&self) -> bool {
+        matches!(self.storage, InputStorage::Owner { drops: true })
+    }
+    pub(in crate::steps) fn element(&self) -> bool {
+        matches!(self.storage, InputStorage::Element)
+    }
+
     /// An explicit address of an indexed place forwards the address
     /// returned by Index. Check the actual destination of the call,
     /// even when two calls have the very same return type.

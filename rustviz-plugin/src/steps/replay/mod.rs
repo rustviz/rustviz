@@ -1288,7 +1288,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     {
                         return Err(Error::Operand);
                     }
-                    if temp.whole {
+                    if temp.whole() {
                         self.scratch[input.source.index()] = Some(value);
                         Input::From(self.record(
                             input.token.end,

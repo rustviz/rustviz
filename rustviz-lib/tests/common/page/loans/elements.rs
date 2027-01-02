@@ -24,6 +24,11 @@ impl<'a> Results<'a> {
             if !source.token(key[0]).starts_with('[') {
                 continue;
             }
+            // A bare subscript at the top of a printed argument is
+            // borrowed by the expansion, even when its item is Copy.
+            if dates::printing::borrowed(source, key[0]) {
+                continue;
+            }
             let owner = indexed(source, label, key);
             let mut inputs = group.children().filter(|m| {
                 m.attribute("data-rv-kind") == Some("arrow")
