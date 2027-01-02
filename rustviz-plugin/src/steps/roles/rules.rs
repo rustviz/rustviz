@@ -35,6 +35,8 @@ forms! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::steps) enum Input {
     Finish,
+    // A pattern may inspect a place without taking its value.
+    Subject,
     Argument,
     Calculation,
     Field,
@@ -107,10 +109,9 @@ impl Role {
             | Self::Else
             | Self::Condition
             | Self::Inverted
-            | Self::Matched
-            | Self::Tested
             | Self::Arm
             | Self::Assigned => Value(I::Finish),
+            Self::Matched | Self::Tested => Value(I::Subject),
             Self::Returned => Value(I::Return),
             Self::Argument(_) => Value(I::Call),
             Self::MethodArgument(_) | Self::Bound => Value(I::Argument),

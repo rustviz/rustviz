@@ -400,3 +400,49 @@ fn indirect_pattern_separates_the_real_arm_demands_from_the_default() {
         number[2]["source"]["receiver"]
     );
 }
+
+#[test]
+fn a_star_belongs_to_the_subject_even_for_an_unselected_arm() {
+    let rows = checked("132/starred");
+    assert!(
+        rows.iter().all(|r| r["decision"] == "Inside"),
+        "{:?}",
+        ledger(&rows)
+    );
+    let events = |name: &str, i: usize| {
+        let h = &rows.iter().find(|r| r["name"] == name).unwrap()["values"]["Ok"][i]["value"];
+        assert_eq!(h["turns"][0]["input"], json!({"From":1}));
+        let e = &h["events"];
+        assert_eq!(e[1]["op"], "Load");
+        assert!(e[1]["source"].get("receiver").is_none());
+        e
+    };
+    for (name, arm, op) in [
+        ("by_name", 0, "Read"),
+        ("by_number", 0, "Load"),
+        ("grouped", 0, "Borrow"),
+        ("change", 1, "Borrow"),
+        ("fallback", 1, "Load"),
+    ] {
+        let e = events(name, arm);
+        assert_eq!(e[2]["op"], op);
+        assert_eq!(e[2]["source"]["token"], e[1]["source"]["token"]);
+        assert_eq!(e[2]["source"]["receiver"], e[3]["target"]["token"]);
+        if name == "fallback" || name == "change" {
+            assert!(e[2].get("field").is_none());
+        } else {
+            assert_eq!(e[2]["field"]["path"], json!([1, 0]));
+        }
+    }
+    for i in 0..2 {
+        let e = events("grouped", i);
+        let name = e[1]["source"]["token"]["last"].as_u64().unwrap();
+        assert_eq!(e[1]["row"], name + 1);
+        if i == 0 {
+            assert_eq!(e[2]["row"], name + 2);
+        }
+    }
+    let paired = events("pair", 1);
+    assert_eq!(paired[2]["field"]["path"], json!([1, 0, 0]));
+    assert_eq!(paired[4]["field"]["path"], json!([1, 0, 1]));
+}

@@ -1641,6 +1641,11 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "starred",
+            include_str!("../../rustviz-plugin/steps/132/starred.rs"),
+            (9, 0, 0),
+        ),
+        (
             "inspect_option",
             include_str!("../../rustviz-plugin/steps/131/inspect_option.rs"),
             (7, 0, 0),

@@ -53,8 +53,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             ty::Adt(d, _)
                 if d.is_enum()
                     && (matches!(test.form, Form::Read { field: None, .. })
-                        || (subject.is_ref()
-                            && matches!(test.form, Form::Load { field: None, .. }))
+                        || matches!(test.form, Form::Load { field: None, .. })
                         || (input.span.at_least_rust_2024()
                             && matches!(test.form, Form::Call { .. }))) =>
             {
@@ -152,15 +151,20 @@ impl<'tcx> Reader<'_, 'tcx> {
         if !matches!(entrance, Entrance::Single(_)) && !names {
             return self.expr(body);
         }
-        if !matches!(input.kind,E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res,Res::Local(_)))
-            || !self.types.expr_adjustments(input).is_empty()
-        {
-            return Err(match entrance {
-                Entrance::Single(at) if !names => (Match, at),
-                _ => (PatternBinding, pat.span),
-            });
-        }
-        let subject = self.place(input)?;
+        let subject = match (input.kind, self.types.expr_adjustments(input)) {
+            (E::Path(hir::QPath::Resolved(_, p)), []) if matches!(p.res, Res::Local(_)) => {
+                self.place(input)?
+            }
+            (E::Unary(hir::UnOp::Deref, _), []) if !matches!(entrance, Entrance::Single(_)) => {
+                self.dereference(input, false)?
+            }
+            _ => {
+                return Err(match entrance {
+                    Entrance::Single(at) if !names => (Match, at),
+                    _ => (PatternBinding, pat.span),
+                })
+            }
+        };
         let head = self.file.written(pat.span)?;
         let at = self.file.written(body.span.source_callsite())?;
         let scope = self

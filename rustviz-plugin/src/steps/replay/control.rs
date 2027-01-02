@@ -103,7 +103,8 @@ impl<'tcx> Machine<'_, 'tcx> {
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
         let next = switch.target(targets, edge).ok_or(Error::Choices)?;
         let input = if let Some(test) = &switch.matching {
-            if let Some(local) = test.through {
+            if let Some(inspect) = &test.through {
+                let local = inspect.pointer;
                 let slot = self.outline.named(local).ok_or(Error::Binding)?;
                 let pointer = &self.body.local_decls[local];
                 let (Kind::Shared(inner) | Kind::Mutable(inner)) =
@@ -112,17 +113,22 @@ impl<'tcx> Machine<'_, 'tcx> {
                 else {
                     return Err(Error::Operand);
                 };
-                let token = token(self.file, test.span, false)?;
+                let (source, base) = if inspect.explicit {
+                    self.written_pointer(local, test.span)?
+                } else {
+                    let at = token(self.file, test.span, false)?;
+                    (Place::named(slot, at), at)
+                };
                 let id = self.record(
-                    token.end,
-                    token.last,
+                    source.token.end,
+                    base.last,
                     Load {
-                        source: Place::named(slot, token),
+                        source,
                         field: None,
                         result: Kind::Value(inner),
                         receipt: self.named[slot].ok_or(Error::Ownership)?,
                         implicit: false,
-                        base_end: token.end,
+                        base_end: base.end,
                         direct: None,
                     },
                 );

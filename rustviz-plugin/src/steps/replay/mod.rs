@@ -335,6 +335,20 @@ impl<'tcx> Machine<'_, 'tcx> {
     fn operand(&mut self, operand: &Operand<'tcx>, span: Span) -> Check<Value> {
         self.operand_at(operand, span, None)
     }
+    fn written_pointer(&mut self, local: Local, span: Span) -> Check<(Place, Site)> {
+        let outer = site(self.file, span)?;
+        let mut reads = self.outline.loads.range(outer.start..outer.end);
+        let (&at, &(source, base)) = reads.next().ok_or(Error::Operand)?;
+        if reads.next().is_some()
+            || source.token.end > outer.end
+            || self.outline.named(local) != Some(source.slot)
+        {
+            return Err(Error::Operand);
+        }
+        self.outline.loads.remove(&at);
+        Ok((source, base))
+    }
+
     fn operand_at(
         &mut self,
         operand: &Operand<'tcx>,
@@ -391,17 +405,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     f.token.last,
                 )
             } else {
-                let outer = site(self.file, span)?;
-                let mut reads = self.outline.loads.range(outer.start..outer.end);
-                let (&at, &(source, base)) = reads.next().ok_or(Error::Operand)?;
-                if reads.next().is_some()
-                    || source.token.end > outer.end
-                    || self.outline.named(local) != Some(source.slot)
-                    || result.moves()
-                {
-                    return Err(Error::Operand);
-                }
-                self.outline.loads.remove(&at);
+                let (source, base) = self.written_pointer(local, span)?;
                 (source, None, source.token.end, base.end, base.last)
             };
             if result.moves() {

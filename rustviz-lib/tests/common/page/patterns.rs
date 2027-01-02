@@ -91,8 +91,16 @@ impl Patterns {
     }
 
     pub(super) fn arm(&mut self, p: &Pat, mut subject: &syn::Expr) {
-        while let syn::Expr::Paren(g) = subject {
-            subject = &g.expr
+        let mut starred = false;
+        loop {
+            match subject {
+                syn::Expr::Paren(g) => subject = &g.expr,
+                syn::Expr::Unary(u) if !starred && matches!(u.op, syn::UnOp::Deref(_)) => {
+                    subject = &u.expr;
+                    starred = true;
+                }
+                _ => break,
+            }
         }
         if let syn::Expr::Path(v) = subject {
             if let Some(id) = v.path.get_ident() {

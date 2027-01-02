@@ -9,12 +9,18 @@ use crate::steps::history::{Label, Selector};
 pub(in crate::steps) struct Match {
     pub span: Span,
     pub tag: Option<mir::Local>,
-    // The switch inspects *p where the mention names p.
-    pub through: Option<mir::Local>,
+    pub through: Option<Inspection>,
     boolean: bool,
     // The switch on an if let is attributed to the one pattern.
     predicate: Option<Site>,
     labels: Vec<(Option<Site>, Selector)>,
+}
+
+// The switch inspects *p. The mention distinguishes *p from
+// a reference matched against a dereferencing pattern.
+pub(in crate::steps) struct Inspection {
+    pub pointer: mir::Local,
+    pub explicit: bool,
 }
 
 impl Match {
@@ -334,7 +340,12 @@ impl Markers {
             matching: Some(Match {
                 span,
                 tag,
-                through: (place != mentioned).then_some(place.local),
+                through: matches!(place.projection.as_ref(), [mir::PlaceElem::Deref]).then_some(
+                    Inspection {
+                        pointer: place.local,
+                        explicit: place == mentioned,
+                    },
+                ),
                 boolean: place_type(tcx, b, place, false).ok_or(bad)?.is_bool(),
                 predicate,
                 labels,

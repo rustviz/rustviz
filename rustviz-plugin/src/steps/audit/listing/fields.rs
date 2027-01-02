@@ -253,7 +253,7 @@ fn families<'tcx>(
     }
     let mut opened = std::collections::HashSet::new();
     for subject in &observed.patterns {
-        let Some(init) = subject.init else { continue };
+        let Some(init) = subject.base() else { continue };
         if let E::Path(hir::QPath::Resolved(_, p)) = init.kind {
             if let hir::def::Res::Local(id) = p.res {
                 subject.pat.walk_always(|pat| {
@@ -796,6 +796,13 @@ fn tail<'tcx>(
     Ok((e, extent))
 }
 
+struct PointerUse {
+    name: Site,
+    row: usize,
+    end: usize,
+    event: usize,
+}
+
 // A choice may have a closing parenthesis on a later line than
 // its closing brace. Check the complete occurrence before checking
 // any dates within it. An implicit else has no body at all.
@@ -803,7 +810,7 @@ fn choice<'tcx>(
     e: &'tcx hir::Expr<'tcx>,
     types: &ty::TypeckResults<'tcx>,
     t: &history::Turn,
-    loads: &mut BTreeMap<(usize, usize), (Site, usize, usize)>,
+    loads: &mut BTreeMap<(usize, usize), PointerUse>,
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<Option<(&'tcx hir::Expr<'tcx>, Site)>> {
     let fork = &t.fork;
@@ -857,23 +864,45 @@ fn choice<'tcx>(
         _ => bail!("no written choice"),
     };
     ensure!(locate(test.span) == Some(fork.test), "incomplete test");
-    // The mentioned place is the pointer. Scalar and tag
-    // switches read its referent at the same written name.
-    if types.expr_ty(test).is_ref() {
-        let E::Path(hir::QPath::Resolved(None, path)) = test.kind else {
+    // Require the decision to consume the read on its own
+    // subject. A written star also owes its ordinary date check
+    // when we visit the expression itself.
+    let pointer = match test.kind {
+        E::Unary(hir::UnOp::Deref, base)
+            if matches!(fork.arms[0].label, Label::Let { .. } | Label::Case { .. }) =>
+        {
+            Some((base, true))
+        }
+        _ if types.expr_ty(test).is_ref() => Some((test, false)),
+        _ => None,
+    };
+    if let Some((ptr, explicit)) = pointer {
+        let E::Path(hir::QPath::Resolved(None, path)) = ptr.kind else {
             bail!("unnamed subject")
         };
         let [segment] = path.segments else {
             bail!("qualified subject")
         };
         let id = locate(segment.ident.span).context("unlocated pointer")?;
-        let (place, row, k) = loads
-            .remove(&id.bounds())
+        let base = if explicit {
+            locate(ptr.span).context("missing pointer")?
+        } else {
+            id
+        };
+        let use_ = loads
+            .get(&id.bounds())
             .context("missing inspection through pointer")?;
         ensure!(
-            place == id && row == id.last && t.input == Input::From(k) && t.start == k + 1,
+            use_.name == id
+                && use_.row == base.last
+                && use_.end == base.end
+                && t.input == Input::From(use_.event)
+                && t.start == use_.event + 1,
             "wrong pointer inspection"
         );
+        if !explicit {
+            loads.remove(&id.bounds());
+        }
     }
     result_source(types, e, selected, locate)
 }
@@ -1334,13 +1363,19 @@ fn visit<'tcx>(
                 source,
                 field: None,
                 implicit: false,
+                base_end,
                 ..
             } => {
                 ensure!(
                     loads
                         .insert(
                             source.occurrence().bounds(),
-                            (source.token, event.row, index)
+                            PointerUse {
+                                name: source.token,
+                                row: event.row,
+                                end: *base_end,
+                                event: index
+                            }
                         )
                         .is_none(),
                     "two reads at one occurrence"
@@ -1386,11 +1421,15 @@ fn visit<'tcx>(
         };
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {
             if let Some(ptr) = locate(base.span) {
-                if let Some((_, &(name, row, _))) = loads.range((ptr.start, 0)..(ptr.end, 0)).next()
+                if let Some((_, &PointerUse { name, row, end, .. })) =
+                    loads.range((ptr.start, 0)..(ptr.end, 0)).next()
                 {
                     let (head, op) = leading(file, at)?;
                     ensure!(
-                        op == "*" && name.end <= ptr.end && end_row(file, at, head)? == row,
+                        op == "*"
+                            && name.end <= ptr.end
+                            && end == ptr.end
+                            && end_row(file, at, head)? == row,
                         "wrong date of copy through a pointer"
                     );
                     loads.remove(&name.bounds());
@@ -1557,7 +1596,7 @@ fn visit<'tcx>(
     ensure!(choices.next().is_none(), "extra choice");
     ensure!(mentions.next().is_none(), "extra mention");
     ensure!(suppliers.is_empty(), "extra arm value");
-    let unstarred = loads.into_values().map(|(_, _, k)| k).collect();
+    let unstarred = loads.into_values().map(|u| u.event).collect();
     ensure!(returns.is_empty(), "missing returning call");
     ensure!(wanted.is_empty(), "missing full expression");
     Ok((outside, unstarred))

@@ -11,6 +11,16 @@ pub(super) struct Subject<'tcx> {
     pub init: Option<&'tcx hir::Expr<'tcx>>,
     pub entry: Option<(&'tcx hir::Expr<'tcx>, bool)>,
 }
+impl<'tcx> Subject<'tcx> {
+    pub(super) fn base(&self) -> Option<&'tcx hir::Expr<'tcx>> {
+        let init = self.init?;
+        Some(match init.kind {
+            E::Unary(hir::UnOp::Deref, p) if self.entry.is_some() => p,
+            _ => init,
+        })
+    }
+}
+
 pub(super) fn verify<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
@@ -70,7 +80,18 @@ pub(super) fn verify<'tcx>(
             continue;
         }
         let init = l.init.context("uninitialized pattern")?;
-        let E::Path(hir::QPath::Resolved(None, path)) = init.kind else {
+        let ptr = l.base().context("missing subject")?;
+        let indirect = ptr.hir_id != init.hir_id;
+        if indirect {
+            ensure!(
+                matches!(*types.expr_ty(ptr).kind(),ty::Ref(_,t,_) if t==types.expr_ty(init))
+                    && types.type_dependent_def_id(init.hir_id).is_none()
+                    && types.expr_adjustments(ptr).is_empty()
+                    && types.expr_adjustments(init).is_empty(),
+                "wrong pointer for pattern"
+            );
+        }
+        let E::Path(hir::QPath::Resolved(None, path)) = ptr.kind else {
             bail!("missing subject")
         };
         let [segment] = path.segments else {
@@ -124,7 +145,7 @@ pub(super) fn verify<'tcx>(
             };
             base.arrival = Some(rhs_site);
         }
-        let mut pending = vec![(l.pat, types.expr_ty(init), Vec::new(), false)];
+        let mut pending = vec![(l.pat, types.expr_ty(init), Vec::new(), indirect)];
         let mut count = 0;
         while let Some((p, mut t, mut path, mut through)) = pending.pop() {
             let deref = matches!(p.kind, P::Ref(..))
@@ -345,7 +366,7 @@ pub(in crate::steps::audit::listing) fn pattern_limit(
     selections.visit_body(tcx.hir_body_owned_by(record.def));
     let types = tcx.typeck(record.def);
     for entry in selections.patterns {
-        let Some(init) = entry.init else { continue };
+        let Some(init) = entry.base() else { continue };
         let E::Path(hir::QPath::Resolved(None, path)) = init.kind else {
             continue;
         };

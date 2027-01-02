@@ -73,10 +73,10 @@ in parentheses represents any valid operand number.
 | Condition | Value(Finish) | Unary → Condition, Let → Condition |
 | Then | Value(Finish) |  |
 | Else | Value(Finish) |  |
-| Matched | Value(Finish) |  |
+| Matched | Value(Subject) |  |
 | Guard | Exclude(Match) |  |
 | Arm | Value(Finish) |  |
-| Tested | Value(Finish) |  |
+| Tested | Value(Subject) |  |
 | Returned | Value(Return) |  |
 | Array(0) | Exclude(Expression) |  |
 | Tuple(0) | Value(Field) |  |

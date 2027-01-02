@@ -1867,8 +1867,9 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn expr_in(&mut self, e: &hir::Expr<'tcx>, enclosing: Option<Use>) -> Check<Expr> {
         use super::roles::Input as I;
         let base = self.pending.len();
-        let usage = match self.positions.entry(e)? {
-            Entry::Value(I::Finish) | Entry::Condition => Use::Finish,
+        let entry = self.positions.entry(e)?;
+        let usage = match entry {
+            Entry::Value(I::Finish | I::Subject) | Entry::Condition => Use::Finish,
             Entry::Value(I::Argument) | Entry::Receiver => Use::Argument,
             Entry::Value(I::Call) => enclosing.unwrap_or(Use::Argument),
             Entry::Value(I::Statement | I::Tail) => enclosing.ok_or((MissingSource, e.span))?,
@@ -2004,7 +2005,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 // as its input. It may have selected just one field.
                 self.address(place, BorrowKind::Shared, &ty, None)?
             }
-            E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
+            // The consumer checks the type of a pattern subject.
+            // In particular a tag inspection can use a non-Copy enum.
+            E::Unary(hir::UnOp::Deref, _)
+                if !ty.is_reference() && (!ty.moves() || entry == Entry::Value(I::Subject)) =>
+            {
                 let place = self.dereference(e, false)?;
                 self.charge(place.token);
                 Form::Load {

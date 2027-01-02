@@ -146,7 +146,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             base: subject,
             site: subject.arrival.unwrap_or(self.file.written(init.span)?),
             ty: self.types.expr_ty(init),
-            through: false,
+            through: matches!(init.kind, E::Unary(hir::UnOp::Deref, _)),
             path: vec![],
         };
         let mut bindings = vec![];

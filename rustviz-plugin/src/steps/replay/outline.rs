@@ -1178,7 +1178,11 @@ impl Outline {
             if let Some(rhs) = init.filter(|_| entered) {
                 let target = Target::direct(Place::named(index, token));
                 if implicit.contains(&token.start) {
-                    let E::Path(hir::QPath::Resolved(_, p)) = rhs.kind else {
+                    let subject = match rhs.kind {
+                        E::Unary(hir::UnOp::Deref, pointer) if decision.is_some() => pointer,
+                        _ => rhs,
+                    };
+                    let E::Path(hir::QPath::Resolved(_, p)) = subject.kind else {
                         return Err(Error::Binding);
                     };
                     let Res::Local(old) = p.res else {
