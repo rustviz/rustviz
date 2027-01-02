@@ -43,9 +43,20 @@ pub(super) enum Fact {
     /// On a forked page each local run belongs to one closing column.
     StorageAt(Slot, usize),
     StorageOn(Slot, usize, u64),
+    /// A run on fewer arrivals than the surviving restriction.
+    StorageAcross(Slot, usize, u64, u64),
+    /// A subset of the payment with its own readers. Does not
+    /// count any of the same ends a second time.
+    StorageFor(Slot, u64),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
+    Inline(usize, Slot),
+    /// Column and supporting event, never a statement answer.
+    Between(Slot, Id),
+    /// Column and the visitors supporting this particular sentence.
+    Along(Slot, u64),
+    Departure(Slot),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,13 +83,38 @@ impl Word {
     }
 }
 
+// Ordered by event. A receipt can precede its statement's end,
+// when only the fact about the assignment itself is warranted.
+pub(super) struct Revision {
+    pub event: Id,
+    pub word: Word,
+    pub early: Option<(usize, Word)>,
+}
+
+pub(super) struct Loan {
+    pub issue: Id,
+    pub end: Fact,
+    pub word: Word,
+    pub priority: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Inside {
+    pub revisions: Vec<Revision>,
+    pub initial: Option<Word>,
+    pub loans: Vec<Loan>,
+    pub conflicts: BTreeMap<Id, (Fact, Word)>,
+    pub leaving: Option<(usize, Word)>,
+}
+
 pub(super) struct Column {
+    pub inside: Inside,
     pub label: String,
     pub heading: Vec<Word>,
     pub scope: Option<(Site, Word)>,
     // Receipt -> point at which this value ceases to be usable.
     pub invalid: BTreeMap<Id, Fact>,
-    pub hidden: Vec<(usize, Option<usize>)>,
+    pub hidden: Vec<(Site, Option<Site>)>,
     // Rows after the first and up to the last of each pair lie
     // between a change's mark and the change itself.
     pub unsettled: Vec<(usize, usize)>,
@@ -126,6 +162,10 @@ pub(super) struct Dot {
     // The release on its owner can also be due for a lifetime
     // on visits which owe no returning arrow.
     pub paid: Option<u64>,
+    // For each arrival owing this dot, keep the local revisions,
+    // costs and returns dated by this level. Never infer the
+    // correspondence from a column's vertical order.
+    pub witnesses: Vec<(usize, Vec<Fact>)>,
     // This dot is an access to the contents, not a transfer of
     // the pointer kept in this column.
     pub through: bool,
@@ -139,7 +179,11 @@ impl Dot {
         // At a pointer's storage death an additional item can describe
         // a surviving loan. It belongs to that same scope exit.
         match self.words.last().unwrap().fact {
-            Fact::Storage(..) | Fact::StorageAt(..) | Fact::StorageOn(..) => self.words[0].fact,
+            Fact::Storage(..)
+            | Fact::StorageAt(..)
+            | Fact::StorageOn(..)
+            | Fact::StorageAcross(..)
+            | Fact::StorageFor(..) => self.words[0].fact,
             payment => payment,
         }
     }
@@ -171,12 +215,14 @@ pub(super) enum Port {
     Literal,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Arrow {
     pub from: Port,
     pub to: Port,
     pub moved: bool,
     // The final input dates these direct returns, even when it is a copy.
-    pub returns: Vec<Slot>,
+    pub returns: Vec<(Slot, Id)>,
+    pub continuation: bool,
     pub word: Word,
 }
 
@@ -217,14 +263,6 @@ pub(super) struct Moment {
 }
 
 impl Moment {
-    pub fn column_input(&self, call: Id, row: usize) -> Option<&Arrow> {
-        self.arrow.as_ref().filter(|arrow| {
-            self.row == row
-                && arrow.to == Port::Function(call)
-                && matches!(arrow.from, Port::Column(_))
-        })
-    }
-
     // Each payment for a construction occupies its own track. A
     // direct last payment may already contain the final receipt.
     pub fn construction(&self) -> bool {
@@ -251,6 +289,7 @@ impl Moment {
 }
 
 pub(super) struct Interval {
+    pub inline: Option<usize>,
     pub first: usize,
     pub last: usize,
     pub brush: Brush,
@@ -258,7 +297,38 @@ pub(super) struct Interval {
     pub word: Word,
 }
 
+impl Interval {
+    pub fn key(&self) -> history::Position {
+        (self.first, self.inline)
+    }
+
+    // Add the left terminator once, after all reasons and witnesses
+    // for this position have been assembled.
+    pub fn anchor(&mut self) {
+        if let Some(end) = self.inline {
+            let left = Site {
+                first: self.first,
+                last: self.last,
+                start: end - 1,
+                end,
+            };
+            if !self.word.pieces.contains(&left) {
+                self.word.pieces.push(left);
+            }
+        }
+    }
+}
+
+/// A statement may be inserted at `byte`, after the first `before`
+/// retained moments. Two such positions can even have the same cut.
+pub(super) struct Divider {
+    pub row: usize,
+    pub byte: usize,
+    pub before: usize,
+}
+
 pub(super) struct Body {
+    pub dividers: Vec<Divider>,
     pub owner: u32,
     pub top: usize,
     pub bottom: usize,

@@ -77,11 +77,12 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
     match mark.attribute("data-rv-kind").unwrap() {
         "line" => {
             assert!(!mark.has_attribute("opacity"));
-            assert!(super::details(mark)["items"][0]["fact"]["Gap"].is_array());
+            let item = &super::details(mark)["items"][0]["fact"];
+            assert!(item["Gap"].is_array() || item["Inline"].is_array());
             mark.attribute("data-rv-state").unwrap()
         }
         // Where its state is settled a join looks like an answer. The
-        // page check decides where. Only an answer promises a hover.
+        // page check decides where. Only a line answers an edit.
         "connector" | "rail" if !mark.has_attribute("opacity") => {
             mark.attribute("data-rv-state").unwrap()
         }
@@ -562,7 +563,7 @@ fn each_kind_has_its_own_visible_explanation() {
         ("possible", "Dropped here on some of the ways, not on all."),
         ("star star-drop", "The value is read or changed through the reference: *r."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
-        ("fn", "A function call. One call can have several."),
+        ("fn", "A function call. One call can have several signs. A ƒ without an arrow means the result isn't kept."),
         ("build", "A value that's being put together, for example a struct or a tuple."),
         ("header header", "Two variables with the same name, numbered in the order of their declarations."),
     ] {
@@ -600,6 +601,11 @@ fn each_kind_has_its_own_visible_explanation() {
             concat!(
                 "An arrow for a number, bool or char read only in a calculation or comparison: ",
                 "next(x) has an arrow from x, next(x + 1) has none."
+            ),
+            concat!(
+                "An arrow when a value leaves on one row and arrives on a later one. You see two dots; ",
+                "point at each to read where the value goes. The same happens on one row in ",
+                "let b = &a; a = *b;: first the copy, then the borrow ends, then the write."
             ),
             "Numbers, bool, char and () that go straight from one call into another.",
             "A call that neither takes nor gives back anything the drawing shows, such as hello().",
@@ -953,6 +959,12 @@ fn full_ink_inside_a_call_cannot_repeat_either_neighbouring_answer() {
     // a_join_keeps_its_ink_exactly_where_rustc_agrees tries the edits.
     let full = ("full_privilege", Some("name owns a String."));
     assert_eq!(above(139), full);
-    assert_eq!(above(141), ("full_privilege_uninit", None));
+    assert_eq!(
+        above(141),
+        (
+            "full_privilege_uninit",
+            Some("name moved into keep on L140. It has no value here.")
+        )
+    );
     assert_eq!(above(143), full);
 }

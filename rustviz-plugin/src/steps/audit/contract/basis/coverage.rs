@@ -162,6 +162,7 @@ impl Reasons {
             if let Write {
                 target,
                 input: Input::From(k),
+                ..
             } = e.action
             {
                 let binding = &b.f.bindings[target.slot];

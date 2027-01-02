@@ -1,6 +1,9 @@
 //! Read the installed plugin's public result, including empty pages.
 //! These tests use only the two SVGs, public inventory and source.
 //! The stricter history-to-geometry comparison runs in the plugin.
+mod dates;
+mod positions;
+
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
 use rustviz_lib::{Decision, Function, Notice, Rustviz};
@@ -19,8 +22,10 @@ pub struct Report {
 pub struct Gap {
     pub function: String,
     pub name: String,
-    // Physical row after which an edit is offered.
+    // On this physical row at the indicated byte, or just after
+    // the row when the line offers a line-start edit.
     pub row: usize,
+    pub inline: Option<usize>,
     pub full: bool,
     pub exclusive: bool,
     pub may_be_empty: bool,
@@ -75,6 +80,11 @@ fn panel<'a>(s: &'a str, kind: &str, height: i32) -> Document<'a> {
             e.tag_name().name(),
             "script" | "foreignObject" | "a" | "image" | "use"
         ));
+        // These measurements assume panel coordinates. Only the
+        // arrowhead has a local origin, checked against the shaft.
+        if e.has_attribute("transform") {
+            assert!(e.has_tag_name("polygon") && e.attribute("class") == Some("arrow-head"));
+        }
         for a in e.attributes() {
             assert!(
                 !a.name().starts_with("on") && a.name() != "href",
@@ -112,13 +122,20 @@ fn displayed(s: &str) -> String {
         .collect()
 }
 
-// Put a fresh identifier just before every possible directive in
-// a test copy. It becomes an identifier token precisely outside
+#[derive(Default)]
+struct Comments {
+    directives: BTreeMap<usize, usize>,
+    whole: BTreeSet<usize>,
+    beside: BTreeSet<usize>,
+}
+
+// Put a fresh identifier just before every possible directive or
+// ordinary line comment in a test copy. It becomes an identifier token precisely outside
 // strings, block comments and earlier line comments. Preserve
 // line numbers so the probe below can still edit the full file.
-fn directives(text: &str) -> BTreeMap<usize, usize> {
+fn comments(text: &str) -> Comments {
     use proc_macro2::{TokenStream, TokenTree};
-    let mut result = BTreeMap::new();
+    let mut result = Comments::default();
     if !text.contains("rustviz") {
         return result;
     }
@@ -135,14 +152,18 @@ fn directives(text: &str) -> BTreeMap<usize, usize> {
             continue;
         }
         for (i, _) in line.match_indices("//") {
-            let Some((a, _)) = line[i + 2..].split_once(':') else {
-                continue;
-            };
-            if a.trim() != "rustviz" {
+            let tail = &line[i + 2..];
+            let directive = tail
+                .split_once(':')
+                .is_some_and(|(a, _)| a.trim() == "rustviz");
+            if tail.starts_with('!') || tail.starts_with('/') && !tail.starts_with("//") {
                 continue;
             }
+            let whole = line[..i]
+                .chars()
+                .all(|c| c.is_whitespace() || matches!(c, '\u{200e}' | '\u{200f}'));
             let name = format!("{prefix}{}", tags.len());
-            tags.insert(name.clone(), (n + 1, i));
+            tags.insert(name.clone(), (n + 1, i, directive, whole));
             tagged.push_str(&line[cursor..i]);
             tagged.push_str(&format!(" {name} "));
             cursor = i;
@@ -157,8 +178,15 @@ fn directives(text: &str) -> BTreeMap<usize, usize> {
                 match token {
                     TokenTree::Group(g) => pending.push(g.stream()),
                     TokenTree::Ident(id) => {
-                        if let Some(&(n, i)) = tags.get(&id.to_string()) {
-                            assert!(result.insert(n, i).is_none());
+                        if let Some(&(n, i, directive, whole)) = tags.get(&id.to_string()) {
+                            if directive {
+                                assert!(result.directives.insert(n, i).is_none());
+                            }
+                            if whole {
+                                assert!(result.whole.insert(n));
+                            } else if !directive {
+                                assert!(result.beside.insert(n));
+                            }
                         }
                     }
                     _ => {}
@@ -169,31 +197,141 @@ fn directives(text: &str) -> BTreeMap<usize, usize> {
     result
 }
 
+// Use the original syntax, independently of the plugin's line map.
+// Account for each requested root function and its ordinary comments.
+fn hidden_rows<'a>(
+    text: &'a str,
+    comments: &Comments,
+    inventory: &[Function],
+) -> BTreeMap<usize, Option<&'a str>> {
+    use syn::spanned::Spanned;
+    let mut expected = BTreeMap::new();
+    for f in inventory {
+        if let Decision::Author { hidden: true, line } = f.decision {
+            assert!(expected.insert(line, &f.heading).is_none());
+        }
+    }
+    let mut hidden = BTreeMap::new();
+    if expected.is_empty() {
+        return hidden;
+    }
+    let lines: Vec<_> = text.split('\n').collect();
+    let file = syn::parse_file(text).expect("read hidden functions");
+    let start = file.shebang.as_deref().map_or(0, str::len);
+    for item in file.items {
+        let syn::Item::Fn(f) = item else { continue };
+        let line = f.span().start().line;
+        let Some(heading) = expected.remove(&line) else {
+            continue;
+        };
+        // Raw identifiers and Unicode names need not print as written.
+        assert_eq!(heading.first, line);
+        assert_eq!(heading.start, start + f.span().byte_range().start);
+        assert!(f.attrs.is_empty() && f.sig.constness.is_none() && f.sig.asyncness.is_none());
+        let comment = &lines[line - 1][comments.directives[&line]..];
+        assert_eq!(
+            comment.split_once(':').unwrap().1.split_whitespace().next(),
+            Some("hide")
+        );
+        let last = f.block.brace_token.span.close().end().line;
+        let mut first = line;
+        while comments.whole.contains(&(first - 1)) {
+            first -= 1;
+        }
+        assert!(first == line || !comments.beside.contains(&(first - 1)));
+        let id = f.sig.ident.span().byte_range();
+        let name = &text[start + id.start..start + id.end];
+        for row in first..=last {
+            assert!(hidden.insert(row, (row == line).then_some(name)).is_none());
+        }
+    }
+    assert!(expected.is_empty(), "missing helper {expected:?}");
+    hidden
+}
+
+fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
+    let n = |k: &str| span[k].as_u64().unwrap() as usize;
+    n("byte_start") <= at.start && n("byte_end") >= at.end
+}
+
 // Check every row, including blank rows and functions without a
 // drawing. A compiler edit keeps the original directive comment.
 struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
-    baselines: Vec<usize>,
+    tracks: BTreeMap<usize, std::ops::RangeInclusive<usize>>,
+    ends: std::cell::OnceCell<(usize, dates::Ends)>,
 }
 
 impl<'a> Source<'a> {
-    fn read(text: &'a str, code: &Document<'_>) -> Self {
+    fn read(text: &'a str, code: &Document<'_>, inventory: &[Function]) -> Self {
         let mut physical = vec![0];
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
-        let directives = directives(text);
-        let mut original = text.split('\n');
-        let mut baselines = vec![];
-        for row in code.descendants().filter(|n| n.has_tag_name("text")) {
-            let i = visible.len() + 1;
+        let comments = comments(text);
+        let hidden = hidden_rows(text, &comments, inventory);
+        let mut printed = code.descendants().filter(|n| n.has_tag_name("text"));
+        let mut tracks = BTreeMap::new();
+        let mut previous: Option<(usize, usize)> = None;
+        let mut place = |row: Node<'_, '_>| {
+            let y = number(row, "y");
+            let spread = row
+                .attribute("data-rv-spread")
+                .map_or(0, |_| number(row, "data-rv-spread"));
+            let top = y - 5 - spread / 2;
+            // Every point of the interval must be nearer this
+            // printed baseline, even if its declared spread is wrong.
+            if let Some((above, bottom)) = previous {
+                assert!(above < y && bottom < top);
+                assert!(top.abs_diff(y) < top.abs_diff(above));
+                assert!(bottom.abs_diff(above) < bottom.abs_diff(y));
+            }
+            previous = Some((y, top + spread));
+            top..=top + spread
+        };
+        let mut first = 0;
+        let mut names = Vec::new();
+        for (index, raw) in text.split('\n').enumerate() {
+            let i = index + 1;
+            if let Some(name) = hidden.get(&i) {
+                visible.push(String::new());
+                if !hidden.contains_key(&(i - 1)) {
+                    first = i;
+                    names.clear();
+                }
+                if let Some(name) = name {
+                    names.push(format!("`{name}`"));
+                }
+                if !hidden.contains_key(&(i + 1)) {
+                    let marker = printed.next().expect("missing omission");
+                    assert_eq!(marker.attribute("data-rv-kind"), Some("omission"));
+                    assert!(
+                        !marker.has_attribute("data-rv-line")
+                            && !marker.has_attribute("data-rv-id")
+                    );
+                    assert_eq!(marker.attribute("style"), Some("fill:var(--rv-comment)"));
+                    let range = if first == i {
+                        format!("Line {first}")
+                    } else {
+                        format!("Lines {first} to {i}")
+                    };
+                    let message = format!("{range} not shown: {}.", names.join(", "));
+                    let actual: String = marker
+                        .descendants()
+                        .filter(Node::is_text)
+                        .filter_map(|n| n.text())
+                        .collect();
+                    assert_eq!(actual, message);
+                    assert_eq!(place(marker).count(), 1);
+                }
+                continue;
+            }
+            let row = printed.next().expect("missing source row");
             assert_eq!(number(row, "data-rv-line"), i);
             assert_eq!(row.attribute("data-rv-id").unwrap(), format!("code:L{i}"));
             assert_eq!(row.attribute("data-rv-kind"), Some("code_line"));
-            let y = number(row, "y");
-            assert!(baselines.last().is_none_or(|&prev| y > prev));
-            baselines.push(y);
+            tracks.insert(i, place(row));
             let gutter = row.first_element_child().unwrap();
             assert_eq!(gutter.attribute("class"), Some("line-number"));
             assert_eq!(gutter.text().unwrap().trim(), i.to_string());
@@ -204,17 +342,17 @@ impl<'a> Source<'a> {
                 .filter(Node::is_text)
                 .filter_map(|n| n.text())
                 .collect();
-            let raw = original.next().expect("extra source line");
-            let prefix = directives.get(&i).map_or(raw, |&end| &raw[..end]);
+            let prefix = comments.directives.get(&i).map_or(raw, |&end| &raw[..end]);
             assert_eq!(line, displayed(prefix), "source row {i}");
             visible.push(line);
         }
-        assert!(original.next().is_none(), "truncated source");
+        assert!(printed.next().is_none(), "extra source row");
         Self {
             text,
             physical,
             visible,
-            baselines,
+            tracks,
+            ends: Default::default(),
         }
     }
 
@@ -289,6 +427,28 @@ struct Item {
     text: String,
     pieces: Vec<usize>,
     fact: serde_json::Value,
+}
+
+fn mask(node: Node<'_, '_>, key: &str) -> u64 {
+    let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
+    assert_ne!(set, 0);
+    set
+}
+
+// No two different claims can answer for the same arrival.
+// On the remaining arrivals a conditional explanation may
+// leave an ordinary possession implicit.
+fn explanations(mark: Node<'_, '_>, messages: &[Item]) {
+    let mut available = mask(mark, "data-rv-ways");
+    assert!(!messages.is_empty());
+    for message in messages {
+        let claim = &message.fact["Along"];
+        let support = claim[1].as_u64().unwrap();
+        assert_ne!(support, 0);
+        assert_eq!(support & available, support);
+        available ^= support;
+        assert!(!message.text.contains("you can") && !message.text.contains("You can"));
+    }
 }
 
 fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
@@ -498,12 +658,6 @@ impl Tested {
     }
 }
 
-fn mask(node: Node<'_, '_>, key: &str) -> u64 {
-    let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
-    assert_ne!(set, 0);
-    set
-}
-
 // Each receipt has one supplier per visit. There can be
 // several at a written break, including indirect suppliers.
 fn visits(node: Node<'_, '_>) -> impl Iterator<Item = u32> {
@@ -689,6 +843,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             format!("{to} is assigned the immutable reference that {call} returns.")
         };
         let converted = format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String.");
+        let passed = format!("{call} returns an immutable reference to a String. A slice of that String is passed to {to}.");
         let mut text = d.items[0].text.as_str();
         let suffix = " The reference it returns isn’t used.";
         if unused.contains(mark.attribute("data-rv-id").unwrap()) {
@@ -765,8 +920,16 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let read = format!("A slice of the String that {call} refers to goes {target}.");
         assert_eq!(
             sliced,
-            text.starts_with(&converted) || text == read || text == returned
+            text.starts_with(&converted)
+                || text == read
+                || text == returned
+                || text.starts_with(&passed)
         );
+        if text.starts_with(&passed) {
+            assert!(slot.starts_with('f'));
+            assert!(mark.attribute("data-rv-var").unwrap().starts_with('f'));
+            assert!(d.pieces.len() >= 3);
+        }
         if text == returned {
             assert_eq!(slot, "caller");
         }
@@ -862,11 +1025,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         }
     }
     returns.inputs(group, source, &pointers);
-    // A receipt across a block close has two dots instead of an
-    // arrow. Pair the source occurrence, declaration and brace before
-    // using that transfer to explain any conflict in the edit tests.
-    let mut sent = BTreeMap::new();
-    let mut arrivals = BTreeMap::new();
     for dot in group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
@@ -889,64 +1047,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .is_none());
             }
         }
-        // A shared borrow for a slice also starts with “Rust borrows”.
-        // A block receipt names the source and its mutable access.
-        let loan = dot.attribute("data-rv-label").is_some_and(|x| {
-            text.starts_with(&format!("Rust borrows through {x} for "))
-                || text.starts_with(&format!("Rust borrows {x} mutably for "))
-        });
-        let receipt = text.contains(" gets the mutable reference from L");
-        if !loan && !receipt && !text.ends_with(" moves out of the block.") {
-            continue;
-        }
-        let d = caption(dot, source);
-        let links = d.pieces.as_slice();
-        let [start, end, brace] = links else {
-            panic!("incomplete transfer across a close")
-        };
-        let key = [start[0], end[0], brace[0]];
-        assert!(links.iter().all(|l| l.len() == 1));
-        assert_eq!(source.token(key[2]), "}");
-        assert!(key[1] < key[0] && key[0] < key[2]);
-        let row = number(dot, "data-rv-line");
-        if receipt {
-            assert_eq!(row, key[2][0]);
-            assert!(arrivals.insert(key, dot).is_none());
-        } else {
-            assert_eq!(row, key[0][0]);
-            assert!(sent.insert(key, (dot, loan)).is_none());
-        }
     }
-    for (key, (sender, loan)) in sent {
-        let receiver = arrivals.remove(&key).expect("lost block result");
+    for loans::paired::Pair {
+        sender,
+        receiver,
+        issue,
+    } in loans::paired::read(group, source, &pointers)
+    {
         let from = sender.attribute("data-rv-var").unwrap();
         let to = receiver.attribute("data-rv-var").unwrap();
-        let x = sender.attribute("data-rv-label").unwrap();
-        let y = receiver.attribute("data-rv-label").unwrap();
-        assert!(pointers.contains(to));
-        let heading = group
-            .children()
-            .find(|node| {
-                node.attribute("data-rv-kind") == Some("header")
-                    && node.attribute("data-rv-var") == Some(to)
-            })
-            .unwrap();
-        let title = caption(heading, source);
-        assert_eq!(title.pieces[0], [key[1]]);
-        assert!(title.items[0].text.starts_with(&format!("{y}: &mut ")));
-        let expected = if !loan {
-            assert!(pointers.contains(from));
-            format!("{x} moves out of the block.")
-        } else if pointers.contains(from) {
-            format!("Rust borrows through {x} for {y}.")
-        } else {
-            format!("Rust borrows {x} mutably for {y}.")
-        };
-        assert_eq!(sender.attribute("data-tooltip-text").unwrap(), expected);
-        assert_eq!(
-            receiver.attribute("data-tooltip-text").unwrap(),
-            format!("{y} gets the mutable reference from L{}.", key[0][0])
-        );
         assert!(visits(sender).eq(visits(receiver)));
         let y = number(receiver.first_element_child().unwrap(), "cy");
         let at = number(sender.first_element_child().unwrap(), "cy");
@@ -955,7 +1064,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             let supply = loans::Supply {
                 at,
                 from,
-                issue: loan.then_some(key[0]),
+                issue: issue.map(|(token, _)| token),
             };
             assert!(suppliers
                 .entry((to, visit))
@@ -963,12 +1072,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 .insert(y, supply)
                 .is_none());
         }
-        if loan {
-            exclusive_issues.insert(key[0]);
-            issues.entry(from).or_default().push(key[0]);
+        if let Some((token, exclusive)) = issue {
+            if exclusive {
+                exclusive_issues.insert(token);
+            }
+            issues.entry(from).or_default().push(token);
         }
     }
-    assert!(arrivals.is_empty(), "receipt without a transfer");
     let mut loans = loans::Loans {
         issues,
         exclusive: exclusive_issues,
@@ -985,6 +1095,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         fresh.push('_');
     }
     let load = format!("let {fresh} = *");
+    positions::check(group, source);
     let mut visible_names = BTreeSet::new();
     let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();
@@ -1061,16 +1172,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 .next()
                 .unwrap();
             let y: usize = end.parse().unwrap();
-            let row = (0..source.baselines.len())
-                .min_by_key(|&i| y.abs_diff(source.baselines[i]))
+            let (&row, _) = source
+                .tracks
+                .iter()
+                .min_by_key(|(_, z)| y.abs_diff(usize::midpoint(*z.start(), *z.end()) + 5))
                 .unwrap();
             let unfinished = group.children().any(|m| {
                 m.attribute("data-rv-kind") == Some("scope")
                     && m.attribute("data-rv-var") == Some(slot)
                     && m.attribute("data-rv-line-end")
-                        .is_some_and(|last| row + 1 < last.parse().unwrap())
+                        .is_some_and(|last| row < last.parse().unwrap())
             });
-            assert!(!unfinished, "full ink for {name} on L{}", row + 1);
+            assert!(!unfinished, "full ink for {name} on L{row}");
         }
         if kind == "leg" {
             for part in mark.children().filter(Node::is_element) {
@@ -1082,13 +1195,23 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 }
             }
         }
-        if kind == "connector" {
-            assert_eq!(mark.attribute("pointer-events"), Some("none"));
-            assert!(mark
-                .children()
-                .all(|p| p.has_tag_name("polyline") && !p.has_attribute("class")));
+        if matches!(kind, "line" | "scope" | "rail" | "connector") {
+            assert!(!mark.has_attribute("pointer-events"));
+            let mut paths = mark.children().filter(Node::is_element);
+            let hit = paths.next().unwrap();
+            assert!(hit.has_tag_name("polyline"));
+            assert_eq!(hit.attribute("class"), Some("hit"));
+            assert_eq!(number(hit, "stroke-width"), 13);
+            let target = positions::heights(hit);
+            assert!(target.len() == 2 && target[0] < target[1]);
+            let ink: Vec<_> = paths.collect();
+            assert!(matches!(ink.len(), 1 | 2));
+            for path in ink {
+                assert!(path.has_tag_name("polyline") && !path.has_attribute("class"));
+                assert_eq!(target, positions::heights(path));
+            }
         }
-        if matches!(kind, "connector" | "temporary" | "fork") {
+        if matches!(kind, "temporary" | "fork") {
             assert!(!mark.has_attribute("data-rv-id") && !mark.has_attribute("data-rv-details"));
             continue;
         }
@@ -1101,13 +1224,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert!(ids.insert(mark.attribute("data-rv-id").unwrap()));
         r.marks += 1;
         let details = caption(mark, source);
+        let transfer = dates::inspect(mark, source, &details);
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
-        assert!(a > 0 && a <= b && b <= source.visible.len());
+        assert!(a <= b && source.tracks.contains_key(&a) && source.tracks.contains_key(&b));
         match kind {
             "leg" | "rail" => {
                 let site = number(mark, "data-rv-choice");
-                assert_eq!(details.items.len(), 1);
+                if kind == "leg" || slot == "control" {
+                    assert_eq!(details.items.len(), 1);
+                } else {
+                    explanations(mark, &details.items[1..]);
+                }
                 assert_eq!(details.items[0].fact["Way"][0], site);
                 let ways = mask(mark, "data-rv-ways");
                 if kind == "leg" {
@@ -1167,11 +1295,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let sentence = &details.items[0].text;
                 if sentence.starts_with(&format!("The {word} expression finishes ")) {
                     assert_eq!(details.pieces.len(), 2);
-                    let arrow = group.children().find(|m| {
-                        m.attribute("data-rv-kind") == Some("arrow")
-                            && m.attribute("data-rv-var") == Some(slot)
-                            && matches!(m.attribute("data-rv-event"), Some("copy" | "move"))
-                    }).expect("result without a store");
+                    let arrow = group
+                        .children()
+                        .find(|m| {
+                            m.attribute("data-rv-kind") == Some("arrow")
+                                && m.attribute("data-rv-var") == Some(slot)
+                                && matches!(m.attribute("data-rv-event"), Some("copy" | "move"))
+                        })
+                        .expect("result without a store");
                     let pointer = arrow.attribute("data-rv-to-label").unwrap();
                     assert!(group.children().any(|m| {
                         m.attribute("data-rv-kind") == Some("header")
@@ -1283,21 +1414,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert!(mark.children().any(|n| n.has_tag_name("polygon")));
             }
             "dot" => {
+                let y = number(mark.first_element_child().unwrap(), "cy");
                 if mark.has_attribute("data-rv-ways") {
-                    let circle = mark.children().find(|n| n.has_tag_name("circle")).unwrap();
                     dots.entry(slot)
                         .or_default()
-                        .push((mask(mark, "data-rv-ways"), number(circle, "cy")));
-                }
-                // Independently read the nearest printed line. Use the
-                // actual baseline, without trusting the track metadata.
-                let y = number(mark.first_element_child().unwrap(), "cy");
-                let d = y.abs_diff(source.baselines[a - 1]);
-                if a > 1 {
-                    assert!(d < y.abs_diff(source.baselines[a - 2]));
-                }
-                if let Some(&next) = source.baselines.get(a) {
-                    assert!(d < y.abs_diff(next));
+                        .push((mask(mark, "data-rv-ways"), y));
                 }
                 let triangle = mark
                     .children()
@@ -1341,15 +1462,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .children()
                     .any(|n| n.has_tag_name("text") && n.text() == Some(digits)));
                 assert!(mark.children().any(|n| n.has_tag_name("polygon")));
-                let hit = mark.first_element_child().unwrap();
-                assert!(hit.has_tag_name("rect"));
-                let y = number(hit, "y") + number(hit, "height") / 2;
-                let nearest = y.abs_diff(source.baselines[a - 1]);
-                assert!(source
-                    .baselines
-                    .iter()
-                    .enumerate()
-                    .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
+            }
+            "connector" if mark.has_attribute("data-rv-ways") => explanations(mark, &details.items),
+            "connector" => {
+                let [message] = &details.items[..] else {
+                    panic!("one expression fact")
+                };
+                assert!(
+                    message.fact["Between"].is_array() || message.fact["Departure"].is_number()
+                );
+                assert!(message.fact.get("Gap").is_none());
+                assert!(
+                    !message.text.contains("You can ") && !message.text.contains("you can’t use ")
+                );
             }
             "scope" => {
                 let &(heading, label, token, ..) = headers.get(slot).unwrap();
@@ -1373,6 +1498,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     headers.get(slot).expect("stroke with no binding");
                 let spelling = source.token(token);
                 assert_eq!(details.pieces[0], [token]);
+                let mut details = details;
+                if details.items.len() == 2 {
+                    assert!(a == b && details.items[0].fact["Inline"].is_array());
+                    let way = details.items.pop().unwrap();
+                    assert!(way.fact["Way"].is_array());
+                    assert_eq!(way.pieces.len(), 1);
+                    // Follow only the answer's witnesses below.
+                    if !details.items[0].pieces.contains(&way.pieces[0]) {
+                        assert_eq!(way.pieces[0], details.pieces.len());
+                        details.pieces.pop();
+                    }
+                }
+                assert_eq!(details.items.len(), 1);
                 let sentence = &details.items[0].text;
                 let other = if (sentence.contains(" here ") || sentence.contains(". Here "))
                     && sentence.contains(" means ")
@@ -1385,8 +1523,28 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 } else {
                     None
                 };
+                let loss_links = 4 + usize::from(other.is_some());
+                let inline = if a == b {
+                    // An inline answer also underlines the final token
+                    // of the completed statement. Its closing brace
+                    // may already be the witness for a lost reference.
+                    let [mark] = details.pieces.last().expect("inline anchor")[..] else {
+                        panic!("long anchor")
+                    };
+                    assert_eq!(mark[0], a);
+                    assert!(matches!(source.token(mark).as_str(), ";" | "}"));
+                    let shared = sentence.contains(" went out of scope on L")
+                        && details.pieces.len() == loss_links;
+                    if !shared {
+                        assert_eq!(details.items[0].pieces.pop(), Some(details.pieces.len()));
+                        details.pieces.pop();
+                    }
+                    Some(source.bytes(mark).end)
+                } else {
+                    None
+                };
                 assert_eq!(label, name);
-                assert!(a < b && a >= heading);
+                assert!(a <= b && a >= heading);
                 let question = loans.ask(
                     source,
                     mark,
@@ -1395,15 +1553,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     &spelling,
                     other,
                     &details,
+                    transfer,
                     visits(mark),
                 );
                 let (read, exclusive) = (question.read, question.exclusive);
                 // Check every break offered by the line.
-                for row in a..b {
+                for row in a..b.max(a + 1) {
+                    let byte = inline.unwrap_or_else(|| source.physical[row]);
                     r.gaps.push(Gap {
                         function: f.name.clone(),
                         name: name.to_owned(),
                         row,
+                        inline,
                         full: read,
                         exclusive,
                         may_be_empty: question.may_be_empty,
@@ -1416,20 +1577,20 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     // point to that selected declaration's own line.
                     if let Some(winner) = other {
                         assert!(!read && !exclusive);
-                        winners.insert((row, winner));
+                        winners.insert((byte, winner));
                         continue;
                     }
-                    assert!(visible_names.insert((row, token)));
+                    assert!(visible_names.insert((byte, token)));
                     if oracle {
-                        question.check(source, row, "let _ = &");
-                        question.check(source, row, "let _ = &mut ");
+                        question.check(source, byte, "let _ = &");
+                        question.check(source, byte, "let _ = &mut ");
                         r.probes += 2;
                         if pointer {
-                            question.check(source, row, "let _ = &*");
-                            question.check(source, row, "let _ = &mut *");
+                            question.check(source, byte, "let _ = &*");
+                            question.check(source, byte, "let _ = &mut *");
                             r.probes += 2;
                         } else if reference {
-                            question.check(source, row, "");
+                            question.check(source, byte, "");
                             r.probes += 1;
                         }
                         // Before initialization a typed dereference
@@ -1440,7 +1601,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                 || !question.active.is_empty()
                                 || question.lost_borrow())
                         {
-                            question.check(source, row, &load);
+                            question.check(source, byte, &load);
                             r.probes += 1;
                         }
                     }
@@ -1498,11 +1659,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
 }
 
 pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
+    verify_timeline(src, rv, &rv.timeline_panel_string(), oracle)
+}
+
+pub fn verify_timeline(src: &str, rv: &Rustviz, right: &str, oracle: bool) -> Report {
     let normalized = normalized(src);
-    let (left, right) = (rv.code_panel_string(), rv.timeline_panel_string());
+    let left = rv.code_panel_string();
     let code = panel(&left, "code", rv.height());
-    let source = Source::read(&normalized, &code);
-    let timeline = panel(&right, "timeline", rv.height());
+    let source = Source::read(&normalized, &code, rv.inventory());
+    let timeline = panel(right, "timeline", rv.height());
     let mut r = Report::default();
     let mut ids = BTreeSet::new();
     for n in code.descendants().chain(timeline.descendants()) {
@@ -1545,8 +1710,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 r.drawn += 1;
                 None
             }
-            Decision::Author { hidden, .. } => {
-                assert!(!hidden);
+            Decision::Author { .. } => {
                 r.author += 1;
                 None
             }
@@ -1683,6 +1847,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 _ => Some(Notice::Outside),
             },
             Decision::Unchecked => panic!("compiler and source disagree: {f:?}"),
+            Decision::InternalError => panic!("failed drawing: {f:?}"),
         };
         assert_eq!(f.drawn, matches!(f.decision, Decision::Inside), "{f:?}");
         assert_eq!(f.notice, expected, "{f:?}");
@@ -1694,7 +1859,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
         }
     }
     assert!(groups.next().is_none(), "extra timeline");
-    assert_eq!(ids.len(), source.visible.len() + r.marks);
+    assert_eq!(ids.len(), source.tracks.len() + r.marks);
     assert_eq!(reasons.len(), rv.notes().len());
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
@@ -1781,7 +1946,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",
             Notice::PageLimit => "the page would be too large",
-            Notice::Unchecked => unreachable!(),
+            Notice::Unchecked | Notice::InternalError => unreachable!(),
         };
         assert_eq!(
             note,

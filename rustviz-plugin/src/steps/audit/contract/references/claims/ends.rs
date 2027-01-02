@@ -64,7 +64,9 @@ impl Application<'_> {
             let later = peer.events.get(cut..).context("no shared prefix")?;
             for s in slots.clone() {
                 let site = later.iter().find_map(|e| match e.action {
-                    Action::Write { target, .. } if target.slot == s => Some(target.token),
+                    Action::Write { target, rhs, .. } if target.slot == s => {
+                        Some((target.token, rhs.last))
+                    }
                     _ => None,
                 });
                 varies |= *answer.get_or_insert(site) != site;
@@ -73,9 +75,9 @@ impl Application<'_> {
         let expected = match answer.context("no continuation at last use")? {
             _ if varies => NextValue::Varies,
             None => NextValue::None,
-            Some(site) => {
+            Some((site, date)) => {
                 ensure!(word.sites.contains(&site), "missing link to assignment");
-                NextValue::On(site.first)
+                NextValue::On(date)
             }
         };
         ensure!(next == expected, "wrong next assignment");
@@ -100,6 +102,20 @@ impl Application<'_> {
             } else {
                 Alternative::Branch
             }
+        };
+        // A qualifier needs a competing arm with a later read
+        // of one of the same names on an actual visit.
+        let elsewhere = |turn: &history::Turn, slot: Slot, line: usize| {
+            self.peers
+                .iter()
+                .zip(self.reads_through)
+                .any(|(peer, reads)| {
+                    reads[slot] > line
+                        && peer
+                            .turns
+                            .iter()
+                            .any(|t| t.fork.extent == turn.fork.extent && t.arm != turn.arm)
+                })
         };
         let mut detached = false;
         if let history::End::Entry { departed, .. } = &end.point {
@@ -157,6 +173,7 @@ impl Application<'_> {
                     Action::Write {
                         target,
                         input: Input::From(k),
+                        ..
                     } if k == end.issue && target.slot != source.slot => Some(target),
                     _ => None,
                 });
@@ -204,10 +221,13 @@ impl Application<'_> {
                         && *here
                             == departed
                                 .iter()
-                                .any(|d| self.reads_through[d.slot]
-                                    > h.turns[*turn].fork.arms[h.turns[*turn].arm]
+                                .any(|d| elsewhere(
+                                    &h.turns[*turn],
+                                    d.slot,
+                                    h.turns[*turn].fork.arms[h.turns[*turn].arm]
                                         .body
-                                        .map_or(h.turns[*turn].fork.test.last, |b| b.first))
+                                        .map_or(h.turns[*turn].fork.test.last, |b| b.first)
+                                ))
                                 .then(|| qualifier(&h.turns[*turn]))
                         && names
                             .iter()
@@ -292,7 +312,7 @@ impl Application<'_> {
                                 .rev()
                                 .find(|t| t.start <= *after
                                     && *after < t.end
-                                    && self.reads_through[*slot] > *line)
+                                    && elsewhere(t, *slot, *line))
                                 .map(qualifier),
                     "wrong reference at last use"
                 );

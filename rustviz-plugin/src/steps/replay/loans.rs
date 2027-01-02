@@ -13,6 +13,7 @@ mod instance;
 mod invalidations;
 pub(in crate::steps) mod pointers;
 mod relations;
+mod storage;
 
 use super::{Check, Error, Kind, Machine, Outline};
 use crate::steps::{
@@ -1694,6 +1695,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(i, "live carriers and loans"));
             }
             self.phases(h, i, &before)?;
+            self.retirement(h, i, &before)?;
             if let Some((index, _, _)) = self.facts.borrow_set.location_map().get_full(&loc) {
                 demand.insert(index);
             }

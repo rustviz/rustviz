@@ -19,71 +19,62 @@ impl Extension {
                 Change::Read => "read",
                 Change::Update => "update",
                 Change::SharedBorrow => "immutable borrow",
+                Change::Formatting => "call, which ends",
                 Change::Reservation => "reservation",
                 Change::Borrow => "mutable borrow",
                 Change::Activation(_) => "call",
             };
             format!("Using {name} would make the {kind} borrow of {what} on L{from} conflict with the {event} on L{line}")
         } else {
-            format!("Using {name} would keep the {kind} borrow of {what} from L{from} alive during that very use")
-        }
-    }
-}
-
-impl Keeper {
-    fn borrowing(&self, owner: &str) -> String {
-        let place = self.access.target(owner);
-        let who = &self.name;
-        if self.access.kind == BorrowKind::Reserved {
-            return format!("{who} has reserved a mutable borrow of {place}");
-        }
-        let shared = self.access.kind == BorrowKind::Shared;
-        if self.lifetime {
-            let how = if shared { "immutable" } else { "mutable" };
-            let verb = if self.possible {
-                "may still need"
-            } else {
-                "still needs"
-            };
-            return format!("Rust {verb} the {how} borrow of {place} for {who}");
-        }
-        let what = subject(owner, self.access.through);
-        let verb = if self.possible { "may be" } else { "is" };
-        if shared {
-            format!("{what} {verb} borrowed immutably by {who}")
-        } else if self.indirect {
-            format!("{what} {verb} borrowed mutably through {who}")
-        } else {
-            format!("{what} {verb} borrowed mutably by {who}")
+            format!("Using {name} would conflict with the {kind} borrow of {what} on L{from}")
         }
     }
 }
 
 impl Obstruction {
-    fn explain(&self, prior: Option<&Self>) -> String {
-        let mut text = match prior {
-            None => subject(&self.owner, self.through),
-            Some(_) if self.through => format!("what {} points to", self.owner),
-            Some(_) => self.owner.clone(),
-        };
+    // Only one certain action on one date can have a joint
+    // subject. Two possibilities can have disjoint witnesses.
+    fn together(&self, next: &Self) -> bool {
+        !self.possible
+            && !next.possible
+            && self.causes == next.causes
+            && matches!(&self.causes[..],[(cause,lines)] if lines.len()==1 && !matches!(cause, Change::Activation(Some(_))))
+    }
+
+    fn explain(group: &[Self], prior: Option<&Self>) -> String {
+        let reason = &group[0];
+        let names = group
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                if i == 0 && prior.is_none() {
+                    subject(&o.owner, o.through)
+                } else if o.through {
+                    format!("what {} points to", o.owner)
+                } else {
+                    o.owner.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut text = conjunction(&names);
         // In a conjunction of certainties, the preceding verb can
         // govern this subject too. A named call stays with its date.
-        if let Some(p) = prior {
-            if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &self.causes[..]) {
-                if !self.possible && a == b && !matches!(b, Change::Activation(Some(_))) {
+        if let Some(p) = prior.filter(|_| !reason.possible) {
+            if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &reason.causes[..]) {
+                if a == b && !matches!(b, Change::Activation(Some(_))) {
                     return format!("{text} {}", dates(lines));
                 }
             }
         }
-        text.push_str(if self.possible { " may have " } else { " " });
-        for (i, (cause, lines)) in self.causes.iter().enumerate() {
+        text.push_str(if reason.possible { " may have " } else { " " });
+        for (i, (cause, lines)) in reason.causes.iter().enumerate() {
             if i != 0 {
-                if matches!(self.causes[i - 1].0, Change::Activation(Some(_))) {
+                if matches!(reason.causes[i - 1].0, Change::Activation(Some(_))) {
                     text.push(',');
                 }
                 text.push_str(" or ");
             }
-            text.push_str(&cause.phrase(self.possible, lines));
+            text.push_str(&cause.phrase(reason.possible, group.len(), lines));
         }
         text
     }
@@ -107,31 +98,35 @@ impl Across {
         if self.empty {
             facts.push(format!("{name} may have no value yet"));
         }
+        let missing = self.empty || !self.moves.is_empty();
         if !self.moves.is_empty() {
-            let mut moved = format!("{name} may have moved {}", dates(&self.moves));
-            if self.opposite && !hidden {
-                moved.push_str(&format!(", so you can’t use {name}"));
-            }
-            facts.push(moved);
+            facts.push(format!("{name} may have moved {}", dates(&self.moves)));
+        }
+        // A missing value already prevents a read. A later clause
+        // about a shared loan could never justify that refusal.
+        if missing && !hidden && self.obstacles.is_empty() {
+            let reason = facts.last_mut().unwrap();
+            reason.push_str(", ");
+            reason.push_str(&unavailable(name, allowed));
         }
         if self.opposite {
-            let who = &self.keepers[0].name;
+            let who = self.restrictions[0].who();
             let mut text = format!("Otherwise, {name} is borrowed immutably by {who}");
             if !hidden && allowed.refuses_assignment() {
                 text.push_str(&format!(", so you can’t assign to {name} either"));
             }
             facts.push(text);
         } else {
-            for k in &self.keepers {
+            for k in &self.restrictions {
                 facts.push(k.borrowing(name));
             }
         }
         for group in self.obstacles.chunk_by(|a, b| a.possible == b.possible) {
             let mut prior = None;
             let mut clauses = Vec::new();
-            for reason in group {
-                clauses.push(reason.explain(prior));
-                prior = Some(reason);
+            for reasons in group.chunk_by(Obstruction::together) {
+                clauses.push(Obstruction::explain(reasons, prior));
+                prior = reasons.last();
             }
             facts.push(if group[0].possible {
                 clauses.join(", or ")
@@ -145,8 +140,7 @@ impl Across {
         let mut answer = facts.join(". ");
         let pointer = allowed.through().is_some()
             && !hidden
-            && !self.empty
-            && self.moves.is_empty()
+            && !missing
             && self.obstacles.is_empty()
             && self.extension.is_none();
         if self.extension.is_some() {
@@ -154,20 +148,20 @@ impl Across {
             if allowed.offers_assignment() {
                 answer.push_str(&format!(". You can reassign {name}"));
             }
-        } else if !pointer
-            && !self.opposite
-            && !allowed.read()
-            && (!hidden || !self.obstacles.is_empty())
-        {
+        } else if !self.obstacles.is_empty() {
             if self.via.is_some() && allowed.offers_assignment() {
                 answer.push_str(&format!(", so you can’t use {name}’s old value"));
             } else {
                 answer.push_str(&format!(", {}", unavailable(name, allowed)));
             }
+        } else if !hidden && !missing && !pointer && !allowed.read() {
+            answer.push_str(&format!(", so you can’t use {name} here"));
         }
         if !self.until.is_empty() {
-            let which = if self.several || self.keepers.len() > 1 {
-                "The last borrow"
+            let which = if self.several {
+                "The last of these borrows"
+            } else if self.restrictions.len() > 1 {
+                "Any such borrow"
             } else {
                 "This borrow"
             };
@@ -180,9 +174,9 @@ impl Across {
         if pointer {
             answer.push(' ');
             answer.push_str(&through_permission(name, allowed));
-        } else if allowed.read() && !self.keepers.is_empty() {
+        } else if allowed.read() && !self.restrictions.is_empty() {
             answer.push(' ');
-            answer.push_str(&while_borrowed(name));
+            answer.push_str(&while_borrowed(name, &self.restrictions));
         }
         answer
     }

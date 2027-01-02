@@ -31,6 +31,7 @@ pub(in crate::steps::audit) fn results(
             let (Action::Write {
                 target,
                 input: Input::From(k),
+                ..
             }
             | Action::Store {
                 target,
@@ -227,6 +228,7 @@ impl ResultPlace {
         let (Action::Write {
             target,
             input: Input::From(k),
+            ..
         }
         | Action::Store {
             target,
@@ -279,18 +281,18 @@ impl ResultPlace {
             return Ok(());
         }
         c.columns[self.slot].close(i, row, vec![word.clone()], None);
-        c.write_change(h, i, target, row, word.clone(), old);
+        c.accept(h, i, target, old, word.clone());
         ensure!(
             c.transfers
                 .insert(
                     i,
                     Transfer {
+                        sign: None,
                         row,
                         from: Subject::Slot(self.slot),
                         to: Subject::Slot(target.slot),
                         moves,
                         word,
-                        sign: vec![],
                     }
                 )
                 .is_none(),
@@ -380,19 +382,16 @@ pub(super) fn argument(
     );
     if let Some(k) = source {
         c.use_input(h, k, Destination::Argument(call), seen)?;
-        if matches!(
-            h.events[k].action,
-            Action::Read { .. } | Action::Build { .. }
-        ) {
-            let tr = c
-                .transfers
-                .get_mut(&k)
-                .context("missing argument transfer")?;
-            tr.sign = vec![tr.word.clone()];
-            return Ok(());
-        }
-        if !scalar(kind) {
-            // A forwarded whole result was paid by the inner call.
+        // The receiving sign identifies the argument on this arm.
+        // A whole result has a second sign for its own supplier.
+        if !scalar(kind)
+            || matches!(
+                h.events[k].action,
+                Action::Read { .. } | Action::Build { .. }
+            )
+        {
+            ensure!(c.transfers.contains_key(&k), "missing argument transfer");
+            c.explained.insert(k);
             return Ok(());
         }
     }
@@ -409,7 +408,6 @@ pub(super) fn argument(
     let sign = FreeSign {
         call,
         row: h.events[i].row,
-        consumer: None,
         word,
     };
     ensure!(c.free.insert(i, sign).is_none(), "reused argument sign");

@@ -2,7 +2,8 @@
 //! Classification owns the inventory. A mark cannot add an owner.
 use super::words::Notice;
 use super::{
-    file::{File, Site},
+    drawing,
+    file::{Listing as File, Site},
     history::{self, History, Id},
     written::{Function, Slot},
     Decision, Kind, Record,
@@ -41,8 +42,8 @@ pub(super) struct Entry<'a> {
 }
 
 // Disjoint blocks can declare functions with the same printed
-// path. Include the other visible declarations even when their
-// drawings have no notice. A skip leaves its heading in the text.
+// path. Count all original declarations, including those the
+// author chose to skip or hide.
 struct Headings<'a> {
     names: BTreeMap<&'a str, usize>,
     rows: BTreeMap<(&'a str, usize), usize>,
@@ -78,14 +79,14 @@ impl<'a> Headings<'a> {
 
 #[cfg(test)]
 pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
-    offer(file, records, &BTreeMap::new())
+    offer(file, records, &BTreeMap::new()).unwrap()
 }
 
 pub(super) fn offer<'a>(
     file: &File,
     records: &'a [Record],
     limits: &BTreeMap<u32, Decision>,
-) -> Page<'a> {
+) -> anyhow::Result<Page<'a>> {
     let headings = Headings::new(records);
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
@@ -108,34 +109,34 @@ pub(super) fn offer<'a>(
             } => Some(Notice::PageLimit),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
+            Decision::InternalError => Some(Notice::InternalError),
             Decision::Inside => match (
                 &r.written,
                 r.values.as_ref().and_then(|v| v.as_ref().ok()),
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
-                    let mut products = describe::construction::mounts(f, h);
-                    let body = match h.single() {
-                        Some(path) => {
-                            let mut b = describe::body(
-                                file,
-                                r.owner,
-                                r.heading,
-                                f,
-                                (path, 0),
-                                &branch::Plan::new(file, f, h),
-                                products.pop().unwrap(),
-                            );
-                            branch::extensions(file, f, path, &mut b);
-                            if let Some(mut request) = project::Request::new(file, f, &b) {
-                                request.observe(path, &b);
-                                request.apply(&mut b);
+                    bodies.push(drawing::one(r.owner, || {
+                        let table = branch::Table::ordinary(file, f, h)?;
+                        let mut body = match h.single() {
+                            Some(path) => {
+                                let mut b =
+                                    describe::body(file, r.owner, r.heading, f, table.view(0));
+                                table.extensions(file, f, &mut b)?;
+                                if let Some(mut request) = project::Request::new(file, f, &b) {
+                                    request.observe(path, &b);
+                                    request.apply(&mut b);
+                                }
+                                table.divide(&mut b)?;
+                                b
                             }
-                            b
+                            None => table.paint(file, r.owner, r.heading, f)?,
+                        };
+                        for gap in body.intervals.iter_mut().flatten() {
+                            gap.anchor();
                         }
-                        None => branch::describe(file, r.owner, r.heading, f, h, products),
-                    };
-                    bodies.push(body);
+                        Ok(body)
+                    })?);
                     None
                 }
                 _ => Some(Notice::Unchecked),
@@ -165,14 +166,14 @@ pub(super) fn offer<'a>(
         .into_iter()
         .map(|(reason, names)| reason.say(&names))
         .collect();
-    let scene = layout::place(file, bodies);
-    let (code_panel, timeline_panel, group_bytes) = svg::draw(file, &scene);
-    Page {
+    let scene = layout::place(file, bodies)?;
+    let (code_panel, timeline_panel, group_bytes) = svg::draw(file, &scene)?;
+    Ok(Page {
         code_panel,
         timeline_panel,
         group_bytes,
         height: scene.height,
         notes,
         inventory,
-    }
+    })
 }

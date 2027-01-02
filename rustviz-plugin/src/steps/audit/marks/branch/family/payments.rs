@@ -1,7 +1,7 @@
 //! Recover the complete visit list of each payment from the owners.
 //! Check even the links that differ between the paying visits.
 use super::*;
-use crate::steps::words::EndCause;
+use crate::steps::words::{EndCause, Readers};
 
 #[derive(Clone, Copy)]
 pub(in crate::steps::audit::marks::branch) struct Payment {
@@ -363,8 +363,84 @@ impl Family<'_> {
 // all the supplying writes discovered by contract::loans. A common
 // call has just one reservation and one return on all its visits.
 impl Family<'_> {
-    pub(super) fn calls(&mut self) -> Result<()> {
-        use crate::steps::words::Readers;
+    // The individual contracts give the distinct loan counts.
+    // Recover the reader declarations from the actual receipts,
+    // and compare the visit lists of each declaration separately.
+    fn prior(&self, f: &Function, entries: &[(usize, Id, Slot)]) -> Result<Option<Readers>> {
+        let mut appearances = BTreeMap::<Slot, Vec<usize>>::new();
+        let mut counts = BTreeSet::new();
+        let mut bound = false;
+        for &(v, k, _) in entries {
+            let visit = &self.visits[v];
+            let h = &visit.history;
+            let Claim::CallBorrow { readers, .. } = &visit.c.transfers[&k].word.claim else {
+                bail!("not a call borrow")
+            };
+            let Some(demands) = h.shared.at_reservation.get(&k) else {
+                ensure!(readers.is_none(), "extra demand at reservation");
+                continue;
+            };
+            let Some(Readers::Present {
+                holders,
+                loans,
+                lifetime,
+            }) = readers
+            else {
+                bail!("missing demand at reservation")
+            };
+            let mut slots = BTreeSet::new();
+            for d in demands {
+                let receipt = match d.by {
+                    history::Holder::Named { receipt, .. }
+                    | history::Holder::Lifetime {
+                        receipt: Some(receipt),
+                        argument: None,
+                        ..
+                    } => receipt,
+                    _ => bail!("missing reader's reference"),
+                };
+                slots.insert(h.shared.references[&receipt].slot);
+            }
+            ensure!(
+                !slots.is_empty() && slots.iter().map(|&s| &f.bindings[s].label).eq(holders),
+                "different readers before activation"
+            );
+            counts.insert(*loans);
+            bound |= *lifetime;
+            for s in slots {
+                appearances.entry(s).or_default().push(v);
+            }
+        }
+        if appearances.is_empty() {
+            return Ok(None);
+        }
+        let mut certain = vec![];
+        let mut classes = Vec::<(Vec<usize>, Vec<String>)>::new();
+        for (slot, visits) in appearances {
+            let name = f.bindings[slot].label.clone();
+            if visits.len() == entries.len() {
+                certain.push(name);
+            } else if let Some((_, names)) = classes.iter_mut().find(|(on, _)| *on == visits) {
+                names.push(name);
+            } else {
+                classes.push((visits, vec![name]));
+            }
+        }
+        Ok(Some(if classes.is_empty() && counts.len() == 1 {
+            Readers::Present {
+                holders: certain,
+                loans: *counts.first().unwrap(),
+                lifetime: bound,
+            }
+        } else {
+            Readers::Across {
+                certain,
+                possible: classes.into_iter().map(|(_, names)| names).collect(),
+            }
+        }))
+    }
+
+    pub(super) fn calls(&mut self, f: &Function) -> Result<()> {
         let mut groups = BTreeMap::<usize, Vec<(usize, Id, Slot)>>::new();
         for (v, visit) in self.visits.iter().enumerate() {
             for (&id, t) in &visit.c.transfers {
@@ -394,8 +470,7 @@ impl Family<'_> {
         for entries in groups.into_values() {
             let (first, i, _) = entries[0];
             let mut common = self.visits[first].c.transfers[&i].word.clone();
-            let mut same = true;
-            let mut who = vec![];
+            let prior = self.prior(f, &entries)?;
             let mut still_there = 0;
             let mut place = None;
             for &(v, id, _) in &entries {
@@ -416,10 +491,6 @@ impl Family<'_> {
                 else {
                     unreachable!()
                 };
-                same &= readers == base;
-                if let Some(Readers::Present { holders, .. }) = readers {
-                    who.extend_from_slice(holders);
-                }
                 if let Some(p) = *still {
                     ensure!(
                         *place.get_or_insert(p) == p,
@@ -435,12 +506,7 @@ impl Family<'_> {
             let Claim::CallBorrow { readers, still, .. } = &mut common.claim else {
                 unreachable!()
             };
-            if !same {
-                who.sort();
-                who.dedup();
-                ensure!(!who.is_empty(), "no prior demand");
-                *readers = Some(Readers::Possible(who));
-            }
+            *readers = prior;
             *still = place.map(|mut r| {
                 r.possible = still_there < entries.len();
                 r
@@ -459,88 +525,4 @@ impl Family<'_> {
         }
         Ok(())
     }
-}
-
-// No choice is selected at a common brace. Partition by the actual
-// names and pending calls which keep a restriction there. Verify the
-// per-visit lengths in geometry and their total at the visible dot.
-pub(super) fn survivors(
-    s: Slot,
-    ways: Ways,
-    storage: Vec<(Ways, Sentence)>,
-) -> Result<Vec<Sentence>> {
-    let mut classes = BTreeMap::<_, Vec<_>>::new();
-    for (bit, w) in storage {
-        let Fact::StorageAt(slot, n) = w.fact else {
-            bail!("wrong end")
-        };
-        let Claim::Survives {
-            possible: false,
-            owners,
-            held,
-            waiting,
-            ..
-        } = &w.claim
-        else {
-            bail!("wrong extra claim")
-        };
-        ensure!(
-            slot == s && n > 0 && bit & ways == bit && owners.len() == 1,
-            "wrong payment at storage death"
-        );
-        classes
-            .entry((held.clone(), waiting.clone()))
-            .or_default()
-            .push((bit, n, w));
-    }
-    let mut ordered = Vec::new();
-    for ((held, waiting), terms) in classes {
-        let mut sites = Vec::new();
-        let mut owners = Vec::new();
-        let mut lengths = BTreeSet::new();
-        let mut lifetime = false;
-        let mut total = 0;
-        let mut support = 0;
-        for (bit, n, word) in terms {
-            ensure!(bit & support == 0, "overlapping payments");
-            support |= bit;
-            total += n;
-            lengths.insert(n);
-            let Claim::Survives {
-                owners: names,
-                lifetime: just_region,
-                ..
-            } = word.claim
-            else {
-                unreachable!()
-            };
-            lifetime |= just_region;
-            for name in names {
-                if !owners.contains(&name) {
-                    owners.push(name);
-                }
-            }
-            for site in word.sites {
-                if !sites.contains(&site) {
-                    sites.push(site);
-                }
-            }
-        }
-        let possible = support != ways;
-        let fact = if !possible && lengths.len() == 1 {
-            Fact::StorageAt(s, *lengths.first().unwrap())
-        } else {
-            Fact::StorageOn(s, total, support)
-        };
-        let claim = Claim::Survives {
-            owners,
-            lifetime,
-            held,
-            waiting,
-            possible,
-        };
-        ordered.push((support.trailing_zeros(), Sentence { fact, claim, sites }));
-    }
-    ordered.sort_by_key(|p| p.0);
-    Ok(ordered.into_iter().map(|p| p.1).collect())
 }

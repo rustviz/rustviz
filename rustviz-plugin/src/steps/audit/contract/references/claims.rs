@@ -14,7 +14,7 @@ struct Application<'a> {
     h: &'a Facts<'a>,
     columns: &'a [Column],
     transfers: &'a BTreeMap<Id, Transfer>,
-    reads_through: &'a [usize],
+    reads_through: &'a [Vec<usize>],
     peers: &'a [Facts<'a>],
     stores: BTreeMap<Id, Id>,
     finish: BTreeMap<Id, (Id, usize)>,
@@ -332,7 +332,7 @@ impl Contract {
         file: &File,
         f: &Function,
         h: &Facts<'_>,
-        reads_through: &[usize],
+        reads_through: &[Vec<usize>],
         peers: &[Facts<'_>],
     ) -> Result<()> {
         let check = Application {

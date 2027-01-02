@@ -14,9 +14,7 @@ pub(super) struct File {
     pub inputs: Vec<Identity>,
     pub identity: Option<Identity>,
     pub path: Option<std::path::PathBuf>,
-    pub text: String,
-    pub lines: Vec<usize>,
-    pub author: author::Plan,
+    pub listing: Listing,
     pub names: BTreeMap<u32, Option<whole::Title>>,
     // Last non-trivia token end before each written closing brace.
     before_close: BTreeMap<usize, usize>,
@@ -110,9 +108,11 @@ impl File {
             path,
             inputs,
             identity,
-            text,
-            lines,
-            author: Default::default(),
+            listing: Listing {
+                text,
+                lines,
+                author: Default::default(),
+            },
             names: BTreeMap::new(),
             before_close: BTreeMap::new(),
             parentheses: BTreeMap::new(),
@@ -127,7 +127,7 @@ impl File {
         let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
         let mut last = offset;
         let mut opens = Vec::new();
-        for token in tokenize(&self.text[offset..], FrontmatterAllowed::Yes) {
+        for token in tokenize(&self.listing.text[offset..], FrontmatterAllowed::Yes) {
             let end = offset + token.len as usize;
             match token.kind {
                 K::CloseBrace => {
@@ -188,8 +188,21 @@ impl File {
         pair.filter(|_| tuple).ok_or(missing)
     }
 
-    fn line(&self, byte: usize) -> usize {
-        self.lines.partition_point(|&start| start <= byte)
+    // Expansion gives the invocation, without parentheses around
+    // it. The last token of a right operand is also the last token
+    // of the ungrouped assignment. Recover its matching opening.
+    pub fn right_operand(&self, assignment: Site, input: Site) -> Option<Site> {
+        if assignment.start >= input.start || input.end > assignment.end {
+            return None;
+        }
+        if assignment.end == input.end {
+            return Some(input);
+        }
+        let (&start, _) = self
+            .parentheses
+            .range(assignment.start..input.start)
+            .find(|&(_, &(end, _))| end == assignment.end)?;
+        self.range(start, assignment.end)
     }
 
     pub fn site(&self, span: Span) -> Option<Site> {
@@ -212,16 +225,6 @@ impl File {
                     .nth(1)
                     .is_some()
             })
-    }
-
-    pub fn range(&self, start: usize, end: usize) -> Option<Site> {
-        self.text.get(start..end)?;
-        Some(Site {
-            first: self.line(start),
-            last: self.line(end.saturating_sub(1).max(start)),
-            start,
-            end,
-        })
     }
 
     pub fn written(&self, span: Span) -> Check<Site> {
@@ -325,6 +328,38 @@ impl File {
         let range = self.written(span)?;
         self.keyword(range.start, range.end, "self")
             .ok_or((Reason::MissingSource, span))
+    }
+}
+
+// Everything a drawing can read. In particular nobody catching a
+// panic has access to rustc's interior-mutable SourceFile caches.
+pub(super) struct Listing {
+    pub text: String,
+    pub lines: Vec<usize>,
+    pub author: author::Plan,
+}
+
+impl std::ops::Deref for File {
+    type Target = Listing;
+
+    fn deref(&self) -> &Listing {
+        &self.listing
+    }
+}
+
+impl Listing {
+    fn line(&self, byte: usize) -> usize {
+        self.lines.partition_point(|&start| start <= byte)
+    }
+
+    pub fn range(&self, start: usize, end: usize) -> Option<Site> {
+        self.text.get(start..end)?;
+        Some(Site {
+            first: self.line(start),
+            last: self.line(end.saturating_sub(1).max(start)),
+            start,
+            end,
+        })
     }
 
     // Parentheses belong to an expression span. Locate the keyword

@@ -8,7 +8,7 @@ use rustviz_lib::Rustviz;
 fn gap(r: &Report, name: &str, row: usize) -> bool {
     r.gaps
         .iter()
-        .find(|g| g.name == name && g.row == row)
+        .find(|g| g.inline.is_none() && g.name == name && g.row == row)
         .unwrap_or_else(|| panic!("no state for {name} after L{row}"))
         .full
 }
@@ -30,7 +30,18 @@ fn accounting(
             assert!(gap(r, "price", 6));
             assert!(!gap(r, "total", 29));
             assert!(gap(r, "total", 30));
-            assert!(!r.gaps.iter().any(|g| g.row == 23 || g.row == 36));
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| g.inline.is_none() && (g.row == 23 || g.row == 36)));
+            let date = include_str!("../../rustviz-plugin/steps/15/lines.rs")
+                .find("; let label")
+                .unwrap()
+                + 1;
+            assert!(r
+                .gaps
+                .iter()
+                .any(|g| g.name == "title" && g.row == 23 && g.inline == Some(date) && g.full));
         }
         "gaps" => {
             assert!(!gap(r, "fixed", 11));
@@ -46,7 +57,7 @@ fn accounting(
             let exclusive = |name: &str, row| {
                 r.gaps
                     .iter()
-                    .find(|g| g.name == name && g.row == row)
+                    .find(|g| g.inline.is_none() && g.name == name && g.row == row)
                     .unwrap()
                     .exclusive
             };
@@ -75,7 +86,7 @@ fn accounting(
             let writable = |row| {
                 r.gaps
                     .iter()
-                    .find(|g| g.name == "x" && g.row == row)
+                    .find(|g| g.inline.is_none() && g.name == "x" && g.row == row)
                     .unwrap()
                     .exclusive
             };
@@ -329,8 +340,107 @@ fn accounting(
                 assert_eq!(gap(r, "q", 9), name == "read_again");
             }
         }
+        "direct_order" => {
+            for line in [2, 9] {
+                for name in ["a", "b"] {
+                    let exclusive = |row| {
+                        r.gaps
+                            .iter()
+                            .find(|g| g.inline.is_none() && g.name == name && g.row == row)
+                            .unwrap()
+                            .exclusive
+                    };
+                    assert!(gap(r, name, line) && !exclusive(line));
+                    assert!(exclusive(line + 1));
+                }
+            }
+        }
+        "reserving" => {
+            assert!(rv
+                .timeline_panel_string()
+                .contains("Rust still needs a for p, and may also need it for q."));
+            for line in [4, 10, 23, 29, 35] {
+                let entry = r
+                    .gaps
+                    .iter()
+                    .find(|g| g.inline.is_none() && g.name == "a" && g.row == line)
+                    .unwrap();
+                assert!(entry.full && !entry.exclusive);
+            }
+        }
+        "on_leaving" => {
+            for row in [9, 20, 36, 47, 58, 69, 80] {
+                assert!(!gap(r, "a", row));
+                assert!(gap(r, "x", row) && gap(r, "y", row));
+            }
+            assert!(gap(r, "a", 70));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("a stays borrowed for x and y."));
+        }
+        "closing" => {
+            for row in [8, 26, 41, 76, 91, 106] {
+                assert!(!gap(r, "a", row));
+                assert!(gap(r, "x", row));
+            }
+            assert!(rv.timeline_panel_string().contains("p may have no value yet, so you can’t use p. What p points to may be borrowed immutably by x. This borrow ends on L42."));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("What left points to was updated on L108, so you can’t use x."));
+            assert!(!gap(r, "a", 107));
+            assert!(gap(r, "a", 108));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("p may have pointed to a value still borrowed for left and x."));
+        }
+        "objections" => {
+            let timeline = rv.timeline_panel_string();
+            for (var, before, missing, shared, exclusive) in [
+                ("book", 11, false, true, false),
+                ("p", 30, true, true, false),
+                ("p", 53, true, true, true),
+                ("p", 54, true, false, true),
+            ] {
+                let g = r
+                    .gaps
+                    .iter()
+                    .find(|g| g.inline.is_none() && g.row + 1 == before && g.name == var)
+                    .unwrap();
+                assert!(!g.full && !g.exclusive);
+                assert_eq!(
+                    (g.may_be_empty, g.borrowed_immutably, g.borrowed_mutably),
+                    (missing, shared, exclusive)
+                );
+            }
+            assert!(timeline.contains("book may have moved on L5, so you can’t use book. book may be borrowed immutably by r."));
+            assert!(timeline.contains("p may have no value yet, so you can’t use p until you assign it a new value. What p points to may be borrowed immutably by x."));
+            assert!(timeline.contains("a and b were borrowed immutably on L65 and c and d on L66"));
+            assert!(timeline
+                .contains("n was read on L78 and n was reassigned on L79, so you can’t use x."));
+            assert!(timeline.contains("n was borrowed mutably on L91, so you can’t use x."));
+        }
+        "competing" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(timeline.contains("In this arm, p isn’t used after L15,"));
+            assert!(!timeline.contains("In this branch, p isn’t used after L15,"));
+            assert!(timeline.contains("p isn’t used again before it gets a new value on L5,"));
+            assert!(!timeline
+                .contains("In this branch, p isn’t used again before it gets a new value on L5,"));
+            assert!(timeline.contains("r isn’t used after L32,"));
+        }
+        "same_line" => {
+            assert!(gap(r, "score", 6) && !gap(r, "score", 8));
+            assert!(gap(r, "p", 16) && !gap(r, "p", 18));
+            assert!(!gap(r, "p", 24));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("red and blue were borrowed immutably on L8"));
+        }
         "longer" => {
             assert!(gap(r, "best", 5));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("best is an immutable reference to a or b."));
             let allowed = |name: &str, row| {
                 r.gaps
                     .iter()
@@ -1477,9 +1587,27 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(rv.notes()[0].ends_with("one line: `busy`."));
             assert!(rv.code_panel_string().contains("flow"));
-            assert!(rv.code_panel_string().contains("hidden"));
+            assert!(rv
+                .code_panel_string()
+                .contains("Lines 3 to 5 not shown: `hidden`."));
         }
         "order" => {
+            let src = include_str!("../../rustviz-plugin/steps/4/order.rs");
+            let left = src.find("a; a = b").unwrap() + 2;
+            let right = src.find("b; b = t").unwrap() + 2;
+            for (name, expected) in [
+                ("a", [false, true]),
+                ("b", [true, false]),
+                ("t", [true, true]),
+            ] {
+                let edits = r
+                    .gaps
+                    .iter()
+                    .filter(|g| g.name == name && g.row == 4)
+                    .filter_map(|g| Some((g.inline?, g.full)))
+                    .collect::<Vec<_>>();
+                assert_eq!(edits, [(left, expected[0]), (right, expected[1])]);
+            }
             assert!(!gap(r, "t", 4));
             assert!(gap(r, "a", 4) && gap(r, "b", 4));
         }
@@ -1490,6 +1618,31 @@ fn accounting(
 #[test]
 fn moves_and_omissions_reach_the_library() {
     let examples = [
+        (
+            "return_a_book",
+            include_str!("../../rustviz-plugin/steps/90/return_a_book.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_moves",
+            include_str!("../../rustviz-plugin/steps/90/two_moves.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "borrow_a_book",
+            include_str!("../../rustviz-plugin/steps/90/borrow_a_book.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "close_the_library",
+            include_str!("../../rustviz-plugin/steps/90/close_the_library.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "one_helper",
+            include_str!("../../rustviz-plugin/steps/90/one_helper.rs"),
+            (2, 1, 0),
+        ),
         (
             "braces",
             include_str!("../../rustviz-plugin/steps/21/braces.rs"),
@@ -1986,9 +2139,54 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "still_points",
+            include_str!("../../rustviz-plugin/steps/68/still_points.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "separate_needs",
+            include_str!("../../rustviz-plugin/steps/68/separate_needs.rs"),
+            (6, 0, 0),
+        ),
+        (
             "repeated_borrow",
             include_str!("../../rustviz-plugin/steps/68/repeated_borrow.rs"),
             (5, 0, 0),
+        ),
+        (
+            "direct_order",
+            include_str!("../../rustviz-plugin/steps/68/direct_order.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "reserving",
+            include_str!("../../rustviz-plugin/steps/68/reserving.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "on_leaving",
+            include_str!("../../rustviz-plugin/steps/68/on_leaving.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "closing",
+            include_str!("../../rustviz-plugin/steps/68/closing.rs"),
+            (11, 0, 0),
+        ),
+        (
+            "objections",
+            include_str!("../../rustviz-plugin/steps/68/objections.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "competing",
+            include_str!("../../rustviz-plugin/steps/68/competing.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "same_line",
+            include_str!("../../rustviz-plugin/steps/68/same_line.rs"),
+            (4, 0, 0),
         ),
         (
             "old_title",
@@ -2686,6 +2884,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 2),
         ),
         (
+            "a_comment_on_its_helper",
+            include_str!("../../rustviz-plugin/steps/92/a_comment_on_its_helper.rs"),
+            (2, 1, 0),
+        ),
+        (
+            "two_titles",
+            include_str!("../../rustviz-plugin/steps/92/two_titles.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "borrow_a_ticket",
+            include_str!("../../rustviz-plugin/steps/92/borrow_a_ticket.rs"),
+            (2, 3, 0),
+        ),
+        (
+            "comments_and_strings",
+            include_str!("../../rustviz-plugin/steps/92/comments_and_strings.rs"),
+            (1, 1, 0),
+        ),
+        (
             "groups",
             include_str!("../../rustviz-plugin/steps/15/groups.rs"),
             (18, 0, 0),
@@ -2693,7 +2911,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),
-            (4, 7, 0),
+            (7, 3, 1),
         ),
         (
             "gaps",
@@ -3061,6 +3279,31 @@ fn moves_and_omissions_reach_the_library() {
             (9, 0, 0),
         ),
         (
+            "last_write_in_each_arm",
+            include_str!("../../rustviz-plugin/steps/91/last_write_in_each_arm.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "later_receipt",
+            include_str!("../../rustviz-plugin/steps/69/later_receipt.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "replace_a_book",
+            include_str!("../../rustviz-plugin/steps/94/replace_a_book.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "replace_a_title",
+            include_str!("../../rustviz-plugin/steps/93/replace_a_title.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "borrow_ends_after_the_write",
+            include_str!("../../rustviz-plugin/steps/91/borrow_ends_after_the_write.rs"),
+            (3, 0, 0),
+        ),
+        (
             "store_tracks",
             include_str!("../../rustviz-plugin/steps/18/store_tracks.rs"),
             (3, 0, 0),
@@ -3134,6 +3377,11 @@ fn moves_and_omissions_reach_the_library() {
             "swap",
             include_str!("../../rustviz-plugin/steps/19/swap.rs"),
             (6, 0, 0),
+        ),
+        (
+            "strokes",
+            include_str!("../../rustviz-plugin/steps/19/strokes.rs"),
+            (11, 0, 0),
         ),
         (
             "one_statement",
@@ -3806,6 +4054,21 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "after_slot",
+            include_str!("../../rustviz-plugin/steps/79/after_slot.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "copied_at_index",
+            include_str!("../../rustviz-plugin/steps/79/copied_at_index.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "keeping_both",
+            include_str!("../../rustviz-plugin/steps/79/keeping_both.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),
@@ -3973,6 +4236,67 @@ fn moves_and_omissions_reach_the_library() {
         assert!(labels.insert(label), "ambiguous control {label}");
     }
     common::run("controls", &examples, "RV_JOBS", accounting);
+}
+
+// Change only when an operand finishes. Both panels in a pair
+// have the same height. The links, words, dots, arrows and joints
+// of either timeline agree with one another, even after the swap.
+#[test]
+fn the_receipt_must_belong_to_this_program() {
+    for (signature, body) in [
+        (
+            "copy_back(mut price: i32)",
+            "let view = &price;\n    price = (\n        *view",
+        ),
+        (
+            "add_pages(mut pages: i32)",
+            "let r = &mut pages;\n    *r += (\n        1",
+        ),
+        (
+            "rename(mut book: String)",
+            "book = String::from(\n        \"Rust\"",
+        ),
+        ("discard()", "String::from(\n        \"Rust\""),
+    ] {
+        let program = |close| format!("fn {signature} {{\n    {body}\n{close}\n    ;\n}}\n");
+        let first = program("    )\n");
+        let last = program("\n    )");
+        let a = common::plugin::render(&first).unwrap();
+        let b = common::plugin::render(&last).unwrap();
+        assert_eq!(a.height(), b.height());
+        for (src, page, other) in [(&first, &a, &b), (&last, &b, &a)] {
+            assert_eq!(page::verify(src, page, false).drawn, 1);
+            let swapped = other.timeline_panel_string();
+            assert!(
+                std::panic::catch_unwind(|| page::verify_timeline(src, page, &swapped, false))
+                    .is_err(),
+                "{signature}"
+            );
+        }
+    }
+}
+
+#[test]
+fn inline_edits_after_hidden_helpers_use_the_original_bytes() {
+    let source = "#!/usr/bin/env rust-script\n\
+                  fn r#type() {} // rustviz: hide\n\
+                  fn cafe\u{301}() {} // rustviz: hide\n\
+                  fn read(mut book: String) { r#type(); café(); let next = book; }\n";
+    let rv = common::plugin::render(source).unwrap();
+    let r = page::verify(source, &rv, common::enabled("RV3_ORACLE"));
+    assert_eq!((r.author, r.drawn), (2, 1));
+    assert!(rv
+        .code_panel_string()
+        .contains("Lines 2 to 3 not shown: `r#type`, `<tspan>cafe\u{301}</tspan>`."));
+    assert!(rv.author_warnings().is_empty());
+    let cuts: Vec<_> = r
+        .gaps
+        .iter()
+        .filter(|g| g.name == "book" && g.full && g.exclusive)
+        .filter_map(|g| g.inline)
+        .collect();
+    let calls: Vec<_> = source.match_indices("();").map(|(at, _)| at + 3).collect();
+    assert_eq!(cuts, calls);
 }
 
 #[test]

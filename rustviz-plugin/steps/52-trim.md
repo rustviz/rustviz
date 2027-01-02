@@ -6,8 +6,8 @@ the last use of word was the print on 6. Try moving the print
 below the move. The arrow into trim explains why that fails.
 
 In [length](52/length.rs), the result of trim goes straight into
-len. There is no new name to follow. Hover over the second ƒ for
-trim on line 9, then the arrow back to s. The last use of the
+len. There is no new name to follow. Hover over the arrow between
+the two calls on line 9, then the arrow back to s. The last use of the
 slice is the call of len. Printing the number makes no further
 use of the String.
 

@@ -13,8 +13,9 @@ pub(in crate::steps) struct Instructions {
     /// Source boundaries of public effects and margins between
     /// compiled items on the ordinary path.
     pub parts: Vec<usize>,
-    pub intervals: Vec<[usize; 2]>,
-    pub braces: BTreeMap<Slot, usize>,
+    /// Margin and optional end of a complete preceding statement.
+    pub intervals: Vec<(usize, usize, Option<usize>)>,
+
     /// Prefix at each switch and index of the first instruction
     /// in the selected arm, past any empty candidate.
     pub switches: Vec<[usize; 2]>,
@@ -211,19 +212,13 @@ impl Walk<'_, '_> {
             .outline
             .intervals
             .iter()
-            .map(|v| [v.start, v.next.start])
+            .map(|v| (v.start, v.next.start, v.left.map(|s| s.end)))
             .collect();
-        let braces = self
-            .outline
-            .vars
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, v)| Some((slot, v.initializer_close?)))
-            .collect();
+
         Ok(Instructions {
             switches,
             storage,
-            braces,
+
             parts: parts.to_vec(),
             intervals,
             path: self.path.iter().copied().map(position).collect(),

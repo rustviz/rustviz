@@ -21,13 +21,20 @@ impl Obstruction {
         };
         let mark = |i: Id, cause| {
             let site = argument(h, i);
-            let (through, line) = match h.events[i].action {
-                Borrow { access, .. } => (access.through, site.first),
-                Read { .. } => (false, h.events[i].row),
-                Load { .. } => (true, h.events[i].row),
+            let through = match h.events[i].action {
+                Borrow { access, .. } => access.through,
+                Read { .. } => false,
+                Load { .. } => true,
                 _ => unreachable!("access invalidating a reference"),
             };
-            (Fact::Event(i), through, cause, site, line)
+            // A grouped formatting mark names the end of the call.
+            let row = h.events[i].row;
+            let cause = if cause == Change::SharedBorrow && site.first < row {
+                Change::Formatting
+            } else {
+                cause
+            };
+            (Fact::Event(i), through, cause, site, row)
         };
         let (dot, through, cause, site, line) = match loss {
             Loss::Move(i) => mark(i, Change::Move),
@@ -55,7 +62,9 @@ impl Obstruction {
                 } else {
                     Change::Assignment
                 };
-                (Fact::Event(i), through, verb, token, token.first)
+                // The name identifies the place. The receipt
+                // and any replacing drop share the date of the act.
+                (Fact::Event(i), through, verb, token, h.events[i].row)
             }
             Loss::Activation(call) => {
                 // The reservation still permits an immutable loan.
@@ -87,7 +96,7 @@ impl Obstruction {
                 let Call { path: site, .. } = h.events[call].action else {
                     unreachable!()
                 };
-                let row = h.events[after].row;
+                let row = demand(f, h, after).end;
                 // For a direct call, name the method when the
                 // activation is later than the method token itself.
                 let start = if through || !h.turns.is_empty() {

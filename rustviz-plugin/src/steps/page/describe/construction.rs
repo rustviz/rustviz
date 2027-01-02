@@ -13,107 +13,6 @@ pub(in crate::steps::page) enum Mount {
     Number(usize),
 }
 
-// A column can stand for an uninterrupted fresh construction only
-// if that is a complete account on *every* visit to this expression.
-fn fresh(
-    f: &Function,
-    h: &History,
-    i: Id,
-    site: Site,
-    fields: &[history::Contribution],
-) -> Option<Mount> {
-    let write = i + 1;
-    let Write {
-        target,
-        input: Input::From(k),
-    } = h.events.get(write)?.action
-    else {
-        return None;
-    };
-    if k != i || target.token != f.bindings[target.slot].token {
-        return None;
-    }
-    let mut next = i;
-    let together = fields.iter().rev().all(|item| match item.element {
-        Element::Produced(k) if k + 1 == next => {
-            next = k;
-            true
-        }
-        Element::Constant { cut, .. } => cut == next,
-        _ => false,
-    });
-    (together
-        && !h
-            .closes
-            .iter()
-            .any(|c| site.start <= c.block.start && c.block.end <= site.end)
-        && !h.gaps.iter().any(|g| next < g.cut && g.cut <= write)
-        && !h.shared.ends.iter().any(|end| {
-            let at = end.at(&h.turns);
-            (next, usize::MAX) <= at && at < (i, usize::MAX)
-        }))
-    .then_some(Mount::Fresh(write, target))
-}
-
-pub(in crate::steps::page) fn mounts(
-    f: &Function,
-    paths: &crate::steps::paths::Paths<History>,
-) -> Vec<BTreeMap<Id, Mount>> {
-    let mut out = Vec::new();
-    let mut heads = BTreeMap::new();
-    for path in paths.iter() {
-        let h = &path.value;
-        let mut visit = BTreeMap::new();
-        for (i, e) in h.events.iter().enumerate() {
-            let Build {
-                site,
-                shape,
-                fields,
-                ..
-            } = &e.action
-            else {
-                continue;
-            };
-            let occurrences = heads.entry(shape.head.start).or_insert_with(Vec::new);
-            occurrences.push((out.len(), i));
-            if let Some(m) = fresh(f, h, i, *site, fields) {
-                visit.insert(i, m);
-            }
-        }
-        out.push(visit);
-    }
-    let mut n = 0;
-    for word in heads.into_values() {
-        if word.iter().any(|(v, id)| !out[*v].contains_key(id)) {
-            n += 1;
-            for (v, id) in word {
-                out[v].insert(id, Mount::Number(n));
-            }
-        }
-    }
-    out
-}
-
-// A constant at the end of a field follows any block it completes,
-// and precedes later closes at the very same event cut.
-pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
-    let mut out = vec![];
-    for (id, e) in h.events.iter().enumerate() {
-        if let Build { fields, .. } = &e.action {
-            for (n, part) in fields.iter().enumerate() {
-                if part.written_constant() {
-                    continue;
-                }
-                if let Element::Constant { cut, .. } = part.element {
-                    out.push((cut, part.field.expression.end, id, n));
-                }
-            }
-        }
-    }
-    out.sort_unstable();
-    out
-}
-
 fn product(shape: &Shape, ty: &Kind) -> Product {
     match &shape.constructor {
         Constructor::Variant { name, .. } => Product::Variant(ty.clone(), name.clone()),
@@ -269,16 +168,10 @@ impl Book<'_> {
 
     pub(super) fn finish_build(&mut self, id: Id) {
         let e = &self.h.events[id];
-        let Build {
-            shape,
-            fields,
-            result,
-            ..
-        } = &e.action
-        else {
+        let Build { shape, result, .. } = &e.action else {
             unreachable!()
         };
-        let row = e.row;
+        let row = self.view.mark_row(self.file, id);
         let n = match self.builds[&id] {
             Mount::Fresh(write, p) => {
                 let claim = Claim::Fresh(
@@ -287,15 +180,13 @@ impl Book<'_> {
                 );
                 let word = Word::new(Fact::Event(id), claim, shape.head).also(p.token);
                 let mut dot = self.receipt(write, p, word);
-                if fields.iter().any(|f| !f.written_constant()) {
-                    let m = self.body.moments.last_mut().unwrap();
-                    if m.row == row {
-                        let final_input = m.dots.iter_mut().find(|d| d.slot == p.slot).unwrap();
-                        final_input.words.append(&mut dot.words);
-                        final_input.install = dot.install;
-                        final_input.after = dot.after;
-                        return;
-                    }
+                if self.view.product_on_input(id) {
+                    let m = self.body.moments.last_mut().expect("final contribution");
+                    let final_input = m.dots.iter_mut().find(|d| d.slot == p.slot).unwrap();
+                    final_input.words.append(&mut dot.words);
+                    final_input.install = dot.install;
+                    final_input.after = dot.after;
+                    return;
                 }
                 self.body.moments.push(Moment::dots(row, vec![dot]));
                 return;
@@ -308,7 +199,7 @@ impl Book<'_> {
             Destination::Store(write, p) if matches!(self.h.events[write].action, Store { .. }) => {
                 Delivery::Through(self.pointed(write, p.slot))
             }
-            Destination::Store(write, p) => match self.replaced(write) {
+            Destination::Store(write, p) => match self.view.replacement(write) {
                 Some(_) if self.h.turns.is_empty() => Delivery::Replace(named(p.slot)),
                 _ => Delivery::Named(named(p.slot)),
             },

@@ -1,10 +1,11 @@
 //! Joined claims have a finite sequence of witnessed clauses, one
 //! permission and at most one date clause for the last restriction.
 use super::*;
-use crate::steps::words::{Across, Extension, Keeper, Obstruction};
+use crate::steps::words::{Across, Extension, Obstruction};
 
 impl Reader<'_> {
-    fn conflict(&mut self, o: &Obstruction, before: Option<&Obstruction>) -> Result<()> {
+    fn conflict(&mut self, group: &[Obstruction], before: Option<&Obstruction>) -> Result<()> {
+        let o = &group[0];
         ensure!(!o.causes.is_empty(), "missing cause of loss");
         if let Some(prev) = before {
             ensure!(
@@ -12,18 +13,26 @@ impl Reader<'_> {
                 "different certainty in a group"
             );
             self.target(&o.owner, o.through)?;
-            if !o.possible {
-                let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) else {
-                    bail!(
-                        "a disjunction cannot account for all arrivals alongside a second reason"
-                    );
-                };
-                if !matches!(verb, Change::Activation(Some(_))) && verb == current {
-                    return self.dates(rows);
-                }
-            }
         } else {
             self.subject(&o.owner, o.through)?;
+        }
+        for (i, item) in group.iter().enumerate().skip(1) {
+            self.take(if i + 1 != group.len() {
+                ", "
+            } else if i == 1 {
+                " and "
+            } else {
+                ", and "
+            })?;
+            self.target(&item.owner, item.through)?;
+        }
+        if let Some(prev) = before.filter(|_| !o.possible) {
+            let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) else {
+                bail!("a disjunction cannot account for all arrivals alongside a second reason");
+            };
+            if !matches!(verb, Change::Activation(Some(_))) && verb == current {
+                return self.dates(rows);
+            }
         }
         if o.possible {
             self.take(" may have")?;
@@ -33,7 +42,7 @@ impl Reader<'_> {
             if i > 0 {
                 self.take(if comma { ", or" } else { " or" })?;
             }
-            self.change(cause, o.possible, lines)?;
+            self.change(cause, o.possible, group.len() > 1, lines)?;
             comma = matches!(cause, Change::Activation(Some(_)));
         }
         Ok(())
@@ -43,7 +52,11 @@ impl Reader<'_> {
         self.take("Using ")?;
         self.take(name)?;
         self.take(" would ")?;
-        self.take(if e.conflict.is_none() { "keep" } else { "make" })?;
+        self.take(if e.conflict.is_none() {
+            "conflict with"
+        } else {
+            "make"
+        })?;
         self.take(match e.access.kind {
             BorrowKind::Shared => " the immutable borrow of ",
             BorrowKind::Mutable => " the mutable borrow of ",
@@ -51,12 +64,19 @@ impl Reader<'_> {
         })?;
         self.target(&e.owner, e.access.through)?;
         match &e.conflict {
-            None => self.take(format!(" from L{} alive during that very use", e.from)),
+            None => {
+                ensure!(
+                    e.access.kind == BorrowKind::Mutable && e.access.through && e.owner == name,
+                    "no returning exclusive loan"
+                );
+                self.take(format!(" on L{}", e.from))
+            }
             Some((why, row)) => {
                 self.take(format!(" on L{} conflict with the ", e.from))?;
                 self.take(match why {
                     Change::Borrow => "mutable borrow",
                     Change::SharedBorrow => "immutable borrow",
+                    Change::Formatting => "call, which ends",
                     Change::Read => "read",
                     Change::Update => "update",
                     Change::Reservation => "reservation",
@@ -68,44 +88,6 @@ impl Reader<'_> {
                 self.take(format!(" on L{row}"))
             }
         }
-    }
-
-    fn keeper(&mut self, owner: &str, k: &Keeper) -> Result<()> {
-        let through = k.access.through;
-        if k.access.kind == BorrowKind::Reserved {
-            ensure!(!k.possible && !k.lifetime, "uncertain reservation");
-            self.take(&k.name)?;
-            self.take(" has reserved a mutable borrow of ")?;
-            return self.target(owner, through);
-        }
-        if k.lifetime {
-            self.take("Rust ")?;
-            self.take(if k.possible {
-                "may still need"
-            } else {
-                "still needs"
-            })?;
-            self.take(if k.access.kind == BorrowKind::Shared {
-                " the immutable"
-            } else {
-                " the mutable"
-            })?;
-            self.take(" borrow of ")?;
-            self.target(owner, through)?;
-            self.take(" for ")?;
-        } else {
-            self.subject(owner, through)?;
-            self.take(if k.possible { " may be" } else { " is" })?;
-            self.take(" borrowed ")?;
-            self.take(if k.access.kind == BorrowKind::Shared {
-                "immutably by "
-            } else if k.indirect {
-                "mutably through "
-            } else {
-                "mutably by "
-            })?;
-        }
-        self.take(&k.name)
     }
 
     pub(super) fn across(&mut self, a: &Across, allowed: Permissions, hidden: bool) -> Result<()> {
@@ -139,51 +121,81 @@ impl Reader<'_> {
             self.take(format!("{x} may have moved"))?;
             self.dates(&a.moves)?;
         }
+        let missing = a.empty || !a.moves.is_empty();
+        if missing && !hidden && a.obstacles.is_empty() {
+            ensure!(!allowed.read(), "read despite missing value");
+            self.take(format!(", so you can’t use {x}"))?;
+            self.offer(" until you assign it a new value", allowed)?;
+        }
         if a.opposite {
             ensure!(
-                a.keepers.len() == 1 && !a.moves.is_empty() && allowed.refuses_assignment(),
+                !a.empty
+                    && a.obstacles.is_empty()
+                    && a.restrictions.len() == 1
+                    && a.restrictions[0].holders.len() == 1
+                    && !a.moves.is_empty()
+                    && allowed.refuses_assignment(),
                 "not complementary"
             );
-            if !hidden {
-                self.take(format!(", so you can’t use {x}"))?;
-            }
             next(self)?;
             self.take(format!("Otherwise, {x} is borrowed immutably by "))?;
-            self.take(&a.keepers[0].name)?;
+            let holder = &a.restrictions[0].holders[0];
+            self.take(&holder.name)?;
+            if let Some(call) = holder.from.as_ref().filter(|s| !s.ends_with(']')) {
+                self.take(format!(" (from {call})"))?;
+            }
             if !hidden {
                 self.take(format!(", so you can’t assign to {x} either"))?;
             }
         } else {
-            for k in &a.keepers {
+            for r in &a.restrictions {
                 next(self)?;
-                self.keeper(x, k)?;
+                self.restriction(x, r)?;
             }
         }
         let mut run = 0;
-        for (i, o) in a.obstacles.iter().enumerate() {
-            if i == 0 || o.possible != a.obstacles[i - 1].possible {
-                next(self)?;
-                self.conflict(o, None)?;
-            } else if o.possible {
+        let mut i = 0;
+        while i < a.obstacles.len() {
+            let o = &a.obstacles[i];
+            let mut end = i + 1;
+            if !o.possible
+                && o.causes.len() == 1
+                && o.causes[0].1.len() == 1
+                && !matches!(o.causes[0].0, Change::Activation(Some(_)))
+            {
+                while a
+                    .obstacles
+                    .get(end)
+                    .is_some_and(|x| !x.possible && x.causes == o.causes)
+                {
+                    end += 1;
+                }
+            }
+            let mut before = None;
+            if o.possible && i != 0 && a.obstacles[i - 1].possible {
+                before = Some(&a.obstacles[i - 1]);
                 self.take(", or ")?;
-                self.conflict(o, Some(&a.obstacles[i - 1]))?;
+            } else if run == 0 || o.possible {
+                next(self)?;
             } else {
-                let more = a.obstacles.get(i + 1).is_some_and(|r| !r.possible);
+                let more = a.obstacles.get(end).is_some_and(|r| !r.possible);
                 self.take(match (more, run) {
                     (true, _) => ", ",
                     (false, 1) => " and ",
                     _ => ", and ",
                 })?;
-                self.conflict(o, Some(&a.obstacles[i - 1]))?;
+                before = Some(&a.obstacles[i - 1]);
             }
+            self.conflict(&a.obstacles[i..end], before)?;
             run = if o.possible { 0 } else { run + 1 };
+            i = end;
         }
         if let Some(e) = &a.extension {
             next(self)?;
             self.extension(x, e)?;
         }
         ensure!(!first, "no reason");
-        let lost = a.empty || !a.moves.is_empty() || !a.obstacles.is_empty();
+        let lost = missing || !a.obstacles.is_empty();
         if a.extension.is_some() {
             ensure!(
                 !lost && !hidden && !allowed.read(),
@@ -193,11 +205,8 @@ impl Reader<'_> {
             if self.offer(". You can reassign ", allowed)? {
                 self.take(x)?;
             }
-        } else if !allowed.read()
-            && !a.opposite
-            && (!hidden || !a.obstacles.is_empty())
-            && (lost || allowed.through().is_none())
-        {
+        } else if !a.obstacles.is_empty() {
+            ensure!(!allowed.read(), "read after conflict");
             self.take(format!(", so you can’t use {x}"))?;
             if a.via.is_some() {
                 ensure!(lost, "a restriction alone does not require a new value");
@@ -207,10 +216,19 @@ impl Reader<'_> {
                     ensure!(lost, "a restriction alone does not require a new value");
                 }
             }
+        } else if !missing && !hidden && !allowed.read() && allowed.through().is_none() {
+            let last = a.restrictions.last().context("no restriction")?;
+            ensure!(
+                last.access.kind == BorrowKind::Mutable && !allowed.offers_assignment(),
+                "no exclusive restriction explains the refusal"
+            );
+            self.take(format!(", so you can’t use {x} here"))?;
         }
-        if !a.keepers.is_empty() {
-            self.take(if a.several || a.keepers.len() > 1 {
-                ". The last borrow"
+        if !a.restrictions.is_empty() {
+            self.take(if a.several {
+                ". The last of these borrows"
+            } else if a.restrictions.len() > 1 {
+                ". Any such borrow"
             } else {
                 ". This borrow"
             })?;
@@ -228,18 +246,18 @@ impl Reader<'_> {
                     self.take(format!(". You can read or write through {x}"))?;
                 } else {
                     let exclusive = a
-                        .keepers
+                        .restrictions
                         .iter()
                         .find(|k| k.access.kind == BorrowKind::Mutable);
                     ensure!(
-                        exclusive.is_some() != t.read && !a.keepers.is_empty(),
+                        exclusive.is_some() != t.read && !a.restrictions.is_empty(),
                         "missing through restriction"
                     );
                     self.through_permission(x, exclusive.is_some(), allowed)?;
                 }
             }
-        } else if allowed.read() && !a.keepers.is_empty() {
-            self.permission(x, &Restriction::default(), allowed)?;
+        } else if allowed.read() && !a.restrictions.is_empty() {
+            self.permission(x, &a.restrictions, allowed)?;
         }
         Ok(())
     }

@@ -1,0 +1,117 @@
+//! Change only this definition or one of its arrivals. Keep the
+//! other definitions and the file-wide checks completely intact.
+use super::*;
+
+#[test]
+fn a_shared_line_needs_its_words_its_arrivals_and_its_witnesses() {
+    with_compiler("90/return_a_book", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        let xml = &good.timeline_panel;
+        let doc = Document::parse(xml).unwrap();
+        let line = doc
+            .descendants()
+            .find(|el| el.attribute("data-tooltip-text") == Some("book may have moved on L7."))
+            .unwrap();
+        let range = line.range();
+        let original = &xml[range.clone()];
+        for (before, after) in [
+            ("book may have moved on L7.", "book owns a String."),
+            (
+                "book may have moved on L7.",
+                "book moved on L7. It has no value here.",
+            ),
+            ("[1,1]", "[1,2]"),
+            ("[7,8,12]", "[7,8,11]"),
+            ("tooltip-trigger", "silent"),
+        ] {
+            // Change both the visible text and the machine-readable
+            // caption. Internal agreement alone cannot catch this.
+            let changed = original.replace(before, after);
+            assert_ne!(changed, original);
+            let mut p = page::render(&file, &records);
+            p.timeline_panel.replace_range(range.clone(), &changed);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{before}");
+        }
+        publish(tcx, &file, &records, good).unwrap();
+    });
+}
+
+#[test]
+fn one_failed_visit_withdraws_the_definition_and_nothing_else() {
+    with_compiler("90/close_the_library", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let index = records
+            .iter()
+            .position(|r| r.name == "close_the_library")
+            .unwrap();
+        // The ordinary omission has precisely the same two panels.
+        let other = page::offer(
+            &file,
+            &records,
+            &BTreeMap::from([(records[index].owner, Decision::Outside)]),
+        )
+        .unwrap();
+        let (code, timeline) = (other.code_panel, other.timeline_panel);
+        records[index].decision = Decision::InternalError;
+        let expected = inspect(
+            tcx,
+            &file,
+            &records,
+            page::render(&file, &records),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+        .text;
+        let absent: serde_json::Value = serde_json::from_str(&expected).unwrap();
+        assert_eq!(absent["code_panel"], code);
+        assert_eq!(absent["timeline_panel"], timeline);
+        assert_eq!(absent["inventory"][0]["drawn"], true);
+        assert_eq!(absent["inventory"][1]["notice"], "InternalError");
+        assert_eq!(absent["inventory"][2]["drawn"], true);
+        for panic_in_painter in [false, true] {
+            records[index].decision = Decision::Inside;
+            if panic_in_painter {
+                // A bad destination only in the second history. The
+                // first history (including its move) is still intact.
+                let paths = records[index].values.as_mut().unwrap().as_mut().unwrap();
+                assert_eq!(paths.len(), 2);
+                let right = paths.values_mut().nth(1).unwrap();
+                let target = right
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        history::Action::Write { target, .. } => Some(target),
+                        _ => None,
+                    })
+                    .unwrap();
+                target.slot = usize::MAX;
+                assert!(page::offer(&file, &records, &BTreeMap::new()).is_err());
+            }
+            let mut diagnostics = drawing::Diagnostics::default();
+            let got = drawing::recover(&file, &mut records, &mut diagnostics, |all| {
+                let mut p = page::offer(&file, all, &BTreeMap::new())?;
+                if all[index].decision == Decision::Inside {
+                    // On the moving arm only. The compiler refuses
+                    // this use of book immediately after the move.
+                    let old = "book moved on L5. It has no value here.";
+                    assert!(p.timeline_panel.contains(old));
+                    p.timeline_panel = p.timeline_panel.replace(old, "book owns a String.");
+                }
+                Ok(inspect(tcx, &file, all, p, &BTreeMap::new())?.text)
+            })
+            .unwrap();
+            assert_eq!(diagnostics.text.lines().count(), 1);
+            assert!(
+                diagnostics.text.contains("close_the_library"),
+                "{}",
+                diagnostics.text
+            );
+            assert_eq!(got, expected);
+        }
+    });
+}

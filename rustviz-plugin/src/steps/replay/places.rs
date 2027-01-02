@@ -365,6 +365,7 @@ fn a_borrow_cannot_reinitialize_the_receipt() {
         };
         h.events[2].action = Write {
             target: Place { slot, token },
+            rhs: token,
             input: super::Input::Constant,
         };
         assert!(matches!(

@@ -4,7 +4,7 @@
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod arms;
 mod basis;
-pub(super) use basis::Facts;
+pub(super) use basis::{Facts, Program};
 mod conclusion;
 pub(super) use conclusion::{check_conclusion, conclusion, JointEvidence};
 mod construction;
@@ -34,6 +34,7 @@ use super::super::{
 };
 use super::captions::{Fact, Sentence};
 use super::*;
+use crate::steps::file::Listing as File;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +112,7 @@ impl Change {
 }
 
 pub(super) struct Interval {
+    pub inline: Option<usize>,
     pub first: usize,
     pub last: usize,
     pub word: Sentence,
@@ -124,9 +126,9 @@ pub(super) struct Column {
     pub scope: Option<(Site, Sentence)>,
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
-    pub shadows: Vec<(usize, Option<usize>)>,
+    pub shadows: Vec<(Site, Option<Site>)>,
     // The row of a change's dot and that of the change, if they
-    // differ. Nothing in between has an answer to show.
+    // differ. The join has a fact but offers no edit.
     pub unsettled: Vec<(usize, usize)>,
     full: Access,
 }
@@ -182,7 +184,8 @@ pub(super) struct Transfer {
     pub to: Subject,
     pub moves: bool,
     pub word: Sentence,
-    pub sign: Vec<Sentence>,
+    // An unkept address can be explained on the sign for this transfer.
+    pub sign: Option<Sentence>,
 }
 
 pub(super) struct Diamond {
@@ -197,12 +200,12 @@ pub(super) struct Diamond {
 pub(super) struct FreeSign {
     pub call: Id,
     pub row: usize,
-    pub consumer: Option<Id>,
     pub word: Sentence,
 }
 
 #[derive(Default)]
 pub(super) struct Contract {
+    pub after: BTreeMap<Slot, loans::After>,
     pub columns: Vec<Column>,
     pub omitted: BTreeSet<Slot>,
     pub requests: Vec<(usize, bool)>,
@@ -212,15 +215,20 @@ pub(super) struct Contract {
     // Equivalent payments on different visits share a class and ordinal.
     pub release_class: Vec<(usize, usize, usize)>,
     pub free: BTreeMap<Id, FreeSign>,
+    // These call signs describe the particular test or argument
+    // supplied here, in addition to identifying the callee.
+    pub explained: BTreeSet<Id>,
     pub calls: BTreeMap<Id, (String, Site)>,
     subscripts: BTreeSet<Id>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
+    pub loans_inside: BTreeMap<Id, Sentence>,
+    pub conflicts: BTreeMap<Slot, Sentence>,
     pub groups: BTreeMap<Fact, Fact>,
     // Per-visit inverses of branching glyph keys. Each must identify
     // exactly one local event, even if captions happen to be equal.
     pub printed: BTreeMap<Fact, Id>,
-    fresh: BTreeMap<Id, (Id, written::Place)>,
+    pub(super) fresh: BTreeMap<Id, (Id, written::Place)>,
     extended: BTreeMap<Id, Sentence>,
     results: BTreeMap<Id, Sentence>,
     unused: BTreeSet<Id>,
@@ -540,7 +548,7 @@ impl Contract {
             })
             .max_by_key(|c| c.block.end)
             .context("missing intervening close")?;
-        let at = h.events[k].row;
+        let at = p.token.first;
         ensure!(
             k < write
                 && close.block.last == h.events[write].row
@@ -583,15 +591,41 @@ impl Contract {
         Ok(())
     }
 
-    // A consumer already required a transfer for this operand.
-    // Its endpoints and row determine whether it can also date
-    // a forwarded result or the end of a borrow.
+    // Only a column input can also date the end of a borrow.
     fn column_input(&self, id: Id, call: Id, row: usize) -> Option<&Transfer> {
         self.transfers.get(&id).filter(|input| {
             matches!(input.from, Subject::Slot(_))
                 && input.to == Subject::Call(call)
                 && input.row == row
         })
+    }
+
+    // A store through a pointer keeps the pointer. Its one sentence
+    // already mentions the old value. A direct write replaces the slot.
+    fn accept(
+        &mut self,
+        h: &Facts<'_>,
+        write: Id,
+        p: written::Place,
+        drop: Option<Id>,
+        word: Sentence,
+    ) {
+        let row = match self.deliveries.get(&write) {
+            Some(&(supplier, usize::MAX)) => h.events[supplier].row,
+            _ => h.events[write].row,
+        };
+        let col = &mut self.columns[p.slot];
+        if h.indirect.contains_key(&write) {
+            col.changes.push(Change {
+                order: write,
+                row,
+                words: vec![word],
+                destruction: drop,
+                after: Some(col.full),
+            });
+        } else {
+            col.install(write, row, word, drop.map(|d| (d, p.token)));
+        }
     }
 
     fn use_input(
@@ -607,7 +641,14 @@ impl Contract {
             return self.deliver(h, id, to);
         }
         let e = &h.events[id];
-        let row = e.row;
+        let row = match to {
+            Destination::Binding(w, ..)
+                if matches!(e.action, Action::Call { .. }) && !self.deliveries.contains_key(&w) =>
+            {
+                h.events[w].row
+            }
+            _ => e.row,
+        };
         let (from, origin, moves) = match e.action {
             Action::Read {
                 source, ref mode, ..
@@ -667,15 +708,7 @@ impl Contract {
             word.clone()
         } else {
             let indirect = match to {
-                Destination::Binding(write, place, drop) => {
-                    if matches!(e.action, Action::Load { direct: None, .. })
-                        && self.saved(h, id, write, place)?
-                    {
-                        ensure!(drop.is_none(), "destruction of a saved copy");
-                        return Ok(());
-                    }
-                    h.indirect.get(&write)
-                }
+                Destination::Binding(write, ..) => h.indirect.get(&write),
                 _ => None,
             };
             let source = h.indirect.get(&id);
@@ -846,51 +879,13 @@ impl Contract {
                 .with_sites(source.map_or(&[], |p| p.1.as_slice()))
                 .with_sites(indirect.map_or(&[], |p| p.1.as_slice()))
         };
-
-        if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
-            // Only a direct argument read immediately before the
-            // return can date both the input and the forwarded value.
-            let last = args.iter().find_map(|v| match *v {
-                Input::From(k)
-                    if k + 1 == id
-                        && !h.barriers.contains(&k)
-                        && h.closes
-                            .iter()
-                            .all(|end| end.slots.is_empty() || end.cut != id)
-                        && self.column_input(k, id, row).is_some() =>
-                {
-                    Some(k)
-                }
-                _ => None,
-            });
-            if let Some(k) = last {
-                let arrow = self
-                    .transfers
-                    .get_mut(&k)
-                    .context("missing incoming transfer")?;
-                arrow.sign = vec![arrow.word.clone(), word];
-            } else {
-                self.free.insert(
-                    id,
-                    FreeSign {
-                        call: id,
-                        row,
-                        consumer: Some(consumer),
-                        word,
-                    },
-                );
+        if let (Slot(_), &Destination::Binding(write, p, drop)) = (from, &to) {
+            if let Some(receipt) = self.saved(h, id, write, p)? {
+                self.accept(h, write, p, drop, receipt);
+                return Ok(());
             }
-            return Ok(());
         }
-        let mut sign = vec![];
-        if let (Call(i), _) | (_, Call(i)) = (from, dest) {
-            let (name, path) = &self.calls[&i];
-            sign.push(Sentence::at(
-                Fact::Function(i),
-                Claim::Function(name.clone()),
-                *path,
-            ));
-        }
+
         if let Slot(s) = from {
             if from != dest {
                 let col = &mut self.columns[s];
@@ -920,7 +915,7 @@ impl Contract {
                 } else {
                     ensure!(row == h.events[write].row, "transfer dates differ");
                 }
-                self.write_change(h, write, p, row, word.clone(), drop);
+                self.accept(h, write, p, drop, word.clone());
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             Destination::Saving(i, r) => {
@@ -931,39 +926,15 @@ impl Contract {
         self.transfers.insert(
             id,
             Transfer {
+                sign: None,
                 row,
                 from,
                 to: dest,
                 moves,
                 word,
-                sign,
             },
         );
         Ok(())
-    }
-
-    // A store changes the object and leaves the pointer installed.
-    fn write_change(
-        &mut self,
-        h: &Facts<'_>,
-        write: Id,
-        p: written::Place,
-        row: usize,
-        word: Sentence,
-        drop: Option<Id>,
-    ) {
-        if h.indirect.contains_key(&write) {
-            let col = &mut self.columns[p.slot];
-            col.changes.push(Change {
-                order: write,
-                row,
-                words: vec![word],
-                destruction: drop,
-                after: Some(col.full),
-            });
-        } else {
-            self.columns[p.slot].install(write, row, word, drop.map(|d| (d, p.token)));
-        }
     }
 
     fn declarations(&mut self, file: &File, f: &Function) -> Result<()> {
@@ -1007,12 +978,7 @@ impl Contract {
                         && b.declared.end <= v.declared.start
                         && v.declared.end < b.scope.end
                 })
-                .map(|v| {
-                    (
-                        v.declared.last,
-                        (v.scope.end < b.scope.end).then_some(v.scope.last),
-                    )
-                })
+                .map(|v| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
                 .collect();
             // The two compiler walks have agreed on the end of this
             // declaration. Require the actual terminator on the page.
@@ -1047,10 +1013,9 @@ impl Contract {
         Ok(())
     }
 
-    // Recover the actual write for the loss. The cited line is
-    // the written target. A replacing drop must be on the dot
-    // that installs the new value, even on a different line.
-    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<written::Place> {
+    // Return the date of the act and the token identifying its place.
+    // A replacing drop must be on this very dot.
+    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<(usize, written::Place)> {
         let cause = h.events.get(k).context("missing cause of loss")?;
         let (slot, dropped) = match cause.action {
             Action::Drop {
@@ -1083,7 +1048,7 @@ impl Contract {
             target.slot == slot && cause.row == store.row && store.row == dot.row,
             "split replacement"
         );
-        Ok(target)
+        Ok((dot.row, target))
     }
 
     // In an explicit return the operand can have grouping of its own.
@@ -1098,9 +1063,9 @@ impl Contract {
         Ok(Some(end_row(file, s, start)?))
     }
 
-    // Compare each dot with the place in the source where its change
-    // happens. Follow the required states down the column. An equal
-    // state on both sides is true in between, whatever its reason.
+    // A test inserted by extending an operand before its terminator
+    // can see the state just before a write, inspection or release.
+    // An equal state on both sides is true in between.
     fn settle(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
         let finish = |token: Site| {
             h.closes
@@ -1182,8 +1147,8 @@ impl Contract {
                         rows.push((source.token.first, dot.row));
                     }
                     Some(Loss::Replace(k) | Loss::Update(k)) => {
-                        let target = self.assignment(h, k)?;
-                        rows.push((h.events[k].row, finish(target.token)?));
+                        let (row, target) = self.assignment(h, k)?;
+                        rows.push((row, finish(target.token)?));
                     }
                     _ => (),
                 }
@@ -1330,12 +1295,12 @@ impl Contract {
                     c.transfers.insert(
                         i,
                         Transfer {
+                            sign: None,
                             row,
                             from: Subject::Caller,
                             to: Subject::Slot(*slot),
                             moves: takes(&b.ty),
                             word,
-                            sign: vec![],
                         },
                     );
                 }
@@ -1388,7 +1353,7 @@ impl Contract {
                                             pos == 0
                                                 && k + 1 == i
                                                 && matches!(h.events.get(i+1).map(|e|&e.action),
-                                            Some(Write{target,input:Input::Computed(id)}) if *id==i && *target==source),
+                                            Some(Write {target,input:Input::Computed(id), .. }) if *id==i && *target==source),
                                             "compound target changed"
                                         );
                                         f.bindings[source.slot].ty.clone()
@@ -1447,14 +1412,34 @@ impl Contract {
                     );
                 }
                 Call { args, .. } => {
+                    let mut previous = None;
+                    let mut previous_path = None;
                     for arg in args {
+                        let (Input::From(k) | Input::Computed(k)) = arg else {
+                            continue;
+                        };
+                        ensure!(
+                            *k < i && previous.is_none_or(|p| p < *k),
+                            "call operands outside event order"
+                        );
+                        previous = Some(*k);
                         if let Input::From(k) = arg {
                             if matches!(h.events[*k].action, Save { .. }) {
                                 results::argument(&mut c, h, *k, i, &mut seen)?;
                             } else {
                                 c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
                             }
-                        } else if let Input::Computed(k) = arg {
+                            if let Call { path, .. } = h.events[*k].action {
+                                // Only direct suppliers are siblings. The
+                                // nested calls *within* one argument can be
+                                // written in the reverse of execution order.
+                                ensure!(
+                                    previous_path.is_none_or(|byte| byte < path.start),
+                                    "call operands outside source order"
+                                );
+                                previous_path = Some(path.start);
+                            }
+                        } else {
                             Self::calculated(h, *k, i, &mut seen)?;
                         }
                     }
@@ -1467,7 +1452,7 @@ impl Contract {
                         place.receive(&mut c, h, i, &mut seen)?;
                     }
                 }
-                Write { target, input } | Store { target, input, .. } => {
+                Write { target, input, .. } | Store { target, input, .. } => {
                     let slot = target.slot;
                     let dropped = if let Some((s, j)) = replacement.take() {
                         let tuple = j + 2 == i
@@ -1501,6 +1486,7 @@ impl Contract {
                     match *input {
                         Input::From(k)
                             if matches!(f.bindings[slot].ty, Kind::Mutable(_))
+                                && target.token == f.bindings[slot].token
                                 && matches!(e.action, Write { .. })
                                 && e.arm_value.is_none()
                                 && (h.events[k].row != row
@@ -1616,7 +1602,6 @@ impl Contract {
                                 FreeSign {
                                     call: id,
                                     row: e.row,
-                                    consumer: None,
                                     word,
                                 },
                             );
@@ -1726,12 +1711,12 @@ impl Contract {
                     c.transfers.insert(
                         i,
                         Transfer {
+                            sign: None,
                             row,
                             from: Subject::Literal,
                             to: Subject::Caller,
                             moves: false,
                             word: Sentence::event(i, Claim::Return(f.result.clone()), token),
-                            sign: vec![],
                         },
                     );
                 }
@@ -1898,7 +1883,7 @@ impl Contract {
                 let b = &f.bindings[s];
                 let destruction = h.destruction[s];
                 let why = match h.exit[s] {
-                    State::Moved(id) => Exit::Moved(h.events[id].row),
+                    State::Moved(id) => Exit::Moved(h.moved(id)?),
                     State::Full(_) if destruction.is_some() => Exit::Dropped,
                     State::Full(_) | State::Empty => Exit::Plain,
                 };

@@ -277,9 +277,10 @@ fn two_applications_of_view_have_distinct_origins_and_conflicts() {
 fn a_nested_call_keeps_the_argument_for_the_outer_call() {
     let page = draw("75/pass_on");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let delivery = marks(&doc, "fn")
+    let delivery = marks(&doc, "arrow")
         .find(|n| at(*n, "11", "view") && details(*n)["pieces"].as_array().unwrap().len() > 1)
         .unwrap();
+    assert_eq!(delivery.attribute("data-rv-to-label"), Some("show"));
     assert_eq!(delivery.attribute("data-tooltip-text"), Some("The immutable reference that view returns is passed to show. Using it keeps a or b borrowed."));
     assert_eq!(
         details(delivery)["pieces"],

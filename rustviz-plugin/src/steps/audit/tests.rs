@@ -5,9 +5,11 @@ use super::*;
 use history::History;
 
 mod answers;
+mod calls;
 mod claims;
 mod fields;
 mod positions;
+mod strokes;
 
 fn first(s: &mut String, old: &str, new: &str) {
     assert!(s.contains(old), "absent mutation target {old}");
@@ -207,15 +209,15 @@ fn matching_names_need_parentheses_even_when_all_wording_agrees() {
 }
 
 #[test]
-fn a_reassignment_names_the_underlined_line_and_the_old_value() {
+fn reassignment_links_the_target_but_dates_the_delivery() {
     with_compiler("46/split_assignment", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         publish(tcx, &file, &records, draft()).unwrap();
         for (text, altered) in [
-            ("s was reassigned on L5", "s was reassigned on L6"),
-            ("n was reassigned on L11", "n was reassigned on L12"),
+            ("s was reassigned on L6", "s was reassigned on L5"),
+            ("n was reassigned on L12", "n was reassigned on L11"),
             ("use r’s old value.", "use r."),
             ("using that value would keep", "using r would keep"),
         ] {
@@ -432,43 +434,6 @@ fn a_second_receipt_cannot_hide_on_the_first_dot() {
         let error = publish(tcx, &file, &records, p).unwrap_err();
         assert!(
             format!("{error:#}").contains("write on an occupied dot"),
-            "{error:#}"
-        );
-    });
-}
-
-#[test]
-fn a_forwarding_sentence_dates_the_result() {
-    with_compiler("5/forward", |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Page);
-        let mut page = page::render(&file, &records);
-        // Move only the result to the earlier input's height. It is
-        // still on the right line, in free space with a matching hit box.
-        let range = {
-            let doc = Document::parse(&page.timeline_panel).unwrap();
-            doc.descendants()
-                .find(|node| {
-                    node.attribute("data-rv-kind") == Some("fn")
-                        && node.attribute("data-tooltip-text")
-                            == Some("keep moves a String into keep.")
-                })
-                .unwrap()
-                .range()
-        };
-        let mut sign = page.timeline_panel[range.clone()].to_owned();
-        let offsets: Vec<_> = sign.match_indices(" y=\"").map(|(i, _)| i + 4).collect();
-        assert_eq!(offsets.len(), 2);
-        for start in offsets.into_iter().rev() {
-            let end = start + sign[start..].find('"').unwrap();
-            let y = sign[start..end].parse::<usize>().unwrap();
-            // Both tracks have a function sign, 26 units high.
-            sign.replace_range(start..end, &(y - 28).to_string());
-        }
-        page.timeline_panel.replace_range(range, &sign);
-        let error = publish(tcx, &file, &records, page).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("effects out of order"),
             "{error:#}"
         );
     });
@@ -733,7 +698,7 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
                             .ends_with(&format!(",{b}"))
                 })
                 .unwrap();
-            let start = &xml[part.range().start..part.first_element_child().unwrap().range().start];
+            let start = &xml[part.range().start..part.first_element_child().unwrap().range().end];
             let replacement =
                 format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#);
             (part.range(), replacement)
@@ -956,15 +921,17 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
         // Reverse the sentences everywhere at once. Even the first
         // item of the two-item hover on the diamond still agrees
         // with the arrow and the receipt.
-        let mut reversed = draft();
         let text = "The old value of p is dropped. Then ◇1 moves into p.";
-        assert!(reversed.timeline_panel.contains(text));
-        reversed.timeline_panel = reversed.timeline_panel.replace(
-            text,
+        for wrong in [
+            "◇1 moves into p. Then the old value of p is dropped.",
             "◇1 moves into p. The old value of p is dropped first.",
-        );
-        Document::parse(&reversed.timeline_panel).unwrap();
-        assert!(publish(tcx, &file, &records, reversed).is_err());
+        ] {
+            let mut reversed = draft();
+            assert!(reversed.timeline_panel.contains(text));
+            reversed.timeline_panel = reversed.timeline_panel.replace(text, wrong);
+            Document::parse(&reversed.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, reversed).is_err());
+        }
 
         for (row, edit) in ["7", "12"]
             .into_iter()
@@ -1460,9 +1427,20 @@ fn alter_both(source: &str, name: &str, reason: &str, alter: impl Fn(&mut Histor
         alter(proposed);
         alter(observed);
         assert_eq!(*proposed, *observed);
-        let p = page::render(&file, &records);
-        Document::parse(&p.timeline_panel).unwrap();
-        let err = publish(tcx, &file, &records, p).unwrap_err();
+        // An altered end may make even the local strokes impossible.
+        // Require its precise independent rejection in either case.
+        let err = match page::offer(&file, &records, &BTreeMap::new()) {
+            Ok(p) => {
+                Document::parse(&p.timeline_panel).unwrap();
+                publish(tcx, &file, &records, p).unwrap_err()
+            }
+            Err(_) => {
+                let record = records.iter().find(|r| r.name == name).unwrap();
+                Member::derive(tcx, &file, &Grid::new(&file), record)
+                    .err()
+                    .expect("accepted altered history")
+            }
+        };
         assert!(format!("{err:#}").contains(reason), "{name} {err:#}");
     });
 }
@@ -2197,21 +2175,25 @@ fn the_sign_on_the_second_argument_cannot_move_to_the_first() {
 
 #[test]
 fn both_attached_and_separate_function_signs_are_required() {
-    for (name, phrase) in [
+    for (name, kind, phrase) in [
         (
             "30/last_use",
+            "fn",
             "The immutable reference that id returns isn’t used.",
         ),
         (
             "37/unused_signs",
+            "fn",
             "The immutable reference that keep returns isn’t used.",
         ),
         (
             "37/unused_signs",
+            "fn",
             "The immutable reference that pass returns isn’t used.",
         ),
         (
             "30/forward",
+            "arrow",
             "The immutable reference that keep returns is passed to see.",
         ),
     ] {
@@ -2224,7 +2206,7 @@ fn both_attached_and_separate_function_signs_are_required() {
                 let doc = Document::parse(&p.timeline_panel).unwrap();
                 doc.descendants()
                     .find(|n| {
-                        n.attribute("data-rv-kind") == Some("fn")
+                        n.attribute("data-rv-kind") == Some(kind)
                             && n.attribute("data-tooltip-text")
                                 .is_some_and(|s| s.contains(phrase))
                     })
@@ -2294,12 +2276,15 @@ fn signs_on_disjoint_ways_cannot_cover_one_another() {
         let mut p = draft();
         let text = &mut p.timeline_panel;
         let doc = Document::parse(text).unwrap();
-        // The only marks for these transfers are the signs for
-        // Vec::new at the two calls. Neither has an incoming arrow.
+        // Move the two source signs together. Each supplies an
+        // arrow to the receiving sign for f on its own arm.
         let mut ways = vec![];
         let signs = doc
             .descendants()
-            .filter(|n| n.attribute("data-rv-kind") == Some("fn"))
+            .filter(|n| {
+                n.attribute("data-rv-kind") == Some("fn")
+                    && n.attribute("data-rv-label") == Some("Vec::new")
+            })
             .map(|el| {
                 ways.push(el.attribute("data-rv-ways").unwrap());
                 el.first_child().unwrap().range().start..el.last_child().unwrap().range().end
@@ -3156,11 +3141,11 @@ fn dates_need_the_right_extent_and_one_cause_per_verb() {
             "What v points to was borrowed mutably once push’s arguments were ready, on L20",
             "v was borrowed mutably once push’s arguments were ready, on L20",
         ),
-        ("29/flip", "reassigned on L8", "reassigned on L12"),
-        ("29/two_rows", "reassigned on L5", "reassigned on L6"),
-        ("29/two_rows", "reassigned on L12", "reassigned on L13"),
-        ("29/which_assignment","s may have been reassigned on L5. s was reassigned on L4","s was reassigned on L4 or L5"),
-        ("29/which_assignment","s was reassigned on L4,","s was reassigned on L9,"),
+        ("29/flip", "reassigned on L12", "reassigned on L8"),
+        ("29/two_rows", "reassigned on L6", "reassigned on L5"),
+        ("29/two_rows", "reassigned on L13", "reassigned on L12"),
+        ("29/which_assignment","s may have been reassigned on L5. s was reassigned on L9","s was reassigned on L5 or L9"),
+        ("29/which_assignment","s was reassigned on L9,","s was reassigned on L4,"),
         ("35/a_reserved_borrow","ready, on L9. v moved on L11","ready, on L9, or moved on L11"),
         ("66/common_reads","l may have no value yet. n was read on L18","l may have no value yet. n may have been read on L18"),
         (
@@ -3795,7 +3780,7 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
         shortened.code_panel.replace_range(row, "");
         assert!(publish(tcx, &file, &records, shortened).is_err());
         let item = records.iter().find(|e| e.name == "stays").unwrap().owner;
-        file.author.owners.insert(
+        file.listing.author.owners.insert(
             item,
             Decision::Author {
                 line: 35,
@@ -3806,8 +3791,8 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
             .unwrap_err()
             .to_string()
             .contains("author inventory"));
-        file.author.owners.remove(&item);
-        file.author.ends.remove(&46);
+        file.listing.author.owners.remove(&item);
+        file.listing.author.cuts.remove(&46);
         assert!(verify(&file).unwrap_err().to_string().contains("directive"));
     });
 }
@@ -3840,14 +3825,14 @@ fn a_projection_must_be_exact_even_with_complete_consistent_panels() {
         publish(tcx, &file, &records, exact).unwrap();
         // Change only the artist's instructions. The links, headers
         // and geometry of each new pair agree with each other.
-        assert!(file.author.skip.remove(&8));
+        assert!(file.listing.author.skip.remove(&8));
         let extra = page::render(&file, &records);
-        file.author.skip.insert(8);
+        file.listing.author.skip.insert(8);
         assert!(extra.timeline_panel.contains("old: String,"));
         assert!(publish(tcx, &file, &records, extra).is_err());
-        file.author.skip.insert(34);
+        file.listing.author.skip.insert(34);
         let missing = page::render(&file, &records);
-        file.author.skip.remove(&34);
+        file.listing.author.skip.remove(&34);
         assert!(!missing.timeline_panel.contains("x₁: i32,"));
         assert!(publish(tcx, &file, &records, missing).is_err());
     });
@@ -3911,8 +3896,12 @@ fn a_pointer_close_can_end_a_different_loan_from_its_childs_last_use() {
                 "s stays borrowed, because r is still used",
             ),
             (
+                "text stays borrowed, because first and last are still used",
+                "first stays borrowed, because first and last are still used",
+            ),
+            (
+                "text stays borrowed, because first and last are still used",
                 "text stays borrowed, because last is still used",
-                "first stays borrowed, because last is still used",
             ),
             (
                 "x stays borrowed, because a and b are still used",
@@ -4063,15 +4052,11 @@ fn ink(name: &'static str) {
                 }
             }
         }
-        assert_eq!(
-            kinds,
-            BTreeSet::from([
-                ("connector", false),
-                ("connector", true),
-                ("line", false),
-                ("scope", true)
-            ])
-        );
+        let mut expected = BTreeSet::from([("connector", false), ("line", false), ("scope", true)]);
+        if name != "15/lines" {
+            expected.insert(("connector", true));
+        }
+        assert_eq!(kinds, expected);
         publish(tcx, &file, &records, good).unwrap();
     });
 }
@@ -4144,6 +4129,10 @@ fn read_the_star_and_the_triangle_independently() {
                 "y moves into x through r. The old value of x is dropped first.",
             ),
             (
+                "The old value of x is dropped. Then the value from y moves into x through r.",
+                "y moves into x through r. Then the old value of x is dropped.",
+            ),
+            (
                 "the value from y moves into x through r.",
                 "the value from y moves into r.",
             ),
@@ -4210,7 +4199,7 @@ fn two_matching_accounts_still_have_to_describe_the_right_contents() {
         };
         let i = records.iter().position(|r| r.name == "reset").unwrap();
         // The result type is recovered from the heading of r.
-        // Substitute another type with drop glue on both walks.
+        // Substitute a user type of the same spelling with drop glue on both walks.
         // Even the words on the arrow are unchanged.
         let original = page::render(&file, &records).timeline_panel;
         change(&mut records[i], |h| {
@@ -4220,7 +4209,7 @@ fn two_matching_accounts_still_have_to_describe_the_right_contents() {
             };
             assert_eq!(*result, Kind::STRING);
             *result = Kind::Value(Ground::Whole(std::rc::Rc::new(Whole {
-                name: "Option<String>".into(),
+                name: "String".into(),
                 definitions: vec![],
                 transfer: Transfer::MoveWithDrop,
             })));
@@ -4345,19 +4334,26 @@ fn read_both_ends_of_a_handoff_and_the_intervening_close() {
 fn even_two_matching_texts_must_explain_the_right_loan() {
     for (example, before, after) in [
         ("19/braces", " add still needs the reference.", ""),
+        ("18/store_tracks", "reassigned on L9", "reassigned on L7"),
+        ("18/store_tracks", "assignment on L9", "assignment on L7"),
         (
             "19/last_pointer",
-            "r was borrowed immutably on L7",
-            "What r points to was borrowed immutably on L7",
+            "r was borrowed immutably by the call that ended on L9",
+            "What r points to was borrowed immutably by the call that ended on L9",
         ),
         (
             "17/last_loan",
-            "price was borrowed immutably on L26",
-            "price was borrowed immutably on L28",
+            "price was borrowed immutably by the call that ended on L28",
+            "price was borrowed immutably by the call that ended on L26",
         ),
         (
             "19/last_pointer",
-            "r was borrowed immutably on L7",
+            "r was borrowed immutably by the call that ended on L9",
+            "r was borrowed immutably by the call that ended on L7",
+        ),
+        (
+            "19/last_pointer",
+            "r was borrowed immutably by the call that ended on L9",
             "r was borrowed immutably on L9",
         ),
         (
@@ -4509,6 +4505,11 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
         ("11/returns", "grouped", 40, "wrong call completion"),
         ("15/parentheses", "pack", 34, "wrong completion"),
         ("15/parentheses", "leaving", 13, "wrong end of return"),
+        ("18/last_write", "replace", 11, "wrong line of last use"),
+        ("93/replace_a_title", "rename", 14, "wrong assignment date"),
+        ("18/last_write", "update", 27, "early read of update target"),
+        ("17/last_loan", "borrowed", 6, "wrong line of last use"),
+        ("4/book", "book", 12, "wrong call completion"),
         (
             "18/last_write",
             "read_later",
@@ -4534,12 +4535,47 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
                 let values = r.values.as_mut().unwrap().as_mut().unwrap();
                 let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
                 for h in [values.single_mut(), &mut proof.single_mut().observed] {
+                    if name == "replace" {
+                        // Substitute a genuine earlier token for the
+                        // extent of the entire right operand.
+                        let mut call = None;
+                        for e in &mut h.events {
+                            match e.action {
+                                history::Action::Call { path, .. } => call = Some(path),
+                                history::Action::Store { ref mut rhs, .. } => {
+                                    assert_eq!(rhs.last, row);
+                                    *rhs = call.take().unwrap();
+                                    assert!(rhs.last < e.row);
+                                }
+                                _ => {}
+                            }
+                        }
+                        assert!(call.is_none());
+                        continue;
+                    }
                     let mut found = false;
                     for e in &mut h.events {
-                        if e.row == row {
-                            e.row += 1;
-                            found = true;
+                        if e.row != row {
+                            continue;
                         }
+                        match name {
+                            // Keep the right operand, callee and all
+                            // links. Move only the effects of the write.
+                            "rename" if matches!(e.action, history::Action::Call { .. }) => {
+                                continue
+                            }
+                            "update"
+                                if !matches!(
+                                    e.action,
+                                    history::Action::Load { implicit: true, .. }
+                                ) =>
+                            {
+                                continue
+                            }
+                            "rename" | "update" | "borrowed" => e.row -= 1,
+                            _ => e.row += 1,
+                        }
+                        found = true;
                     }
                     assert!(found);
                 }
@@ -4559,7 +4595,7 @@ fn grouping_before_and_after_an_arm_needs_three_independent_witnesses() {
     for (example, name, reason) in [
         ("35/call_and_test", "grouped", "wrong call completion"),
         ("35/join_and_store", "operand", "wrong split or join date"),
-        ("35/old_address", "after", "result outside assignment"),
+        ("35/old_address", "after", "wrong assignment date"),
         ("35/grouped_number", "number", "incomplete arm value"),
         ("35/grouped_number", "other", "wrong arm value date"),
     ] {
@@ -4729,7 +4765,7 @@ fn the_same_refusal_still_needs_the_right_reason_after_the_join() {
 }
 
 #[test]
-fn the_end_of_another_borrow_does_not_settle_an_assignment() {
+fn a_reference_changes_at_the_write_even_if_another_borrow_ends_next() {
     with_compiler("36/which_write", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
@@ -4737,111 +4773,145 @@ fn the_end_of_another_borrow_does_not_settle_an_assignment() {
         let good = draft();
         let xml = &good.timeline_panel;
         let doc = Document::parse(xml).unwrap();
+        let code = Document::parse(&good.code_panel).unwrap();
+        let input = code
+            .descendants()
+            .find(|n| {
+                n.attribute("data-rv-kind") == Some("code_line")
+                    && n.attribute("data-rv-line") == Some("19")
+            })
+            .unwrap()
+            .attribute("y")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            - 5;
         let tracks: Vec<_> = doc
             .descendants()
             .filter(|n| {
                 n.attribute("data-rv-kind") == Some("dot")
                     && n.attribute("data-rv-label") == Some("p")
-                    && n.attribute("data-rv-line") == Some("19")
+                    && n.attribute("data-rv-line") == Some("20")
             })
             .map(|n| n.first_element_child().unwrap().attribute("cy").unwrap())
             .collect();
         let [drop, release] = tracks[..] else {
-            panic!("expected two tracks")
+            panic!("expected the write and then the release")
         };
-        let line = doc
-            .descendants()
-            .find(|n| {
-                n.attribute("data-rv-kind") == Some("connector")
-                    && n.attribute("data-rv-label") == Some("old")
-                    && n.first_element_child()
-                        .unwrap()
-                        .attribute("points")
-                        .unwrap()
-                        .contains(&format!(",{drop} "))
-            })
-            .unwrap();
-        let points = line
-            .first_element_child()
-            .unwrap()
-            .attribute("points")
-            .unwrap();
-        let (_, bottom) = points.rsplit_once(',').unwrap();
-        let original = &xml[line.range()];
-        // Restore the previous drawing. It used the first track as
-        // a cut for the dashes but only the second for the ink.
-        let upper = original
-            .replace(&format!(",{bottom}\""), &format!(",{release}\""))
-            .replace(
-                r#"opacity="0.32""#,
-                r#"data-rv-state="full_privilege_uninit""#,
-            );
-        let lower = original.replace(&format!(",{drop} "), &format!(",{release} "));
-        let mut changed = draft();
-        changed
-            .timeline_panel
-            .replace_range(line.range(), &(upper + &lower));
-        Document::parse(&changed.timeline_panel).unwrap();
-        let err = publish(tcx, &file, &records, changed).unwrap_err();
-        assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
+        let (mut early, mut pale) = (draft(), draft());
+        // Move the joint of the two strokes, including the targets.
+        // The first now ends at title(), before the assignment. In a
+        // second copy leave the joint in place but fade the dashes
+        // until the return on p. Neither change affects a caption.
+        let mut count = 0;
+        for line in doc.descendants().filter(|n| {
+            n.attribute("data-rv-kind") == Some("connector")
+                && n.attribute("data-rv-label") == Some("old")
+        }) {
+            let original = &xml[line.range()];
+            let y = format!(",{drop}");
+            if !original.contains(&y) {
+                continue;
+            }
+            count += 1;
+            let moved = original.replace(&y, &format!(",{input}"));
+            assert_eq!(moved.len(), original.len());
+            early.timeline_panel.replace_range(line.range(), &moved);
+            if original.contains(&format!(",{release}")) {
+                let faded = original.replace(
+                    r#"data-rv-state="full_privilege_uninit""#,
+                    r#"opacity="0.32""#,
+                );
+                assert_ne!(original, faded);
+                pale.timeline_panel.replace_range(line.range(), &faded);
+            }
+        }
+        assert_eq!(count, 2);
+        for changed in [early, pale] {
+            Document::parse(&changed.timeline_panel).unwrap();
+            let err = publish(tcx, &file, &records, changed).unwrap_err();
+            assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
+        }
         publish(tcx, &file, &records, good).unwrap();
     });
 }
 
 #[test]
 fn a_name_changes_on_the_leg_and_below_the_ring() {
-    with_compiler("38/after_the_ring", |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Page);
-        let draft = || page::render(&file, &records);
-        let good = draft();
-        let xml = &good.timeline_panel;
-        let doc = Document::parse(xml).unwrap();
-        let mut common = (0, 0);
-        let mut arm = false;
-        for e in doc.descendants() {
-            let Some(kind @ ("rail" | "connector")) = e.attribute("data-rv-kind") else {
-                continue;
-            };
-            if e.attribute("data-rv-label") != Some("price")
-                || e.attribute("data-rv-state") == Some("result")
-            {
-                continue;
-            }
-            let group = &xml[e.range()];
-            let pale = r#"opacity="0.32""#;
-            let full = if group.contains("stroke-dasharray") {
-                arm |= kind == "rail" && e.has_attribute("opacity");
-                r#"data-rv-state="full_privilege_uninit""#
-            } else {
-                if kind == "connector" {
+    for (program, label) in [("38/after_the_ring", "price"), ("30/earlier_input", "s")] {
+        with_compiler(program, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let draft = || page::render(&file, &records);
+            let good = draft();
+            let xml = &good.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let mut inline = (0, 0);
+            let mut connections = (0, 0);
+            let mut arm = false;
+            for e in doc.descendants() {
+                let Some(kind @ ("rail" | "connector" | "line")) = e.attribute("data-rv-kind")
+                else {
+                    continue;
+                };
+                if e.attribute("data-rv-label") != Some(label)
+                    || e.attribute("data-rv-state") == Some("result")
+                {
+                    continue;
+                }
+                let group = &xml[e.range()];
+                let pale = r#"opacity="0.32""#;
+                let full = if group.contains("stroke-dasharray") {
+                    arm |= kind == "rail" && e.has_attribute("opacity");
+                    r#"data-rv-state="full_privilege_uninit""#
+                } else if label == "s" {
+                    r#"data-rv-state="full_privilege""#
+                } else {
+                    r#"data-rv-state="partial_privilege""#
+                };
+                if label == "s" && kind == "connector" {
                     if e.has_attribute("opacity") {
-                        common.0 += 1;
+                        connections.0 += 1;
                     } else {
-                        common.1 += 1;
+                        connections.1 += 1;
                     }
                 }
-                r#"data-rv-state="partial_privilege""#
-            };
-            // Keep the shape and all the insertion answers. Change
-            // only whether this part of the stroke offers a state.
-            let (from, to, error) = if e.has_attribute("opacity") {
-                (pale, full, "missing opacity")
+                if label == "price" && kind == "line" && group.contains("Inline") {
+                    if e.attribute("data-rv-ways") == Some("1") {
+                        inline.0 += 1;
+                    } else {
+                        inline.1 += 1;
+                    }
+                }
+                // Keep the shape and all the insertion answers. Change
+                // only whether this part of the stroke offers a state.
+                let (from, to, error) = if e.has_attribute("opacity") {
+                    (pale, full, "missing opacity")
+                } else {
+                    (full, pale, "missing data-rv-state")
+                };
+                assert!(group.contains(from), "{group}");
+                let mut p = draft();
+                p.timeline_panel
+                    .replace_range(e.range(), &group.replacen(from, to, 1));
+                Document::parse(&p.timeline_panel).unwrap();
+                let err = publish(tcx, &file, &records, p).unwrap_err();
+                assert!(format!("{err:#}").contains(error), "{err:#}");
+            }
+
+            if label == "price" {
+                assert!(arm);
+                // After the ring and within the arm the next statement
+                // now has an insertion answer occupying the connection.
+                assert_eq!(inline, (2, 3));
             } else {
-                (full, pale, "missing data-rv-state")
-            };
-            assert!(group.contains(from), "{group}");
-            let mut p = draft();
-            p.timeline_panel
-                .replace_range(e.range(), &group.replacen(from, to, 1));
-            Document::parse(&p.timeline_panel).unwrap();
-            let err = publish(tcx, &file, &records, p).unwrap_err();
-            assert!(format!("{err:#}").contains(error), "{err:#}");
-        }
-        assert!(arm);
-        assert_eq!(common, (2, 1));
-        publish(tcx, &file, &records, good).unwrap();
-    });
+                // A move in the first argument still leaves both pale
+                // and settled connections in the conditional argument.
+                assert_eq!(connections, (2, 1));
+            }
+            publish(tcx, &file, &records, good).unwrap();
+        });
+    }
 }
 
 #[test]
@@ -4915,14 +4985,21 @@ fn ink_on_both_legs_has_to_follow_the_visits() {
 }
 
 #[test]
-fn a_group_does_not_redate_a_result_or_its_last_holder() {
+fn a_group_ends_after_the_call_and_before_the_next_use() {
     for (file, name, range, row, why) in [
         (
             "51/grouped_calls",
             "together",
-            13..17,
+            13..16,
             14,
             "wrong call completion",
+        ),
+        (
+            "51/grouped_calls",
+            "together",
+            16..17,
+            15,
+            "wrong line of last use",
         ),
         (
             "51/grouped_title",
@@ -4942,21 +5019,34 @@ fn a_group_does_not_redate_a_result_or_its_last_holder() {
             "51/grouped_inputs",
             "title",
             5..6,
-            9,
+            10,
             "wrong line of last use",
         ),
+        ("51/grouped_inputs", "saved", 6..7, 17, "wrong read date"),
         (
             "51/grouped_inputs",
             "saved",
-            6..9,
+            7..8,
             17,
+            "wrong direct receipt",
+        ),
+        ("51/grouped_inputs", "saved", 6..8, 17, "wrong read date"),
+        (
+            "51/grouped_inputs",
+            "saved",
+            8..9,
+            18,
             "wrong line of last use",
         ),
     ] {
         alter_both(file, name, why, move |h| {
             for e in &mut h.events[range.clone()] {
                 assert_eq!(e.row, row);
-                e.row += 1;
+                if matches!(e.action, history::Action::Inspect { .. }) {
+                    e.row -= 1;
+                } else {
+                    e.row += 1;
+                }
             }
         });
     }
@@ -5031,6 +5121,63 @@ fn two_bare_forks_cannot_cross_or_exchange_places_on_one_row() {
 }
 
 #[test]
+fn a_correct_number_cannot_excuse_an_early_dot() {
+    with_compiler("91/borrow_ends_after_the_write", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        // Move the actual two dots, shaft, head and hit area together
+        // to the track of extra. Keep the date in both the text and
+        // the source links. Try with and without redating the tags.
+        for change_tags in [false, true] {
+            let mut p = draft();
+            let doc = Document::parse(&p.timeline_panel).unwrap();
+            let height = |name, row| {
+                doc.descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some("dot")
+                            && n.attribute("data-rv-label") == Some(name)
+                            && n.attribute("data-rv-line") == Some(row)
+                    })
+                    .unwrap()
+                    .first_element_child()
+                    .unwrap()
+                    .attribute("cy")
+                    .unwrap()
+            };
+            let (before, after) = (height("extra", "8"), height("pages", "10"));
+            let changes: Vec<_> = doc
+                .descendants()
+                .filter(|n| {
+                    n.attribute("data-tooltip-text")
+                        .is_some_and(|s| s.contains("isn’t used after L10"))
+                })
+                .map(|m| {
+                    let mut text = p.timeline_panel[m.range()].replace(after, before);
+                    if change_tags {
+                        text = text
+                            .replace("data-rv-line=\"10\"", "data-rv-line=\"8\"")
+                            .replace("data-rv-line-end=\"10\"", "data-rv-line-end=\"8\"");
+                    }
+                    assert_ne!(text, p.timeline_panel[m.range()]);
+                    assert!(text.contains("isn’t used after L10"));
+                    (m.range(), text)
+                })
+                .collect();
+            assert_eq!(changes.len(), 3);
+            for (range, text) in changes.into_iter().rev() {
+                p.timeline_panel.replace_range(range, &text);
+            }
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "accepted early release"
+            );
+        }
+    });
+}
+
+#[test]
 fn measured_tracks_have_to_realize_the_required_order_of_ends() {
     with_compiler("19/call_ends", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -5046,29 +5193,100 @@ fn measured_tracks_have_to_realize_the_required_order_of_ends() {
         )
         .unwrap();
         let doc = Document::parse(&p.timeline_panel).unwrap();
-        let check = |bodies: &mut [Member<'_>]| {
+        let check = |bodies: Vec<Member<'_>>| {
             let mut grid = Grid::new(&file);
             code::inspect(
                 &file,
                 &Document::parse(&p.code_panel).unwrap(),
-                bodies,
+                &bodies,
                 &mut grid,
                 p.height as Px,
             )
             .unwrap();
             marks::inspect(&file, &doc, bodies, &mut grid, p.height as Px)
         };
-        check(&mut bodies).unwrap();
+        check(
+            members(
+                tcx,
+                &file,
+                &Grid::new(&file),
+                &records,
+                &p,
+                &BTreeMap::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         // Both issues, their own endpoints and their own words still
         // match. Only the two simultaneous returns exchange ranks.
         let order = &mut bodies[0].contracts[0].release_rank;
         assert_eq!(order, &[1, 0]);
         order.swap(0, 1);
-        let err = check(&mut bodies).unwrap_err();
+        let err = check(bodies).unwrap_err();
         assert!(
             format!("{err:#}").contains("effects out of order"),
             "{err:#}"
         );
+    });
+}
+
+#[test]
+fn the_star_belongs_to_the_write_below_the_return() {
+    with_compiler("19/swap", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let p = page::render(&file, &records);
+        let bodies = members(
+            tcx,
+            &file,
+            &Grid::new(&file),
+            &records,
+            &p,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let mut grid = Grid::new(&file);
+        code::inspect(
+            &file,
+            &Document::parse(&p.code_panel).unwrap(),
+            &bodies,
+            &mut grid,
+            p.height as Px,
+        )
+        .unwrap();
+        marks::inspect(
+            &file,
+            &Document::parse(&p.timeline_panel).unwrap(),
+            bodies,
+            &mut grid,
+            p.height as Px,
+        )
+        .unwrap();
+
+        // Read through b, give back the borrow, write through a.
+        // The first step owes its space to the two dots on b.
+        // The second pays for both the star and the two dots on a.
+        // Remove each obligation in turn and test minimality.
+        let (read, write) = (grid.first(29), grid.last(29));
+        let end = read + 28;
+        assert_eq!(write, end + 28);
+        assert!(grid.stars.contains(&read));
+        assert!(!grid.stars.contains(&end));
+        assert!(grid.pairs.remove(&(read, end)));
+        assert!(grid
+            .complete()
+            .unwrap_err()
+            .to_string()
+            .ends_with("line 29"));
+        grid.pairs.insert((read, end));
+        assert!(grid.pairs.remove(&(end, write)));
+        grid.complete().unwrap();
+        assert!(grid.stars.remove(&write));
+        assert!(grid
+            .complete()
+            .unwrap_err()
+            .to_string()
+            .ends_with("line 29"));
     });
 }
 
@@ -5138,6 +5356,64 @@ fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
     });
 }
 
+#[test]
+fn only_an_identified_drawing_can_be_omitted() {
+    with_compiler("5/receipts", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let mut log = drawing::Diagnostics::default();
+        let change =
+            |records: &mut [Record], log: &mut drawing::Diagnostics, old: &str, new: &str| {
+                drawing::recover(&file, records, log, |records| {
+                    let mut page = page::render(&file, records);
+                    page.timeline_panel = page.timeline_panel.replace(old, new);
+                    Ok(inspect(tcx, &file, records, page, &BTreeMap::new())?.text)
+                })
+            };
+        for (old, new) in [
+            ("data-rv-owner", "wrong-owner"),
+            ("timeline", "wrong-panel"),
+        ] {
+            assert!(change(&mut records, &mut log, old, new).is_err());
+            assert!(log.text.is_empty());
+        }
+
+        // The page says the String is copied, in both versions of
+        // the caption. Rust moves it. Keep the callee and all other
+        // drawings, including the empty group.
+        let good = page::render(&file, &records);
+        assert!(good.timeline_panel.contains("old moves into keep."));
+        let got = change(
+            &mut records,
+            &mut log,
+            "old moves into keep.",
+            "old is copied into keep.",
+        )
+        .unwrap();
+        assert!(
+            log.text.contains("receipts") && log.text.contains("marks.rs:"),
+            "{}",
+            log.text
+        );
+        let result: serde_json::Value = serde_json::from_str(&got).unwrap();
+        let entries = result["inventory"].as_array().unwrap();
+        let drawn: Vec<_> = entries
+            .iter()
+            .filter(|f| f["drawn"] == true)
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(drawn, ["keep", "borrow", "empty"]);
+        assert_eq!(entries[1]["notice"], "InternalError");
+        assert!(!got.contains("old is copied"));
+        assert!(!got.contains("marks.rs:"));
+
+        let mut bad = page::render(&file, &records);
+        bad.notes.pop();
+        assert!(inspect(tcx, &file, &records, bad, &BTreeMap::new()).is_err());
+    });
+}
+
 mod paths;
 
 #[test]
@@ -5193,6 +5469,55 @@ fn a_true_obstacle_belongs_to_one_occurrence() {
         }
         records[i].obstacle = Some(actual);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+    });
+}
+
+#[test]
+fn the_artist_cannot_grant_itself_a_hide_or_restore_a_hidden_row() {
+    with_compiler("19/count_the_seats", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let helper = records.iter().find(|r| r.name == "helper").unwrap();
+        let line = helper.heading.first;
+        let plan = &mut file.listing.author;
+        assert!(plan.refused_hides.remove(&line).is_some());
+        plan.cuts
+            .insert(line, crate::steps::author::Cut::Hidden(None));
+        plan.owners
+            .insert(helper.owner, Decision::Author { line, hidden: true });
+        let page = page::render(&file, &records);
+        assert!(!page.code_panel.contains("helper"));
+        assert!(publish(tcx, &file, &records, page).is_err());
+    });
+    with_compiler("4/neighbors", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        // Remove a real blank or renumber the next function to
+        // close the gap. Both change the original addresses.
+        for line in ["2", "6"] {
+            let mut page = page::render(&file, &records);
+            let part = Document::parse(&page.code_panel)
+                .unwrap()
+                .descendants()
+                .find(|n| n.attribute("data-rv-line") == Some(line))
+                .unwrap()
+                .range();
+            if line == "2" {
+                page.code_panel.replace_range(part, "");
+            } else {
+                let changed = page.code_panel[part.clone()]
+                    .replace("code:L6", "code:L3")
+                    .replace(r#"line="6""#, r#"line="3""#)
+                    .replace("> 6  <", "> 3  <");
+                page.code_panel.replace_range(part, &changed);
+            }
+            Document::parse(&page.code_panel).unwrap();
+            assert!(publish(tcx, &file, &records, page).is_err());
+        }
+        assert!(file.listing.author.cuts.remove(&4).is_some());
+        let page = page::render(&file, &records);
+        assert!(page.code_panel.contains("&lt;&amp;&gt;"));
+        assert!(publish(tcx, &file, &records, page).is_err());
     });
 }
 
@@ -5395,5 +5720,72 @@ fn a_conditional_loss_does_not_make_the_calculation_read_conditional() {
             Document::parse(&p.timeline_panel).unwrap();
             assert!(publish(tcx, &file, &records, p).is_err(), "{how}");
         }
+    });
+}
+
+#[test]
+fn right_to_left_names_in_a_gap_keep_their_order() {
+    with_compiler("92/book_and_ticket", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        let names = "`<tspan>ספר</tspan>`, `<tspan>כרטיס</tspan>`";
+        assert!(page.code_panel.contains(names));
+        publish(tcx, &file, &records, page).unwrap();
+
+        // Identical text can put the second name first on screen.
+        let mut bad = page::render(&file, &records);
+        bad.code_panel = bad.code_panel.replace(names, "`ספר`, `כרטיס`");
+        assert!(publish(tcx, &file, &records, bad).is_err());
+    });
+}
+
+#[test]
+fn an_omission_accounts_for_the_entire_interval() {
+    with_compiler("92/a_comment_on_its_helper", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for change in [
+            "missing",
+            "range",
+            "name",
+            "colour",
+            "height",
+            "address",
+            "duplicate",
+        ] {
+            let mut bad = page::render(&file, &records);
+            let code = &mut bad.code_panel;
+            let doc = Document::parse(code).unwrap();
+            let node = doc
+                .descendants()
+                .find(|n| n.attribute("data-rv-kind") == Some("omission"))
+                .unwrap();
+            let range = node.range();
+            let marker = &code[range.clone()];
+            let replacement = match change {
+                "missing" => String::new(),
+                "range" => marker.replace("7 to 8", "6 to 8"),
+                "name" => marker.replace("`give`", "`look`"),
+                "colour" => marker.replace("--rv-comment", "--rv-line-number"),
+                "height" => marker.replace(
+                    &format!("y=\"{}\"", node.attribute("y").unwrap()),
+                    "y=\"50\"",
+                ),
+                "address" => marker.replace("<text ", "<text data-rv-line=\"7\" "),
+                "duplicate" => marker.repeat(2),
+                _ => unreachable!(),
+            };
+            assert_ne!(marker, replacement);
+            code.replace_range(range, &replacement);
+            Document::parse(code).unwrap();
+            assert!(publish(tcx, &file, &records, bad).is_err(), "{change}");
+        }
+        // Even a consistent drawing of the wrong interval must fail.
+        file.listing.author.cuts.remove(&7).unwrap();
+        let bad = page::render(&file, &records);
+        assert!(bad.code_panel.contains("takes ownership"));
+        assert!(publish(tcx, &file, &records, bad).is_err());
     });
 }

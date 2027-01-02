@@ -3,6 +3,8 @@
 mod destruction;
 mod family;
 mod lane;
+mod strokes;
+use strokes::Readings;
 
 use super::*;
 use captions::Sentence;
@@ -62,11 +64,18 @@ impl Mark<'_> {
         Ok(s)
     }
 
-    fn arm(&mut self, grid: &Grid, family: &Family<'_>, ways: Ways) -> Result<()> {
+    fn arm(
+        &mut self,
+        grid: &Grid,
+        family: &Family<'_>,
+        ways: Ways,
+        more: &[Sentence],
+    ) -> Result<()> {
         let (key, word) = family.arms.get(&ways).context("missing arm")?;
         self.tag.expect("data-rv-choice", key.to_string())?;
         self.dates(word.sites[0].first, word.sites[0].last)?;
-        self.caption()?.verify(grid, [word])
+        self.caption()?
+            .verify(grid, std::iter::once(word).chain(more))
     }
 
     fn ring(
@@ -195,7 +204,15 @@ impl<'a> Ink<'a> {
             .items
             .iter()
             .rev()
-            .find(|i| !matches!(i.fact, Fact::StorageAt(..) | Fact::StorageOn(..)))
+            .find(|i| {
+                !matches!(
+                    i.fact,
+                    Fact::StorageAt(..)
+                        | Fact::StorageOn(..)
+                        | Fact::StorageAcross(..)
+                        | Fact::StorageFor(..)
+                )
+            })
             .context("missing dot occurrence")?
             .fact;
         let (group, crossing, track) = if fact.branch_end() {
@@ -244,13 +261,10 @@ impl<'a> Ink<'a> {
         );
         let y = dot(m.el, x, destruction, waiting, star)?;
         grid.use_track(row, y, if star { 15 } else { 6 }, 6)?;
-        if family.visits[0].c.columns[s]
-            .scope
-            .as_ref()
-            .is_some_and(|(d, _)| row < d.last)
-        {
-            self.pending.entry(x).or_default().insert(y);
+        if star {
+            grid.stars.insert(y);
         }
+        self.pending.entry(x).or_default().insert(y);
         let role = match (&words[0].claim, fact) {
             (Claim::Parameter(..), _) => Use::Entry,
             (_, Fact::End(_)) => Use::End(f.bindings[s].scope.end),
@@ -640,9 +654,6 @@ pub(super) fn read(
     width: Px,
 ) -> Result<Bounds> {
     let mut family = Family::derive(file, grid, m, width)?;
-    let mut group = Tag::open(el, "g")?;
-    group.expect("data-rv-owner", m.owner.to_string())?;
-    group.finish()?;
     let mut nodes = el.children();
     let mut area = Bounds {
         left: width,
@@ -682,11 +693,11 @@ pub(super) fn read(
     ensure!(family.dots.is_empty(), "missing branch dot");
     area = ink.lanes(grid, &family, &mut centers, area)?;
     ink.paired(&mut family, &centers)?;
-    // Adjacent pending dots on one physical lane must leave
+    // Adjacent dots on one physical lane must leave
     // space for the scope answer. Grid::complete consults these
     // pairs only for consecutive tracks within a single row.
     for ys in ink.pending.values() {
-        grid.scope_pairs
+        grid.pairs
             .extend(ys.iter().copied().zip(ys.iter().skip(1).copied()));
     }
     // Check the whole row of sign hit rectangles before
@@ -702,8 +713,9 @@ pub(super) fn read(
     // a shared stroke there on every contributing visit. An
     // uncharged arrival continues with its own state.
     let mut losses = BTreeMap::<(Slot, Px), Ways>::new();
-    for (i, v) in family.visits.iter().enumerate() {
-        for (s, spans) in v.geo.losses(&v.history, &v.c.omitted)? {
+    for (i, v) in family.visits.iter_mut().enumerate() {
+        v.losses = v.geo.losses(&v.history, &v.c.omitted)?;
+        for (&s, spans) in &v.losses {
             for &y in spans.keys() {
                 *losses.entry((s, y)).or_default() |= 1 << i;
             }
@@ -723,7 +735,18 @@ pub(super) fn read(
         }
     }
     let payments = &family.payments;
-    let mut lines = Lines::new(grid, &family.visits[0].c.columns)?;
+    // Geometry does not come from the history. Record each candidate
+    // span from its hit target, then test it against every visiting
+    // sequence and demand the exact set of spans in Lines::verify.
+    let mut edits = Edits::default();
+    for (_, _, mark) in &ink.stems {
+        if mark.kind == "line" {
+            if let Fact::Inline(p, _) = mark.caption()?.items[0].fact {
+                edits.record(mark, p)?;
+            }
+        }
+    }
+    let mut lines = Lines::new(grid, &edits, &family.visits[0].c.columns)?;
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;
         ink.route(bit, v, &family.forks)?;
@@ -745,6 +768,7 @@ pub(super) fn read(
             ink.transfer(v.geo.event_height(id)?, ways)?;
         }
         signs(grid, &mut v.geo, m.owner, &v.c, select(&ink.glyphs, bit))?;
+        edits.check(grid, &v.geo, &v.history, &v.c.omitted)?;
     }
     ink.arm_order(grid, &family)?;
     for ((s, ways), (x, mark)) in ink.legs {
@@ -752,9 +776,9 @@ pub(super) fn read(
         let ring = ink.rings.get(&(s, k)).context("leg without ring")?;
         lines.leg(grid, &family, s, mark, ways, ring, x)?;
     }
-    lines.verify(grid, &family, ink.stems, &ink.signs)?;
+    lines.verify(grid, &edits, &family, m.f, ink.stems, &ink.signs)?;
     for visit in family.visits {
-        let bounds = visit.geo.finish(width)?;
+        let bounds = visit.geo.finish(&visit.c)?;
         area.include(bounds.left, bounds.right);
     }
     Ok(area)

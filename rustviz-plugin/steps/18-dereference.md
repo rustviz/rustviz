@@ -375,9 +375,10 @@ the stated endpoints, row and mode. Check all loan ends against
 the half-open interval. This last premise followed from the
 operand rule in 11. Here a copy through q can use up the last
 demand on q even though the call receives only an integer.
-For a result passed directly to another call, the same test of
-endpoints and row identifies an immediately preceding input that
-can share the result sign. That input need not be a copy. Neither
+For a result passed directly to another call, the endpoints,
+other inputs, row and [intervening cuts](19-arrows.md) determine
+whether the only input arrow can meet that result. Both arrows
+must be between calls. Neither
 test requires a second classification of expression forms.
 
 ### Reading through a pointer
@@ -487,25 +488,20 @@ Apply the [row criterion](delivery-proof.md) to each affected
 column separately. A write through r requires r through the
 evaluation of its right side. A replacing drop precedes the
 store without an intervening operand. The read for an update
-follows the right side too. Thus any loss at the drop, the
-implicit read or the write can be displayed too early at the
-store dot. So can the end of each loan needed to reach that
-place. Use the interval from that dot through the enclosing
-statement for each such change. The write installs no pointer
-and on its own cannot change the line of r. In `waiting` the
-change on r comes from the end of a loan through it, despite
-the fixed binding.
+follows the right side too. The [date of the write](19-rows.md) therefore
+applies also to the drop, the implicit read and any end owed
+by that write. The write installs no pointer and on its own
+cannot change the line of r. In `waiting` the change on r comes
+from the end of a loan through it, despite the fixed binding.
 
-In [through](18/store_tracks.rs) the triangle on line 8 is a
-stop for `old`, even though the dot is on p. The end of the loan
-on the next track does not start a new source row. The first row
-that could justify dashes below the triangle is line 9. Even
-there `(title(), { let _ = &old; }).0` works as the right operand.
-After the semicolon the same use fails with E0506. In `update`
-there is no triangle. The second star on line 16 dates the
-conflict. The [test](page/stops.rs) checks the full stroke
-above each stop and the faded dashes from there to the end
-of the statement, including the first track interval.
+In [through](18/store_tracks.rs) the triangle on line 9 is a
+stop for `old`, even though the dot is on p. The old reference
+works inside the parentheses, as in
+`(title(), { let _ = &old; }).0`. After the semicolon the same
+use fails with E0506. In `update` there is no triangle. The
+two stars on line 17 show the read followed by the write.
+The [test](page/stops.rs) checks the full stroke up to the
+change and the dashes down to the end of that row.
 
 In `read_first` the copy through r has already taken place
 above line 40. The outer parenthesis merely closes a group.

@@ -524,13 +524,14 @@ fn the_first_holder_and_the_reborrow_make_different_claims() {
         FILE,
         "count",
         |c| {
-            let Line::Borrowed { restriction: r, .. } =
+            let Line::Borrowed { restrictions, .. } =
                 line(c, "total", |l| matches!(l, Line::Borrowed { .. }))
             else {
                 panic!()
             };
-            assert_eq!(r.signature.as_deref(), Some("slot"));
-            r.signature = Some("count".into());
+            let r = &mut restrictions[0].holders[0];
+            assert_eq!(r.from.as_deref(), Some("slot"));
+            r.from = Some("count".into());
         },
         "By count’s signature, using current keeps total borrowed mutably",
         "wrong borrow explanation",
@@ -548,13 +549,15 @@ fn a_holder_needs_the_call_that_returned_this_reference() {
         "52/trim_receivers",
         "check",
         |c| {
-            let Line::Borrowed { holders, .. } =
+            let Line::Borrowed { restrictions, .. } =
                 line(c, "title", |l| matches!(l, Line::Borrowed { .. }))
             else {
                 panic!()
             };
-            assert_eq!(*holders, ["view (from trim)"]);
-            holders[0] = "view (from as_str)".into();
+            let holder = &mut restrictions[0].holders[0];
+            assert_eq!(holder.name, "view");
+            assert_eq!(holder.from.as_deref(), Some("trim"));
+            holder.from = Some("as_str".into());
         },
         "title is borrowed immutably by view (from as_str).",
         "wrong or missing holder",

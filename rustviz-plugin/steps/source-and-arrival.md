@@ -177,7 +177,7 @@ be letter for letter the same. A copy becomes a move.
 
 For a drawing require the XML character map to fix every character
 of the selected normalized file. Check this before omitting even
-a directive comment. Escaping an ampersand or encoding a tab with
+a directive comment or a [helper](19-hide.md). Escaping an ampersand or encoding a tab with
 a character reference recovers the original character. Substituting
 a visible symbol for an XML-forbidden character does not. On the
 writing side check the map used by the serializer. On the reading

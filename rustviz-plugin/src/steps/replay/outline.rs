@@ -39,10 +39,10 @@ pub(super) struct Var {
     pub entered: bool,
     pub uninitialized: bool,
     pub local: Local,
-    pub initializer_close: Option<usize>,
 }
 
 pub(super) struct Between {
+    pub left: Option<Site>,
     pub start: usize,
     pub row: usize,
     pub next: Site,
@@ -56,6 +56,7 @@ pub(super) struct Receipt {
 }
 
 pub(super) struct Store {
+    pub rhs: Site,
     pub target: Target,
     pub receipt: Receipt,
     /// From the final store back to the address selected in the arm.
@@ -89,7 +90,7 @@ pub(super) struct Call {
 pub(super) struct Calculation {
     pub site: Site,
     pub target: Option<Target>,
-    pub last: Option<usize>,
+    pub finish: usize,
 }
 
 pub(super) struct Mention {
@@ -520,6 +521,8 @@ fn address<'tcx>(
     mut rhs: &'tcx hir::Expr<'tcx>,
     assignment: Option<Site>,
 ) -> Check<Store> {
+    // Following an address into one arm must preserve the outer operand.
+    let operand = site(file, rhs.span.source_callsite())?;
     let mut receipt = receipt(file, route, rhs, false, None)?;
     let mut transfers = Vec::new();
     let mut delay = None;
@@ -552,6 +555,7 @@ fn address<'tcx>(
     }
     Ok(Store {
         target,
+        rhs: operand,
         receipt,
         transfers,
     })
@@ -715,10 +719,15 @@ impl Outline {
                     S::Item(_) => return Err(Error::Source),
                 };
                 let next = enclosure(file, start, scope.end - 1, anchor, finish)?;
-                statements.push(next);
                 if entered {
-                    intervals.push(Between { start, row, next });
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: statements.last().copied(),
+                    });
                 }
+                statements.push(next);
                 // An ungrouped unit expression with block already
                 // completes a statement. A following semicolon can
                 // stand alone. Still check the full compiled extent.
@@ -788,10 +797,15 @@ impl Outline {
             if let Some(e) = frame.expr {
                 let anchor = site(file, e.span.source_callsite())?;
                 let next = enclosure(file, start, scope.end - 1, anchor, End::Tail)?;
-                statements.push(next);
                 if entered {
-                    intervals.push(Between { start, row, next });
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: statements.last().copied(),
+                    });
                 }
+                statements.push(next);
                 (start, row) = (next.end, next.last);
                 // A statement can intercept an inner block's unit
                 // tail. This is a property of the result and its
@@ -808,7 +822,12 @@ impl Outline {
             {
                 let next = site(file, frame.span.with_lo(frame.span.hi() - BytePos(1)))?;
                 if entered {
-                    intervals.push(Between { start, row, next });
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: None,
+                    });
                 }
             }
         }
@@ -859,6 +878,7 @@ impl Outline {
                 } else {
                     Store {
                         target,
+                        rhs: site(file, rhs.span.source_callsite())?,
                         transfers: vec![],
                         receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
                     }
@@ -875,15 +895,6 @@ impl Outline {
                 entered,
                 uninitialized,
                 local,
-                initializer_close: match init.map(|e| &e.kind) {
-                    Some(E::If(..) | E::Match(..)) if kind.is_reference() => {
-                        Some(site(file, init.ok_or(Error::Source)?.span)?.last)
-                    }
-                    Some(E::Block(frame, _)) if !frame.span.from_expansion() => {
-                        Some(site(file, frame.span)?.last)
-                    }
-                    _ => None,
-                },
             });
             slot[local.index()] = Some(index);
         }
@@ -986,8 +997,8 @@ impl Outline {
         let mut direct = HashMap::new();
         let mut choices = vec![];
         for e in syntax.assignments {
-            let left = match e.kind {
-                E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
+            let (left, rhs) = match e.kind {
+                E::Assign(left, rhs, _) | E::AssignOp(_, left, rhs) => (left, rhs),
                 _ => return Err(Error::Destination),
             };
             places.insert(left.hir_id);
@@ -1044,8 +1055,28 @@ impl Outline {
                     });
                 }
             }
+            let mut operand = rhs.span.source_callsite();
+            if rhs.span.from_expansion() {
+                // Count only parentheses between the left place and
+                // the macro. Ignore grouping around the assignment.
+                use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+                let prefix = left.span.with_hi(operand.lo()).with_lo(left.span.hi());
+                let text = file
+                    .original_text(site(file, prefix)?)
+                    .ok_or(Error::Source)?;
+                let mut at = prefix.lo();
+                for t in tokenize(text, FrontmatterAllowed::No) {
+                    if t.kind == K::OpenParen {
+                        let assignment = super::construction::without_groups(file, e)?;
+                        operand = assignment.with_lo(at);
+                        break;
+                    }
+                    at = at + BytePos(t.len);
+                }
+            }
             stores.push(Store {
                 target,
+                rhs: site(file, operand)?,
                 transfers: vec![],
                 receipt: Receipt {
                     point: site(file, e.span)?.end,
@@ -1074,20 +1105,16 @@ impl Outline {
         stores.sort_by_key(|s| (s.receipt.point, Reverse(s.target.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
-            // A block forces its consumer to wait. An immediate literal
-            // contributes its own row, even if no instruction reads it.
-            let last = match rhs.kind {
-                E::Block(b, _) => Some(site(file, b.span)?.last),
-                E::Lit(_) => Some(token(file, rhs.span, false)?.first),
-                E::Unary(_, arg) if matches!(arg.kind, E::Lit(_)) => {
-                    Some(token(file, rhs.span, false)?.first)
-                }
-                _ => None,
+            let target = updates.remove(&e.hir_id);
+            let end = if target.is_some() {
+                rhs.span.source_callsite()
+            } else {
+                super::construction::without_groups(file, e)?
             };
             calculations.push(Calculation {
                 site: site(file, e.span)?,
-                target: updates.remove(&e.hir_id),
-                last,
+                target,
+                finish: site(file, end)?.last,
             });
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
@@ -1183,7 +1210,7 @@ impl Outline {
                 }
                 _ => return Err(Error::Operand),
             };
-            let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
+            let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
             let path = token(file, callee, true)?;
             for (index, arg) in args.iter().enumerate() {
                 if route.selected.contains_key(&arg.hir_id) {
@@ -1199,19 +1226,8 @@ impl Outline {
                         supply: receipt(file, &route, arg, false, None)?,
                     });
                 }
-                if let E::Block(b, _) = arg.kind {
-                    if arg.span.from_expansion() {
-                        continue;
-                    }
-                    wait = wait.max(site(file, b.span)?.last);
-                }
             }
             let outer = site(file, e.span)?;
-            // The enum becomes available at the last argument
-            // delimiter. The switch has its own, later, date.
-            if types.expr_ty(e).is_adt() && route.tests.iter().any(|(_, f)| f.test == outer) {
-                wait = wait.max(finish);
-            }
             let point = outer.end;
             if calls
                 .insert(

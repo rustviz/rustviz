@@ -449,7 +449,7 @@ assignment over the continuations of this end. With one
 first assignment common to the continuations, cite the
 actual token. With differing continuations refer to this
 value. With none, the old last-use wording is valid.
-The [writer](../src/steps/page/branch/after.rs) sweeps later
+The [writer](../src/steps/page/branch/table/consequences.rs) sweeps later
 writes backwards and groups their first sites at the end.
 The [reader](../src/steps/audit/contract/loans.rs) checks
 common prefixes and searches forwards from the boundary on
@@ -523,3 +523,46 @@ change both histories alike. One deletes a loss entirely
 hidden by the receiving action. Another deletes the only
 objection to an edited use on each of three visits. Agreement
 between the histories alone would accept both changes.
+
+## Two distinct tests of the reason
+
+Consider [earlier and later](68/still_points.rs). At the
+comment, `q` still points to `a`. It has never pointed to
+`b`. The print borrowed `a` immutably. That first obstacle
+on the actual chain is enough to rule out a use. The
+[installed reader](../../rustviz-lib/tests/common/page/loans.rs)
+must still follow the transfers up to this position, on
+each visit separately, to check that precise assertion.
+
+Adding the use gives **two** errors, since the transfer
+from `p` to `q` also requires the lifetime of the second
+borrow on `p`. That is another effect of the proposed
+use. It supplies no evidence that `q` ever pointed to `b`.
+It cannot pay for a missing conflict on `a`. The extra
+diagnostic can occur before or after the one justifying
+the printed reason. Both orders occur in these examples.
+The insertion test still demands all the original codes,
+obstructions and links, including the alternatives at a
+single access described in [68](68-releases.md).
+
+For an additional diagnostic off the actual chain, read
+the same transfers as relations between declarations,
+ignoring the order of installations. Stop at a ground
+value. The new issue must occur among these predecessors.
+Require its label, the intervening incompatible operation
+and the later use, with the latter at the insertion.
+Then give **only** this issuing place independent storage
+of the same type. Require the control to compile. Restore
+the insertion. Remove from the original diagnostics
+exactly those attributed to this extra issue, translate
+the remaining positions over the change of source, and
+require equality with the control's diagnostics, including
+each code, primary span, secondary span and label. This
+[additional test](../../rustviz-lib/tests/common/page/loans/edits/alternatives.rs)
+distinguishes a genuine effect on lifetime from a diagnostic
+on an unrelated statement in the same program. No choice
+of an extra issue can discharge a claim of actual loss.
+The general justification is the declaration and receipt
+argument above. The compiler comparisons are experiments
+on the controls, including the two cases of an earlier
+move in `tests/moved_ref_state.rs` and `tests/mutref_moved_on.rs`.

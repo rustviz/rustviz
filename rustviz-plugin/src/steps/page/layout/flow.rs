@@ -65,9 +65,9 @@ pub(super) struct Links {
 }
 
 impl Links {
-    pub(super) fn draw(self, fig: &mut Figure, rows: &[Row]) {
-        let declarations = fig.declarations(rows);
-        let mut switches = fig.switches(rows);
+    pub(super) fn draw(self, fig: &mut Figure, rows: &[Row], edits: &Edits) {
+        let declarations = fig.declarations(rows, edits);
+        let mut switches = fig.switches(rows, edits);
         switches.push(BTreeMap::new()); // the bare control column
         let paint = |slot: Slot, y: usize, brush: Brush| {
             if matches!(brush, Brush::Full | Brush::Double)
@@ -81,7 +81,17 @@ impl Links {
                 brush
             }
         };
-        let branches = fig.body.branches.as_ref().unwrap();
+        let branches = fig.body.branches.as_mut().unwrap();
+        for dot in &fig.dots {
+            let mut paid = 0;
+            for (v, facts) in &dot.item.witnesses {
+                let bit = 1 << v;
+                assert_eq!(paid & bit, 0, "repeated arrival at a dot");
+                paid |= bit;
+                branches.walks[*v].measure(facts, dot.y);
+            }
+            assert_eq!(paid, dot.ways, "missing arrival at a dot");
+        }
         for (t, x, ways, item) in self.stems {
             fig.stems.push(At {
                 x,
@@ -106,7 +116,7 @@ impl Links {
             .into_iter()
             .map(|gaps| {
                 gaps.into_iter()
-                    .map(|g| (rows[g.first - 1].last, g))
+                    .map(|g| (g.span(rows, edits).0, g))
                     .collect::<BTreeMap<_, _>>()
             })
             .collect::<Vec<_>>();
@@ -180,11 +190,23 @@ impl Links {
                         debug_assert_eq!(g.actual.unwrap_or(g.brush), brush);
                         brush = g.brush;
                         debug_assert!(until <= below);
-                        (until, Purpose::Answer(g))
-                    } else if let Some(c) = calendar.as_ref() {
-                        c.next(cursor, until, above, below)
+                        (until, Purpose::Answer(Box::new(g)))
                     } else {
-                        (until, Purpose::Settled)
+                        let (bottom, kind) = calendar
+                            .as_ref()
+                            .map_or((until, Connection::Link(true)), |c| {
+                                c.next(cursor, until, above, below)
+                            });
+                        let purpose = match kind {
+                            Connection::Scope => Purpose::Scope,
+                            Connection::Link(settled) => Purpose::Connection {
+                                settled,
+                                first: rows.partition_point(|r| r.last < cursor),
+                                last: rows.partition_point(|r| r.last < bottom),
+                                words: branches.words(slot, ways, rows, cursor, bottom),
+                            },
+                        };
+                        (bottom, purpose)
                     };
                     fig.lines.push(Stroke {
                         x,
@@ -203,13 +225,17 @@ impl Links {
             if let Some(column) = gaps.get_mut(slot) {
                 let starts: Vec<_> = column
                     .range(a.saturating_sub(KNEE)..b)
-                    .filter(|(_, g)| branches.gaps[&g.first] & pen.ways != 0)
+                    .filter(|(_, g)| branches.gaps[&g.key()] & pen.ways != 0)
                     .map(|(&start, _)| start)
                     .collect();
                 for start in starts {
                     let g = column.remove(&start).unwrap();
                     draw(start, pen.ways, None);
-                    draw(rows[g.last].first.min(b), branches.gaps[&g.first], Some(g));
+                    draw(
+                        g.span(rows, edits).1.min(b),
+                        branches.gaps[&g.key()],
+                        Some(g),
+                    );
                 }
             }
             draw(b, pen.ways, None);
@@ -224,16 +250,30 @@ struct Drawing<'a> {
     x: Vec<usize>,
     pitch: Vec<usize>,
     pen: Vec<Option<Pen>>,
-    lost: BTreeMap<Fact, std::collections::BTreeSet<Slot>>,
     no_variable: usize,
+    free: BTreeMap<usize, usize>,
+    edits: std::collections::BTreeSet<usize>,
     edge: usize,
     right: usize,
     links: Links,
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum Margin {
+    #[default]
+    Ordinary,
+    Shoulder,
+    AfterEdit,
+}
+
 impl Drawing<'_> {
     fn allocate(&mut self, row: usize, track: Track) -> Tick {
         let tracks = self.bands.entry(row).or_default();
+        // An ordinary point can close an inline answer. A lower
+        // ring needs the vertical and then space for its slope.
+        if track.ways != 0 && tracks.last().is_some_and(|t| t.margin == Margin::AfterEdit) {
+            tracks.pop();
+        }
         let index = tracks.len();
         tracks.push(track);
         Tick { row, track: index }
@@ -249,20 +289,34 @@ impl Drawing<'_> {
         });
     }
 
-    fn point(&mut self, m: Moment, ways: Ways, support: Ways) {
-        let mut edge = self.edge;
+    fn point(&mut self, m: Moment, ways: Ways, support: Ways, cuts: Vec<Slot>) {
+        let free = m.arrow.as_ref().is_some_and(|a| {
+            matches!(
+                (a.from, a.to),
+                (
+                    Port::Function(_) | Port::Build(..),
+                    Port::Function(_) | Port::Build(..)
+                )
+            )
+        });
+        let mut edge = if free {
+            *self.free.get(&m.row).unwrap_or(&self.edge)
+        } else {
+            self.edge
+        };
         let route = m.arrow.map(|a| Route::new(a, &self.x, &mut edge));
-        if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
-            edge += m.signs.len().saturating_sub(1) * NEXT_SIGN;
+        if free {
+            self.free.insert(m.row, edge);
         }
         // Callers deliver all parameters together. Give each other
         // effect its own track, including across sibling arms.
         let parameter = route.as_ref().is_some_and(|a| a.arrow.from == Port::Caller);
         let previous = self.bands.get(&m.row).and_then(|b| b.last());
-        let when = if parameter
-            && previous.is_some_and(|t| {
-                !t.arrows.is_empty() && t.arrows.iter().all(|a| a.arrow.from == Port::Caller)
-            }) {
+        let when = if route.as_ref().is_some_and(|r| r.arrow.continuation)
+            || parameter
+                && previous.is_some_and(|t| {
+                    !t.arrows.is_empty() && t.arrows.iter().all(|a| a.arrow.from == Port::Caller)
+                }) {
             Tick {
                 row: m.row,
                 track: self.bands[&m.row].len() - 1,
@@ -279,9 +333,9 @@ impl Drawing<'_> {
         // A direct return can be attached to a later input on
         // another column of this call. Draw double up to that track.
         if let Some(r) = &route {
-            for &s in &r.arrow.returns {
+            for &(s, _) in &r.arrow.returns {
                 let Some(pen) = self.pen[s] else { continue };
-                if pen.brush == Brush::Full
+                if matches!(pen.brush, Brush::Full | Brush::Double)
                     && pen.when != when
                     && !m.dots.iter().any(|d| d.slot == s)
                 {
@@ -304,17 +358,15 @@ impl Drawing<'_> {
         }
         // This reference is still initialized. The conflicting
         // action on its owner closes the usable part of the stem.
-        for w in m.dots.iter().flat_map(|d| &d.words) {
-            for s in self.lost.remove(&w.fact).into_iter().flatten() {
-                let pen = self.pen[s].expect("loss within lifetime");
-                self.edge(s, pen, when, 0);
-                self.pen[s] = Some(Pen {
-                    when,
-                    shoulder: 0,
-                    brush: Brush::Missing,
-                    ..pen
-                });
-            }
+        for s in cuts {
+            let pen = self.pen[s].expect("loss within lifetime");
+            self.edge(s, pen, when, 0);
+            self.pen[s] = Some(Pen {
+                when,
+                shoulder: 0,
+                brush: Brush::Missing,
+                ..pen
+            });
         }
         for d in &m.dots {
             if let Some(pen) = self.pen[d.slot] {
@@ -400,7 +452,19 @@ impl Drawing<'_> {
     fn trail(&mut self, trail: Trail) {
         for step in trail.stages {
             match step {
-                Stage::Point(m, support) => self.point(m, trail.ways, support),
+                Stage::Edit { row, byte } => {
+                    if self.edits.remove(&byte) {
+                        let tracks = self.bands.entry(row).or_default();
+                        // A split is followed by a sloping shoulder. An edit
+                        // needs its whole target on the vertical below it.
+                        if tracks.last().is_some_and(|t| t.margin == Margin::Shoulder) {
+                            tracks.push(Track::default());
+                        }
+                        divide(tracks, byte);
+                        tracks.last_mut().unwrap().margin = Margin::AfterEdit;
+                    }
+                }
+                Stage::Point(m, support, cuts) => self.point(m, trail.ways, support, cuts),
                 Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
                 Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
             }
@@ -481,6 +545,7 @@ impl Drawing<'_> {
             for _ in 0..extra {
                 self.allocate(row, Track::default());
             }
+            self.bands.get_mut(&row).unwrap().last_mut().unwrap().margin = Margin::Shoulder;
         }
         for arm in arms {
             for (_, j, left, _) in &mut columns {
@@ -545,8 +610,8 @@ impl Drawing<'_> {
 fn space(trail: &Trail, pad: &mut [Room]) {
     for stage in &trail.stages {
         match stage {
-            Stage::Point(m, _) => Room::include(pad, m),
-            Stage::Return { .. } => {}
+            Stage::Point(m, ..) => Room::include(pad, m),
+            Stage::Return { .. } | Stage::Edit { .. } => {}
             Stage::Split { arms, .. } => {
                 for arm in arms {
                     space(arm, pad);
@@ -565,7 +630,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     space(&branches.root, &mut pad);
     // An adjacent stroke has its own hit width. Reserve eight
     // pixels past the sign's padded box on either side.
-    let pitch: Vec<_> = pad.iter().map(|r| LANE.max(r.side + 8) + r.extra).collect();
+    let pitch: Vec<_> = pad.iter().map(|r| LANE.max(r.side + 8)).collect();
     let mut x = vec![];
     for (s, room) in pad.iter().enumerate() {
         if body.omitted.contains(&s) {
@@ -579,7 +644,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
         let core = body.columns.get(s).map_or(room.side, |c| room.half(c));
         let half = core + (count - 1) * pitch[s] / 2;
         x.push(right + half);
-        right += 2 * half + room.extra;
+        right += 2 * half;
     }
     let mut d = Drawing {
         rows,
@@ -587,8 +652,14 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
         x: x.clone(),
         pitch,
         pen: vec![None; x.len()],
-        lost: std::mem::take(&mut branches.lost),
         no_variable,
+        free: BTreeMap::new(),
+        edits: body
+            .intervals
+            .iter()
+            .flatten()
+            .filter_map(|g| g.inline)
+            .collect(),
         edge: right,
         right,
         links: Links::default(),
@@ -597,7 +668,8 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     let root = std::mem::take(&mut branches.root);
     branches.root.ways = ways;
     d.trail(root);
-    debug_assert!(d.pen.iter().all(Option::is_none) && d.lost.is_empty());
+    debug_assert!(d.edits.is_empty());
+    debug_assert!(d.pen.iter().all(Option::is_none));
     (
         Plan {
             body,

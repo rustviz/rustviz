@@ -80,14 +80,6 @@ pub(super) struct Turn {
 }
 
 impl History {
-    /// Ends at an entrance precede the event at the same cut.
-    pub fn ends_after(&self, event: Id) -> bool {
-        self.shared
-            .ends
-            .binary_search_by_key(&(event, usize::MAX), |e| e.at(&self.turns))
-            .is_ok()
-    }
-
     /// A whole temporary originates at a named use or at the return
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
@@ -302,6 +294,10 @@ pub(super) enum Action {
     Store {
         target: Place,
         receipt: Id,
+        // The right operand can finish several rows after its value
+        // first appears in the drawing. Compare it in both readings.
+        #[serde(skip)]
+        rhs: Site,
         input: Input,
     },
     Borrow {
@@ -368,6 +364,8 @@ pub(super) enum Action {
     /// input is the reference and the write copies its pointee.
     Write {
         target: Place,
+        #[serde(skip)]
+        rhs: Site,
         input: Input,
     },
     /// A discarded whole whose temporary goes dead without drop glue.
@@ -435,6 +433,10 @@ pub(super) enum Cause {
 pub(super) struct Gap {
     pub first: usize,
     pub last: usize,
+    /// Inline edits are at this byte after a complete item on row
+    /// `first == last`. Otherwise insert at the start of any listed row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline: Option<usize>,
     /// Number of events already performed at this insertion point.
     pub cut: usize,
     /// Parallel to slots. Omit the identity map in the trace.
@@ -444,9 +446,27 @@ pub(super) struct Gap {
     pub slots: Vec<Answer>,
 }
 
+// A line can have several inline edits as well as a line start.
+// The cut in the event sequence is local to a single visit.
+pub(super) type Position = (usize, Option<usize>);
+
+impl Gap {
+    pub fn key(&self) -> Position {
+        (self.first, self.inline)
+    }
+
+    pub fn byte(&self, lines: &[usize]) -> usize {
+        self.inline.unwrap_or(lines[self.first - 1])
+    }
+}
+
 fn prefix(slots: &[Slot]) -> bool {
     slots.iter().copied().eq(0..slots.len())
 }
+
+/// Public issues crossing a pointer's storage boundary. A value
+/// pending installation has no name yet and can leave a list empty.
+pub(super) type AcrossStorage = std::collections::BTreeMap<Id, Vec<Holder>>;
 
 /// Each installation starts a new receipt.
 /// Each loan either reaches the caller through the return value
@@ -496,6 +516,10 @@ pub(super) struct Shared {
     /// including a requirement carried just by a lifetime.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub at_reservation: std::collections::BTreeMap<Id, Vec<Demand>>,
+    /// At each local retirement, reborrows paid here and the original
+    /// loan of the object if still required. One list per issue.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub at_retirement: std::collections::BTreeMap<Id, AcrossStorage>,
     /// Dereferences, and ordinary uses whose contents no longer
     /// follow just from the slot receipt. A Store observes the old
     /// contents and starts a new version on normal completion.
@@ -630,6 +654,7 @@ impl Shared {
             && self.carried.is_empty()
             && self.arguments.is_empty()
             && self.at_reservation.is_empty()
+            && self.at_retirement.is_empty()
             && self.contents.is_empty()
             && self.writable.is_empty()
     }

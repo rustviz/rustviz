@@ -326,7 +326,7 @@ fn names(
         if let Some(slot) = ptr.slot {
             let receipt = event(proof, at, |a| match a {
                 Enter { slot: s } => at == 0 && *s == slot,
-                Write { target, input } => {
+                Write { target, input, .. } => {
                     at != 0
                         && target.slot == slot
                         && *input == operand.map_or(Input::Constant, Input::From)
@@ -692,93 +692,66 @@ fn gaps(
     Ok(())
 }
 
-// For a call follow its written head to its own final delimiter,
-// leaving outer grouping in the expression span. A let inspection
-// can instead follow the final brace of an initializer block.
+// The call span ends at the final delimiter. Assignments and
+// inspections instead wait for the complete right operand. The
+// syntax scan checks that operand against the typed expression.
 fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
     let dates = &proof.loans.instructions;
     let events = &proof.observed.events;
-    // A common assignment after an if or match follows the
-    // selected expression. The value can have travelled through an
-    // unnamed local until the closing brace of the whole choice.
-    if let (
-        Some(leaf),
-        Write {
-            input: Input::From(k),
-            ..
-        },
-    ) = (events[id].arm_value, &events[id].action)
-    {
-        if let Some(t) = proof.observed.turns.iter().find(|t| {
-            t.start <= *k
-                && *k < t.end
-                && t.end == id
-                && t.fork.extent.start <= leaf.start
-                && leaf.end <= t.fork.extent.end
-        }) {
-            return Ok(t.fork.extent.last);
-        }
-    }
-    let receipt = match events[id].action {
-        Inspect { slot, receipt } => {
-            if let Some(&row) = dates.braces.get(&slot) {
-                return Ok(row);
+    match events[id].action {
+        Complete { call } if call > id => {
+            let Call { path, .. } = events[call].action else {
+                bail!("missing call at completion")
+            };
+            if file.snippet(path).starts_with('[') {
+                return Ok(path.last);
             }
-            receipt
-        }
-        DropThrough { target, .. } => {
-            let next = events[id + 1..]
-                .iter()
-                .position(|e| {
-                    matches!(
-                        e.action, Store { target: p, .. } if p == target
-                    )
-                })
-                .context("missing installation through a pointer")?;
-            id + 1 + next
-        }
-        _ => id,
-    };
-    let k = match events[receipt].action {
-        Complete { call } if call > receipt => call,
-        Read { .. } | Load { .. } | Mention { .. } | Retire { .. } => receipt,
-        Write {
-            input: Input::From(k),
-            ..
-        }
-        | Store {
-            input: Input::From(k) | Input::Computed(k),
-            ..
-        } if k < receipt => k,
-        Store {
-            target,
-            input: Input::Constant,
-            ..
-        } => return Ok(target.token.first),
-        _ => bail!("missing source for a loan end"),
-    };
-    match events[k].action {
-        Call { path, .. }
-            if k > 0 && matches!(events[k-1].action, Complete { call } if call == k) =>
-        {
             let site = file
-                .range(path.start, dates.parts[k])
+                .range(path.start, dates.parts[call])
                 .context("call extent")?;
             super::super::end_row(file, site, path.start)
         }
-        // The stored arm's value waits until the closing brace, even
-        // when the replacement drops the old object first.
-        Save { choice, .. } if matches!(events[receipt].action, Store { .. }) => Ok(choice.last),
-        Read { source, .. } | Borrow { source, .. } | Mention { source, .. } => {
-            Ok(source.token.first)
+        Inspect { slot, receipt } if receipt < id => {
+            let Write { target, rhs, .. } = events[receipt].action else {
+                bail!("missing inspected value")
+            };
+            ensure!(target.slot == slot, "inspection of another binding");
+            Ok(rhs.last)
         }
-        // The checked producer supplies the value even when a drop
-        // or a private transfer intervenes. Listing checks the end
-        // of each explicit load against its source star. Retirement
-        // dates were independently checked against StorageDead.
-        Load { .. } | Compute { .. } | Build { .. } | Call { .. } | Retire { .. } => {
-            Ok(events[k].row)
+        DropThrough { target, receipt } => events[id + 1..]
+            .iter()
+            .find_map(|e| match e.action {
+                Store {
+                    target: p,
+                    receipt: r,
+                    rhs,
+                    ..
+                } if target == p && r == receipt => Some(rhs.last),
+                _ => None,
+            })
+            .context("missing installation through a pointer"),
+        // A copied subscript in a let receives its value at the
+        // bracket, even if the initializer has outer parentheses.
+        Write {
+            input: Input::From(call),
+            ..
+        } if proof.observed.shared.results.contains_key(&call)
+            && !proof.observed.shared.references.contains_key(&id) =>
+        {
+            let Call { path, .. } = events[call].action else {
+                bail!("missing subscript")
+            };
+            ensure!(
+                call + 1 == id && file.snippet(path).starts_with('['),
+                "missing element copy"
+            );
+            Ok(path.last)
         }
+        Store { rhs, .. } | Write { rhs, .. } => Ok(rhs.last),
+        Read { source, .. } | Mention { source, .. } => Ok(source.token.first),
+        // The listing checks the last byte of the written star.
+        // Retirement is dated independently against StorageDead.
+        Load { .. } | Retire { .. } => Ok(events[id].row),
         _ => bail!("undated delivery"),
     }
 }
@@ -916,14 +889,16 @@ fn ends(
 // The compiler groups statements into blocks. In each interval
 // between two statements an insertion is possible at the start
 // of a line just after whitespace, never inside a block comment.
+// An adjacent pair on the same row also allows one edit just
+// past the full statement, including any detached semicolon.
 fn check_cuts(file: &File, h: &History, raw: &Instructions) -> Result<()> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
     let mut supplied = h
         .gaps
         .iter()
-        .flat_map(|g| (g.first..=g.last).map(move |row| (row, g.cut)));
+        .flat_map(|g| (g.first..=g.last).map(move |row| (row, g.inline, g.cut)));
     let mut cut = 0;
-    for &[start, stop] in &raw.intervals {
+    for &(start, stop, previous) in &raw.intervals {
         while raw.parts.get(cut).is_some_and(|&p| p <= start) {
             cut += 1;
         }
@@ -934,10 +909,24 @@ fn check_cuts(file: &File, h: &History, raw: &Instructions) -> Result<()> {
                 let first = file.lines.partition_point(|&b| b <= left);
                 let last = file.lines.partition_point(|&b| b <= right);
                 for row in first + 1..=last {
-                    ensure!(supplied.next() == Some((row, cut)), "wrong insertion point");
+                    ensure!(
+                        supplied.next() == Some((row, None, cut)),
+                        "wrong insertion point"
+                    );
                 }
             }
             left = right;
+        }
+        if let Some(end) = previous {
+            ensure!(start <= end && end <= stop, "wrong statement margin");
+            let row = file.lines.partition_point(|&b| b <= stop);
+            if file.lines[row - 1] < end {
+                let after = raw.parts.partition_point(|&p| p <= end);
+                ensure!(
+                    supplied.next() == Some((row, Some(end), after)),
+                    "wrong inline insertion point"
+                );
+            }
         }
     }
     ensure!(supplied.next().is_none(), "extra insertion point");
@@ -1000,7 +989,7 @@ pub(super) fn verify(
             bail!("element supplier")
         };
         let write = event(proof, date, |a| {
-            matches!(a, Write { target, input: Input::From(k) }
+            matches!(a, Write { target, input: Input::From(k), .. }
                 if target.slot == slot && *k == call)
         })?;
         let Call { path, .. } = h.events[call].action else {
@@ -1036,6 +1025,7 @@ pub(super) fn verify(
         if let Write {
             target,
             input: Input::From(k),
+            ..
         } = e.action
         {
             if h.shared.results.contains_key(&k) && !f.bindings[target.slot].ty.is_reference() {

@@ -155,6 +155,13 @@ impl Application<'_> {
                         (Action::Read { source, .. }, WriteFrom::Binding(name)) if k == *i => {
                             *name == self.f.bindings[source.slot].label
                         }
+                        (Action::Read { source, .. }, WriteFrom::Value(name)) if k == write => {
+                            *i < write
+                                && self.h.events[*i].row < self.h.events[write].row
+                                && *name == self.f.bindings[source.slot].label
+                                && self.f.bindings[source.slot].ty == *ty
+                                && word.sites.starts_with(&[source.token, target.token])
+                        }
                         (Action::Call { .. }, WriteFrom::Call(name)) if k == *i => {
                             *name == self.name(*i)?
                         }

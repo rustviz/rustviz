@@ -40,6 +40,7 @@ fn discarded() -> History {
         ],
         gaps: vec![
             Gap {
+                inline: None,
                 first: 2,
                 last: 2,
                 cut: 1,
@@ -58,6 +59,7 @@ fn discarded() -> History {
                 }],
             },
             Gap {
+                inline: None,
                 first: 3,
                 last: 3,
                 cut: 3,
@@ -1493,11 +1495,12 @@ fn an_indirect_access_has_a_pointer_a_target_and_a_reaching_value() {
         );
         refuse(
             |h| {
-                let Store { target, .. } = h.events[8].action else {
+                let Store { target, rhs, .. } = h.events[8].action else {
                     unreachable!()
                 };
                 h.events[8].action = Write {
                     target,
+                    rhs,
                     input: Input::From(6),
                 };
             },

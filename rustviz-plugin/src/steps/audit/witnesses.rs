@@ -355,7 +355,11 @@ fn losses(f: &Function, h: &History) -> Result<()> {
                 _ => None,
             };
             let past = lost.filter(|loss| match *loss {
-                Loss::Close(owner) => closes[&owner].block.last < gap.first,
+                Loss::Close(owner) => {
+                    let block = closes[&owner].block;
+                    gap.inline
+                        .map_or(block.last < gap.first, |byte| block.end <= byte)
+                }
                 Loss::Activation(k)
                 | Loss::Move(k)
                 | Loss::Replace(k)

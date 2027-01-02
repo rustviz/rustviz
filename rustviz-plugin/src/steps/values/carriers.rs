@@ -196,6 +196,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     if let Write {
                         input: Input::From(call),
                         target,
+                        ..
                     } = e.action
                     {
                         if shared.results.contains_key(&call) {

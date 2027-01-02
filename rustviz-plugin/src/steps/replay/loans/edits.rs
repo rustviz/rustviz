@@ -107,7 +107,7 @@ impl Back {
     }
 }
 
-type Insertions = BTreeMap<Slot, BTreeMap<usize, BTreeMap<usize, Cut>>>;
+type Insertions = BTreeMap<Slot, BTreeMap<crate::steps::history::Position, BTreeMap<usize, Cut>>>;
 
 fn insertions(proofs: &Paths<Proof>, program: &lowered::Program) -> Check<Insertions> {
     let mut all = Insertions::new();
@@ -116,7 +116,7 @@ fn insertions(proofs: &Paths<Proof>, program: &lowered::Program) -> Check<Insert
         for (g, &at) in proof.observed.gaps.iter().zip(&proof.cuts) {
             for (&slot, a) in g.active.iter().zip(&g.slots) {
                 if a.read && program.roots[slot].ty.is_reference() {
-                    let group = all.entry(slot).or_default().entry(g.first).or_default();
+                    let group = all.entry(slot).or_default().entry(g.key()).or_default();
                     if group.insert(visit, at).is_some() {
                         return Err(Error::Order);
                     }
@@ -235,7 +235,7 @@ pub(in crate::steps::replay) fn check(
                     for (k, (line, cuts)) in group.iter().enumerate() {
                         if cuts.contains_key(&visit)
                             && h.gaps.iter().any(|g| {
-                                g.first == *line
+                                g.key() == *line
                                     && g.cut > issue
                                     && g.active
                                         .iter()
@@ -276,7 +276,7 @@ pub(in crate::steps::replay) fn check(
     for p in proofs.values_mut() {
         for g in &mut p.observed.gaps {
             for (&s, a) in g.active.iter().zip(&mut g.slots) {
-                if let Some(&why) = refused.get(&(g.first, s)) {
+                if let Some(&why) = refused.get(&((g.first, g.inline), s)) {
                     if !a.read || a.interference.is_some() {
                         return Err(Error::Order);
                     }

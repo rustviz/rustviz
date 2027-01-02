@@ -92,6 +92,10 @@ impl Transfers {
 // the same cut as the dispatch.
 type Date = (Id, usize, usize);
 
+fn insertion(g: &Gap) -> Date {
+    (g.cut, g.first, g.inline.unwrap_or(0))
+}
+
 fn event(k: Id) -> Date {
     (k, usize::MAX, usize::MAX)
 }
@@ -479,6 +483,69 @@ struct Active<'a> {
 }
 
 impl Active<'_> {
+    fn reasons(&self, issue: Id, cut: Date) -> impl Iterator<Item = Holder> + '_ {
+        self.intervals[&issue].iter().filter_map(move |s| {
+            (event(s.start) < cut && cut <= date(self.turns, s.until)).then_some(s.by)
+        })
+    }
+
+    /// At retirement a restriction on *p and a restriction on
+    /// the object it denotes can have different carriers. A loan
+    /// of the latter can even be live without a reborrow here.
+    fn retirements(&self, f: &Function, events: &[Event]) -> BTreeMap<Id, AcrossStorage> {
+        let mut out = BTreeMap::new();
+        let ends = self
+            .shared
+            .ends
+            .iter()
+            .map(|e| (e.issue, e.at(self.turns)))
+            .collect::<BTreeMap<_, _>>();
+        let mut latest = BTreeMap::new();
+        for (id, e) in events.iter().enumerate() {
+            if let Some(r) = self.shared.references.get(&id) {
+                latest.insert(r.slot, r.origin);
+            }
+            let Retire { slot } = e.action else { continue };
+            if slot < f.parameters {
+                continue;
+            }
+            let mut alive = BTreeSet::new();
+            // A call can deliver the pointer. Follow the actual input
+            // on this visit, just as for a directly borrowed address.
+            if let Some(origin) = latest.get(&slot) {
+                for &head in origin.issues(&self.shared.results) {
+                    let root = self.shared.lineage(head).last().unwrap();
+                    if ends[&root] >= (id, usize::MAX) {
+                        alive.insert(root);
+                    }
+                }
+            }
+            for end in &self.shared.ends {
+                if matches!(end.last(), Some(u) if u.after == id && matches!(u.by, Holder::Storage { .. }))
+                {
+                    alive.insert(end.issue);
+                }
+            }
+            for issue in alive {
+                let mut users = self
+                    .reasons(issue, event(id))
+                    .filter(|by| {
+                        // A block tail in flight is a reason for the
+                        // issue but cannot name a future installation.
+                        !matches!(*by, Holder::Named { receipt, .. }
+                        | Holder::Lifetime { receipt: Some(receipt), argument: None, .. }
+                        if receipt >= id)
+                    })
+                    .collect::<Vec<_>>();
+                users.sort_unstable();
+                out.entry(id)
+                    .or_insert_with(BTreeMap::new)
+                    .insert(issue, users);
+            }
+        }
+        out
+    }
+
     // All reasons for each active restriction. A definition in
     // flight has no break until its delivery.
     fn at(&self, cut: Date) -> Check<BTreeMap<Slot, Vec<Demand>>> {
@@ -489,16 +556,13 @@ impl Active<'_> {
                 continue;
             }
             let owner = self.shared.loans[&issue].owner;
-            for s in &self.intervals[&issue] {
-                if event(s.start) < cut && cut <= date(self.turns, s.until) {
-                    let by = s.by;
-                    if matches!(by,Holder::Named{receipt,..}
+            for by in self.reasons(issue, cut) {
+                if matches!(by,Holder::Named{receipt,..}
                         |Holder::Lifetime{receipt:Some(receipt),argument:None,..} if event(receipt)>=cut)
-                    {
-                        return Err(Error::Carrier);
-                    }
-                    seen.entry(owner).or_default().push(Demand { issue, by });
+                {
+                    return Err(Error::Carrier);
                 }
+                seen.entry(owner).or_default().push(Demand { issue, by });
             }
         }
         for list in seen.values_mut() {
@@ -539,7 +603,7 @@ pub(super) fn resolve(
             _ => unreachable!(),
         };
         for g in &mut h.gaps {
-            let mut held = active.at((g.cut, g.first, 0))?;
+            let mut held = active.at(insertion(g))?;
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let Some(demands) = held.remove(&slot) else {
                     continue;
@@ -588,6 +652,7 @@ pub(super) fn resolve(
                 }
             }
         }
+        h.shared.at_retirement = active.retirements(f, &h.events);
         h.shared.at_reservation = earlier;
         checks.push(edits::required(
             f,

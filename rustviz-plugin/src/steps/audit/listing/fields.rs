@@ -535,7 +535,7 @@ fn visit<'tcx>(
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();
-    for event in events {
+    for (index, event) in events.iter().enumerate() {
         if let Some(s) = event.arm_value {
             ensure!(
                 suppliers.insert(s.start, s).is_none(),
@@ -560,6 +560,17 @@ fn visit<'tcx>(
                 );
                 continue;
             }
+            Action::Call { path, result, .. } if *result != Kind::UNIT => {
+                // Even a call with no loans must wait for its last
+                // argument. Complete, if present, has this same date.
+                if let Some(previous) = returns.insert(path.start, (*path, event.row, index)) {
+                    ensure!(
+                        previous == (*path, event.row, index),
+                        "wrong call completion"
+                    );
+                }
+                continue;
+            }
             Action::Complete { call } => {
                 let event_call = h.events.get(*call).context("missing call")?;
                 let Action::Call { path, .. } = event_call.action else {
@@ -577,7 +588,7 @@ fn visit<'tcx>(
         };
         ensure!(
             wanted
-                .insert((span.start, span.end), (span, &event.action))
+                .insert((span.start, span.end), (span, event))
                 .is_none(),
             "two producers at one expression"
         );
@@ -682,17 +693,19 @@ fn visit<'tcx>(
                 }
             }
         }
-        let Some((claimed, action)) = wanted.remove(&(at.start, at.end)) else {
+        let Some((claimed, event)) = wanted.remove(&(at.start, at.end)) else {
             continue;
         };
         ensure!(at == claimed, "expression rows");
-        let Action::Build { fields, .. } = action else {
+        let Action::Build { fields, .. } = &event.action else {
+            let last = match e.kind {
+                E::Binary(_, _, right) | E::AssignOp(_, _, right) => right,
+                E::Unary(hir::UnOp::Neg, arg) => arg,
+                _ => bail!("calculation without an operator"),
+            };
             ensure!(
-                matches!(
-                    e.kind,
-                    E::Binary(..) | E::AssignOp(..) | E::Unary(hir::UnOp::Neg, _)
-                ),
-                "calculation without an operator"
+                locate(last.span.source_callsite()).is_some_and(|s| s.last == event.row),
+                "wrong calculation date"
             );
             continue;
         };

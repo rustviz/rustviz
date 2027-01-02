@@ -28,7 +28,7 @@ pub(super) struct SiteOfBuild {
 // parenthesis depth is the number of pairs enclosing the entire
 // expression. E.g. ((A)(x)) reaches depth one between A and x.
 // A tuple needs one of those pairs for its own list of positions.
-fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
+pub(super) fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let span = e.span;
     let text = file.original_text(site(file, span)?).ok_or(Error::Source)?;
@@ -384,8 +384,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             };
             fields.push(Contribution { field, element });
         }
-        let row = syntax.finish;
-        if let Some((target, left, assign)) = syntax.direct {
+        let row = if let Some((target, left, assign)) = syntax.direct {
             if self.outline.named(dst.local) != Some(target.place.slot)
                 || target.through != !dst.projection.is_empty()
                 || self.outline.stores.front().map(|s| s.target) != Some(target)
@@ -393,10 +392,14 @@ impl<'tcx> Machine<'_, 'tcx> {
             {
                 return Err(Error::Destination);
             }
-            self.replace(target, site.end, row)?;
-        } else if at != site || self.replacement.is_some() {
-            return Err(Error::Order);
-        }
+            self.replace(target, site.end, site.last)?;
+            site.last
+        } else {
+            if at != site || self.replacement.is_some() {
+                return Err(Error::Order);
+            }
+            syntax.finish
+        };
         Ok(self.product(site, row, shape, fields, result))
     }
 

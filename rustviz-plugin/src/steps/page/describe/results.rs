@@ -3,35 +3,6 @@
 use super::*;
 use crate::steps::words::{BorrowDate, Continuation, Receipt, ResultForm};
 
-// A call owns the signs on arrows into it. Prefer the last of
-// those arrows. If the only named operand was passed through a
-// nested call, the first separate end can still belong to this
-// call. The inner sign always describes the inner result.
-pub(super) fn unused(h: &History, to: &[Destination]) -> BTreeMap<Id, Fact> {
-    let discarded = |i| h.shared.results.contains_key(&i) && matches!(to[i], Destination::Unused);
-    let mut marks = BTreeMap::new();
-    for (id, dest) in to.iter().enumerate() {
-        if let Destination::Argument(call) = *dest {
-            if discarded(call)
-                && matches!(
-                    h.events[id].action,
-                    Read { .. } | Borrow { .. } | Build { .. }
-                )
-            {
-                marks.insert(call, Fact::Event(id));
-            }
-        }
-    }
-    for (id, end) in h.shared.ends.iter().enumerate() {
-        if let Some(Holder::Argument { operand, call }) = end.last().map(|u| u.by) {
-            if discarded(call) && end.issue != operand {
-                marks.entry(call).or_insert(Fact::Release(id));
-            }
-        }
-    }
-    marks
-}
-
 impl Book<'_> {
     fn receipt_of(&self, call: Id) -> (Receipt, Option<Site>) {
         match self.to[call] {
@@ -54,7 +25,7 @@ impl Book<'_> {
     }
 
     fn result_inputs(&self, path: Site) -> (Vec<String>, Vec<Vec<String>>) {
-        let ways = &self.plan.inputs[&path.start];
+        let ways = &self.view.names().inputs[&path.start];
         let mut common = ways[0].clone();
         common.retain(|name| ways.iter().all(|owners| owners.contains(name)));
         let mut choices = Vec::new();
@@ -119,8 +90,13 @@ impl Book<'_> {
     pub(super) fn sent(&self, issue: Id, source: Place, call: Id) -> Word {
         let (name, path) = &self.body.calls[&call];
         let mut links = vec![];
-        let readers = self.readers(issue, call, &mut links);
-        let release = self.until.get(&issue).map(|&i| &self.h.shared.ends[i]);
+        self.reader_links(issue, call, &mut links);
+        let readers = self.view.readers(issue);
+        let release = self
+            .view
+            .until()
+            .get(&issue)
+            .map(|&i| &self.h.shared.ends[i]);
         let end = release.and_then(|e| e.last());
         let result = self
             .h
@@ -145,8 +121,9 @@ impl Book<'_> {
                 } else {
                     let use_at = end.expect("no intervening dispatch");
                     let after = use_at.after;
-                    links.push(last_use(self.f, self.h, after));
-                    let date = self.h.events[after].row;
+                    let last = demand(self.f, self.h, after);
+                    links.push(last.site);
+                    let date = last.end;
                     if matches!(use_at.by, Holder::Replaced { .. }) {
                         BorrowDate::Reassigned { assignment: date }
                     } else {

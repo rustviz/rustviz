@@ -16,7 +16,16 @@ Induct on the expression. A literal leaves slots alone. A read requires a full s
 
 **Every ordinary destruction consumes exactly the value still due.** Assignment evaluates the right side first, drops the previous String if still full, installs the result and yields unit. In `replace`, only the second assignment drops. An expression statement destroys its unused String at statement end. A named drop cites the last Enter or Write. A discard cites the Read or Call producing the operand. A Return records a transfer to the caller. A returned name or call has one even for unit. A non-unit literal or a calculation has one too. Implicit unit, `()` and the unit left by assignment need none. Close the remaining full Strings in reverse declaration order, with parameters last. In the pinned rustc, `rustc_mir_build` schedules the arguments in order in `builder/mod.rs` and visits the drops in reverse in `builder/scope.rs`. In [results](2/results.rs), event 9 destroys the discarded result and the four exit drops consume receipts 6, 4, 1 and 0. Each slot in the exit snapshot records the state before its own frame closes.
 
-**Each visible effect has one written row.** A name contributes its own token. A literal contributes no operation. An arithmetic or comparison result takes its last operand's date, including a literal's first token or a block's closing brace. A store waits for its target and its right side. A call takes its last contributing argument's row or the row of its path's first token. A [call taking a reference](11-calls.md) also waits for the end of its argument list. This follows by induction since arguments occur in order. A returned scalar literal uses its own token. A discarded String drops at statement end. A surviving one drops at the closing brace. In [dates](2/dates.rs) the outer assignment waits for the inner one on line 6 even though its result is unit. A long string literal in [results](2/results.rs) cannot postpone a receipt.
+**Each visible effect has one written row.** A name supplies its own
+token. A call takes its arguments in order and supplies its result
+at the closing delimiter. A calculation finishes at the end of
+its last operand. A literal contributes no operation. The [write](19-rows.md)
+to an existing place waits for its whole right operand. The
+replacing drop, if any, immediately precedes it. In [dates](2/dates.rs)
+the outer assignment waits for the inner one on line 6 even though
+its result is unit. In [results](2/results.rs) neither call has a
+result until line 10. An abandoned String drops at statement end.
+A surviving one drops at the closing brace.
 
 **Parentheses outside an expression do no work.** Distinguish the
 span used for ordering, membership charges and a statement cut from
@@ -34,10 +43,12 @@ Induct on an expression. Adding one pair around it changes neither
 the order of evaluation nor any demand, definition or drop. The
 operands, the operator and any delimiter belonging to it are still
 at the same tokens. A name still contributes its read, move or
-address there. The last operand of a calculation keeps its date.
-A [construction](14-construction.md) and a call needing a reference
-keep their own ends. The parent receives the same value and can
-pass it on under the same rule. This includes the sole operand of
+address there. A calculation, [construction](14-construction.md)
+or call has its own end. The operation that consumes the value
+can have a later date. In particular grouping a complete right
+operand can postpone a write. The last part of a tuple built
+by that very write travels with it. The rule for delivering a
+result to its consumer also applies to the sole operand of
 an explicit return and the tail of a block. A discarded result
 still owes its disposition at the end of the entire statement.
 The [tests](page/grouping.rs) insert two pairs and line breaks.
@@ -46,7 +57,7 @@ rows against borrows tried in rustc.
 
 ## Read a gap
 
-**The answers describe inserting one well-typed statement while preserving the rest of the body.** Consider the rows from the one after the preceding statement or opening brace through the next statement's first row. Insertion is just above the row. Split this interval at every excluded break inside a block comment, where the inserted text would itself be comment. Each remaining run is a gap. A quoted `/*` has no effect on tokenization. Include the tail as a statement. Only a unit result permits insertion before the closing brace after the last statement, adding a semicolon to a unit tail. For a direct unit tail this last cut follows evaluation and precedes outward delivery. Empty intervals give no question. Repeat the rule inside [each block](8-scopes.md), with no final insertion after an explicit return.
+**The answers describe inserting one well-typed statement while preserving the rest of the body.** Consider the rows from the one after the preceding statement or opening brace through the next statement's first row. Insertion is just above the row. Split this interval at every excluded break inside a block comment, where the inserted text would itself be comment. Each remaining run is a gap. A quoted `/*` has no effect on tokenization. Include the tail as a statement. Only a unit result permits insertion before the closing brace after the last statement, adding a semicolon to a unit tail. For a direct unit tail this last cut follows evaluation and precedes outward delivery. Between consecutive items on one row also take the byte just after the first item's final token. This includes a block statement ending in `}` and a statement followed by the tail. The [same-row rule](19-strokes.md) gives no extra position at either edge of a block or inside a comment. Repeat the rule inside [each block](8-scopes.md), with no final insertion after an explicit return.
 
 **The block supplies the boundaries.** The [file reader](../src/steps/file.rs)
 advances from the opening brace over the written statements, including
@@ -95,7 +106,7 @@ comment. A truncated statement could otherwise put a gap before a required semic
 The instruction reader counts all whitespace newlines in the residual
 intervals and rejects any token there except trivia and empty statements.
 Consequently no part of an expression becomes a gap, and every eligible
-break outside the expression appears in a gap.
+break outside the expression appears in a gap. For adjacent items ending and starting on the same row the instruction reader takes the left boundary of that same residual interval, even when the interval has length zero.
 A call or a move still has the date of the supplying operation.
 See the [grouped invocation](12-formatting.md) for the distinction.
 

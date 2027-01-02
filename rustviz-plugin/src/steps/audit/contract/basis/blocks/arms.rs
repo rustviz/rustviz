@@ -91,7 +91,7 @@ impl Scan<'_> {
                 body.site.start <= leaf.start
                     && leaf.end <= body.site.end
                     && match &event.action {
-                        Action::Write { target, input } =>
+                        Action::Write { target, input, .. } =>
                             reference(&self.basis.f.bindings[target.slot].ty)
                                 && *input == supplied.map_or(Input::Constant, Input::From),
                         Action::Return { input } =>

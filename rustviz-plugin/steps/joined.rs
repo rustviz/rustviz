@@ -201,10 +201,11 @@ fn a_result_keeps_the_whole_input_and_the_date_of_its_call() {
     let start = site["start"].as_u64().unwrap() as usize;
     let end = site["end"].as_u64().unwrap() as usize;
     assert_eq!(&text[start..end], "(\n            &book\n        )");
-    for (r, k, date) in [(&rows[1], 5usize, 9), (&rows[2], 8, 17)] {
+    for (r, k, supplied, date) in [(&rows[1], 5usize, 9, 10), (&rows[2], 8, 17, 18)] {
         let h = &r["values"]["Ok"];
         assert_eq!(h["shared"]["ends"][0]["after"], k);
         assert_eq!(h["events"][k]["op"], "Inspect");
+        assert_eq!(h["events"][k - 1]["row"], supplied);
         assert_eq!(h["events"][k]["row"], date);
     }
 
@@ -217,6 +218,8 @@ fn a_result_keeps_the_whole_input_and_the_date_of_its_call() {
     assert_eq!(pair["requires"][0]["site"]["last"], 11);
     assert_eq!(pair["requires"][1]["site"]["last"], 13);
     assert_eq!(pair["row"], 14);
+    assert_eq!(h["events"][15]["row"], 14);
+    assert_eq!(h["events"][16]["row"], 15);
     for end in h["shared"]["ends"].as_array().unwrap() {
         assert_eq!(end["after"], 16);
     }

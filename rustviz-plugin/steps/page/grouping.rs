@@ -38,8 +38,8 @@ impl Case {
         let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let path = dir.path().join("groups.rs");
         // Compare occurrences in order, including ones with the same
-        // kind on the same original line. An enclosing constructor
-        // can finish after the inserted pairs.
+        // kind on the same original line. The operand finishes
+        // inside the pairs. Its consumer can follow both pairs.
         let events = |src: &str| {
             std::fs::write(&path, src).unwrap();
             trace_path("checked", "groups", &path)
@@ -150,12 +150,12 @@ impl Case {
 }
 
 #[test]
-fn enclosing_an_expression_leaves_its_actions_inside_both_pairs() {
+fn grouping_separates_the_operand_from_its_consumer() {
     macro_rules! group {
-        ($file:literal, $marked:literal, $names:literal, $operation:literal) => {
+        ($file:literal, $marked:literal, $names:literal, $operation:literal $(, $outer:literal)*) => {
             Case {
                 usage: Use::Value,
-                outer: &[],
+                outer: &[$($outer),*],
                 source: include_str!(concat!("../", $file, ".rs")),
                 marked: $marked,
                 names: $names,
@@ -174,15 +174,24 @@ fn enclosing_an_expression_leaves_its_actions_inside_both_pairs() {
         group!("8/tails", "let e = |{}|;", "a b d", "Write"),
         group!("9/contributions", "    |a + b|;", "a b", "Compute"),
         group!("9/arithmetic", "let b = (|a + 1|)", "n d a", "Compute"),
-        group!("9/assignments", "x -= |d|;", "x d", "Read"),
+        group!(
+            "9/assignments",
+            "x -= |d|;",
+            "x d",
+            "Read",
+            "Read",
+            "Compute",
+            "Write"
+        ),
         group!(
             "10/expiry",
             "let r = |&x|;\n    let y = x;",
             "x next",
-            "Borrow"
+            "Borrow",
+            "Inspect"
         ),
         group!("10/expiry", "let y = |x|;", "x next r", "Read"),
-        group!("10/expiry", "let q = |r|;", "x next r", "Read"),
+        group!("10/expiry", "let q = |r|;", "x next r", "Read", "Inspect"),
         Case {
             usage: Use::DiscardCopy,
             ..group!("11/holders", "\n    |q|;\n}", "x r q", "Read")
@@ -191,12 +200,21 @@ fn enclosing_an_expression_leaves_its_actions_inside_both_pairs() {
         group!("11/arguments", "see(|&x|, {", "x", "Borrow"),
         group!("11/returns", "    |inspect(r)|\n}", "x r", "Complete"),
         group!("11/methods", "let size = |s.len()|;", "s", "Complete"),
-        group!("11/methods", "s = |s.clone()|;", "s size", "Complete"),
+        group!(
+            "11/methods",
+            "s = |s.clone()|;",
+            "s size",
+            "Complete",
+            "Drop",
+            "Write"
+        ),
         group!(
             "12/formatting",
             r#"x = |format!("new {x}")|;"#,
             "x",
-            "Complete"
+            "Complete",
+            "Drop",
+            "Write"
         ),
         group!("12/printing", r#"    |print!("{s}")|;"#, "s n", "Complete"),
         group!("13/parcels", "    |Box::new(p)|", "p", "Call"),
@@ -204,28 +222,53 @@ fn enclosing_an_expression_leaves_its_actions_inside_both_pairs() {
             "13/parcels",
             "bag = |Vec::new()|;",
             "p next bag boxed r last",
-            "Call"
+            "Call",
+            "Drop",
+            "Write"
         ),
-        group!("14/replace_whole", "p = |(a, b)|;", "p a b r", "Build"),
-        group!("14/replace_whole", "p = |Pair(a, b)|;", "p a b r", "Build"),
+        group!(
+            "14/replace_whole",
+            "p = |(a, b)|;",
+            "p a b r",
+            "Read",
+            "Drop",
+            "Build",
+            "Write"
+        ),
+        group!(
+            "14/replace_whole",
+            "p = |Pair(a, b)|;",
+            "p a b r",
+            "Build",
+            "Drop",
+            "Write"
+        ),
         group!("14/replace_whole", "let p = |Some(a)|;", "a", "Build"),
-        Case {
-            outer: &["Build", "Return"],
-            ..group!(
-                "14/variants",
-                "Some(|Message::Order { copies: 2, name }|)",
-                "name",
-                "Build"
-            )
-        },
-        group!("14/variants", "item = |None|;", "item old", "Build"),
+        group!(
+            "14/variants",
+            "Some(|Message::Order { copies: 2, name }|)",
+            "name",
+            "Build",
+            "Build",
+            "Return"
+        ),
+        group!(
+            "14/variants",
+            "item = |None|;",
+            "item old",
+            "Build",
+            "Drop",
+            "Write"
+        ),
         group!(
             "15/empty_vectors",
             "bag = |vec![]|;\n    let fresh",
             "bag old",
-            "Build"
+            "Build",
+            "Drop",
+            "Write"
         ),
-        group!("15/joins", "\n    name = |name|\n", "name", "Write"),
+        group!("15/joins", "\n    name = |name|\n", "name", "Read", "Write"),
         group!("15/joins", "return |name|;", "name day", "Return"),
         Case {
             usage: Use::Return,

@@ -17,21 +17,21 @@ gives each producer its destination before drawing the first
 arrow. Select a consuming call with a shared result and no
 destination. Inspect the immediate inputs in event order.
 
-* A read, a borrow or a finished construction delivered to this
-  call has its own arrow and ƒ. Reserve the last such ƒ. Folding a
-  direct end into the borrow keeps this sign. A by-value read can
-  also explain the unused result on its dot and arrow. The verb
-  still distinguishes a copy, a move and a slice.
-* A constant or a calculation has no arrow into the call. A
-  forwarded result has the inner function's sign. If there was no
-  input arrow, use the first arrow back to an owner. In
-  [ends](37/unused_ends.rs), line 12, the outer id has just this
-  arrow. An argument end whose operand differs from the original
-  issue always has a separate arrow. The only other argument end
-  is a direct borrow, which already has an input arrow.
-* Otherwise keep a sign for the result itself. Compare the literal,
-  empty call and forwarded constant in [signs](37/unused_signs.rs).
-  No operation on a place supplies a sign to the receiving call.
+* A read, a borrow, a finished construction or a forwarded
+  reference delivered to this call has its own arrow and ƒ.
+  Reserve the last such ƒ. Folding a direct end into the borrow
+  keeps this sign. A by-value read can also explain the unused
+  result on its dot and arrow. The verb still distinguishes a
+  copy, a move and a slice.
+* A literal or a calculation has no arrow into the call. If
+  there was no input arrow, use the first arrow back to an
+  owner when there is one.
+* Otherwise keep a sign for the result itself. Compare the
+  literal and empty call in [signs](37/unused_signs.rs) with
+  the forwarded constant on line 10. On that line the arrow
+  between calls supplies the sign for keep. In
+  [ends](37/unused_ends.rs), line 12, the outer id has both an
+  incoming arrow and an arrow back to a. The incoming sign wins.
 
 These cases exhaust the input forms. In [inputs](37/unused_inputs.rs),
 the last arrow on line 13 carries i, but choose requires the first

@@ -52,6 +52,10 @@ pub(super) struct Function {
     pub parameters: usize,
     pub bindings: Vec<Binding>,
     pub busiest: Option<(usize, usize)>,
+    /// Extra places to insert a statement, even in a run of `();`
+    /// which may require no MIR locations at all.
+    #[serde(skip)]
+    pub inline: usize,
 }
 
 #[derive(Serialize)]
@@ -257,6 +261,9 @@ pub(super) enum Form {
     Slice(Box<Expr>),
     Assign {
         target: Target,
+        // Includes grouping that expansion can strip from value.site.
+        #[serde(skip)]
+        rhs: Site,
         value: Box<Expr>,
     },
     Format {
@@ -506,6 +513,14 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
     }
 }
 
+pub(super) fn ordinary_header(sig: &hir::FnSig<'_>) -> bool {
+    sig.decl.opt_delegation_sig_id().is_none()
+        && sig.header.is_safe()
+        && !sig.header.is_const()
+        && !sig.header.is_async()
+        && sig.header.abi == rustc_abi::ExternAbi::Rust
+        && !sig.decl.c_variadic()
+}
 fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
     match t.kind {
         hir::TyKind::Ref(..) | hir::TyKind::Infer(()) => Ok(()),
@@ -640,6 +655,7 @@ struct Reader<'a, 'tcx> {
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
+    inline: usize,
     changes: Vec<usize>,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
@@ -1188,13 +1204,25 @@ impl<'tcx> Reader<'_, 'tcx> {
                     .pop();
             }
         }
-        Ok(Scope {
+        let scope = Scope {
             block: site,
             statements,
             tail,
             outgoing: None,
             enclosure,
-        })
+        };
+        let items = scope
+            .statements
+            .iter()
+            .map(|s| s.site)
+            .chain(scope.tail_extent());
+        let extra = items
+            .clone()
+            .zip(items.skip(1))
+            .filter(|(a, b)| a.last == b.first)
+            .count();
+        self.inline = self.inline.saturating_add(extra);
+        Ok(scope)
     }
 
     fn activate(&mut self, slot: Slot) {
@@ -1484,7 +1512,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if !target.through {
                     self.suppliers[target.place.slot] = self.supplier(&value);
                 }
-                Form::Assign { value, target }
+                let rhs = self
+                    .file
+                    .right_operand(ungrouped, value.site)
+                    .ok_or((MissingSource, right.span))?;
+                Form::Assign { value, target, rhs }
             }
 
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
@@ -1658,6 +1690,7 @@ pub(super) fn at_positions(
         locals: HashMap::new(),
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
+        inline: 0,
         changes: vec![],
         suppliers: vec![],
         exposed: BTreeSet::new(),
@@ -1782,5 +1815,6 @@ pub(super) fn at_positions(
         parameters: body.params.len(),
         bindings: r.bindings,
         busiest,
+        inline: r.inline,
     })
 }

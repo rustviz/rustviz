@@ -19,8 +19,8 @@ pub(super) enum At {
     Call(Site),
     Build(Site),
     Save(Site),
-    Write(Place),
-    Store(Place),
+    Write(Place, Site),
+    Store(Place, Site),
     Discard { value: Id, destroy: bool },
     Return,
 }
@@ -43,8 +43,8 @@ impl At {
             Call { path, .. } => Self::Call(path),
             Build { site, .. } => Self::Build(site),
             Save { choice, .. } => Self::Save(choice),
-            Write { target, .. } => Self::Write(target),
-            Store { target, .. } => Self::Store(target),
+            Write { target, rhs, .. } => Self::Write(target, rhs),
+            Store { target, rhs, .. } => Self::Store(target, rhs),
             Return { .. } => Self::Return,
             Drop {
                 value,
@@ -72,6 +72,12 @@ impl Scan<'_> {
 
     pub(super) fn need(&mut self, occurrence: At) -> Result<Id> {
         let (id, found) = self.next().context("missing operation on selected way")?;
+        if let At::Write(_, rhs) | At::Store(_, rhs) = found {
+            ensure!(
+                self.file.lines.partition_point(|&n| n < rhs.end) == rhs.last,
+                "wrong end of right operand"
+            );
+        }
         ensure!(
             occurrence == found,
             "wrong occurrence on selected way at {id}"
@@ -96,7 +102,7 @@ impl Scan<'_> {
         for e in pending {
             match At::of(&e.action) {
                 None => (),
-                Some(At::Write(_) | At::Save(_) | At::Return) if due && e.arm_value.is_some() => {
+                Some(At::Write(..) | At::Save(_) | At::Return) if due && e.arm_value.is_some() => {
                     // The outer build supplies the value, even if a nested
                     // constructor has the same type and the same row.
                     if let Action::Write { input, .. }
@@ -126,11 +132,18 @@ impl Scan<'_> {
 
     // A declaration puts a receipt into its own slot. An
     // assignment can also change the object behind a pointer.
-    pub(super) fn store(&mut self, target: written::Target) -> Result<Id> {
-        self.need(if target.through {
-            At::Store(target.place)
+    pub(super) fn store(&mut self, target: written::Target, rhs: Site) -> Result<Id> {
+        let id = self.need(if target.through {
+            At::Store(target.place, rhs)
         } else {
-            At::Write(target.place)
-        })
+            At::Write(target.place, rhs)
+        })?;
+        // A new binding may receive a tail directly. This is an
+        // assignment, so even a saved operand must wait for the end.
+        ensure!(
+            self.basis.events[id].row == rhs.last,
+            "wrong assignment date"
+        );
+        Ok(id)
     }
 }

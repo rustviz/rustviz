@@ -99,9 +99,9 @@ fn two_names_keep_one_loan_to_the_inner_call() {
             .iter()
             .map(|p| p[0][0].as_u64().unwrap())
             .collect();
-        // The two names, the outer and inner calls, both uses
-        // and the two supplying writes. The test supplies no loan.
-        let first = if row == 8 { 5 } else { 16 };
+        // On both paths follow both uses and both routes back to
+        // the issue, including the earlier name of the copied value.
+        let first = if row == 18 { 16 } else { 5 };
         assert_eq!(
             links,
             [
@@ -149,42 +149,62 @@ fn an_assignment_points_to_its_target_and_waits_for_its_value() {
         assert!(lost
             .attribute("data-tooltip-text")
             .unwrap()
-            .contains(&format!("reassigned on L{target}")));
+            .contains(&format!("reassigned on L{complete}")));
         let cap = details(lost);
         assert_eq!(cap["pieces"][3][0][0], target);
-        // The single arrow is dated at the value. No part of
-        // old's line from there to the close can give an answer.
+        // The target names the conflict. The old value lasts
+        // through the operand. Only the closing group installs.
         let dot = marks(&d, "dot")
-            .find(|m| {
-                m.attribute("data-rv-label") == Some(slot)
-                    && m.attribute("data-rv-line") == Some(transfer.to_string().as_str())
-                    && m.attribute("data-rv-drop") == Some("true")
+            .find(|&m| {
+                at(m, &complete.to_string(), slot) && m.attribute("data-rv-drop") == Some("true")
             })
             .unwrap();
-        assert_eq!(
-            dot.attribute("data-tooltip-text"),
-            Some(if slot == "book" {
-                "The String that book owned is dropped here. a moves into book."
-            } else {
-                "The old value of book is dropped. Then the result of title moves into book through p."
-            })
-        );
         let y = center(dot);
         let z = ends(lost).0;
-        // The release of p takes a second track after the drop.
-        // No new row starts between them.
-        assert_eq!(last[transfer] > y, slot == "p");
-        assert!(last[transfer] < z);
-        let stroke = marks(&d, "rail")
+        assert!(last[transfer] < y && y <= z);
+        assert_eq!(last[complete], z);
+        let before = marks(&d, "rail")
             .chain(marks(&d, "connector"))
             .find(|m| {
                 m.attribute("data-rv-var") == lost.attribute("data-rv-var")
                     && m.attribute("data-rv-ways") == lost.attribute("data-rv-ways")
-                    && ends(*m) == (y, z)
+                    && ends(*m).1 == y
             })
             .unwrap();
-        assert_eq!(stroke.attribute("opacity"), Some("0.32"));
-        assert!(!stroke.has_attribute("data-rv-state"));
+        assert!(ends(before).0 < last[transfer]);
+        assert!(before
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains("old holds"));
+        if slot == "book" {
+            let together = marks(&d, "line").find(|&m| at(m, "12", "old")).unwrap();
+            assert_eq!(
+                together.attribute("data-tooltip-text"),
+                Some("book was reassigned on L9 or L11, so you can’t use old.")
+            );
+            let sent = marks(&d, "dot").find(|&n| at(n, "8", "a")).unwrap();
+            assert_eq!(center(sent), last[transfer]);
+            assert_eq!(
+                sent.attribute("data-tooltip-text"),
+                Some("a moves out for this assignment.")
+            );
+            assert_eq!(
+                dot.attribute("data-tooltip-text"),
+                Some(
+                    "The String that book owned is dropped here. The value from a goes into book."
+                )
+            );
+            assert_ne!(
+                details(sent)["items"][0]["fact"],
+                details(dot)["items"][1]["fact"]
+            );
+            assert_eq!(y, z);
+        } else {
+            assert_eq!(dot.attribute("data-tooltip-text"), Some("The old value of book is dropped. Then the result of title moves into book through p."));
+            let returned = marks(&d, "arrow").find(|&n| at(n, "20", "p")).unwrap();
+            assert!(y < z);
+            assert_eq!(calls::height(returned), z);
+        }
 
         // The operand has been evaluated in both edits. Only
         // the latter needs old past the actual assignment.
@@ -431,7 +451,7 @@ fn a_mention_after_a_move_can_still_keep_the_loan_live() {
     let page = draw("70/mentioned_pointer");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let after = marks(&d, "line").find(|&m| at(m, "13", "n")).unwrap();
-    assert_eq!(after.attribute("data-tooltip-text"),Some("Rust still needs the mutable borrow of n for p, so you can’t use n here. This borrow ends on L14 or L15."));
+    assert_eq!(after.attribute("data-tooltip-text"),Some("n is still borrowed mutably for p, so you can’t use n here. This borrow ends on L14 or L15."));
 }
 
 #[test]

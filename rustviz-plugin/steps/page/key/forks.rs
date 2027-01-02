@@ -17,9 +17,13 @@ fn partition(common: Node<'_, '_>, a: Node<'_, '_>, b: Node<'_, '_>) {
 
 fn fact(n: Node<'_, '_>) -> Value {
     let d = details(n);
-    let [item] = d["items"].as_array().unwrap().as_slice() else {
-        panic!("expected one explanation")
-    };
+    let items = d["items"].as_array().unwrap();
+    let item = &items[0];
+    if n.attribute("data-rv-kind") == Some("rail") && !n.has_attribute("data-rv-control") {
+        assert!(items.len() > 1 && items[1..].iter().all(|i| i["fact"]["Along"].is_array()));
+    } else {
+        assert_eq!(items.len(), 1);
+    }
     item["fact"].clone()
 }
 

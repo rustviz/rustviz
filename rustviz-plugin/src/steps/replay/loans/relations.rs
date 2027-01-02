@@ -469,9 +469,9 @@ pub(super) fn origins(
         let supplied = match &c.origin {
             Origin::Issue(k) => public.next_back() == Some(k),
             Origin::Parameter(_) | Origin::Literal => public.next().is_none(),
-            Origin::Result(_) => {
+            Origin::Result(call) => {
                 let required = shared.obligations(c.origin);
-                let expected = required
+                let mut expected = required
                     .iter()
                     .flat_map(|issue| {
                         let forwarded = w
@@ -489,6 +489,19 @@ pub(super) fn origins(
                             .chain(forwarded)
                     })
                     .collect::<BTreeSet<_>>();
+                // The chosen arm can take a private reborrow of a
+                // returned mutable address before installing it. Count
+                // that issue from its definition onwards. The call's
+                // own result local precedes that instruction.
+                for link in w.evidence.forwarded.get(call).into_iter().flatten() {
+                    if w.path
+                        .iter()
+                        .take(c.first)
+                        .any(|&at| super::position(at) == link.reserve)
+                    {
+                        expected.insert(link.index);
+                    }
+                }
                 public.copied().collect::<BTreeSet<_>>() == required
                     && c.trail.iter().copied().collect::<BTreeSet<_>>() == expected
             }

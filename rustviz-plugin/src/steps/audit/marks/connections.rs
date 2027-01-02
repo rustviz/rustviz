@@ -22,14 +22,14 @@ pub(super) struct Declaration<'a> {
 impl<'a> Declaration<'a> {
     // If the binding already has a line on entry to its final
     // row, the declaration adds two stops, one at each edge.
-    pub fn at(grid: &Grid, col: &'a Column, start: Px) -> Option<Self> {
+    pub fn at(grid: &Grid, edits: &Edits, col: &'a Column, start: Px) -> Option<Self> {
         let &(site, ref word) = col.scope.as_ref()?;
-        let first = grid.first(site.last);
+        let (first, last) = edits.phase(grid, site);
         (start < first).then_some(Self {
             site,
             word,
             first,
-            last: grid.last(site.last),
+            last,
         })
     }
 }

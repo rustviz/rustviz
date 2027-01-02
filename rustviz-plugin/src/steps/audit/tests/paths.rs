@@ -724,12 +724,15 @@ fn a_possible_loan_has_one_actual_date() {
                 Line::Joined(
                     Join::Across(Box::new(crate::steps::words::Across {
                         name: "a".into(),
-                        keepers: vec![crate::steps::words::Keeper {
-                            name: "r".into(),
+                        restrictions: vec![crate::steps::words::Restriction {
                             access: history::Access::SHARED,
                             possible: true,
-                            indirect: false,
-                            lifetime: false,
+                            holders: vec![crate::steps::words::Keeper {
+                                by: crate::steps::words::KeptBy::Name(3),
+                                name: "r".into(),
+                                need: crate::steps::words::Need::Address,
+                                from: None,
+                            }],
                         }],
                         until: vec![until],
                         ..Default::default()
@@ -982,7 +985,10 @@ fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
             assert!(text.contains(from), "{from}");
             *text = text.replace(from, to);
             Document::parse(text).unwrap();
-            assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
+            // Refuse the altered evidence or words during the
+            // reading, before comparing the final group lengths.
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert_eq!(err.to_string(), "timeline panel", "{from}: {err:#}");
         }
     });
 }
@@ -1392,6 +1398,425 @@ fn a_store_uses_the_address_after_evaluating_the_right_operand() {
             (
                 "the result of the match expression moves into title",
                 "left moves into title",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_reservation_and_a_named_reader_have_separate_reasons() {
+    refuse_phrases(
+        "68/caller_lifetime",
+        &[
+            ("for the lifetime of p.", "for p."),
+            ("for the lifetime of p and r", "for the lifetime of r and p"),
+        ],
+    );
+    refuse_phrases(
+        "68/separate_needs",
+        &[
+            (
+                "a may still be borrowed immutably for p and q",
+                "a may still be borrowed immutably by p and q",
+            ),
+            ("push has reserved", "push may have reserved"),
+            ("Until push begins", "Until q ends"),
+            (
+                "Any such borrow ends on L17",
+                "The last of these borrows ends on L17",
+            ),
+            (
+                "The last of these borrows ends on L23",
+                "This borrow ends on L23",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/changed_base",
+        &[
+            (
+                "a is still borrowed mutably through p and q",
+                "a is still borrowed mutably for p and q",
+            ),
+            (
+                "b may still be borrowed mutably for p and q",
+                "b may still be borrowed mutably through p and q",
+            ),
+            (
+                "b may still be borrowed mutably for p and q",
+                "b is still borrowed mutably for p and q",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn conjunction_uses_the_witnesses_of_each_name() {
+    use crate::steps::words::{Across, Join, Keeper, KeptBy, Line, Need, Restriction};
+    with_compiler("68/separate_needs", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for (name, line, joined, several) in [
+            ("one", 4, true, false),
+            ("both_arms", 17, false, false),
+            ("varying", 23, false, true),
+        ] {
+            let record = records.iter().find(|r| r.name == name).unwrap();
+            let m = Member::derive(tcx, &file, &Grid::new(&file), record).unwrap();
+            let slot = |name: &str| m.f.bindings.iter().position(|v| v.label == name).unwrap();
+            let facts = premises(&m, slot("a"), line);
+            let Claim::AtBreak(_, rights) = *facts[0] else {
+                panic!()
+            };
+            let keeper = |name: &str| Keeper {
+                by: KeptBy::Name(slot(name)),
+                name: name.into(),
+                need: Need::Address,
+                from: None,
+            };
+            let part = |holders| Restriction {
+                access: history::Access::SHARED,
+                possible: true,
+                holders,
+            };
+            for together in [true, false] {
+                let (p, q) = (keeper("p"), keeper("q"));
+                let clauses = if together {
+                    vec![part(vec![p, q])]
+                } else {
+                    vec![part(vec![p]), part(vec![q])]
+                };
+                let say = Claim::AtBreak(
+                    Line::Joined(
+                        Join::Across(Box::new(Across {
+                            name: "a".into(),
+                            restrictions: clauses,
+                            until: vec![line],
+                            several,
+                            ..Default::default()
+                        })),
+                        None,
+                    ),
+                    rights,
+                );
+                speech::check(&say, &say.say()).unwrap();
+                assert_eq!(
+                    conclusion(&m.f.bindings[slot("a")], &say, &facts).is_ok(),
+                    joined == together,
+                    "{name} {together}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn shared_subjects_and_certain_readers_have_their_own_witnesses() {
+    // Change the words together on the arrow, its dot, the
+    // visible hover and the machine-readable account.
+    refuse_phrases(
+        "68/reserving",
+        &[
+            (
+                "for p, and may also need it for q",
+                "for q, and may also need it for p",
+            ),
+            (
+                "Rust may still need a for p and q.",
+                "Rust may still need a for p or q.",
+            ),
+            ("for p. Rust may still need a for q.", "for p and q."),
+            ("Each immutable borrow ends", "This immutable borrow ends"),
+        ],
+    );
+    refuse_phrases(
+        "68/same_line",
+        &[
+            ("red and blue were borrowed", "red or blue were borrowed"),
+            ("red and blue were borrowed", "red was borrowed"),
+            ("borrowed immutably on L8", "borrowed immutably on L7"),
+            (
+                "a may have been borrowed immutably on L24, or b may have been",
+                "a and b were",
+            ),
+            ("left or right stays borrowed", "left stays borrowed"),
+            ("reference to red or blue.", "reference to blue or red."),
+        ],
+    );
+}
+
+#[test]
+fn returned_addresses_keep_the_root_and_private_adjustment_on_their_own_visit() {
+    refused(
+        "79/after_slot",
+        "mixed",
+        |v, h| {
+            if v == 1 {
+                let users = h
+                    .shared
+                    .at_retirement
+                    .get_mut(&18)
+                    .unwrap()
+                    .remove(&5)
+                    .unwrap();
+                assert!(matches!(
+                    &users[..],
+                    [
+                        history::Holder::Named { slot: 3, .. },
+                        history::Holder::Lifetime { slot: 4, .. }
+                    ]
+                ));
+            }
+            None
+        },
+        "wrong demands at storage death",
+    );
+    refused(
+        "79/after_slot",
+        "change",
+        |v, h| {
+            if v == 1 {
+                let link = &mut h.shared.forwarded.get_mut(&8).unwrap()[0];
+                assert_eq!(link.cut, 9);
+                link.cut += 1;
+            } else {
+                assert!(!h.shared.forwarded.contains_key(&8));
+            }
+            None
+        },
+        "wrong or missing final reborrow",
+    );
+}
+
+#[test]
+fn joint_names_distinguish_a_required_input_from_a_possible_address() {
+    refuse_phrases(
+        "79/after_slot",
+        &[
+            ("a stays borrowed for x and y.", "a stays borrowed for x."),
+            (
+                "using p may keep b borrowed mutably",
+                "using p keeps b borrowed mutably",
+            ),
+            (
+                "b or what slot returned a reference to",
+                "b or what keep returned a reference to",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "79/keeping_both",
+        &[
+            ("for r and s (from keep)", "for r (from keep) and s"),
+            ("by s (from keep)", "by s (from r)"),
+        ],
+    );
+}
+
+#[test]
+fn the_original_issue_can_survive_without_any_payment_on_the_pointer() {
+    use history::Holder;
+    // Require both the compiler reader and the page reader to
+    // reject the same change, including at a close without an end.
+    refused(
+        "68/on_leaving",
+        "vary",
+        |v, h| {
+            if v == 3 {
+                let across = h.shared.at_retirement.remove(&15).unwrap();
+                assert_eq!(across.len(), 1);
+                assert_eq!(across[&6].len(), 2);
+            }
+            None
+        },
+        "wrong demands at storage death",
+    );
+    refused(
+        "68/on_leaving",
+        "mixed",
+        |v, h| {
+            if v == 1 {
+                let users = h
+                    .shared
+                    .at_retirement
+                    .get_mut(&13)
+                    .unwrap()
+                    .get_mut(&5)
+                    .unwrap();
+                assert!(matches!(users[1], Holder::Lifetime { slot: 4, .. }));
+                users[1] = Holder::Named {
+                    slot: 4,
+                    receipt: 12,
+                };
+            }
+            None
+        },
+        "wrong demands at storage death",
+    );
+    refused(
+        "68/closing",
+        "sibling",
+        |v, h| {
+            if v == 0 {
+                let users = h
+                    .shared
+                    .at_retirement
+                    .get_mut(&13)
+                    .unwrap()
+                    .get_mut(&3)
+                    .unwrap();
+                assert!(matches!(users.remove(0), Holder::Named { slot: 3, .. }));
+            }
+            None
+        },
+        "wrong demands at storage death",
+    );
+}
+
+#[test]
+fn closing_words_keep_their_own_subject_qualifier_and_links() {
+    refuse_phrases(
+        "17/surviving",
+        &[
+            (
+                "text stays borrowed, because first and last are still used.",
+                "text stays borrowed, because last is still used.",
+            ),
+            (
+                "[2,3,4,5,6],&quot;fact&quot;:{&quot;Storage&quot;:[0,1]",
+                "[2,4,5,6],&quot;fact&quot;:{&quot;Storage&quot;:[0,1]",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/on_leaving",
+        &[
+            (
+                "a stays borrowed for x and y.",
+                "a may stay borrowed for x and y.",
+            ),
+            (
+                "a stays borrowed for x and y.",
+                "a stays borrowed, because x and y are still used.",
+            ),
+            (
+                "StorageAcross&quot;:[6,4,7,15]",
+                "StorageAcross&quot;:[6,4,15,7]",
+            ),
+            (
+                "StorageAcross&quot;:[6,4,7,15]",
+                "StorageAcross&quot;:[6,4,7,7]",
+            ),
+            ("StorageAcross&quot;:[6,4,7,15]", "StorageOn&quot;:[6,4,7]"),
+            ("StorageOn&quot;:[5,3,3]", "StorageOn&quot;:[5,2,3]"),
+            (
+                "[2,3,4,5,6,7],&quot;fact&quot;:{&quot;StorageAcross",
+                "[2,3,4,5,6],&quot;fact&quot;:{&quot;StorageAcross",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/closing",
+        &[
+            (
+                "Rust may still need that value for left.",
+                "Rust still needs that value for left.",
+            ),
+            (
+                "Rust may still need that value for left.",
+                "Rust may still need a for left.",
+            ),
+            (
+                "p may have pointed to a value still borrowed for left and x.",
+                "a may stay borrowed for left and x.",
+            ),
+            (
+                "read still needs the reference.",
+                "read may still need the reference.",
+            ),
+            ("[[45,34,35]]", "[[45,21,22]]"),
+            (
+                "a stays borrowed for x.",
+                "a stays borrowed, because x is still used.",
+            ),
+            ("b stays borrowed.", "b stays borrowed for x."),
+            ("StorageFor&quot;:[6,2]", "StorageFor&quot;:[6,1]"),
+            ("StorageFor&quot;:[5,1]", "StorageAt&quot;:[5,1]"),
+            (
+                "[2,6,7],&quot;fact&quot;:{&quot;StorageFor",
+                "[5,6,7],&quot;fact&quot;:{&quot;StorageFor",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_end_cannot_date_the_next_receipt_by_its_target_or_input() {
+    refuse_phrases(
+        "69/later_receipt",
+        &[
+            ("gets a new value on L6,", "gets a new value on L4,"),
+            ("gets a new value on L6,", "gets a new value on L5,"),
+            ("gets a new value on L16,", "gets a new value on L14,"),
+            ("gets a new value on L26,", "gets a new value on L25,"),
+            ("gets a new value on L37,", "gets a new value on L35,"),
+        ],
+    );
+}
+
+#[test]
+fn the_competing_arm_is_distinct_from_a_later_assignment_on_this_arm() {
+    refuse_phrases(
+        "68/competing",
+        &[
+            (
+                "In this arm, p isn’t used after L15",
+                "In this branch, p isn’t used after L15",
+            ),
+            (
+                "p isn’t used again before it gets a new value on L5",
+                "In this branch, p isn’t used again before it gets a new value on L5",
+            ),
+            (
+                "r isn’t used after L32",
+                "In this branch, r isn’t used after L32",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_shared_borrow_cannot_explain_a_refused_read() {
+    refuse_phrases(
+        "68/closing",
+        &[
+        (
+            "What left points to was updated on L108, so you can’t use x.",
+            "What left points to was updated on L108 and what left points to was reassigned on L108, so you can’t use x.",
+        ),
+        (
+            "p may have no value yet, so you can’t use p. What p points to may be borrowed immutably by x.",
+            "p may have no value yet. What p points to may be borrowed immutably by x, so you can’t use p.",
+        )],
+    );
+    refuse_phrases(
+        "68/objections",
+        &[
+            (
+                "book may have moved on L5, so you can’t use book. book may be borrowed immutably by r.",
+                "book may have moved on L5. book may be borrowed immutably by r, so you can’t use book.",
+            ),
+            (
+                "so you can’t use p until you assign it a new value.",
+                "so you can’t use p.",
+            ),
+            (
+                "n was read on L78 and n was reassigned on L79",
+                "n was reassigned on L79",
+            ),
+            (
+                "a and b were borrowed immutably on L65 and c and d on L66",
+                "a and c were borrowed immutably on L65 and b and d on L66",
             ),
         ],
     );

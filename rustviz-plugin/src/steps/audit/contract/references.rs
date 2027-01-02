@@ -14,6 +14,7 @@ impl Contract {
                 Action::Write {
                     target,
                     input: Input::From(k),
+                    ..
                 } => {
                     uses.insert(
                         *k,
@@ -72,6 +73,7 @@ impl Contract {
                 let Some(Action::Write {
                     target,
                     input: Input::From(k),
+                    ..
                 }) = h.events.get(i + 1).map(|e| &e.action)
                 else {
                     bail!("missing element copy");
@@ -363,7 +365,6 @@ impl Contract {
                             FreeSign {
                                 call,
                                 row: h.events[call].row,
-                                consumer: None,
                                 word: result
                             }
                         )
@@ -376,15 +377,15 @@ impl Contract {
                 .transfers
                 .get_mut(&id)
                 .context("missing argument or end")?;
-            let [sign] = transfer.sign.as_mut_slice() else {
-                bail!("missing single function sign");
-            };
             ensure!(
-                sign.fact == Fact::Function(call),
+                transfer.to == Subject::Call(call) || transfer.from == Subject::Call(call),
                 "different call on the arrow"
             );
-            result.fact = sign.fact;
-            *sign = result;
+            result.fact = Fact::Function(call);
+            ensure!(
+                transfer.sign.replace(result).is_none(),
+                "two results on one arrow"
+            );
             if transfer.to != Subject::Call(call) {
                 continue;
             }

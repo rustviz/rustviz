@@ -3,12 +3,36 @@
 //! leaves children before parents on every visit.
 use super::*;
 
-// A source token is the occurrence, even where local IDs differ.
-fn token(h: &History, i: Id) -> usize {
-    let Action::Borrow { source, .. } = h.events[i].action else {
-        unreachable!()
-    };
-    source.token.start
+// The site of a new issue is unique on this row. Two suppliers
+// brought in from a prefix can have the same written occurrence.
+// Their strict order is given by their identities in that prefix.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Issue {
+    Earlier(usize, Id),
+    Here(usize),
+}
+
+#[derive(Clone, Copy)]
+struct Row<'h> {
+    h: &'h History,
+    first: Id,
+    index: usize,
+}
+
+impl Row<'_> {
+    fn key(&self, i: Id) -> Issue {
+        if i < self.first {
+            return Issue::Earlier(self.index, i);
+        }
+        let Action::Borrow { source, .. } = self.h.events[i].action else {
+            unreachable!()
+        };
+        Issue::Here(source.token.start)
+    }
+
+    fn pays(&self, e: &history::LoanEnd) -> bool {
+        e.at(&self.h.turns).0 >= self.first
+    }
 }
 
 // Each public reborrow has at most one parent. A format argument
@@ -24,19 +48,19 @@ fn parents(h: &History, issue: Id) -> impl Iterator<Item = Id> + '_ {
     )
 }
 
-fn ranks(paths: &Paths<History>) -> BTreeMap<usize, usize> {
-    let mut children = BTreeMap::<Option<usize>, BTreeSet<usize>>::new();
-    let mut depth = BTreeMap::<usize, usize>::new();
-    for path in paths.iter() {
-        let h = &path.value;
+fn ranks(rows: &[Row<'_>]) -> BTreeMap<Issue, usize> {
+    let mut children = BTreeMap::<Option<Issue>, BTreeSet<Issue>>::new();
+    let mut depth = BTreeMap::<Issue, usize>::new();
+    for row in rows {
+        let h = row.h;
         for (n, &issue) in h.shared.loans.keys().enumerate() {
-            let at = token(h, issue);
+            let at = row.key(issue);
             let mut parents = parents(h, issue).peekable();
             if parents.peek().is_none() {
                 children.entry(None).or_default().insert(at);
             }
             for k in parents {
-                children.entry(Some(token(h, k))).or_default().insert(at);
+                children.entry(Some(row.key(k))).or_default().insert(at);
             }
             let d = depth.entry(at).or_default();
             *d = (*d).max(n);
@@ -65,26 +89,24 @@ fn ranks(paths: &Paths<History>) -> BTreeMap<usize, usize> {
     ranks
 }
 
-use super::after::At;
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Class {
-    pub date: At,
+pub(super) struct Class<D> {
+    pub date: D,
     group: usize,
     ordinal: usize,
 }
 
-pub(super) struct Sheet {
+pub(super) struct Sheet<D> {
     pub ordered: Vec<Id>,
-    pub classes: Vec<Class>,
+    classes: BTreeMap<Id, Class<D>>,
 }
 
 // All the restrictions ending at one operation. Its child links
 // skip intermediates whose own ends fall elsewhere.
 #[derive(Default)]
 struct Batch {
-    sites: BTreeMap<usize, (Slot, Ways)>,
-    children: BTreeMap<usize, BTreeSet<usize>>,
+    sites: BTreeMap<Issue, (Slot, Ways)>,
+    children: BTreeMap<Issue, BTreeSet<Issue>>,
 }
 
 impl Batch {
@@ -99,7 +121,7 @@ impl Batch {
     // can each introduce the same names for a reborrow chain in
     // opposite order. Count the dependent names including oneself.
     // Within a cycle count actual steps from the outermost use.
-    fn layers(&self, rank: &BTreeMap<usize, usize>) -> BTreeMap<usize, (usize, usize)> {
+    fn layers(&self, rank: &BTreeMap<Issue, usize>) -> BTreeMap<Issue, (usize, usize)> {
         if !self.alternative() {
             return self.sites.keys().map(|&k| (k, (rank[&k], 0))).collect();
         }
@@ -180,19 +202,38 @@ fn sender(e: &history::LoanEnd) -> From {
     }
 }
 
-pub(super) fn sheets(paths: &Paths<History>) -> Vec<Sheet> {
-    let rank = ranks(paths);
-    let mut batches = BTreeMap::<At, Batch>::new();
-    for (i, p) in paths.iter().enumerate() {
-        let h = &p.value;
+impl<D: Copy> Sheet<D> {
+    pub(super) fn class(&self, id: Id) -> Class<D> {
+        self.classes[&id]
+    }
+}
+
+// Include all rows of all entries. A call supplies one date
+// for each paid end. A parent can have ended in a prefix,
+// but the ordering of its descendants still needs its site.
+pub(super) fn sheets_for<'h, D: Copy + Ord>(
+    entries: impl IntoIterator<Item = (&'h History, Id)>,
+    date: impl Fn(usize, &History, &history::LoanEnd) -> D,
+) -> Vec<Sheet<D>> {
+    let rows = entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, (h, first))| Row { h, first, index })
+        .collect::<Vec<_>>();
+    let rank = ranks(&rows);
+    let mut dates = Vec::with_capacity(rows.len());
+    let mut batches = BTreeMap::<D, Batch>::new();
+    for (i, row) in rows.iter().enumerate() {
+        let h = row.h;
         let times: BTreeMap<_, _> = h
             .shared
             .ends
             .iter()
-            .map(|e| (e.issue, At::end(h, e)))
+            .map(|e| (e.issue, row.pays(e).then(|| date(i, h, e))))
             .collect();
-        for (&issue, &time) in &times {
-            let key = token(h, issue);
+        for (&issue, &paid) in &times {
+            let Some(time) = paid else { continue };
+            let key = row.key(issue);
             let batch = batches.entry(time).or_default();
             batch
                 .sites
@@ -202,57 +243,60 @@ pub(super) fn sheets(paths: &Paths<History>) -> Vec<Sheet> {
             // Keep the first simultaneous ancestor on *each*
             // path. A loan returned to the caller has no local date.
             for head in parents(h, issue) {
-                if let Some(parent) = h.shared.lineage(head).find(|p| times.get(p) == Some(&time)) {
+                if let Some(parent) = h
+                    .shared
+                    .lineage(head)
+                    .find(|p| times.get(p) == Some(&Some(time)))
+                {
                     batch
                         .children
-                        .entry(token(h, parent))
+                        .entry(row.key(parent))
                         .or_default()
                         .insert(key);
                 }
             }
         }
+        dates.push(times);
     }
     let layers: BTreeMap<_, _> = batches
         .into_iter()
         .map(|(t, b)| (t, b.layers(&rank)))
         .collect();
     let mut numbers = BTreeMap::new();
-    paths
-        .iter()
-        .map(|p| {
-            let h = &p.value;
-            let positions: Vec<_> = h
-                .shared
-                .ends
-                .iter()
-                .map(|e| {
-                    let date = At::end(h, e);
-                    let issue = token(h, e.issue);
-                    let Action::Borrow { source, access, .. } = h.events[e.issue].action else {
-                        unreachable!()
-                    };
-                    let series = (date, layers[&date][&issue], source.slot, access, sender(e));
-                    (e.at(&h.turns), series, rank[&issue])
-                })
-                .collect();
-            let mut ordered: Vec<_> = (0..positions.len()).collect();
-            ordered.sort_unstable_by_key(|&i| positions[i]);
+    rows.iter()
+        .zip(dates)
+        .map(|(row, times)| {
+            let h = row.h;
+            let mut positions = vec![];
+            for (id, e) in h.shared.ends.iter().enumerate() {
+                let Some(date) = times[&e.issue] else {
+                    continue;
+                };
+                let issue = row.key(e.issue);
+                let Action::Borrow { source, access, .. } = h.events[e.issue].action else {
+                    unreachable!()
+                };
+                let series = (date, layers[&date][&issue], source.slot, access, sender(e));
+                positions.push((e.at(&h.turns), series, rank[&issue], id));
+            }
+            positions.sort_unstable();
             let mut count = BTreeMap::new();
-            let mut classes = positions
-                .iter()
-                .map(|(_, series, _)| Class {
-                    date: series.0,
-                    group: 0,
-                    ordinal: 0,
-                })
-                .collect::<Vec<_>>();
-            for &id in &ordered {
+            let mut classes = BTreeMap::new();
+            let mut ordered = vec![];
+            for (_, series, _, id) in positions {
                 let next = numbers.len();
-                let group = *numbers.entry(positions[id].1).or_insert(next);
+                let group = *numbers.entry(series).or_insert(next);
                 let n = count.entry(group).or_default();
-                classes[id].group = group;
-                classes[id].ordinal = *n;
+                classes.insert(
+                    id,
+                    Class {
+                        date: series.0,
+                        group,
+                        ordinal: *n,
+                    },
+                );
                 *n += 1;
+                ordered.push(id);
             }
             Sheet { ordered, classes }
         })
