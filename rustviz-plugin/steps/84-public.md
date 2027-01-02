@@ -145,3 +145,13 @@ joined sentence. It still demanded the longer wording for a
 mixture of sources. It now requires all the linked lists in
 the shorter form, and only accepts that form when every source
 is a copied element.
+
+[annotated_title](84/annotated_title.rs) repeats the distinction
+in the corpus's copied function. Initially the page refused the
+written type although rustc accepted both. With the two
+[transfer shapes](84-sharing-an-address.md) the five further
+functions draw. The reader checked 35 files, 255 functions,
+249 drawings, 10,177 marks and 5,987 edits. In the compiler
+proof, moving any one of seven edges away from its assignment
+failed. Both the direct and the adjusted readings of the address
+still allow the program to clear the list before the print.

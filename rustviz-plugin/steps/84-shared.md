@@ -291,3 +291,12 @@ sentence when *all* the alternatives are copied references.
 rustviz-lib/tests/common/page also follows the incoming
 references stored through a mutable list. Its loans module
 requires every set of brackets named in the joined line.
+
+For the [written type](84-sharing-an-address.md), lowered/indexing
+now identifies the private read in one place. lowered and
+lowered/transfers require the right shape and type. replay/mod
+consumes the address, replay/loans/pointers records the use and
+replay/loans/relations starts the inner propagation there.
+replay/loans checks both edges with the common reborrow test,
+including an instruction change for each. The public reader
+runs 84/annotated_title through rustviz-lib/tests/delivery/short_circuit.

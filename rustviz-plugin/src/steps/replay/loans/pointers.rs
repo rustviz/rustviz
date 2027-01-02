@@ -1,7 +1,7 @@
 //! Keep the compiler inputs for the page reader. The local that
 //! supplied a pointer is still identifiable when its loan set is empty.
 use super::{bad, position, Check, PoloniusInput, Walk};
-use crate::steps::written::Slot;
+use crate::steps::{lowered::indexing, written::Slot};
 use rustc_middle::mir::{self, Local, Operand, Rvalue, StatementKind as S, TerminatorKind as T};
 use std::collections::BTreeMap;
 
@@ -131,9 +131,9 @@ impl Walk<'_, '_> {
                     }
                 }
                 let S::Assign(a) = &s.kind else { continue };
-                if let Rvalue::Use(Operand::Copy(p)) = a.1 {
-                    if matches!(p.projection.as_ref(), [mir::PlaceElem::Deref])
-                        && ordinary(p.local)
+                let element = indexing::read(b, &a.1);
+                if let Some(ref p) = element {
+                    if ordinary(p.local)
                         && self.outline.named(p.local).is_none()
                         && !self.formats.private.contains_key(&a.0.local)
                     {
@@ -151,32 +151,31 @@ impl Walk<'_, '_> {
                 if !a.0.projection.is_empty() || !ordinary(a.0.local) {
                     continue;
                 }
-                let from = match &a.1 {
-                    Rvalue::Ref(_, _, p)
-                        if p.projection.is_empty()
-                            && ordinary(p.local)
-                            && self.outline.named(p.local).is_none() =>
-                    {
-                        Source::Saved(p.local.index())
+                let from = if let Some(p) = element {
+                    Source::Element(p.local.index())
+                } else {
+                    match &a.1 {
+                        Rvalue::Ref(_, _, p)
+                            if p.projection.is_empty()
+                                && ordinary(p.local)
+                                && self.outline.named(p.local).is_none() =>
+                        {
+                            Source::Saved(p.local.index())
+                        }
+                        Rvalue::Ref(_, _, p)
+                            if p.projection.is_empty()
+                                || self.outline.named(p.local).is_some()
+                                    && self.facts.borrow_set.location_map().contains_key(&loc) =>
+                        {
+                            Source::Borrow((!p.projection.is_empty()).then_some(p.local.index()))
+                        }
+                        Rvalue::Ref(_, _, p) => Source::Reborrow(p.local.index()),
+                        Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
+                            Source::Local(p.local.index())
+                        }
+                        Rvalue::Use(Operand::Constant(_)) => Source::Literal,
+                        _ => return Err(bad(i, "reference assignment")),
                     }
-                    Rvalue::Ref(_, _, p)
-                        if p.projection.is_empty()
-                            || self.outline.named(p.local).is_some()
-                                && self.facts.borrow_set.location_map().contains_key(&loc) =>
-                    {
-                        Source::Borrow((!p.projection.is_empty()).then_some(p.local.index()))
-                    }
-                    Rvalue::Ref(_, _, p) => Source::Reborrow(p.local.index()),
-                    Rvalue::Use(Operand::Copy(p))
-                        if matches!(p.projection.as_ref(), [mir::PlaceElem::Deref]) =>
-                    {
-                        Source::Element(p.local.index())
-                    }
-                    Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
-                        Source::Local(p.local.index())
-                    }
-                    Rvalue::Use(Operand::Constant(_)) => Source::Literal,
-                    _ => return Err(bad(i, "reference assignment")),
                 };
                 keep(a.0.local, i + 1, from);
             } else if matches!(block.terminator().kind, T::SwitchInt { .. }) {

@@ -57,28 +57,27 @@ pub(super) fn read(
                     block,
                     statement_index,
                 };
-                let value = match &a.1 {
-                    Rvalue::Ref(_, _, place) => match place.projection.as_ref() {
-                        [] => Source::Address(place.local),
-                        [mir::ProjectionElem::Deref] => Source::Through(place.local),
-                        [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(index, _)] => {
-                            Source::Field(place.local, index.index())
+                let value = if let Some(read) = indexing::read(b, &a.1) {
+                    Source::Element(read.local)
+                } else {
+                    match &a.1 {
+                        Rvalue::Ref(_, _, place) => match place.projection.as_ref() {
+                            [] => Source::Address(place.local),
+                            [mir::ProjectionElem::Deref] => Source::Through(place.local),
+                            [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(index, _)] => {
+                                Source::Field(place.local, index.index())
+                            }
+                            _ => return Err((Projection, span)),
+                        },
+                        Rvalue::Use(Operand::Move(p)) => {
+                            Source::Move(p.as_local().ok_or((Projection, span))?)
                         }
-                        _ => return Err((Projection, span)),
-                    },
-                    Rvalue::Use(Operand::Move(p)) => {
-                        Source::Move(p.as_local().ok_or((Projection, span))?)
+                        Rvalue::Use(Operand::Copy(p)) => {
+                            Source::Copy(p.as_local().ok_or((Projection, span))?)
+                        }
+                        Rvalue::Use(Operand::Constant(_)) => Source::Literal,
+                        _ => return Err((Expression, span)),
                     }
-                    Rvalue::Use(Operand::Copy(p))
-                        if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
-                    {
-                        Source::Element(p.local)
-                    }
-                    Rvalue::Use(Operand::Copy(p)) => {
-                        Source::Copy(p.as_local().ok_or((Projection, span))?)
-                    }
-                    Rvalue::Use(Operand::Constant(_)) => Source::Literal,
-                    _ => return Err((Expression, span)),
                 };
                 // Even a private result local must be supplied
                 // before it is read, on this very walk.

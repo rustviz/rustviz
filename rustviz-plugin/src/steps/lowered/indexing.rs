@@ -41,6 +41,48 @@ pub(in crate::steps) fn generated(at: Span) -> bool {
     )
 }
 
+/// A shared reference may be transferred through an implicit shared
+/// reborrow. Keep the intervening region for the two instruction edges.
+/// The private address must still come from the adjacent Index call.
+pub(in crate::steps) struct Read<'tcx> {
+    pub local: mir::Local,
+    pub element: Ty<'tcx>,
+    pub via: Option<ty::Region<'tcx>>,
+}
+
+pub(in crate::steps) fn read<'tcx>(
+    body: &Body<'tcx>,
+    operation: &Rvalue<'tcx>,
+) -> Option<Read<'tcx>> {
+    use mir::ProjectionElem::Deref;
+    let (local, via) = match *operation {
+        Rvalue::Use(Operand::Copy(p)) if matches!(p.projection.as_ref(), [Deref]) => {
+            (p.local, None)
+        }
+        Rvalue::Ref(r, mir::BorrowKind::Shared, p)
+            if matches!(p.projection.as_ref(), [Deref, Deref]) =>
+        {
+            (p.local, Some(r))
+        }
+        _ => return None,
+    };
+    let decl = &body.local_decls[local];
+    let ty::Ref(_, element, mir::Mutability::Not) = *decl.ty.kind() else {
+        return None;
+    };
+    if local.index() <= body.arg_count
+        || decl.is_user_variable()
+        || via.is_some() && !matches!(*element.kind(), ty::Ref(_, _, mir::Mutability::Not))
+    {
+        return None;
+    }
+    Some(Read {
+        local,
+        element,
+        via,
+    })
+}
+
 /// Private destinations of overloaded subscripts. The complete
 /// method, type and operands are checked at their terminators.
 pub(in crate::steps) fn addresses<'tcx>(

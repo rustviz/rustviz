@@ -577,27 +577,23 @@ fn statement<'tcx>(
         }
         S::Assign(pair) => {
             let result = place_type(b, pair.0, true).ok_or((Projection, at))?;
+            if let Some(read) = indexing::read(b, &pair.1) {
+                if !cleanup
+                    && same(tcx, read.element, result)
+                    && (scalar(tcx, result).is_some()
+                        || matches!(result.kind(), ty::Ref(_, _, mir::Mutability::Not)))
+                    && !result.is_unit()
+                    && pair.0.projection.is_empty()
+                {
+                    return Ok(());
+                }
+                return Err((Projection, at));
+            }
             match &pair.1 {
                 // The separate arithmetic pass must consume every
                 // operation and every field projection on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
-                Rvalue::Use(Operand::Copy(p))
-                    if !cleanup
-                        && matches!(p.projection.as_ref(), [mir::PlaceElem::Deref])
-                        && p.local.index() > b.arg_count
-                        && !b.local_decls[p.local].is_user_variable()
-                        && matches!(*b.local_decls[p.local].ty.kind(),
-                            ty::Ref(_, t, mir::Mutability::Not) if same(tcx, t, result))
-                        && (scalar(tcx, result).is_some()
-                            || matches!(result.kind(), ty::Ref(_, _, mir::Mutability::Not)))
-                        && !result.is_unit()
-                        && pair.0.projection.is_empty() =>
-                {
-                    // Replay must identify this pointer as the result
-                    // of the immediately preceding Index call.
-                    Ok(())
-                }
                 Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
                     let ty = c.const_.ty();
                     let owner = b.source.def_id();
@@ -822,7 +818,9 @@ fn instructions<'tcx>(
                     borrowed_temporaries.insert(dst);
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    borrowing::check(tcx, b, dst, kind, p, loc, temporary, &mut receivers)?;
+                    if indexing::read(b, &pair.1).is_none() {
+                        borrowing::check(tcx, b, dst, kind, p, loc, temporary, &mut receivers)?;
+                    }
                 }
             }
         }

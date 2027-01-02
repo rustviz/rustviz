@@ -491,14 +491,11 @@ pub(super) fn origins(
             let mir::StatementKind::Assign(a) = &stmt.kind else {
                 continue;
             };
-            let mir::Rvalue::Use(mir::Operand::Copy(place)) = a.1 else {
+            let Some(place) = crate::steps::lowered::indexing::read(body, &a.1) else {
                 continue;
             };
             let Some(dst) = a.0.as_local() else { continue };
-            if !matches!(place.projection.as_ref(), [mir::PlaceElem::Deref])
-                || !body.local_decls[dst].ty.is_ref()
-                || w.formats.private.contains_key(&dst)
-            {
+            if !body.local_decls[dst].ty.is_ref() || w.formats.private.contains_key(&dst) {
                 continue;
             }
             let r = element_region(body.local_decls[place.local].ty)

@@ -1206,8 +1206,34 @@ impl<'tcx> Walk<'_, 'tcx> {
             let mut base = None;
             let mut trail = Vec::new();
             let value;
-            let (origin, from, root, operand) = match &a.1 {
-                Rvalue::Ref(r, kind, p) if !p.projection.is_empty() => {
+            // Taking the shared address held in a list may also
+            // reborrow it. Each case needs both edges at this point.
+            let mut reborrow = |source: Local, from, r: rustc_middle::ty::Region<'_>, field| {
+                let ty::ReVar(v) = r.kind() else {
+                    return Err(bad(i, "reborrow region"));
+                };
+                let via = v.as_usize();
+                if !reborrow_edges.contains(&(from, via, point))
+                    || !reborrow_edges.contains(&(via, region, point))
+                {
+                    return Err(bad(i, "reborrow constraints"));
+                }
+                self.evidence
+                    .reborrows
+                    .entry(dest.index())
+                    .or_default()
+                    .push(Reborrow {
+                        source: source.index(),
+                        field,
+                        span: s.source_info.span,
+                        at: position(loc),
+                    });
+                base = Some(from);
+                Ok(via)
+            };
+            let read = crate::steps::lowered::indexing::read(b, &a.1);
+            let (origin, from, root, operand) = match (read, &a.1) {
+                (None, Rvalue::Ref(r, kind, p)) if !p.projection.is_empty() => {
                     let field = match p.projection.as_ref() {
                         [mir::ProjectionElem::Deref] => None,
                         [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(index, _)]
@@ -1228,27 +1254,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .carriers
                         .at(p.local, i)
                         .ok_or(bad(i, "reborrow supplier"))?;
-                    let ty::ReVar(v) = r.kind() else {
-                        return Err(bad(i, "reborrow region"));
-                    };
-                    let via = v.as_usize();
-                    if !reborrow_edges.contains(&(source.region, via, point))
-                        || !reborrow_edges.contains(&(via, region, point))
-                    {
-                        return Err(bad(i, "reborrow constraints"));
-                    }
-                    self.evidence
-                        .reborrows
-                        .entry(dest.index())
-                        .or_default()
-                        .push(Reborrow {
-                            source: p.local.index(),
-                            field,
-                            span: s.source_info.span,
-                            at: position(loc),
-                        });
+                    let via = reborrow(p.local, source.region, *r, field)?;
                     trail.clone_from(&source.trail);
-                    base = Some(source.region);
                     let parent = source.origin;
                     let pending = source.operand;
                     let root = source.root;
@@ -1305,7 +1312,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                         )
                     }
                 }
-                Rvalue::Ref(_, _, p) if self.temporaries.addresses.saved.contains_key(&loc) => {
+                (None, Rvalue::Ref(_, _, p))
+                    if self.temporaries.addresses.saved.contains_key(&loc) =>
+                {
                     value = Source::Address(p.local);
                     let (index, region, None) = self.reserve(h, i, &issues)? else {
                         return Err(bad(i, "public outer address"));
@@ -1317,7 +1326,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     trail.push(index);
                     (None, region, None, inner.operand)
                 }
-                Rvalue::Ref(_, _, p) => {
+                (None, Rvalue::Ref(_, _, p)) => {
                     value = Source::Address(p.local);
                     let owner = self.outline.named(p.as_local().ok_or(Error::Operand)?);
                     let (index, region, Some(k)) = self.reserve(h, i, &issues)? else {
@@ -1335,7 +1344,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         Some(k),
                     )
                 }
-                Rvalue::Use(Operand::Constant(c)) => {
+                (None, Rvalue::Use(Operand::Constant(c))) => {
                     value = Source::Literal;
                     let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
                         return Err(bad(i, "literal reference"));
@@ -1348,30 +1357,37 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                     (Some(Origin::Literal), v.as_usize(), None, None)
                 }
-                Rvalue::Use(Operand::Copy(p))
-                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
-                {
-                    value = Source::Element(p.local);
+                (Some(read), _) => {
+                    value = Source::Element(read.local);
                     let address = self
                         .carriers
-                        .at(p.local, i)
+                        .at(read.local, i)
                         .ok_or(bad(i, "missing element address"))?;
                     let Some(Origin::Result(call)) = address.origin else {
                         return Err(bad(i, "not a returned address"));
                     };
-                    let from = relations::element_region(b.local_decls[p.local].ty)
+                    let inner = relations::element_region(b.local_decls[read.local].ty)
                         .ok_or(bad(i, "missing element region"))?;
                     if address.last != Some(i)
                         || address.receipt.is_some()
-                        || !input.subset_base.iter().any(|&(x, y, at)| {
-                            at.as_usize() == point && (x.as_usize(), y.as_usize()) == (from, region)
-                        })
+                        || map.contains_key(&loc)
                     {
-                        return Err(bad(i, "missing projected copy edge"));
+                        return Err(bad(i, "wrong element address or loan"));
                     }
+                    let from = if let Some(r) = read.via {
+                        reborrow(read.local, inner, r, None)?
+                    } else {
+                        if !input.subset_base.iter().any(|&(x, y, at)| {
+                            at.as_usize() == point
+                                && (x.as_usize(), y.as_usize()) == (inner, region)
+                        }) {
+                            return Err(bad(i, "missing projected copy edge"));
+                        }
+                        inner
+                    };
                     (Some(Origin::Element(call)), from, None, Some(call))
                 }
-                Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
+                (None, Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p)))) => {
                     if !p.projection.is_empty() {
                         return Err(bad(i, "pointer operand"));
                     }
@@ -2075,9 +2091,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         let mir::StatementKind::Assign(a) = &s.kind else {
                             return None;
                         };
-                        let Rvalue::Use(Operand::Copy(p)) = a.1 else {
-                            return None;
-                        };
+                        let p = crate::steps::lowered::indexing::read(&self.facts.body, &a.1)?;
                         let c = self.carriers.at(p.local, i)?;
                         return (c.last == Some(i)
                             && c.origin == Some(Origin::Result(call))
@@ -2470,6 +2484,63 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 assert!(
                     matches!(attempt(change), Err(Error::Loan { .. })),
                     "{name} alteration {i}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn the_declared_type_can_require_two_edges_to_deliver_a_title() {
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("84/annotated_title", |tcx, file| {
+        for (name, adjusted) in [
+            ("inferred", false),
+            ("annotated", true),
+            ("literal", true),
+            ("typed_slice", true),
+        ] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let mut h = m.trace().unwrap();
+            let raw = m.facts.input_facts.as_deref().unwrap();
+            let proof = prove(&m, raw, &mut h).unwrap();
+            let mut reads = proof
+                .definitions
+                .iter()
+                .filter(|d| matches!(d.value, Source::Element(_)));
+            let delivery = reads.next().unwrap();
+            assert!(reads.next().is_none());
+            let title = delivery.target.index();
+            let edges = &proof.flows[&title][0];
+            assert_eq!(edges.len(), if adjusted { 3 } else { 2 });
+            assert_eq!(proof.reborrows.contains_key(&title), adjusted);
+            let table = m.facts.location_table.as_ref().unwrap();
+            let when = table.mid_index(delivery.at);
+            for pair in edges.windows(2) {
+                let mut wrong = raw.clone();
+                let edge = wrong
+                    .subset_base
+                    .iter_mut()
+                    .find(|(a, b, p)| *p == when && [a.as_usize(), b.as_usize()] == pair)
+                    .unwrap();
+                edge.2 = table.mid_index(m.path[0]);
+                assert_ne!(edge.2, when);
+                h.shared = Shared::default();
+                let Err(Error::Loan { reason, .. }) = prove(&m, &wrong, &mut h) else {
+                    panic!("wrong edge date in {name}");
+                };
+                assert_eq!(
+                    reason,
+                    if adjusted {
+                        "reborrow constraints"
+                    } else {
+                        "missing projected copy edge"
+                    }
                 );
             }
         }

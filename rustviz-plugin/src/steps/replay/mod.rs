@@ -897,35 +897,34 @@ impl<'tcx> Machine<'_, 'tcx> {
         let span = s.source_info.span;
         match &s.kind {
             S::Assign(a) => {
-                let value = match &a.1 {
-                    Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
-                        self.unit_constructor(a.0.local, c)?
-                    }
-                    Rvalue::Use(Operand::Copy(p))
-                        if !p.projection.is_empty() && self.outline.named(p.local).is_none() =>
-                    {
-                        self.copy_element(p.local, a.0.local, span)?
-                    }
-                    Rvalue::Use(arg) => self.operand(arg, span)?,
-                    Rvalue::Ref(_, kind, p) => self.borrow(*kind, *p, span)?,
-                    Rvalue::Aggregate(_, args)
-                        if lowered::indexing::bounds(
-                            self.tcx,
-                            self.body.local_decls[a.0.local].ty,
-                        )
-                        .is_some() =>
-                    {
-                        let values = args
-                            .iter()
-                            .map(|o| self.operand(o, span))
-                            .collect::<Check<Vec<_>>>()?;
-                        if self.range.replace((a.0.local, values)).is_some() {
-                            return Err(Error::Operand);
+                let value = if let Some(read) = lowered::indexing::read(self.body, &a.1) {
+                    self.copy_element(read.local, a.0.local, span)?
+                } else {
+                    match &a.1 {
+                        Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
+                            self.unit_constructor(a.0.local, c)?
                         }
-                        return Ok(());
+                        Rvalue::Use(arg) => self.operand(arg, span)?,
+                        Rvalue::Ref(_, kind, p) => self.borrow(*kind, *p, span)?,
+                        Rvalue::Aggregate(_, args)
+                            if lowered::indexing::bounds(
+                                self.tcx,
+                                self.body.local_decls[a.0.local].ty,
+                            )
+                            .is_some() =>
+                        {
+                            let values = args
+                                .iter()
+                                .map(|o| self.operand(o, span))
+                                .collect::<Check<Vec<_>>>()?;
+                            if self.range.replace((a.0.local, values)).is_some() {
+                                return Err(Error::Operand);
+                            }
+                            return Ok(());
+                        }
+                        Rvalue::Aggregate(k, args) => self.assemble(a.0, k, &args.raw, span)?,
+                        _ => return Err(Error::Operand),
                     }
-                    Rvalue::Aggregate(k, args) => self.assemble(a.0, k, &args.raw, span)?,
-                    _ => return Err(Error::Operand),
                 };
                 self.store(a.0, value, span)?;
             }
