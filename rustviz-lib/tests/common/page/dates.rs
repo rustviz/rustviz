@@ -17,6 +17,7 @@ pub(super) struct Ends {
     bindings: BTreeMap<usize, usize>,
     initializers: BTreeMap<usize, Bytes>,
     ranges: BTreeSet<Extent>,
+    constants: BTreeSet<Extent>,
     dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
     printed: BTreeMap<Extent, printing::Place>,
@@ -237,6 +238,9 @@ impl<'a> Visit<'a> for Ends {
                 let bytes = e.span().byte_range();
                 self.calculations
                     .insert((bytes.start, bytes.end), e.span().end().line);
+                if r.mutability.is_none() && closed(&r.expr) {
+                    self.constants.insert((bytes.start, bytes.end));
+                }
                 // Taking the address of *p uses p without a load.
                 let place = operand(&r.expr).span();
                 self.operations
@@ -463,6 +467,38 @@ fn extent(source: &Source<'_>, prefix: usize, pieces: &[[usize; 3]]) -> Extent {
     (first.start - prefix, last.end - prefix)
 }
 
+// The public assignment needs a written closed expression. In
+// particular, the address of a local can never pay this receipt.
+fn closed(e: &Expr) -> bool {
+    match ungroup(e) {
+        Expr::Lit(_) => true,
+        Expr::Unary(u) => matches!(u.op, syn::UnOp::Neg(_) | syn::UnOp::Not(_)) && closed(&u.expr),
+        Expr::Binary(b) => closed(&b.left) && closed(&b.right),
+        _ => false,
+    }
+}
+pub(super) fn constant_assignment(source: &Source<'_>, d: &Details, item: &Item) {
+    let &[input, binding] = item.pieces.as_slice() else {
+        panic!("missing address or binding")
+    };
+    let (prefix, ends) = index(source);
+    let (a, b) = extent(source, *prefix, &d.pieces[input - 1]);
+    let key = extent(source, *prefix, &d.pieces[binding - 1]).0;
+    let rhs = ends
+        .initializers
+        .get(&key)
+        .or_else(|| ends.assignments.get(&key).map(|s| &s.right))
+        .expect("no receiving name");
+    assert!(rhs.start <= a && b <= rhs.end);
+    assert_eq!(
+        ends.constants
+            .range((a, 0)..(b, 0))
+            .filter(|(_, end)| *end <= b)
+            .count(),
+        1,
+        "missing constant expression"
+    );
+}
 pub(super) fn range_key(source: &Source<'_>, key: &[[usize; 3]]) -> bool {
     let (prefix, ends) = index(source);
     ends.ranges.contains(&extent(source, *prefix, key))

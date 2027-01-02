@@ -9,6 +9,7 @@ use crate::steps::{
         Across, Act, Alternative, BorrowKind, Change, Claim, Conflicts, Coverage, Extension, Join,
         Keeper, KeptBy, Line, Need, Other, Referent, Relative, Restriction,
     },
+    Kind,
 };
 use history::State;
 use questions::{Clause, Question, Target, When};
@@ -424,7 +425,8 @@ impl Table<'_> {
                                 _ => describe::referent(owner),
                             }
                         }
-                        Target::Literal => Referent::Literal,
+                        Target::Literal if b.ty == Kind::STR => Referent::Literal,
+                        Target::Literal => Referent::Constant,
                     };
                     if !targets.contains(&subject) {
                         targets.push(subject);

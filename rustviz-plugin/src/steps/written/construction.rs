@@ -29,6 +29,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                     None => break (self.file.written(b.span)?, Literal::ImplicitUnit),
                 },
                 E::Tup([]) => break (site, Literal::Unit),
+                E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, target)
+                    if self.closed(target) =>
+                {
+                    break (site, Literal::Address(value.ty.clone()))
+                }
                 E::Assign(..) | E::AssignOp(..) => break (site, Literal::ImplicitUnit),
                 E::Lit(lit) => (lit.node, false),
                 E::Unary(

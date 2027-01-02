@@ -20,7 +20,7 @@ fn a_printed_constant_cannot_hide_a_read_of_the_parameter() {
                 normal,
                 &counts(body).1,
                 &file,
-                &chain.formats,
+                chain.formats.promotions.values(),
                 &chain.normal,
             )
             .is_ok()

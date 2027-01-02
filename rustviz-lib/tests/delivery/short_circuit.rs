@@ -36,6 +36,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("84/written_in_macros", 4),
         lesson!("84/returning_a_book", 15),
         lesson!("84/reading_two_scores", 12),
+        lesson!("84/looking_for_a_number", 16),
         lesson!("84/choosing_scores", 13),
         lesson!("84/choosing_the_ending", 10),
         lesson!("84/the_third_name", 12),
@@ -122,6 +123,14 @@ fn short_circuit_expressions_reach_the_library() {
             assert!(rv.notes().is_empty());
         }
         match path {
+            "84/looking_for_a_number" => {
+                let panel = rv.timeline_panel_string();
+                assert!(panel.contains(
+                    "What answer points to (a constant or score) is copied to the caller."
+                ));
+                assert!(panel.contains("score is assigned an immutable reference to a constant."));
+                assert!(!panel.contains("a string literal"));
+            }
             "84/printing_a_title" => {
                 let text = rv.timeline_panel_string();
                 assert!(text.contains("The immutable reference that first returns is passed to println!. Using it keeps red borrowed."));

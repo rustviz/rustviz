@@ -124,9 +124,6 @@ impl Basis<'_> {
                     receipt,
                 } => {
                     let v = &f.bindings[source.slot];
-                    let place = address(*receipt)?;
-                    let root = place.0;
-                    let owner = &f.bindings[root];
                     let ty = match &v.ty {
                         Kind::Mutable(t) => Kind::Value(t.clone()),
                         Kind::Shared(t) if matches!(e.action, Load { .. }) => {
@@ -134,14 +131,34 @@ impl Basis<'_> {
                         }
                         _ => bail!("access without permission"),
                     };
-                    if !reference(&owner.ty) {
-                        ensure!(ty == owner.ty, "different referent types");
-                    } else {
+                    let literal = sources
+                        .references
+                        .get(receipt)
+                        .context("missing root")?
+                        .origin
+                        == Origin::Literal;
+                    let place = if literal {
                         ensure!(
-                            root < f.parameters || places.values().any(|&v| v == place),
-                            "unidentified external input"
+                            matches!(e.action, Load { .. })
+                                && v.ty.literal_address()
+                                && v.ty != Kind::STR,
+                            "constant access"
                         );
-                    }
+                        None
+                    } else {
+                        let place = address(*receipt)?;
+                        let root = place.0;
+                        let owner = &f.bindings[root];
+                        if !reference(&owner.ty) {
+                            ensure!(ty == owner.ty, "different referent types");
+                        } else {
+                            ensure!(
+                                root < f.parameters || places.values().any(|&v| v == place),
+                                "unidentified external input"
+                            );
+                        }
+                        Some(place)
+                    };
                     match &e.action {
                         Load { result, direct, .. } => {
                             ensure!(!takes(&ty) && *result == ty, "indirect move");
@@ -162,9 +179,9 @@ impl Basis<'_> {
                         DropThrough { .. } => ensure!(drops(&ty), "unnecessary indirect drop"),
                         _ => {}
                     }
-                    need = Some(current(place)?);
+                    need = place.map(current).transpose()?;
                     if matches!(e.action, Store { .. }) {
-                        latest.insert(place, id);
+                        latest.insert(place.context("no place for a store")?, id);
                     }
                 }
                 Read {
@@ -264,7 +281,7 @@ impl Basis<'_> {
 pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
     use Action::*;
     let key = |p: Place| (p.token.start, p.token.end, p.slot);
-    let mut owners = BTreeMap::<_, BTreeSet<Slot>>::new();
+    let mut owners = BTreeMap::<_, BTreeSet<Option<Slot>>>::new();
     let mut intervening = BTreeSet::new();
     let mut separate = BTreeSet::new();
     for v in &*visits {
@@ -291,9 +308,12 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
                 receipt,
             } = e.action
             {
-                let root = v.targets[&receipt];
+                let root = v.targets.get(&receipt).copied();
                 ensure!(
-                    v.shared.contents[&i].root == root,
+                    v.shared.contents.get(&i).map(|c| c.root) == root
+                        && (root.is_some()
+                            || matches!(e.action, Load { .. })
+                                && v.shared.references[&receipt].origin == Origin::Literal),
                     "different object on this visit"
                 );
                 owners.entry(key(source)).or_default().insert(root);
@@ -318,7 +338,7 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
                 {
                     let same = match e.action {
                         Store { .. } => source.slot == target.slot,
-                        _ => v.targets[&receipt] == target.slot,
+                        _ => v.targets.get(&receipt) == Some(&target.slot),
                     };
                     if same {
                         separate.insert(key(source));
@@ -354,6 +374,12 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
             };
             for &s in roots {
                 use crate::steps::words::Referent;
+                let Some(s) = s else {
+                    if roots.len() > 1 {
+                        object.alternatives.push(Referent::Constant);
+                    }
+                    continue;
+                };
                 let b = &f.bindings[s];
                 if roots.len() > 1 {
                     links.push(b.token);

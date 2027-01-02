@@ -1,6 +1,7 @@
 //! A producer and its consumer can agree on a truncated source
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
+mod constants;
 mod temporaries;
 mod views;
 use super::*;
@@ -241,8 +242,11 @@ fn returned(
     let Action::Return { ref input } = event.action else {
         unreachable!()
     };
-    if matches!(e.kind, E::Lit(_)) {
-        ensure!(*input == Input::Constant, "wrong literal at return");
+    if matches!(e.kind, E::Lit(_)) || proof.addresses.iter().any(|(s, _)| *s == site) {
+        ensure!(
+            *input == Input::Constant && proof.literal == Some(site),
+            "wrong literal at return"
+        );
         return Ok(());
     }
     let Input::From(k) = input else {
@@ -610,6 +614,7 @@ fn visit<'tcx>(
             "duplicate choice"
         );
     }
+    let promoted = constants::account(tcx, types, syntax, proof, locate)?;
     let mut inversions = std::collections::HashSet::new();
     let mut mentions = events.iter().filter_map(|e| match e.action {
         Action::Mention {
@@ -817,8 +822,10 @@ fn visit<'tcx>(
             }
         }
         let boolean = logical.map(Operator::Logical).or_else(|| {
-            (matches!(e.kind, E::Unary(hir::UnOp::Not, _)) && !inversions.contains(&e.hir_id))
-                .then_some(Operator::Not)
+            (matches!(e.kind, E::Unary(hir::UnOp::Not, _))
+                && !inversions.contains(&e.hir_id)
+                && !promoted.contains(&e.hir_id))
+            .then_some(Operator::Not)
         });
         if let Some(op) = boolean {
             ensure!(

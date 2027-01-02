@@ -8,6 +8,7 @@ use history::{Constant, Literal};
 enum Atom {
     Unit,
     Scalar(Site),
+    Address(Site),
 }
 
 type Token = (K, usize, usize);
@@ -30,15 +31,38 @@ fn atom(file: &File, s: Site) -> Option<Atom> {
         end += token.len as usize;
         match token.kind {
             K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => {}
-            K::OpenParen | K::CloseParen | K::Minus | K::Literal { .. } | K::Ident => {
-                tokens.push((token.kind, start, end))
-            }
+            K::OpenParen
+            | K::CloseParen
+            | K::Minus
+            | K::Literal { .. }
+            | K::Ident
+            | K::And
+            | K::Or
+            | K::Plus
+            | K::Star
+            | K::Slash
+            | K::Percent
+            | K::Lt
+            | K::Gt
+            | K::Eq
+            | K::Bang
+            | K::Caret => tokens.push((token.kind, start, end)),
             _ => return None,
         }
     }
     let core = ungroup(&tokens);
     if core.is_empty() {
         return (!tokens.is_empty()).then_some(Atom::Unit);
+    }
+    if let [(K::And, a, _), rest @ ..] = core {
+        if rest.is_empty()
+            || rest.iter().any(|(kind, b, c)| {
+                *kind == K::Ident && !matches!(&file.text[*b..*c], "true" | "false")
+            })
+        {
+            return None;
+        }
+        return Some(Atom::Address(file.range(*a, core.last()?.2)?));
     }
     let scalar = match core {
         [(K::Minus, ..), rest @ ..] => ungroup(rest),
@@ -53,7 +77,7 @@ fn atom(file: &File, s: Site) -> Option<Atom> {
 }
 
 pub(super) fn result(file: &File, operand: Site) -> Result<Site> {
-    let Some(Atom::Scalar(link)) = atom(file, operand) else {
+    let Some(Atom::Scalar(link) | Atom::Address(link)) = atom(file, operand) else {
         bail!("return operand is not a literal")
     };
     Ok(link)
@@ -70,6 +94,10 @@ pub(super) fn direct(file: &File, field: Site, constant: &Constant) -> Result<bo
             );
             return Ok(false);
         }
+        Literal::Address(ref ty) => ensure!(
+            ty.literal_address() && *ty != Kind::STR && matches!(immediate, Some(Atom::Address(_))),
+            "no written address"
+        ),
         Literal::Unit => ensure!(immediate == Some(Atom::Unit), "no written unit"),
         Literal::Scalar { .. } | Literal::Text(_) => ensure!(
             matches!(immediate, Some(Atom::Scalar(_))),

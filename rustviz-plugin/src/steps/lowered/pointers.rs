@@ -13,6 +13,7 @@ pub(in crate::steps) struct Program {
     pub saved: BTreeMap<Location, Local>,
     pub definitions: BTreeSet<Location>,
     pub promotions: BTreeSet<Location>,
+    pub constants: BTreeMap<Location, crate::steps::arithmetic::promoted::Promotion>,
 }
 
 pub(super) fn nested(t: Ty<'_>) -> bool {

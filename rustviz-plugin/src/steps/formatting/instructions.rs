@@ -679,7 +679,7 @@ impl Program {
                 }
             }
             for (source, (load, address)) in reader.promoted {
-                let p = Promotion::read(tcx, file, facts, load, address, source)
+                let p = Promotion::read(tcx, file, facts, load, address, source, false)
                     .ok_or((UnsupportedValue, b.source_info(load).span))?;
                 if program.promotions.insert(source, p).is_some()
                     || program.steps.insert(load, (index, Role::Private)).is_some()

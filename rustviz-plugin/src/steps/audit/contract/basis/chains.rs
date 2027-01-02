@@ -454,7 +454,7 @@ impl Basis<'_> {
                     Write {
                         input: Input::Constant,
                         ..
-                    } if f.bindings[slot].ty == Kind::STR => Origin::Literal,
+                    } if f.bindings[slot].ty.literal_address() => Origin::Literal,
                     Write {
                         input: Input::From(k),
                         ..

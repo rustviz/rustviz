@@ -51,6 +51,12 @@ impl Walk<'_, '_> {
                         .at(local, self.points[id] - 1)
                         .filter(|c| c.receipt == Some(receipt))
                         .ok_or(bad(id, "access through wrong pointer"))?;
+                    if pointer.origin == Some(Origin::Literal)
+                        && pointer.root.is_none()
+                        && matches!(event.action, Load { .. })
+                    {
+                        continue;
+                    }
                     let root = pointer.root.ok_or(bad(id, "no referent"))?;
                     h.shared.contents.insert(id, reaching(root)?);
                     if matches!(event.action, Store { .. }) {

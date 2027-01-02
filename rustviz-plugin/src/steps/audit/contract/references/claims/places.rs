@@ -28,7 +28,12 @@ impl Application<'_> {
                     receipt
                 }
                 // Neither a parameter nor a call identifies a local.
-                Action::Enter { .. } | Action::Call { .. } => return Ok(None),
+                Action::Enter { .. }
+                | Action::Call { .. }
+                | Action::Write {
+                    input: history::Input::Constant,
+                    ..
+                } => return Ok(None),
                 _ => bail!("no source for this pointer"),
             };
             ensure!(next < id, "pointer source after use");
@@ -67,12 +72,26 @@ impl Application<'_> {
                 "wrong object or link behind pointer"
             );
         } else {
-            let root = h.targets[&receipt];
+            use crate::steps::words::Referent;
+            let constant = p.alternatives.first() == Some(&Referent::Constant);
+            let count = usize::from(constant);
             ensure!(
-                owner.is_none_or(|slot| slot == root)
-                    && p.owner.is_none()
-                    && links.len() == p.alternatives.len()
-                    && links.len() >= 2,
+                links.len() + count == p.alternatives.len()
+                    && p.alternatives.len() >= 2
+                    && p.owner.is_none(),
+                "missing alternatives"
+            );
+            let Some(&root) = h.targets.get(&receipt) else {
+                ensure!(
+                    owner.is_none()
+                        && constant
+                        && h.shared.references[&receipt].origin == history::Origin::Literal,
+                    "missing constant"
+                );
+                return Ok(());
+            };
+            ensure!(
+                owner.is_none_or(|slot| slot == root),
                 "wrong choice of objects"
             );
             let binding = &self.f.bindings[root];
@@ -80,8 +99,7 @@ impl Application<'_> {
                 .iter()
                 .position(|&site| site == binding.token)
                 .context("missing pointer source")?;
-            let target = &p.alternatives[n];
-            use crate::steps::words::Referent;
+            let target = &p.alternatives[n + count];
             ensure!(
                 match (owner, target) {
                     (Some(_), Referent::Local(name)) => name == &binding.label,

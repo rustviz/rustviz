@@ -100,6 +100,10 @@ pub(super) struct Proof {
     /// Span of the actual constant installed in the return place.
     #[serde(skip)]
     pub(super) literal: Option<Site>,
+    /// The independent listing reader pairs each constant body with
+    /// a written expression before accounting for its inner operations.
+    #[serde(skip)]
+    pub(super) addresses: Vec<(Site, Vec<super::arithmetic::promoted::Calculation>)>,
 }
 
 // A non-Copy pointer moved to private storage needs a consumer
@@ -222,6 +226,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         let p = match operand {
             Operand::Copy(p) | Operand::Move(p) => *p,
             Operand::Constant(c) => {
+                if let Some(value) = self.constant_address(c)? {
+                    return Ok(value);
+                }
                 // rustc gives the unit constant after an assignment
                 // that expression's span. Only a store *inside* this
                 // span can contribute. Never use a sibling argument.
@@ -429,9 +436,14 @@ impl<'tcx> Machine<'_, 'tcx> {
             let on_arm = match value.input {
                 Input::From(i) => t.start <= i && i < t.end,
                 // supplier() checked the literal against this arm's tail.
-                Input::Constant => {
-                    result == Kind::STR && matches!(value.constant, Some(Immediate::String { .. }))
-                }
+                Input::Constant => match &value.constant {
+                    Some(Immediate::String { .. }) => result == Kind::STR,
+                    Some(Immediate::Ground(Constant {
+                        value: Literal::Address(ty),
+                        ..
+                    })) => result == *ty,
+                    _ => false,
+                },
                 Input::Computed(_) => false,
             };
             if !result.is_reference()
@@ -507,7 +519,9 @@ impl<'tcx> Machine<'_, 'tcx> {
             };
             if value.input == Input::Constant {
                 let operand = match value.constant.as_ref() {
-                    Some(Immediate::Ground(c)) if matches!(c.value, Literal::Scalar { .. }) => {
+                    Some(Immediate::Ground(c))
+                        if matches!(c.value, Literal::Scalar { .. } | Literal::Address(_)) =>
+                    {
                         c.site
                     }
                     Some(Immediate::String { site, .. }) if self.body.return_ty().is_ref() => *site,
@@ -2063,6 +2077,12 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             string_view: self
                 .tcx
                 .get_diagnostic_item(rustc_span::Symbol::intern("string_as_str")),
+            addresses: self
+                .path
+                .iter()
+                .filter_map(|loc| self.program.temporaries.addresses.constants.get(loc))
+                .map(|p| (p.token, p.steps.clone()))
+                .collect(),
             observed,
             positions: self.parts,
             literal,

@@ -339,7 +339,7 @@ fn constraints(f: &Function, h: &History, flow: &mut Flow, names: &[Value]) -> C
                         Element::Constant {
                             value:
                                 Constant {
-                                    value: Literal::Text(_),
+                                    value: Literal::Text(_) | Literal::Address(_),
                                     ..
                                 },
                             ..

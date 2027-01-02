@@ -310,8 +310,10 @@ impl Contract {
                     if self.direct_literals.contains(&(id, n)) {
                         continue;
                     }
-                    let supply = if matches!(value.value, Literal::Scalar { .. } | Literal::Text(_))
-                    {
+                    let supply = if matches!(
+                        value.value,
+                        Literal::Scalar { .. } | Literal::Text(_) | Literal::Address(_)
+                    ) {
                         Supply::Block
                     } else {
                         Supply::Unit

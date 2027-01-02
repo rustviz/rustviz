@@ -55,12 +55,12 @@ pub(super) fn receipt_row(file: &File, h: &History, id: Id) -> usize {
             let mut at = leaf.start;
             for t in tokenize(file.snippet(leaf), FrontmatterAllowed::No) {
                 let end = at + t.len as usize;
-                if matches!(t.kind, TokenKind::Literal { .. }) {
+                if matches!(t.kind, TokenKind::Literal { .. } | TokenKind::And) {
                     return file.range(at, end).unwrap().first;
                 }
                 at = end;
             }
-            unreachable!("missing string literal")
+            unreachable!("missing literal input")
         }
         Input::Computed(_) => unreachable!("calculated address"),
     }
@@ -69,7 +69,8 @@ pub(super) fn receipt_row(file: &File, h: &History, id: Id) -> usize {
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub consumers: Vec<Vec<Use>>,
-    pub objects: BTreeMap<Date, BTreeMap<Slot, On<Id>>>,
+    /// None is an immutable constant, which has no local version.
+    pub objects: BTreeMap<Date, BTreeMap<Option<Slot>, On<Option<Id>>>>,
     pub results: BTreeMap<Span, Waiting>,
     // A horizontal arrow commits both columns at one height.
     // A split needs one dot for each of the two acts.
@@ -175,13 +176,18 @@ impl Deliveries {
             for (i, e) in h.events.iter().enumerate().skip(a.first) {
                 if matches!(e.action, Load { .. } | Store { .. }) {
                     let at = t.date(row, Local::Event(i))?;
-                    let object = h.shared.contents[&i];
+                    let object = h.shared.contents.get(&i);
+                    ensure!(
+                        object.is_some()
+                            || matches!(e.action,Load{receipt,..} if h.shared.references[&receipt].origin==history::Origin::Literal),
+                        "missing contents"
+                    );
                     d.objects
                         .entry(at)
                         .or_default()
-                        .entry(object.root)
+                        .entry(object.map(|c| c.root))
                         .or_default()
-                        .put(row, object.since)?;
+                        .put(row, object.map(|c| c.since))?;
                 }
                 match &e.action {
                     Compute { args, .. } => {
@@ -315,7 +321,7 @@ impl Deliveries {
                             } => {
                                 let same = match receipt.action {
                                     Store { .. } => source.slot == target.slot,
-                                    _ => d.objects[&date].contains_key(&target.slot),
+                                    _ => d.objects[&date].contains_key(&Some(target.slot)),
                                 };
                                 if !same && !t.payments.ends.contains_key(&date) {
                                     continue;

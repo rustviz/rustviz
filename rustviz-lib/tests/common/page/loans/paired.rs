@@ -34,6 +34,15 @@ pub(in crate::common::page) fn read<'a, 'input>(
         let d = caption(dot, source);
         for item in &d.items {
             let text = item.text.as_str();
+            if text.ends_with(" is assigned an immutable reference to a constant.") {
+                assert!(pointer);
+                assert_eq!(
+                    text,
+                    format!("{name} is assigned an immutable reference to a constant.")
+                );
+                dates::constant_assignment(source, &d, item);
+                continue;
+            }
             if text.ends_with(" is assigned an immutable reference to a string literal.") {
                 continue;
             }

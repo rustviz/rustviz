@@ -179,6 +179,10 @@ impl Kind {
         )
     }
 
+    pub fn literal_address(&self) -> bool {
+        matches!(self, Self::Shared(t) if !matches!(t,Ground::String | Ground::Unit | Ground::Whole(_) | Ground::Slice(_)))
+    }
+
     pub fn is_reference(&self) -> bool {
         matches!(self, Self::Shared(_) | Self::Mutable(_))
     }
@@ -320,6 +324,7 @@ pub enum Referent {
     /// Keep the parameter's identity when two inputs have the same type.
     External(Ground, String),
     Literal,
+    Constant,
 }
 
 impl Referent {
@@ -349,6 +354,7 @@ impl Referent {
                     }
                     Self::LocalSlice(name) => format!("a slice of {name}"),
                     Self::Literal => "a string literal".to_owned(),
+                    Self::Constant => "a constant".to_owned(),
                 })
                 .collect::<Vec<_>>(),
         )
@@ -1376,6 +1382,7 @@ pub enum Claim {
     Skip,
     Arm(usize),
     Assigned(String, Kind),
+    ConstantReference(String),
     Provides(Kind),
     TestColumn {
         call: String,
@@ -1971,6 +1978,7 @@ impl Line {
                     Referent::Local(x) => x.clone(),
                     Referent::External(ty, _) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
+                    Referent::Constant => "a constant".into(),
                     Referent::Received(_)
                     | Referent::Element(..)
                     | Referent::Reborrow(_)
@@ -2528,6 +2536,7 @@ impl Claim {
             Skip => "Skip the block.".into(),
             Arm(index) => format!("Arm {index}."),
             Empty(x) => Stretch::Empty.say(x),
+            ConstantReference(x)=>format!("{x} is assigned an immutable reference to a constant."),
             Assigned(x, Kind::STR) => {
                 format!("{x} is assigned an immutable reference to a string literal.")
             }
@@ -2564,6 +2573,7 @@ impl Claim {
             SuppliesArgument { call, ty: Kind::STR } => {
                 format!("This arm supplies a string literal of type &str to {call}.")
             }
+            SuppliesArgument {call,ty} if ty.literal_address() => format!("This arm supplies an immutable reference to a constant for the call to {call}."),
             SuppliesArgument { call, ty } => format!("This arm supplies {} to {call}.", ty.noun()),
             Install {
                 name,

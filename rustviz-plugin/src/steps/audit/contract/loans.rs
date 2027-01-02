@@ -327,7 +327,8 @@ impl Loans<'_> {
                     Referent::ResultSlice(call)
                 }
             }
-            Origin::Literal => Referent::Literal,
+            Origin::Literal if b.ty == Kind::STR => Referent::Literal,
+            Origin::Literal => Referent::Constant,
             Origin::Element(k) => {
                 let Action::Call { path, .. } = h.events[k].action else {
                     bail!("missing brackets")

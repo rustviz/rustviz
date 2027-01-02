@@ -571,7 +571,8 @@ impl Book<'_> {
                             };
                             Referent::External(kind.clone(), f.bindings[s].label.clone())
                         }
-                        Origin::Literal => Referent::Literal,
+                        Origin::Literal if var.ty == Kind::STR => Referent::Literal,
+                        Origin::Literal => Referent::Constant,
                         Origin::Element(k) => {
                             let (crate::steps::words::Receipt::Element(copy), _) =
                                 self.element_receipt(k)
@@ -2178,13 +2179,19 @@ impl Book<'_> {
                 Write {
                     target,
                     input: Input::Constant | Input::Computed(_),
-                    ..
+                    rhs,
                 } => {
                     let var = &f.bindings[target.slot];
+                    let constant = var.ty.is_reference() && var.ty != Kind::STR;
                     let word = Word::new(
                         fact,
-                        Claim::Assigned(var.label.clone(), var.ty.clone()),
-                        e.arm_value.unwrap_or(target.token),
+                        if constant {
+                            Claim::ConstantReference(var.label.clone())
+                        } else {
+                            Claim::Assigned(var.label.clone(), var.ty.clone())
+                        },
+                        e.arm_value
+                            .unwrap_or(if constant { *rhs } else { target.token }),
                     )
                     .also(target.token);
                     self.receipt(id, *target, word)

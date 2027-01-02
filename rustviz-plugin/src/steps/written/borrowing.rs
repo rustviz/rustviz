@@ -190,6 +190,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         adjustment: Option<BorrowKind>,
         ty: Kind,
     ) -> Check<Expr> {
+        if !m.is_mut() && self.closed(target) {
+            return self.constant_address(e, target, ty);
+        }
         let (base, through) = if matches!(target.kind, E::Unary(hir::UnOp::Deref, _)) {
             self.plain(target)?;
             (self.dereference(target, m.is_mut())?, true)
@@ -283,7 +286,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let E::AddrOf(hir::BorrowKind::Ref, m, x) = e.kind else {
             return self.expr_in(e, Some(Use::Argument));
         };
-        if !self.produced(x) || !self.types.expr_adjustments(x).is_empty() {
+        if !self.produced(x) || !self.types.expr_adjustments(x).is_empty() || self.closed(x) {
             return self.expr_in(e, Some(Use::Argument));
         }
         source(self.cx, e.hir_id, e.span)?;

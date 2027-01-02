@@ -12,6 +12,7 @@ pub(in crate::steps) struct Promotion {
     pub steps: Vec<Calculation>,
 }
 
+#[derive(Debug, Clone)]
 pub(in crate::steps) struct Calculation {
     pub site: Site,
     pub operator: Op,
@@ -19,6 +20,33 @@ pub(in crate::steps) struct Calculation {
     pub result: Kind,
     /// None for a literal, otherwise the earlier calculation it consumes.
     pub args: Vec<Option<usize>>,
+}
+
+// In formatting rustc supplies the address. At an explicit borrow,
+// the only tokens outside the closed value must be its address
+// operator, parentheses and trivia.
+fn source_of(file: &File, token: Site, root: Site, explicit: bool) -> bool {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    if !explicit {
+        return root == token;
+    }
+    if root.start <= token.start || root.end > token.end {
+        return false;
+    }
+    let tokens = |s: &str| {
+        tokenize(s, FrontmatterAllowed::No)
+            .filter_map(|t| match t.kind {
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => None,
+                k => Some(k),
+            })
+            .collect::<Vec<_>>()
+    };
+    let left = tokens(&file.text[token.start..root.start]);
+    let right = tokens(&file.text[root.end..token.end]);
+    left.len() == right.len() + 1
+        && left.iter().filter(|k| **k == K::OpenParen).count() == right.len()
+        && left.contains(&K::And)
+        && right.iter().all(|k| *k == K::CloseParen)
 }
 
 fn scalar<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<Kind> {
@@ -40,6 +68,7 @@ impl Promotion {
         load: Location,
         address: Location,
         expected: Local,
+        explicit: bool,
     ) -> Option<Self> {
         let outer = &facts.body;
         let (dest, R::Use(O::Constant(c))) =
@@ -166,7 +195,7 @@ impl Promotion {
         }
         if unused.len() != 1
             || unused.remove(&root)? + 1 != steps.len()
-            || steps.last()?.site != token
+            || !source_of(file, token, steps.last()?.site, explicit)
         {
             return None;
         }
@@ -182,10 +211,10 @@ impl Promotion {
 /// rustc leaves checks in the original graph even when it has
 /// promoted the last numerical result. Check closure under all uses
 /// and definitions. No private value may cross between two inputs.
-pub(super) fn diagnostics(
+pub(super) fn diagnostics<'a>(
     d: &Decoder<'_, '_>,
     file: &File,
-    promotions: &BTreeMap<Local, Promotion>,
+    promotions: impl Iterator<Item = &'a Promotion>,
 ) -> Check<BTreeMap<Location, Location>> {
     use mir::visit::{PlaceContext, Visitor};
     #[derive(Default)]
@@ -197,14 +226,22 @@ pub(super) fn diagnostics(
     }
     let b = d.body;
     let mut paid = BTreeMap::new();
-    if promotions.is_empty() {
+    // The source intervals of distinct closed inputs are disjoint.
+    // A statement is selected by containment, never by its first byte.
+    let mut sites = BTreeMap::new();
+    for p in promotions {
+        if sites.insert(p.token.start, p).is_some() {
+            return Err((UnsupportedValue, b.span));
+        }
+    }
+    if sites.is_empty() {
         return Ok(paid);
     }
-    let sites = promotions
+    if !sites
         .values()
-        .map(|p| (p.token.start, p))
-        .collect::<BTreeMap<_, _>>();
-    if sites.len() != promotions.len() {
+        .zip(sites.values().skip(1))
+        .all(|(a, b)| a.token.end <= b.token.start)
+    {
         return Err((UnsupportedValue, b.span));
     }
     let mut used = BTreeMap::new();
@@ -234,7 +271,9 @@ pub(super) fn diagnostics(
             loaded.insert(loc);
             continue;
         }
-        if input.address == loc || at.from_expansion() {
+        // Once the address has arrived only an ordinary use can
+        // follow. The enclosing readers check those instructions.
+        if input.address == loc || at.from_expansion() || loaded.contains(&input.load) {
             continue;
         }
         seen.0.clear();
@@ -273,9 +312,6 @@ pub(super) fn diagnostics(
             seen.visit_terminator(term, loc);
             None
         };
-        if loaded.contains(&input.load) {
-            return Err(invalid);
-        }
         for &local in &seen.0 {
             if defined.get(&local) != Some(&input.load) {
                 return Err(invalid);

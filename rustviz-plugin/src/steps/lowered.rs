@@ -1,6 +1,7 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! ordinary walks are ordered by successors, never by block number.
 mod aggregate;
+mod constants;
 pub(super) mod indexing;
 mod interface;
 mod library;
@@ -861,7 +862,17 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, conditions)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &routes.paths, &mut bangs)?;
-    let (formats, temporaries) = Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors)?;
+    let (formats, mut temporaries) =
+        Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors)?;
+    constants::read(
+        tcx,
+        file,
+        facts,
+        &normal,
+        &counts,
+        &formats,
+        &mut temporaries.addresses,
+    )?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
@@ -998,8 +1009,18 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     )?;
     interfaces.insert(id.local_def_index.as_u32(), own);
     let definitions = transfers::read(b, &routes.paths, &formats)?;
-    let arithmetic =
-        super::arithmetic::read(tcx, b, &normal, &counts, file, &formats, &routes.paths)?;
+    let arithmetic = super::arithmetic::read(
+        tcx,
+        b,
+        &normal,
+        &counts,
+        file,
+        formats
+            .promotions
+            .values()
+            .chain(temporaries.addresses.constants.values()),
+        &routes.paths,
+    )?;
     Ok(Program {
         interfaces,
         temporaries,
@@ -1233,7 +1254,7 @@ mod tests {
                         &normal,
                         &counts(body).1,
                         file,
-                        &Formats::default(),
+                        std::iter::empty(),
                         &Paths::straight(normal.clone()),
                     )
                     .is_ok()

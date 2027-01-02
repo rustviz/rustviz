@@ -324,7 +324,7 @@ impl Basis<'_> {
                             Element::Constant {
                                 value:
                                     Constant {
-                                        value: Literal::Text(_),
+                                        value: Literal::Text(_) | Literal::Address(_),
                                         ..
                                     },
                                 ..

@@ -1517,7 +1517,8 @@ fn change(x:&mut String){}
 fn read(r:&i32){let n=*r;}
 fn reborrow(r:&i32){let n=&*r;}
 fn converted(x:String){let r:&str=&x;}
-fn temporary(){let r=&3;}
+fn promoted(){let r=&3;}
+fn temporary(n:i32){let r=&(n+1);}
 fn result(x:&String)->&String{x}
 fn unused(x:i32){&x;}
 "#,
@@ -1534,6 +1535,7 @@ fn unused(x:i32){&x;}
             ("read", "Inside"),
             ("reborrow", "Inside"),
             ("converted", "Inside"),
+            ("promoted", "Inside"),
             ("temporary", "Outside"),
             ("result", "Inside"),
             ("unused", "Outside"),

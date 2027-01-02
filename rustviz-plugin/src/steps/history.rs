@@ -326,6 +326,7 @@ pub(super) struct Constant {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Literal {
+    Address(Kind),
     Text(String),
     Scalar { ty: Kind, bits: String },
     Unit,
@@ -375,7 +376,7 @@ impl Contribution {
     // producing () or a block ending in a literal is a delivery.
     pub fn written_constant(&self) -> bool {
         matches!(&self.element, Element::Constant {
-            value: Constant { site, value: Literal::Unit | Literal::Scalar { .. } | Literal::Text(_) },
+            value: Constant { site, value: Literal::Unit | Literal::Scalar { .. } | Literal::Text(_) | Literal::Address(_) },
             ..
         } if *site == self.field.expression)
     }

@@ -60,3 +60,21 @@ a sum, two positions on separate paths and an occurrence
 inside a print. Replace a literal by a name and require the
 new loan. Substitute a private local for the promotion or
 give one operand the address of another and require rejection.
+
+## Reading through the reference
+
+A named reference can be dereferenced later, after copies or
+a join. There is no local write supplying the contents of a
+constant. Attach a reaching definition to the read exactly
+when the compiler pointer leads to an object with a version.
+Only a load through a shared constant can omit it. A store
+or drop always requires a live definition.
+
+For one read, collect the possible named objects on all its
+visits and whether a constant can also reach it. A local
+alternative has a link to its binding. A constant has no
+such link. The printed pointer is the address actually read
+in both cases. Check the set again from the written sources
+of the references on each way. This avoids assigning the
+contents of a constant to the variable holding its address,
+which could itself have been reassigned since the copy.

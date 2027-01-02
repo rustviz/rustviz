@@ -3,18 +3,27 @@
 use super::*;
 
 impl Book<'_> {
-    fn objects(&self, id: Id) -> impl Iterator<Item = (Slot, &crate::steps::written::Binding)> {
-        self.view.objects(id).map(|s| (s, &self.f.bindings[s]))
+    fn objects(
+        &self,
+        id: Id,
+    ) -> impl Iterator<Item = Option<(Slot, &crate::steps::written::Binding)>> {
+        self.view
+            .objects(id)
+            .map(|p| p.map(|s| (s, &self.f.bindings[s])))
     }
     pub(super) fn pointed(&self, id: Id, slot: Slot) -> Pointee {
         let objects: Vec<_> = self.objects(id).collect();
         let (owner, alternatives) = match objects.as_slice() {
-            [(_, b)] => ((!b.ty.is_reference()).then(|| b.label.clone()), vec![]),
+            [None] => (None, vec![]),
+            [Some((_, b))] => ((!b.ty.is_reference()).then(|| b.label.clone()), vec![]),
             _ => (
                 None,
                 objects
                     .into_iter()
-                    .map(|(s, b)| {
+                    .map(|root| {
+                        let Some((s, b)) = root else {
+                            return Referent::Constant;
+                        };
                         if s >= self.f.parameters && b.ty.is_reference() {
                             Referent::Received(b.label.clone())
                         } else {
@@ -34,6 +43,7 @@ impl Book<'_> {
     pub(super) fn link_owner(&self, id: Id, word: Word) -> Word {
         let several = self.objects(id).nth(1).is_some();
         self.objects(id)
+            .flatten()
             .filter(|(_, b)| several || !b.ty.is_reference())
             .fold(word, |w, (_, b)| w.also(b.token))
     }

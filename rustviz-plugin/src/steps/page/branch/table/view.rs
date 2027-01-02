@@ -156,7 +156,7 @@ impl<'a> View<'a> {
         self.table.packing.products.contains_key(&self.date(id))
     }
 
-    pub fn objects(self, id: Id) -> impl Iterator<Item = Slot> + 'a {
+    pub fn objects(self, id: Id) -> impl Iterator<Item = Option<Slot>> + 'a {
         self.table.delivery.objects[&self.date(id)].keys().copied()
     }
 

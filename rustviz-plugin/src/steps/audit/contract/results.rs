@@ -362,7 +362,7 @@ fn supply<'h>(
         Ok((result, leaf, Some(k)))
     } else {
         ensure!(
-            scalar(result) || (*result == Kind::STR && *input == Input::Constant),
+            scalar(result) || (result.literal_address() && *input == Input::Constant),
             "missing whole operand"
         );
         if let Input::Computed(k) = *input {
@@ -438,7 +438,7 @@ pub(super) fn chosen_input<'h>(
                     && match source {
                         Some(k) => turn.start <= k && k < turn.end,
                         None =>
-                            *kind == Kind::STR
+                            kind.literal_address()
                                 && matches!(
                                     h.events[i].action,
                                     Action::Save {

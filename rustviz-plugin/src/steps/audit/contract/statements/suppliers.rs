@@ -116,8 +116,12 @@ impl Wording<'_> {
                 object.is_none()
                     && !adjusted
                     && !reborrow
-                    && *ty == Kind::STR
-                    && target == &Referent::Literal
+                    && ty.literal_address()
+                    && if *ty == Kind::STR {
+                        target == &Referent::Literal
+                    } else {
+                        target == &Referent::Constant
+                    }
             }
             Base::Place(slot) => {
                 let b = &f.bindings[slot];

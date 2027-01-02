@@ -1789,12 +1789,20 @@ impl Contract {
                                     "wrong calculation recipient"
                                 );
                             }
-                            let word = Sentence::event(
-                                i,
-                                Claim::Assigned(b.label.clone(), b.ty.clone()),
-                                e.arm_value.unwrap_or(target.token),
-                            )
-                            .to(Some(target.token));
+                            let (claim, place) = if b.ty.is_reference() && b.ty != Kind::STR {
+                                ensure!(
+                                    b.ty.literal_address() && *input == Input::Constant,
+                                    "wrong constant reference"
+                                );
+                                let Write { rhs, .. } = e.action else {
+                                    bail!("address through a pointer")
+                                };
+                                (Claim::ConstantReference(b.label.clone()), rhs)
+                            } else {
+                                (Claim::Assigned(b.label.clone(), b.ty.clone()), target.token)
+                            };
+                            let word = Sentence::event(i, claim, e.arm_value.unwrap_or(place))
+                                .to(Some(target.token));
                             ensure!(dropped.is_none(), "scalar replacement drop");
                             c.columns[slot].install(i, row, word, None);
                         }

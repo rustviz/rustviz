@@ -260,7 +260,7 @@ pub(super) fn predict(
                     Write {
                         input: Input::Constant,
                         ..
-                    } if f.bindings[slot].ty == Kind::STR => Origin::Literal,
+                    } if f.bindings[slot].ty.literal_address() => Origin::Literal,
                     Write {
                         input: Input::From(k),
                         ..
@@ -457,6 +457,8 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                     versions.entry(place).or_insert(id);
                 }
             }
+            Load { receipt, .. } if matches!(shared.references.get(receipt),Some(r) if r.origin==Origin::Literal) =>
+                {}
             Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
                 let root = shared.object(*receipt).ok_or(Error::Carrier)?;
                 shared.contents.insert(id, at(root)?);

@@ -148,7 +148,9 @@ impl Book<'_> {
         let (row, fact, origin, from, source, moved) = match &part.element {
             Element::Constant { value, row, .. } => {
                 let supply = match value.value {
-                    Literal::Scalar { .. } | Literal::Text(_) => Supply::Block,
+                    Literal::Scalar { .. } | Literal::Text(_) | Literal::Address(_) => {
+                        Supply::Block
+                    }
                     _ => Supply::Unit,
                 };
                 (*row, Fact::Element(id, n), value.site, supply, None, false)

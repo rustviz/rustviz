@@ -233,3 +233,90 @@ fn a_call_to_drop_can_copy_or_move() {
         reject_word_change("84/returning_a_book", before, after);
     }
 }
+
+#[test]
+fn reading_through_a_number_cannot_be_a_loan_of_a_local() {
+    for (before, after) in [
+        (
+            "an immutable reference to a constant.",
+            "an immutable reference to a string literal.",
+        ),
+        ("a constant or score", "score or score"),
+        (
+            "an immutable reference to a constant for the call",
+            "an immutable reference to full for the call",
+        ),
+    ] {
+        reject_word_change("84/looking_for_a_number", before, after);
+    }
+}
+
+#[test]
+fn require_the_actual_address_and_the_operation_inside_it() {
+    with_compiler("84/looking_for_a_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        assert!(good.inventory.iter().all(|r| r.drawn));
+        publish(tcx, &file, &records, good).unwrap();
+        let proof = records
+            .iter_mut()
+            .find(|r| r.name == "any_mark")
+            .unwrap()
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut();
+        let (_, steps) = &mut proof.addresses[0];
+        assert_eq!(steps[0].operator, history::Operator::Not);
+        steps[0].operator = history::Operator::Neg;
+        let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("different operator in constant"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn a_local_argument_cannot_disappear_into_a_constant() {
+    with_compiler("84/looking_for_a_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = records
+            .iter_mut()
+            .find(|r| r.name == "another_score")
+            .unwrap();
+        let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+        let observed = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .observed;
+        for h in [proposed, observed] {
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Call { args, .. } if args.len() == 2 => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(matches!(args[1], Input::From(_)));
+            args[1] = Input::Constant;
+        }
+        let err = Member::derive(tcx, &file, &Grid::new(&file), r)
+            .err()
+            .expect("accepted missing borrow");
+        assert!(
+            format!("{err:#}").contains("incomplete saved arguments"),
+            "{err:#}"
+        );
+    });
+}

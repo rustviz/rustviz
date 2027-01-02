@@ -248,7 +248,11 @@ impl Arrivals<'_> {
                             h.shared.references[&r].origin == history::Origin::Literal,
                             "invented literal"
                         );
-                        Referent::Literal
+                        if b.ty == Kind::STR {
+                            Referent::Literal
+                        } else {
+                            Referent::Constant
+                        }
                     };
                     let declaration = h.targets.get(&r).copied().unwrap_or(Slot::MAX);
                     // Different calls can give their results to the same

@@ -348,13 +348,13 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
 
 // Include every statement and terminator so even a non-arithmetic
 // instruction breaks adjacency. All success edges have been checked.
-pub(super) fn read<'tcx>(
+pub(super) fn read<'tcx, 'a>(
     tcx: TyCtxt<'tcx>,
     body: &Body<'tcx>,
     normal: &[usize],
     counts: &[usize],
     file: &super::File,
-    formats: &super::formatting::instructions::Program,
+    promotions: impl Iterator<Item = &'a promoted::Promotion>,
     visits: &super::Paths<Vec<usize>>,
 ) -> Check<Program> {
     let mut plan = Program::default();
@@ -380,7 +380,7 @@ pub(super) fn read<'tcx>(
         counts,
         path: &path,
     };
-    let checks = promoted::diagnostics(&d, file, &formats.promotions)?;
+    let checks = promoted::diagnostics(&d, file, promotions)?;
     lowered::same_visits(body, visits, checks.iter().map(|(&a, &b)| (a, b)))?;
     while let Some(&point) = d.path.first() {
         if checks.contains_key(&point) {

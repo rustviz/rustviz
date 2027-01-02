@@ -795,6 +795,7 @@ impl Reader<'_> {
                 }
             }
             Referent::Literal => self.take("a string literal")?,
+            Referent::Constant => self.take("a constant")?,
             Referent::Received(name) => {
                 self.take("what ")?;
                 self.take(name)?;
@@ -1757,7 +1758,7 @@ impl Reader<'_> {
             Reference(x, referent) | MutableReference(x, referent) => {
                 let mutable = matches!(claim, MutableReference(..));
                 ensure!(
-                    !mutable || !matches!(referent, Referent::Literal),
+                    !mutable || !matches!(referent, Referent::Literal | Referent::Constant),
                     "mutable reference to a literal"
                 );
                 self.take(x)?;
@@ -1770,6 +1771,7 @@ impl Reader<'_> {
                     Referent::Local(owner) => self.take(owner)?,
                     Referent::External(t, _) => self.object(t, false, false)?,
                     Referent::Literal => self.take("a string literal")?,
+                    Referent::Constant => self.take("a constant")?,
                     _ => bail!("unexpected reference supplier"),
                 }
                 if mutable {
@@ -2192,6 +2194,12 @@ impl Reader<'_> {
                 self.take("This arm supplies a string literal of type &str to ")?;
                 self.take(call)?;
             }
+            SuppliesArgument { call, ty } if ty.literal_address() => {
+                self.take(
+                    "This arm supplies an immutable reference to a constant for the call to ",
+                )?;
+                self.take(call)?;
+            }
             Provides(t) | SuppliesArgument { ty: t, .. } => {
                 ensure!(!reference(t), "expected a value");
                 self.take("This arm supplies ")?;
@@ -2265,6 +2273,10 @@ impl Reader<'_> {
             MaybeReplaced { name, ty, still } => {
                 self.possible_drop(name, ty, *still)?;
                 self.take(" first")?;
+            }
+            ConstantReference(x) => {
+                self.take(x)?;
+                self.take(" is assigned an immutable reference to a constant")?;
             }
             Assigned(x, t) => {
                 self.take(format!("{x} is assigned "))?;
