@@ -88,6 +88,24 @@ impl<'a> Facts<'a> {
         self.entry != 0 || self.to.is_some() || !self.turns.is_empty()
     }
 
+    /// A visit from the header to no other, without a jump, has
+    /// failed the loop's own test. The routes check that each such
+    /// visit takes the second arm of this very test.
+    pub fn fails(&self, turn: usize) -> bool {
+        turn == 0 && self.entry != 0 && self.to.is_none() && self.departure.is_none()
+    }
+
+    /// The row of a mark at the entrance to an alternative. The
+    /// failed test of a loop resumes at the loop's last row.
+    pub fn entrance_row(&self, turn: usize) -> usize {
+        let t = &self.turns[turn];
+        if self.fails(turn) {
+            t.fork.join
+        } else {
+            t.fork.entrance_row(t.arm)
+        }
+    }
+
     /// Operations owing marks on this visit. Keep the original indices
     /// for looking up the actual suppliers, also before this interval.
     pub fn operations(
@@ -286,12 +304,12 @@ impl<'a> Facts<'a> {
         if when.1 == usize::MAX {
             return Ok((self.end(when.0)?, None));
         }
-        let t = self
+        let i = self
             .turns
             .iter()
-            .find(|t| (t.start, t.fork.test.end) == when)
+            .position(|t| (t.start, t.fork.test.end) == when)
             .context("missing arm at end of demand")?;
-        Ok((t.fork.entrance_row(t.arm), Some(t)))
+        Ok((self.entrance_row(i), Some(&self.turns[i])))
     }
 
     pub fn moved(&self, id: Id) -> Result<usize> {

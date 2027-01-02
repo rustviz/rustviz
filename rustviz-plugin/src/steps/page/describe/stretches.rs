@@ -160,7 +160,8 @@ impl Book<'_> {
                 history::Requirement::Entrance { turn } => {
                     let t = &h.turns[turn];
                     let at = branch::entrance(self.file, &t.fork, t.arm).1;
-                    (at, at.first, None)
+                    // The link names the way. The date is its mark's.
+                    (at, h.entrance_row(turn), None)
                 }
             };
             let what = if access.kind == BorrowKind::Reserved {

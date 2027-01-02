@@ -92,6 +92,24 @@ impl History {
     pub fn first(&self) -> Id {
         self.piece.as_ref().map_or(0, |p| p.first)
     }
+
+    /// The row of a mark at the entrance to an alternative, and
+    /// of every sentence about such a mark.
+    pub fn entrance_row(&self, turn: usize) -> usize {
+        let t = &self.turns[turn];
+        // The way out of a while resumes at its closing brace.
+        // Only the loop's own switch encloses this keyword.
+        if t.arm == 1
+            && self
+                .piece
+                .as_ref()
+                .and_then(|p| p.from)
+                .is_some_and(|at| t.fork.extent.start <= at.start && at.end <= t.fork.test.start)
+        {
+            return t.fork.join;
+        }
+        t.fork.entrance_row(t.arm)
+    }
 }
 
 /// The subject is the actual tested operand. The extent includes the
@@ -1060,19 +1078,7 @@ impl LoanEnd {
     pub fn row(&self, h: &History) -> usize {
         match self.point {
             End::Use(u) => h.events[u.after].row,
-            End::Entry { turn, .. } => {
-                let t = &h.turns[turn];
-                // The way out of a while resumes at its closing brace.
-                // Only the loop's own switch encloses this keyword.
-                if t.arm == 1
-                    && h.piece.as_ref().and_then(|p| p.from).is_some_and(|at| {
-                        t.fork.extent.start <= at.start && at.end <= t.fork.test.start
-                    })
-                {
-                    return t.fork.join;
-                }
-                t.fork.entrance_row(t.arm)
-            }
+            End::Entry { turn, .. } => h.entrance_row(turn),
         }
     }
 }

@@ -182,8 +182,11 @@ impl Geometry {
                     }
                     history::End::Entry { turn, .. } => {
                         let t = &h.turns[turn];
+                        // After a failed loop test the ends stand past
+                        // the exit port, and the drop of a tested value
+                        // stands before it.
                         (
-                            t.start,
+                            if h.fails(turn) { t.end } else { t.start },
                             t.fork.test.end,
                             Phase::Entrance(c.release_rank[id]),
                         )

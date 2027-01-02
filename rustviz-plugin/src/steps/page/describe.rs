@@ -450,7 +450,7 @@ impl Book<'_> {
                     history::Requirement::Entrance { turn } => {
                         let t = &h.turns[turn];
                         links.push(branch::entrance(self.file, &t.fork, t.arm).1);
-                        t.fork.entrance_row(t.arm)
+                        h.entrance_row(turn)
                     }
                 }]
             } else {

@@ -71,6 +71,26 @@ fn dot(mark: Node<'_, '_>) -> &'static str {
     }
 }
 
+// The key has one left arrow for both ways back to the top, and
+// one right arrow for both ways out. The side must agree.
+fn route(mark: Node<'_, '_>, k: &str) -> &'static str {
+    let path = mark
+        .children()
+        .find(|n| n.has_tag_name("polyline") && !n.has_attribute("class"))
+        .unwrap();
+    let points = numbers(path.attribute("points").unwrap());
+    let [start, _, rail, _, _, _, end, _] = points[..] else {
+        panic!("{k} has an unknown route {points:?}")
+    };
+    if matches!(k, "back" | "continue") {
+        assert!(rail < start && rail < end, "{k} on the wrong side");
+        "back"
+    } else {
+        assert!(rail > start && rail > end, "{k} on the wrong side");
+        "leave"
+    }
+}
+
 // Use both shape and intensity. A sample of an insertion answer
 // must itself carry a checked answer on the page.
 fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
@@ -94,6 +114,12 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
         "leg" if mark.has_attribute("data-rv-control") => "control",
         "leg" => "split",
         "fork" => "ring",
+        // The top of a plain loop, where the ways into it meet.
+        "head" => {
+            let ring = mark.first_element_child().unwrap();
+            assert!(ring.has_tag_name("circle") && ring.attribute("r") == Some("5"));
+            "ring"
+        }
         "stem" => forks::end(mark),
         "header"
             if mark.first_element_child().unwrap().attribute("style")
@@ -112,7 +138,8 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
             assert!(label.starts_with("the temporary "));
             "header"
         }
-        k @ ("header" | "fn" | "build" | "back" | "leave") => k,
+        k @ ("header" | "fn" | "build") => k,
+        k @ ("back" | "continue" | "leave" | "break") => route(mark, k),
         other => panic!("unrecognized mark {other}"),
     }
 }

@@ -60,3 +60,57 @@ The expected rows come from writing the program. Each tested value has
 * one on its last brace if a way reaches it without the jump,
 * one more on the brace of the first block if it is an `if let` or a
   `while let`, for the way where the pattern doesn't match.
+
+All 540 are accepted by rustc. 524 are drawn with exactly these rows.
+The other 16 put more than sixteen actions on one line and say so.
+
+On one line, 17 programs had failed on the order of the arms, and
+with a `continue` even without any tested value. The check had
+counted the room for the loop's own arrow as an action in the arm
+next to it. [Two of them](125/on_one_line.rs) are kept.
+
+## Which row does an end have?
+
+A borrow can end because one way no longer uses it. The end is then
+at the entrance to that way. Random programs found three places that
+answered this differently.
+
+* After a failed `while let` the tested value is dropped between the
+  decision and the exit. The check of the heights dated the end of a
+  borrow at the decision, above that drop. The page has it past the
+  exit. A reference from before the loop, used in the body of any
+  `while let`, was enough to lose the page.
+* The sentence on the line said "ends on L7", the row of the test. The
+  mark was on L9, where the way out arrives.
+* With `else` or an arm's `{` on a row of its own, the sentence at the
+  fork had the row of the word, and the mark had the row of the block.
+
+In the last two the page and its check agreed, since both took the row
+of the word they link. Now **an end has the row of its mark**, in
+every sentence. A link names a way, never a date. Each side has one
+function for the row. The page recognises a failed loop test by the
+loop's keyword, and the check by a visit that goes nowhere without a
+jump.
+
+A third reader knows neither side. [dates.rs](iterations/dates.rs) and
+[read_dates.py](125/read_dates.py) look at the finished picture and
+ask for a mark in this column, on this row and on this way, for every
+date in every sentence. Of 23 dates on ten small pages, 12 had none.
+
+## Random programs
+
+[make_ways.py](125/make_ways.py) puts jumps in tests, in tests within
+tests, and behind an `if`, among the statements of 121. A long program
+has 40 to 60 rows with ordinary statements between the difficult
+ones. Rustc alone selects. [try_loop_edits.py](121/try_loop_edits.py)
+then asks rustc for a read, both borrows, a move and an assignment of
+every variable at every place where the page gives an answer.
+
+| Seeds | Programs | Drawn | Edits | Wrong | Dates | Without a mark |
+|---|---|---|---|---|---|---|
+| 12601, 12602 | 180 of 11 to 47 rows | 169 | 103,874 | 0 | 3,010 | 0 |
+| 903, 906 | 90 of 40 to 60 rows | 68 | 167,359 | 0 | 1,815 | 0 |
+
+The others are too long or have too many cases, and their pages say
+so. If nearly every row of a long program uses the reference, none is
+drawn (0 of 27). The limits are products of rows, names and ways.

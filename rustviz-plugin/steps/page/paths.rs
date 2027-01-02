@@ -308,7 +308,7 @@ fn the_loan_is_certain_though_its_end_can_differ() {
     let line = marks(&doc, "connector")
         .find(|m| {
             m.attribute("data-tooltip-text")
-                == Some("This immutable borrow of title ends on L11 or L13.")
+                == Some("This immutable borrow of title ends on L11 or L14.")
         })
         .unwrap();
     let d = details(line);

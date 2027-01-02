@@ -595,7 +595,7 @@ impl Loans<'_> {
                 history::Requirement::Entrance { turn } => {
                     let step = &h.turns[turn];
                     let (_, site) = arm_label(self.file, self.grid, &step.fork, step.arm)?;
-                    ((site, None), site.first)
+                    ((site, None), h.entrance_row(turn))
                 }
             };
             let detail = match access.kind {
@@ -1243,15 +1243,7 @@ impl Loans<'_> {
                 history::End::Entry { turn, departed } => {
                     let t = &h.turns[*turn];
                     let site = arm_label(self.file, self.grid, &t.fork, t.arm)?.1;
-                    let row = if let Some(s) = f
-                        .iteration
-                        .as_ref()
-                        .filter(|s| s.test == Some(t.fork.test) && t.arm == 1)
-                    {
-                        s.body.last
-                    } else {
-                        t.fork.entrance_row(t.arm)
-                    };
+                    let row = h.entrance_row(*turn);
                     let from = departed.first().context("no departing name")?.slot;
                     let mut names = Vec::new();
                     let mut related = Vec::new();
