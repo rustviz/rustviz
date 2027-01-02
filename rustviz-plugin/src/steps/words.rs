@@ -917,11 +917,19 @@ impl Stretch {
 /// arms have no relative order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Relative {
-    /// The visit received a loss or loan from an earlier word.
+    /// The loss or loan came from before the loop.
+    Prelude,
+    /// The loss or loan came round the loop.
     Earlier,
     Before,
     After,
     Apart,
+}
+
+impl Relative {
+    pub fn inherited(self) -> bool {
+        matches!(self, Self::Earlier | Self::Prelude)
+    }
 }
 
 /// One written occurrence. Its support is independent of how
@@ -933,7 +941,7 @@ pub struct Act {
     pub declaration: usize,
     pub through: bool,
     pub change: Change,
-    pub site: usize,
+    pub site: (usize, usize),
     pub line: usize,
     pub visits: u64,
     pub order: Relative,

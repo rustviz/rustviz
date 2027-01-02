@@ -17,7 +17,10 @@ impl Act {
 
     fn describe(&self, on: u64) -> String {
         let may = self.possible(on);
-        let past = matches!(self.order, Relative::Before | Relative::Earlier);
+        let past = matches!(
+            self.order,
+            Relative::Before | Relative::Prelude | Relative::Earlier
+        );
         let line = self.line;
         if self.change == Change::Reservation {
             let verb = match (past, may) {
@@ -162,7 +165,7 @@ impl Extension {
 struct Obstruction {
     owner: String,
     through: bool,
-    causes: Vec<(Change, Vec<usize>)>,
+    causes: Vec<(Change, Vec<usize>, bool)>,
     possible: bool,
 }
 
@@ -172,6 +175,7 @@ impl Conflicts {
         for act in &self.acts {
             let fixed = !act.possible(self.arrivals);
             let cause = act.change.phrase_key();
+            let earlier = act.order == Relative::Earlier;
             let pos = list.iter().position(|(o, _, certain, declaration)| {
                 *declaration == act.declaration
                     && o.through == act.through
@@ -181,10 +185,14 @@ impl Conflicts {
             if let Some(pos) = pos {
                 let (g, support, _, _) = &mut list[pos];
                 *support |= act.visits;
-                if let Some((_, rows)) = g.causes.iter_mut().find(|(c, _)| c == cause) {
+                if let Some((_, rows, _)) = g
+                    .causes
+                    .iter_mut()
+                    .find(|(c, _, old)| c == cause && *old == earlier)
+                {
                     rows.push(act.line);
                 } else {
-                    g.causes.push((cause.clone(), vec![act.line]));
+                    g.causes.push((cause.clone(), vec![act.line], earlier));
                 }
             } else {
                 list.push((
@@ -192,7 +200,7 @@ impl Conflicts {
                         owner: act.owner.clone(),
                         through: act.through,
                         possible: false,
-                        causes: vec![(cause.clone(), vec![act.line])],
+                        causes: vec![(cause.clone(), vec![act.line], earlier)],
                     },
                     act.visits,
                     fixed,
@@ -202,11 +210,11 @@ impl Conflicts {
         }
         for (o, w, _, _) in &mut list {
             o.possible = self.arrivals & !*w != 0;
-            for (_, lines) in &mut o.causes {
+            for (_, lines, _) in &mut o.causes {
                 lines.sort_unstable();
                 lines.dedup();
             }
-            o.causes.sort_by_key(|(_, rows)| rows[0]);
+            o.causes.sort_by_key(|(_, rows, _)| rows[0]);
         }
         // Put certainties in written order, followed by the possible
         // first conflicts in first-witness order.
@@ -243,7 +251,7 @@ impl Obstruction {
         !self.possible
             && !next.possible
             && self.causes == next.causes
-            && matches!(&self.causes[..],[(cause,lines)] if lines.len()==1 && !matches!(cause, Change::Activation(Some(_))))
+            && matches!(&self.causes[..],[(cause,lines,_)] if lines.len()==1 && !matches!(cause, Change::Activation(Some(_))))
     }
 
     fn explain(group: &[Self], prior: Option<&Self>, initial: bool) -> String {
@@ -265,14 +273,19 @@ impl Obstruction {
         // In a conjunction of certainties, the preceding verb can
         // govern this subject too. A named call stays with its date.
         if let Some(p) = prior.filter(|_| !reason.possible) {
-            if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &reason.causes[..]) {
+            if let ([(a, _, _)], [(b, lines, earlier)]) = (&p.causes[..], &reason.causes[..]) {
                 if a == b && !matches!(b, Change::Activation(Some(_))) {
-                    return format!("{text} {}", dates(lines));
+                    let turn = if *earlier {
+                        " in an earlier iteration"
+                    } else {
+                        ""
+                    };
+                    return format!("{text} {}{turn}", dates(lines));
                 }
             }
         }
         text.push_str(if reason.possible { " may have " } else { " " });
-        for (i, (cause, lines)) in reason.causes.iter().enumerate() {
+        for (i, (cause, lines, earlier)) in reason.causes.iter().enumerate() {
             if i != 0 {
                 if matches!(reason.causes[i - 1].0, Change::Activation(Some(_))) {
                     text.push(',');
@@ -280,6 +293,9 @@ impl Obstruction {
                 text.push_str(" or ");
             }
             text.push_str(&cause.phrase(reason.possible, group.len(), lines));
+            if *earlier {
+                text.push_str(" in an earlier iteration");
+            }
         }
         text
     }

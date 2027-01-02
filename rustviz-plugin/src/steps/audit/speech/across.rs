@@ -15,7 +15,7 @@ struct Obstruction {
     owner: String,
     through: bool,
     possible: bool,
-    causes: Vec<(Change, Vec<usize>)>,
+    causes: Vec<(Change, Vec<usize>, bool)>,
 }
 
 impl Obstruction {
@@ -35,7 +35,10 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
     let arrivals = evidence.arrivals;
     for act in &evidence.acts {
         ensure!(
-            matches!(act.order, Relative::Before | Relative::Earlier) && act.visits & arrivals != 0,
+            matches!(
+                act.order,
+                Relative::Before | Relative::Prelude | Relative::Earlier
+            ) && act.visits & arrivals != 0,
             "no past action"
         );
         let cause = match act.change {
@@ -51,26 +54,30 @@ fn obstructions(evidence: &Conflicts) -> Result<Vec<Obstruction>> {
         );
         let (support, alternatives) = categories.entry(key.clone()).or_insert_with(|| {
             order.push(key);
-            (0, Vec::<(Change, BTreeSet<usize>)>::new())
+            (0, Vec::<(Change, BTreeSet<usize>, bool)>::new())
         });
         *support |= act.visits;
-        if let Some((_, dates)) = alternatives.iter_mut().find(|(c, _)| *c == cause) {
+        let on_return = act.order == Relative::Earlier;
+        if let Some((_, dates, _)) = alternatives
+            .iter_mut()
+            .find(|(c, _, prev)| *c == cause && *prev == on_return)
+        {
             dates.insert(act.line);
         } else {
-            alternatives.push((cause, BTreeSet::from([act.line])));
+            alternatives.push((cause, BTreeSet::from([act.line]), on_return));
         }
     }
     let mut result = vec![];
     for key in order {
         let (support, mut alternatives) = categories.remove(&key).unwrap();
-        alternatives.sort_by_key(|(_, lines)| *lines.first().unwrap());
+        alternatives.sort_by_key(|(_, lines, _)| *lines.first().unwrap());
         result.push(Obstruction {
             owner: key.0.clone(),
             through: key.1,
             possible: conditional(arrivals, support)?,
             causes: alternatives
                 .into_iter()
-                .map(|(k, v)| (k, v.into_iter().collect()))
+                .map(|(k, v, old)| (k, v.into_iter().collect(), old))
                 .collect(),
         });
     }
@@ -179,9 +186,13 @@ impl Reader<'_> {
             self.target(&item.owner, item.through)?;
         }
         if let Some(prev) = before.filter(|_| !o.possible) {
-            if let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) {
+            if let ([(verb, _, _)], [(current, rows, old)]) = (&prev.causes[..], &o.causes[..]) {
                 if !matches!(verb, Change::Activation(Some(_))) && verb == current {
-                    return self.dates(rows);
+                    self.dates(rows)?;
+                    if *old {
+                        self.take(" in an earlier iteration")?;
+                    }
+                    return Ok(());
                 }
             }
         }
@@ -189,11 +200,14 @@ impl Reader<'_> {
             self.take(" may have")?;
         }
         let mut comma = false;
-        for (i, (cause, lines)) in o.causes.iter().enumerate() {
+        for (i, (cause, lines, old)) in o.causes.iter().enumerate() {
             if i > 0 {
                 self.take(if comma { ", or" } else { " or" })?;
             }
             self.change(cause, o.possible, group.len() > 1, lines)?;
+            if *old {
+                self.take(" in an earlier iteration")?;
+            }
             comma = matches!(cause, Change::Activation(Some(_)));
         }
         Ok(())
@@ -240,7 +254,10 @@ impl Reader<'_> {
     fn action(&mut self, action: &Act, domain: u64) -> Result<()> {
         ensure!(domain & action.visits != 0, "unrelated action");
         let uncertain = conditional(domain, action.visits)?;
-        let past = matches!(action.order, Relative::Before | Relative::Earlier);
+        let past = matches!(
+            action.order,
+            Relative::Before | Relative::Prelude | Relative::Earlier
+        );
         if action.change == Change::Reservation {
             self.take("Rust ")?;
             self.take(match (uncertain, past) {

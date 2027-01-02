@@ -264,7 +264,7 @@ impl Book<'_> {
                     ),
                     b.token,
                 );
-                let local = (order != crate::steps::words::Relative::Earlier).then_some(at);
+                let local = (!order.inherited()).then_some(at);
                 col.inside
                     .conflicts
                     .insert(id, (local, sites.into_iter().fold(word, Word::also)));

@@ -274,6 +274,20 @@ fn a_local_can_end_at_either_the_jump_or_the_brace() {
         "121/local_book",
         &[
             ("line", "6", "page", "on L11", "on L12"),
+            (
+                "line",
+                "6",
+                "page",
+                "on L11 in an earlier iteration",
+                "on L11",
+            ),
+            (
+                "rail",
+                "7",
+                "page",
+                "on L11 in an earlier iteration",
+                "on L11 in this iteration",
+            ),
             ("line", "18", "page", "on L24", "on L25"),
             ("line", "38", "page", "on L35", "on L36"),
             ("line", "44", "page", "on L48 or L51", "on L48"),
@@ -359,4 +373,53 @@ fn a_fresh_walk_recovers_an_earlier_close_from_the_predecessor() {
             "{why:#}"
         );
     });
+}
+
+#[test]
+fn the_change_before_the_loop_is_not_from_an_earlier_iteration() {
+    check_marks(
+        "122/when_the_book_changed",
+        &[
+            (
+                "line",
+                "7",
+                "page",
+                "reassigned on L6,",
+                "reassigned on L6 in an earlier iteration,",
+            ),
+            (
+                "line",
+                "22",
+                "page",
+                "reassigned on L17,",
+                "reassigned on L17 in an earlier iteration,",
+            ),
+            (
+                "line",
+                "28",
+                "page",
+                "on L29 in an earlier iteration",
+                "on L29",
+            ),
+            (
+                "line",
+                "36",
+                "page",
+                "on L38 or L41 in an earlier iteration",
+                "on L41 in an earlier iteration",
+            ),
+            (
+                "line",
+                "36",
+                "page",
+                "may have been reassigned",
+                "was reassigned",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn only_the_last_book_reaches_the_next_test() {
+    check_marks("122/new_assignments", &[]);
 }

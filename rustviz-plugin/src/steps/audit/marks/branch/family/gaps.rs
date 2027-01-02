@@ -226,7 +226,7 @@ impl Arrivals<'_> {
         let mut updates = BTreeSet::new();
         for (_, w) in &self.reasons {
             if let Line::Invalid { cause, .. } = line(w)? {
-                let target = w.sites.last().context("missing obstacle")?.start;
+                let target = w.sites.last().context("missing obstacle")?.bounds();
                 if *cause == Change::Update {
                     updates.insert(target);
                 }
@@ -383,7 +383,7 @@ impl Arrivals<'_> {
                     ensure!(
                         act.visits & bit != 0
                             && act.declaration == triple[0].start
-                            && act.site == triple[2].start
+                            && act.site == triple[2].bounds()
                             && act.owner == *owner
                             && act.through == *through
                             && act.line == *line,

@@ -29,7 +29,7 @@ impl Obstruction {
             declaration: owner.token.start,
             through: self.through,
             change: self.cause.clone(),
-            site: self.site.start,
+            site: self.site.bounds(),
             line: self.line,
             visits,
             order,

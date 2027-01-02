@@ -18,7 +18,7 @@ pub(super) struct Occurrences {
     ranges: Vec<(usize, usize, u64)>,
     // The entry to each compiler word and the entry it supplies.
     routes: Vec<(usize, Option<usize>)>,
-    prefixes: BTreeMap<(usize, Change), u64>,
+    prefixes: BTreeMap<((usize, usize), Change), u64>,
     actions: BTreeMap<((usize, usize), Change), Vec<(usize, Point)>>,
     gaps: BTreeMap<Position, BTreeMap<usize, Point>>,
 }
@@ -118,7 +118,7 @@ impl Occurrences {
                     _ => continue,
                 };
                 if i < h.first {
-                    *result.prefixes.entry((site.start, what)).or_default() |= bit;
+                    *result.prefixes.entry((site.bounds(), what)).or_default() |= bit;
                     continue;
                 }
                 result
@@ -130,7 +130,7 @@ impl Occurrences {
             for end in &h.earlier {
                 *result
                     .prefixes
-                    .entry((end.token.start, Change::End))
+                    .entry((end.token.bounds(), Change::End))
                     .or_default() |= bit;
             }
             for end in &h.leaving {
@@ -207,6 +207,31 @@ impl Occurrences {
         true
     }
 
+    // A prefix may repeat an occurrence, but every contributor
+    // must owe it on a paid path to the header. Use the actual
+    // destination of that path to exclude exits.
+    fn incoming(&self, site: (usize, usize), change: Change) -> Result<(u64, Relative)> {
+        let key = (site, change);
+        let support = self
+            .prefixes
+            .get(&key)
+            .context("unwitnessed earlier action")?;
+        let hits = self.actions.get(&key).context("no paid action")?;
+        let mut origin = None;
+        for &(v, _) in hits {
+            let (entry, to) = self.routes[v];
+            if to.is_some() {
+                let from = if entry == 0 {
+                    Relative::Prelude
+                } else {
+                    Relative::Earlier
+                };
+                ensure!(*origin.get_or_insert(from) == from, "ambiguous prefix");
+            }
+        }
+        Ok((*support, origin.context("only on an exit")?))
+    }
+
     /// The local contract proves the name, meaning and date. The
     /// action at that token is the same operation on every visit
     /// containing it. A replacement names the installation even
@@ -228,19 +253,16 @@ impl Occurrences {
             other => other.clone(),
         };
         if prior {
-            let visits = *self
-                .prefixes
-                .get(&(site.start, operation))
-                .context("unwitnessed earlier action")?;
+            let (visits, order) = self.incoming(site.bounds(), operation)?;
             return Ok(Act {
                 owner: owner.label.clone(),
                 declaration: owner.token.start,
                 through,
                 change,
-                site: site.start,
+                site: site.bounds(),
                 line,
                 visits,
-                order: Relative::Earlier,
+                order,
             });
         }
         let hits = self
@@ -273,7 +295,7 @@ impl Occurrences {
             declaration: owner.token.start,
             through,
             change,
-            site: site.start,
+            site: site.bounds(),
             line,
             visits,
             order: order.unwrap_or(Relative::Apart),
@@ -355,28 +377,47 @@ pub(super) fn verify(
     n: usize,
     forks: &BTreeMap<usize, marks::Fork>,
 ) -> Result<()> {
-    let expected = if act.order == Relative::Earlier {
+    let expected = if act.order.inherited() {
         let kind = match &act.change {
             Change::Activation(_) => Change::Activation(None),
             Change::Formatting => Change::SharedBorrow,
             Change::Update => Change::Assignment,
             k => k.clone(),
         };
-        *occurrences
-            .prefixes
-            .get(&(act.site, kind))
-            .context("missing earlier action")?
+        let (on, relation) = occurrences.incoming(act.site, kind)?;
+        ensure!(act.order == relation, "wrong earlier visit");
+        on
     } else {
-        occurrences.domain(act.site, n, forks)
+        occurrences.domain(act.site.0, n, forks)
     };
     ensure!(
         act.visits == expected && expected != 0,
         "wrong witnesses for an action"
     );
     ensure!(
-        act.order == Relative::Earlier
-            || (expected & arrivals == 0) == (act.order == Relative::Apart),
+        act.order.inherited() || (expected & arrivals == 0) == (act.order == Relative::Apart),
         "wrong relation to an action"
     );
     Ok(())
+}
+
+#[test]
+fn a_paid_action_on_an_exit_cannot_explain_an_earlier_loss() {
+    let mut o = Occurrences::default();
+    o.routes = vec![(0, Some(1)), (1, Some(2)), (1, None)];
+    let key = ((42, 49), Change::Read);
+    o.prefixes.insert(key.clone(), 2);
+    // Same start, but one is the operand of the other.
+    o.actions
+        .insert(((42, 44), Change::Read), vec![(1, (1, 44))]);
+    o.actions
+        .insert(((42, 49), Change::Move), vec![(1, (2, 49))]);
+    let prior = |o: &Occurrences| o.incoming((42, 49), Change::Read);
+    assert!(prior(&o).is_err());
+    o.actions.insert(key.clone(), vec![(2, (1, 49))]);
+    assert!(prior(&o).is_err());
+    o.actions.insert(key.clone(), vec![(0, (1, 49))]);
+    assert_eq!(prior(&o).unwrap(), (2, Relative::Prelude));
+    o.actions.insert(key, vec![(1, (1, 49))]);
+    assert_eq!(prior(&o).unwrap(), (2, Relative::Earlier));
 }

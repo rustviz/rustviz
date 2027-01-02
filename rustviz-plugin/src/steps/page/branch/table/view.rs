@@ -67,7 +67,7 @@ impl<'a> View<'a> {
             .lost
             .is_some_and(|loss| self.history().earlier_loss(loss, receipt))
         {
-            (self.table.past(site, change), Relative::Earlier)
+            self.table.past(self.row, site, change)
         } else {
             (
                 self.table

@@ -87,23 +87,24 @@ impl Table<'_> {
         let date = (x.issue >= h.first())
             .then(|| self.date(row, Local::Event(x.issue)))
             .transpose()?;
-        let where_ = date.map_or(Relative::Earlier, order);
+        let change = match access.kind {
+            BorrowKind::Mutable => Change::Borrow,
+            BorrowKind::Shared => Change::SharedBorrow,
+            BorrowKind::Reserved => bail!("cannot extend a reservation"),
+        };
+        let (visits, relation) = date.map_or_else(
+            || self.past(row, source.token, &change),
+            |d| (self.crossing(d), order(d)),
+        );
         let issue = Act {
             owner: owner.label.clone(),
             declaration: owner.token.start,
             through: access.through,
-            change: match access.kind {
-                BorrowKind::Mutable => Change::Borrow,
-                BorrowKind::Shared => Change::SharedBorrow,
-                BorrowKind::Reserved => bail!("cannot extend a reservation"),
-            },
-            site: source.token.start,
+            change,
+            site: source.token.bounds(),
             line: x.from,
-            visits: date.map_or_else(
-                || self.past(source.token, &Change::Borrow),
-                |d| self.crossing(d),
-            ),
-            order: where_,
+            visits,
+            order: relation,
         };
         links.extend([owner.token, source.token]);
         let loop_at = if issue.order != Relative::Before {
@@ -365,7 +366,7 @@ impl Table<'_> {
                         why.site,
                     ];
                     let (visits, order) = if h.earlier_loss(loss, receipt) {
-                        (self.past(why.site, &why.cause), Relative::Earlier)
+                        self.past(r, why.site, &why.cause)
                     } else {
                         (visits, Relative::Before)
                     };
@@ -383,7 +384,7 @@ impl Table<'_> {
                         },
                         line: *line,
                         visits,
-                        site: links[2].start,
+                        site: links[2].bounds(),
                         order,
                     };
                     losses.push((act, links));
